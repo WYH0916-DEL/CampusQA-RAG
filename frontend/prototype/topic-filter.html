@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CampusRAG 主题筛选原型 · G1-D</title>
+<style>
+  :root {
+    --bg: #f4f6f9;
+    --card: #ffffff;
+    --ink: #1f2937;
+    --muted: #6b7280;
+    --line: #e5e7eb;
+    --accent: #2563eb;
+    --accent-weak: #eff6ff;
+    --accent-ink: #1d4ed8;
+    --warn-bg: #fff7ed;
+    --warn-line: #fed7aa;
+    --ok-bg: #f0fdf4;
+    --ok-line: #bbf7d0;
+    --radius: 12px;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .08);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  .page { max-width: 880px; margin: 0 auto; padding: 28px 20px 48px; }
+  .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+  .page-head h1 { margin: 0 0 4px; font-size: 20px; font-weight: 700; letter-spacing: .2px; }
+  .page-head p { margin: 0; color: var(--muted); font-size: 13px; }
+  .badge {
+    flex: none; padding: 3px 10px; border-radius: 999px; font-size: 12px;
+    background: var(--accent-weak); color: var(--accent-ink); border: 1px solid #bfdbfe;
+  }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 18px 20px; margin-bottom: 14px;
+  }
+  .card-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+  .card-title h2 { margin: 0; font-size: 15px; font-weight: 700; }
+  .card-title .meta { color: var(--muted); font-size: 12px; }
+  .scope-note {
+    background: var(--accent-weak); border: 1px solid #dbeafe; color: #1e3a8a;
+    border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-bottom: 14px;
+  }
+
+  /* 主题按钮 */
+  .topics { display: flex; flex-wrap: wrap; gap: 8px; }
+  .topic-btn {
+    appearance: none; border: 1px solid var(--line); background: #fff; color: var(--ink);
+    padding: 8px 16px; border-radius: 999px; font-size: 14px; font-family: inherit;
+    cursor: pointer; transition: all .15s ease; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .topic-btn:hover { border-color: #93c5fd; color: var(--accent-ink); background: #f8fbff; }
+  .topic-btn:focus-visible, .q-btn:focus-visible, .send-btn:focus-visible,
+  .link-btn:focus-visible, .tag-close:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  .topic-btn[aria-pressed="true"] {
+    background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600;
+  }
+  .topic-btn[aria-pressed="true"]:hover { background: var(--accent-ink); border-color: var(--accent-ink); color: #fff; }
+  .topic-btn .tick { display: none; font-size: 12px; }
+  .topic-btn[aria-pressed="true"] .tick { display: inline; }
+
+  /* 范围标签 */
+  .range-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; min-height: 30px; }
+  .range-row .label { color: var(--muted); font-size: 12px; }
+  .scope-tag {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+    background: var(--accent-weak); border: 1px solid #bfdbfe; color: var(--accent-ink);
+    border-radius: 999px; font-size: 13px;
+  }
+  .scope-tag .tag-close {
+    appearance: none; border: 0; background: transparent; color: inherit; cursor: pointer;
+    font-size: 15px; line-height: 1; padding: 0 2px; border-radius: 50%;
+  }
+  .scope-tag .tag-close:hover { background: #dbeafe; }
+  .scope-none { color: var(--muted); font-size: 12px; }
+  .link-btn {
+    appearance: none; border: 0; background: none; color: var(--accent-ink); cursor: pointer;
+    font-family: inherit; font-size: 12px; padding: 2px 4px; text-decoration: underline;
+  }
+
+  /* 标准问列表 */
+  .q-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .q-btn {
+    width: 100%; text-align: left; appearance: none; font-family: inherit; font-size: 14px;
+    color: var(--ink); background: #fbfcfd; border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px 12px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    transition: all .12s ease;
+  }
+  .q-btn:hover { border-color: #93c5fd; background: var(--accent-weak); color: var(--accent-ink); }
+  .q-btn .q-topic { flex: none; color: var(--muted); font-size: 12px; border: 1px solid var(--line);
+    background: #fff; border-radius: 999px; padding: 1px 8px; }
+  .q-btn .q-text { flex: 1; }
+  .q-btn .q-hint { flex: none; color: var(--muted); font-size: 12px; }
+  .q-btn:hover .q-hint { color: var(--accent-ink); }
+
+  /* 空状态 */
+  .empty {
+    display: none; text-align: center; padding: 28px 16px; border: 1px dashed #cbd5e1;
+    border-radius: 10px; background: #fafbfc;
+  }
+  .empty.show { display: block; }
+  .empty .icon { font-size: 26px; color: #94a3b8; }
+  .empty h3 { margin: 8px 0 4px; font-size: 14px; }
+  .empty p { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+  .btn-ghost {
+    appearance: none; font-family: inherit; font-size: 13px; cursor: pointer;
+    border: 1px solid #93c5fd; background: #fff; color: var(--accent-ink);
+    border-radius: 8px; padding: 6px 14px;
+  }
+  .btn-ghost:hover { background: var(--accent-weak); }
+
+  /* 模拟会话 */
+  .chat { display: grid; gap: 10px; }
+  .chat-hint { color: var(--muted); font-size: 12px; text-align: center; padding: 4px 0; }
+  .msg { display: flex; }
+  .msg.user { justify-content: flex-end; }
+  .bubble {
+    max-width: 86%; padding: 10px 12px; border-radius: 12px; font-size: 14px; word-break: break-word;
+  }
+  .msg.user .bubble { background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+  .msg.bot .bubble { background: #f3f4f6; color: var(--ink); border-bottom-left-radius: 4px; border: 1px solid var(--line); }
+  .bubble .b-tag {
+    display: inline-block; margin-top: 6px; font-size: 11px; padding: 1px 8px; border-radius: 999px;
+    background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.35); color: #fff;
+  }
+  .msg.bot .bubble .b-tag { background: var(--warn-bg); border-color: var(--warn-line); color: #9a3412; }
+
+  /* 输入区 */
+  .composer { border-top: 1px solid var(--line); padding-top: 14px; }
+  .composer-scope { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; min-height: 28px; }
+  .composer-box { display: flex; gap: 10px; align-items: flex-end; }
+  textarea#questionInput {
+    flex: 1; resize: vertical; min-height: 76px; max-height: 160px; padding: 10px 12px;
+    font-family: inherit; font-size: 14px; line-height: 1.6; color: var(--ink);
+    border: 1px solid #d1d5db; border-radius: 10px; background: #fff;
+  }
+  textarea#questionInput:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
+  .send-btn {
+    flex: none; appearance: none; border: 0; background: var(--accent); color: #fff;
+    font-family: inherit; font-size: 14px; font-weight: 600; padding: 10px 20px; border-radius: 10px;
+    cursor: pointer; min-width: 84px;
+  }
+  .send-btn:hover:not(:disabled) { background: var(--accent-ink); }
+  .send-btn:disabled { background: #c7d2e0; cursor: not-allowed; }
+  .composer-hint { display: flex; justify-content: space-between; gap: 12px; margin-top: 8px; color: var(--muted); font-size: 12px; }
+  .composer-hint .fill-tip { color: var(--accent-ink); min-height: 18px; }
+
+  .page-foot { color: var(--muted); font-size: 12px; line-height: 1.8; margin-top: 6px; }
+  .page-foot code { background: #eef2f7; padding: 1px 5px; border-radius: 4px; font-size: 11px; }
+
+  @media (max-width: 560px) {
+    .page { padding: 18px 12px 36px; }
+    .card { padding: 14px; }
+    .composer-box { flex-direction: column; align-items: stretch; }
+    .send-btn { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="page-head">
+    <div>
+      <h1>校园智能咨询 · 主题筛选原型</h1>
+      <p>东莞理工学院校园咨询首页（U01）交互确认稿 · 仅演示交互，未接入真实模型</p>
+    </div>
+    <span class="badge">G1-D 原型</span>
+  </header>
+
+  <div class="scope-note">
+    仅支持公开办事规则咨询，请勿输入学号、电话、身份证号等个人信息。回答仅依据学校公开发布的现行有效文件。
+  </div>
+
+  <!-- 1. 主题分类 -->
+  <section class="card" aria-labelledby="topicTitle">
+    <div class="card-title">
+      <h2 id="topicTitle">咨询分类</h2>
+      <span class="meta">来自主题表 · 再次点击已选主题即可取消</span>
+    </div>
+    <div class="topics" id="topicBar" role="group" aria-label="主题分类"></div>
+    <div class="range-row" aria-live="polite">
+      <span class="label">当前范围</span>
+      <span id="scopeTagSlot"></span>
+    </div>
+  </section>
+
+  <!-- 2. 标准问候选 -->
+  <section class="card" aria-labelledby="qTitle">
+    <div class="card-title">
+      <h2 id="qTitle">标准问候选</h2>
+      <span class="meta" id="qCount" aria-live="polite"></span>
+    </div>
+    <ul class="q-list" id="questionList"></ul>
+    <div class="empty" id="emptyState" role="status">
+      <div class="icon" aria-hidden="true">🗂️</div>
+      <h3 id="emptyTitle">当前主题下暂无标准问</h3>
+      <p id="emptyDesc">后台尚未在该主题维护经审核的标准问，可以清除范围后查看其他主题的问题。</p>
+      <button type="button" class="btn-ghost" id="emptyClearBtn">清除范围，查看全部标准问</button>
+    </div>
+  </section>
+
+  <!-- 3. 模拟会话 + 输入区 -->
+  <section class="card" aria-labelledby="chatTitle">
+    <div class="card-title">
+      <h2 id="chatTitle">提问区</h2>
+      <span class="meta">原型：发送后仅展示模拟结果</span>
+    </div>
+
+    <div class="chat" id="chat" aria-live="polite">
+      <div class="chat-hint" id="chatHint">点击下方标准问会先填入输入框，确认后按 Enter 或点击“发送”才会提交。</div>
+    </div>
+
+    <div class="composer">
+      <div class="composer-scope" id="composerScope" aria-live="polite"></div>
+      <div class="composer-box">
+        <textarea id="questionInput" rows="3" maxlength="500"
+          placeholder="请输入要咨询的问题，例如：奖学金什么时候申请？"
+          aria-label="咨询问题输入框"></textarea>
+        <button type="button" class="send-btn" id="sendBtn" disabled>发送</button>
+      </div>
+      <div class="composer-hint">
+        <span class="fill-tip" id="fillTip"></span>
+        <span>Enter 发送 · Shift+Enter 换行 · 全空白不可发送</span>
+      </div>
+    </div>
+  </section>
+
+  <footer class="page-foot">
+    原型说明：主题数据对应 <code>GET /api/v1/kb/topics</code>（字段 id、name、sortOrder），标准问对应首页候选接口；
+    选中主题后应随提问附带主分类，并在检索时限定该主题，显式范围无结果时只提示清除范围，不跨分类作答（FR-U04 / AC-U04-02 / AC-U04-04）。
+    真实发送将走 <code>POST /api/v1/chat/sessions/{id}/messages</code>（SSE 流），本页只做交互演示（对应 08 册“未接真实模型标模拟”）。
+  </footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  // 模拟 GET /api/v1/kb/topics 的返回（id 为十进制字符串，sortOrder 升序）
+  var TOPICS = [
+    { id: "1", name: "教务", sortOrder: 1 },
+    { id: "2", name: "学工", sortOrder: 2 },
+    { id: "3", name: "后勤", sortOrder: 3 },
+    { id: "4", name: "图书", sortOrder: 4 },
+    { id: "5", name: "就业", sortOrder: 5 },
+    { id: "6", name: "其他", sortOrder: 6 }
+  ];
+
+  // 模拟首页标准问候选；“其他”故意留空以演示空状态
+  var QUESTIONS = [
+    { id: "101", topicId: "1", text: "奖学金什么时候申请？", preset: true },
+    { id: "102", topicId: "1", text: "补考和缓考怎么办理？", preset: false },
+    { id: "201", topicId: "2", text: "国家助学金评审需要哪些材料？", preset: false },
+    { id: "202", topicId: "2", text: "宿舍调换申请流程是什么？", preset: false },
+    { id: "301", topicId: "3", text: "校园卡丢失后怎么补办？", preset: false },
+    { id: "302", topicId: "3", text: "宿舍水电费怎么查询和缴纳？", preset: false },
+    { id: "401", topicId: "4", text: "校外访问电子资源需要什么条件？", preset: false },
+    { id: "402", topicId: "4", text: "图书借阅期限是多少天？", preset: false },
+    { id: "501", topicId: "5", text: "三方协议遗失后怎么补办？", preset: false },
+    { id: "502", topicId: "5", text: "毕业生档案去向怎么查询？", preset: false }
+  ];
+
+  var state = { topicId: null, filledQuestionId: null };
+
+  var topicBar = document.getElementById("topicBar");
+  var scopeTagSlot = document.getElementById("scopeTagSlot");
+  var questionList = document.getElementById("questionList");
+  var qCount = document.getElementById("qCount");
+  var emptyState = document.getElementById("emptyState");
+  var emptyTitle = document.getElementById("emptyTitle");
+  var emptyDesc = document.getElementById("emptyDesc");
+  var emptyClearBtn = document.getElementById("emptyClearBtn");
+  var chat = document.getElementById("chat");
+  var chatHint = document.getElementById("chatHint");
+  var composerScope = document.getElementById("composerScope");
+  var input = document.getElementById("questionInput");
+  var sendBtn = document.getElementById("sendBtn");
+  var fillTip = document.getElementById("fillTip");
+
+  function topicById(id) {
+    for (var i = 0; i < TOPICS.length; i++) if (TOPICS[i].id === id) return TOPICS[i];
+    return null;
+  }
+
+  function visibleQuestions() {
+    if (!state.topicId) return QUESTIONS.slice();
+    return QUESTIONS.filter(function (q) { return q.topicId === state.topicId; });
+  }
+
+  // ---------- 渲染 ----------
+
+  function renderTopics() {
+    topicBar.innerHTML = "";
+    TOPICS.slice().sort(function (a, b) { return a.sortOrder - b.sortOrder; }).forEach(function (t) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "topic-btn";
+      btn.setAttribute("aria-pressed", state.topicId === t.id ? "true" : "false");
+      btn.dataset.topicId = t.id;
+      btn.innerHTML = '<span class="tick" aria-hidden="true">✓</span>' + t.name;
+      btn.addEventListener("click", function () {
+        // 再次点击已选主题 → 取消限定；切换分类不清空输入框草稿
+        state.topicId = (state.topicId === t.id) ? null : t.id;
+        state.filledQuestionId = null;
+        renderAll();
+      });
+      topicBar.appendChild(btn);
+    });
+  }
+
+  function renderScopeTag(slot, options) {
+    slot.innerHTML = "";
+    var topic = state.topicId ? topicById(state.topicId) : null;
+    if (!topic) {
+      var none = document.createElement("span");
+      none.className = "scope-none";
+      none.textContent = "全部主题（未限定，按证据主题自动归类）";
+      slot.appendChild(none);
+      return;
+    }
+    var tag = document.createElement("span");
+    tag.className = "scope-tag";
+    tag.appendChild(document.createTextNode("已限定：" + topic.name));
+    var close = document.createElement("button");
+    close.type = "button";
+    close.className = "tag-close";
+    close.setAttribute("aria-label", "取消“" + topic.name + "”范围限定");
+    close.title = "取消范围限定";
+    close.textContent = "×";
+    close.addEventListener("click", clearScope);
+    tag.appendChild(close);
+    slot.appendChild(tag);
+    if (options && options.withNote) {
+      var note = document.createElement("span");
+      note.className = "scope-none";
+      note.textContent = "仅在「" + topic.name + "」内检索，不跨分类作答";
+      slot.appendChild(note);
+    }
+  }
+
+  function renderQuestions() {
+    var list = visibleQuestions();
+    var current = state.topicId ? topicById(state.topicId) : null;
+    questionList.innerHTML = "";
+
+    if (list.length === 0) {
+      questionList.style.display = "none";
+      emptyState.classList.add("show");
+      emptyTitle.textContent = "「" + (current ? current.name : "当前") + "」主题下暂无标准问";
+      emptyDesc.textContent = "该主题还没有经审核的标准问，系统不会跨分类凑答案；可清除范围后查看其他主题。";
+      qCount.textContent = "0 条标准问";
+      return;
+    }
+
+    questionList.style.display = "";
+    emptyState.classList.remove("show");
+    qCount.textContent = (current ? "「" + current.name + "」· " : "全部主题 · ") + list.length + " 条标准问";
+
+    list.forEach(function (q) {
+      var li = document.createElement("li");
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "q-btn";
+      btn.dataset.questionId = q.id;
+      var topic = topicById(q.topicId);
+      var left = document.createElement("span");
+      left.className = "q-text";
+      left.textContent = q.text;
+      var mid = document.createElement("span");
+      mid.className = "q-topic";
+      mid.textContent = (topic ? topic.name : "其他") + (q.preset ? " · 预置" : "");
+      var right = document.createElement("span");
+      right.className = "q-hint";
+      right.textContent = "填入输入框";
+      btn.appendChild(left);
+      btn.appendChild(mid);
+      btn.appendChild(right);
+      // 点标准问只填入输入框，不直接发送
+      btn.addEventListener("click", function () { fillQuestion(q); });
+      li.appendChild(btn);
+      questionList.appendChild(li);
+    });
+  }
+
+  function renderAll() {
+    renderTopics();
+    renderScopeTag(scopeTagSlot, { withNote: true });
+    renderScopeTag(composerScope, { withNote: false });
+    renderQuestions();
+    updateSendState();
+  }
+
+  // ---------- 交互 ----------
+
+  function clearScope() {
+    state.topicId = null;
+    state.filledQuestionId = null;
+    renderAll();
+    input.focus();
+  }
+
+  function fillQuestion(q) {
+    // 仅填入，不发送；用户确认后自行按 Enter 或点发送
+    input.value = q.text;
+    input.focus();
+    try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {}
+    state.filledQuestionId = q.id;
+    fillTip.textContent = "已填入输入框，确认或修改后再发送";
+    updateSendState();
+  }
+
+  function updateSendState() {
+    sendBtn.disabled = input.value.trim().length === 0;
+  }
+
+  function appendMessage(role, text, tagText) {
+    var wrap = document.createElement("div");
+    wrap.className = "msg " + role;
+    var bubble = document.createElement("div");
+    bubble.className = "bubble";
+    var lines = text.split("\n");
+    lines.forEach(function (line, i) {
+      if (i > 0) bubble.appendChild(document.createElement("br"));
+      bubble.appendChild(document.createTextNode(line));
+    });
+    if (tagText) {
+      bubble.appendChild(document.createElement("br"));
+      var tag = document.createElement("span");
+      tag.className = "b-tag";
+      tag.textContent = tagText;
+      bubble.appendChild(tag);
+    }
+    wrap.appendChild(bubble);
+    chat.appendChild(wrap);
+    chat.scrollTop = chat.scrollHeight;
+  }
+
+  function sendQuestion() {
+    var text = input.value.trim();
+    if (!text) return; // 全空白禁止发送
+    var topic = state.topicId ? topicById(state.topicId) : null;
+    var scopeLabel = topic ? "范围：" + topic.name : "范围：未限定（自动归类）";
+
+    if (chatHint) chatHint.style.display = "none";
+    appendMessage("user", text, scopeLabel);
+
+    // 同步模型模拟：真实实现由 SSE 的 stage/token/citation/done 事件驱动
+    var mockReply = topic
+      ? "【模拟】已收到问题，本次检索限定在「" + topic.name + "」主题内。\n真实版本将检索公开有效文件、给出引用条款，并在无依据时拒答。"
+      : "【模拟】已收到问题，未限定主题时将由有效证据主题、关键词规则自动归类。\n真实版本将检索公开有效文件、给出引用条款，并在无依据时拒答。";
+    appendMessage("bot", mockReply, "模拟结果 · 未接入模型");
+
+    input.value = "";
+    state.filledQuestionId = null;
+    fillTip.textContent = "";
+    updateSendState();
+    input.focus();
+  }
+
+  // ---------- 事件绑定 ----------
+
+  input.addEventListener("input", updateSendState);
+
+  input.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" || e.shiftKey) return; // Shift+Enter 换行
+    if (e.isComposing || e.keyCode === 229) return; // 中文输入法组词阶段回车不发送
+    e.preventDefault();
+    sendQuestion(); // 发送后立即清空，连按两次回车不会重复提交
+  });
+
+  sendBtn.addEventListener("click", sendQuestion);
+  emptyClearBtn.addEventListener("click", clearScope);
+
+  // 初始化
+  renderAll();
+})();
+</script>
+</body>
+</html>

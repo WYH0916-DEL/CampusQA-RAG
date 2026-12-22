@@ -1,0 +1,38 @@
+{
+  "endpoint": "GET /api/v1/notifications?unreadOnly=true&page=1&pageSize=20",
+  "auth": "需登录，只返回本人通知",
+  "request": {
+    "query": { "unreadOnly": true, "page": 1, "pageSize": 20 }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "id": "301",
+          "kind": "correction_result",
+          "correctionId": "76",
+          "summary": "你对回答的纠错已处理：已采纳并修订相关政策说明",
+          "createdAt": "2026-09-01T10:01:00+08:00",
+          "readAt": null
+        },
+        {
+          "id": "298",
+          "kind": "correction_result",
+          "correctionId": null,
+          "summary": "你对回答的纠错已处理：未采纳，原因见处理说明",
+          "createdAt": "2026-08-30T09:15:00+08:00",
+          "readAt": "2026-08-30T12:00:00+08:00"
+        }
+      ],
+      "page": 1,
+      "pageSize": 20,
+      "total": 2
+    }
+  },
+  "notes": [
+    "按 createdAt、id 降序；未读项 readAt 为 null。",
+    "correctionId 对应纠错记录，纠错记录到期清理后为 null，summary 快照保留。",
+    "关闭 notifyEnabled 不阻止查看已有通知与处理结果，也不新增提醒。"
+  ]
+}

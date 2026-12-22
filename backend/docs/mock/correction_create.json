@@ -1,0 +1,29 @@
+{
+  "endpoint": "POST /api/v1/messages/80/correction",
+  "auth": "需登录，且消息属于本人；必须带 Idempotency-Key（UUID）",
+  "request": {
+    "headers": {
+      "Content-Type": "application/json",
+      "Idempotency-Key": "3f9a1c2b-7d4e-4a8b-9c0d-1234567890ab"
+    },
+    "body": {
+      "kind": "correction",
+      "content": "示例条款已修订，请复核引用版本。"
+    }
+  },
+  "response": {
+    "status": 201,
+    "body": { "id": "76", "status": "pending" }
+  },
+  "errors": [
+    { "status": 400, "code": "BAD_REQUEST", "reason": "缺少或非法 Idempotency-Key", "details_field": "Idempotency-Key" },
+    { "status": 404, "code": "NOT_FOUND", "reason": "消息不存在、非本人消息、非助手消息或所属会话已删除" },
+    { "status": 409, "code": "MESSAGE_NOT_READY", "reason": "助手消息仍在生成中" },
+    { "status": 422, "code": "VALIDATION_ERROR", "details_field": "content", "reason": "空串、纯空白或超过 500 字" },
+    { "status": 422, "code": "VALIDATION_ERROR", "details_field": "kind", "reason": "不是 correction / supplement" }
+  ],
+  "notes": [
+    "初始状态固定 pending；accepted / rejected 只能由管理员裁决（梁展榕的 PATCH /admin/corrections/{id}）。",
+    "纠错不直接修改知识库或原回答，待审内容不参与后续回答。"
+  ]
+}

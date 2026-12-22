@@ -1,0 +1,36 @@
+{
+  "endpoint": "GET /api/v1/profile/corrections?page=1&pageSize=20",
+  "auth": "需登录，只返回本人纠错",
+  "request": {
+    "query": { "page": 1, "pageSize": 20 }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "id": "76",
+          "messageId": "80",
+          "status": "accepted",
+          "reply": "已核对原文并修订引用版本，感谢反馈。",
+          "updatedAt": "2026-09-01T10:01:00+08:00"
+        },
+        {
+          "id": "77",
+          "messageId": "82",
+          "status": "pending",
+          "reply": null,
+          "updatedAt": "2026-09-02T08:30:00+08:00"
+        }
+      ],
+      "page": 1,
+      "pageSize": 20,
+      "total": 2
+    }
+  },
+  "notes": [
+    "按提交时间、id 降序；含 pending 与已办结。",
+    "reply 即库表 corrections.resolution，待审时为 null；updatedAt 已办结取办结时间，未办结取提交时间。",
+    "通知开关关闭不影响查看处理结果。"
+  ]
+}

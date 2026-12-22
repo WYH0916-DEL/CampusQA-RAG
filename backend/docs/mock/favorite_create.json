@@ -1,0 +1,32 @@
+{
+  "endpoint": "POST /api/v1/favorites",
+  "auth": "需登录；必须带 Idempotency-Key（UUID）",
+  "request": {
+    "headers": {
+      "Content-Type": "application/json",
+      "Idempotency-Key": "3f9a1c2b-7d4e-4a8b-9c0d-1234567890ab"
+    },
+    "body": { "targetType": "message", "targetId": "80" }
+  },
+  "response": {
+    "status": 201,
+    "body": {
+      "id": "55",
+      "targetType": "message",
+      "targetId": "80",
+      "title": "奖学金什么时候申请？",
+      "available": true,
+      "invalidatedAt": null
+    }
+  },
+  "duplicate_response": {
+    "status": 200,
+    "reason": "同一用户、同一 targetType、同一 targetId 已收藏时返回原条目，不新增记录；不同类型相同编号允许并存"
+  },
+  "errors": [
+    { "status": 400, "code": "BAD_REQUEST", "reason": "缺少或非法 Idempotency-Key", "details_field": "Idempotency-Key" },
+    { "status": 404, "code": "NOT_FOUND", "reason": "目标不存在、非本人消息或文档当前不可访问" },
+    { "status": 422, "code": "VALIDATION_ERROR", "details_field": "targetType", "reason": "不是 message / document" },
+    { "status": 422, "code": "VALIDATION_ERROR", "details_field": "targetId", "reason": "传了数字而非十进制字符串" }
+  ]
+}

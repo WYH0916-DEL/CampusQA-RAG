@@ -1,0 +1,37 @@
+{
+  "endpoint": "GET /api/v1/favorites?targetType=message&page=1&pageSize=20",
+  "auth": "需登录，只返回本人收藏",
+  "request": {
+    "query": { "targetType": "message", "page": 1, "pageSize": 20 }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "id": "55",
+          "targetType": "message",
+          "targetId": "80",
+          "title": "奖学金什么时候申请？",
+          "available": true,
+          "invalidatedAt": null
+        },
+        {
+          "id": "51",
+          "targetType": "document",
+          "targetId": "18",
+          "title": "2026 年学生奖学金评审办法",
+          "available": false,
+          "invalidatedAt": "2026-08-20T09:00:00+08:00"
+        }
+      ],
+      "page": 1,
+      "pageSize": 20,
+      "total": 2
+    }
+  },
+  "notes": [
+    "按收藏时间、id 降序；targetType 省略返回全部，传其他值 422。",
+    "失效项 available=false 且不返回已删正文（title 为收藏时的快照）；invalidatedAt 为 05 册字段，作为可选附加字段返回。"
+  ]
+}

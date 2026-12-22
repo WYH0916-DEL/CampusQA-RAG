@@ -1,0 +1,27 @@
+{
+  "endpoint": "PATCH /api/v1/notifications/301",
+  "auth": "需登录，只能操作本人通知；他人或不存在统一 404",
+  "request": {
+    "headers": { "Content-Type": "application/json" },
+    "body": { "read": true }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": "301",
+      "kind": "correction_result",
+      "correctionId": "76",
+      "summary": "你对回答的纠错已处理：已采纳并修订相关政策说明",
+      "createdAt": "2026-09-01T10:01:00+08:00",
+      "readAt": "2026-09-01T10:05:00+08:00"
+    }
+  },
+  "errors": [
+    { "status": 404, "code": "NOT_FOUND", "reason": "通知不存在或非本人通知" },
+    { "status": 422, "code": "VALIDATION_ERROR", "details_field": "read", "reason": "read=false 或空 body" }
+  ],
+  "notes": [
+    "重复标记已读保留首次 readAt，不刷新为当前时间。",
+    "点击通知在本人纠错列表定位处理结果，不允许跳管理端。"
+  ]
+}

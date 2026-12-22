@@ -1,0 +1,19 @@
+{
+  "endpoint": "GET /api/v1/profile",
+  "auth": "需登录（Authorization: Bearer <accessToken>）",
+  "request": null,
+  "response": {
+    "status": 200,
+    "headers": { "X-Request-Id": "r-9f2c1a7b3d4e" },
+    "body": {
+      "id": "21",
+      "nickname": "青禾",
+      "avatarUrl": null,
+      "identity": "undergraduate",
+      "notifyEnabled": true
+    }
+  },
+  "errors": [
+    { "status": 401, "body": { "code": "AUTH_EXPIRED", "message": "请先登录", "requestId": "r-9f2c1a7b3d4e", "details": [] } }
+  ]
+}

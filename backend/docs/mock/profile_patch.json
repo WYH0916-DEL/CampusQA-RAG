@@ -1,0 +1,53 @@
+{
+  "endpoint": "PATCH /api/v1/profile",
+  "auth": "需登录；不需要 Idempotency-Key，不需要 If-Match",
+  "request": {
+    "headers": { "Content-Type": "application/json" },
+    "body": { "nickname": "青禾", "identity": "graduate", "notifyEnabled": false }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": "21",
+      "nickname": "青禾",
+      "avatarUrl": null,
+      "identity": "graduate",
+      "notifyEnabled": false
+    }
+  },
+  "validation_examples": [
+    {
+      "request": {},
+      "status": 422,
+      "body": { "code": "VALIDATION_ERROR", "message": "至少提交 nickname、identity、notifyEnabled 中的一项", "requestId": "r-310", "details": [{ "field": null, "message": "至少提交 nickname、identity、notifyEnabled 中的一项" }] }
+    },
+    {
+      "request": { "nickname": " 青 " },
+      "status": 422,
+      "details_field": "nickname",
+      "reason": "去掉首尾空白后不足 2 字"
+    },
+    {
+      "request": { "nickname": "字字字字字字字字字字字字字字字字字字字字字" },
+      "status": 422,
+      "details_field": "nickname",
+      "reason": "21 字超过 20 字上限"
+    },
+    {
+      "request": { "identity": "teacher" },
+      "status": 422,
+      "details_field": "identity",
+      "reason": "只能是 undergraduate / graduate / staff / unset"
+    },
+    {
+      "request": { "role": "admin" },
+      "status": 422,
+      "details_field": "role",
+      "reason": "extra=forbid，禁止修改角色字段"
+    }
+  ],
+  "notes": [
+    "修改 identity 只影响政策适用性判断，绝不修改 role。",
+    "显式传 null 会被拒绝：如无需修改请省略该字段。"
+  ]
+}
