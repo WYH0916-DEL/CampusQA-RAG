@@ -1,0 +1,743 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+
+import { extractItems } from '@/api/adapters'
+import { apiGet } from '@/api/http'
+import ApiState from '@/components/ApiState.vue'
+import AppIcon from '@/components/AppIcon.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import StatusChip from '@/components/StatusChip.vue'
+import { useApiData } from '@/composables/useApiData'
+import { findDocument, findTopic, getPreviewPages } from '@/data/fixtures'
+import { useAuthStore } from '@/stores/auth'
+import type { DocumentChapter, KbDocument, PreviewPage } from '@/types/domain'
+
+const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
+
+const documentId = computed(() => String(route.params.documentId ?? ''))
+const chunkId = computed(() => (typeof route.query.chunk === 'string' ? route.query.chunk : ''))
+const currentPage = ref(1)
+
+function unwrapRecord(payload: unknown): Record<string, unknown> {
+  let current: unknown = payload
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (!current || typeof current !== 'object' || Array.isArray(current)) return {}
+    const record = current as Record<string, unknown>
+    if (typeof record.id === 'string') return record
+    if (record.data && typeof record.data === 'object') current = record.data
+    else if (record.document && typeof record.document === 'object') current = record.document
+    else if (record.item && typeof record.item === 'object') current = record.item
+    else return record
+  }
+  return {}
+}
+
+function asPreviewPage(raw: unknown, index: number): PreviewPage {
+  const record = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  const paragraphs = Array.isArray(record.paragraphs)
+    ? record.paragraphs.map((item) => String(item))
+    : typeof record.content === 'string'
+      ? [record.content]
+      : []
+  return {
+    page: Number(record.page ?? index + 1),
+    heading: String(record.heading ?? record.title ?? `第 ${index + 1} 页`),
+    paragraphs,
+  }
+}
+
+const documentData = useApiData<KbDocument>(async () => {
+  if (auth.isPreview) {
+    const found = findDocument(documentId.value)
+    if (!found || found.publishStatus !== 'published') throw new Error('文档不存在或尚未发布，请返回知识库重新选择。')
+    return found
+  }
+  return unwrapRecord(await apiGet(`/kb/documents/${documentId.value}`)) as unknown as KbDocument
+})
+
+const pagesData = useApiData<PreviewPage[]>(async () => {
+  if (auth.isPreview) {
+    const found = findDocument(documentId.value)
+    return found?.publishStatus === 'published' ? getPreviewPages(found) : []
+  }
+  const payload = await apiGet<unknown>(`/kb/documents/${documentId.value}/preview`)
+  const record = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload as Record<string, unknown>) : {}
+  const rawPages = Array.isArray(payload)
+    ? payload
+    : Array.isArray(record.pages)
+      ? record.pages
+      : Array.isArray(record.items)
+        ? record.items
+        : extractItems<unknown>(payload)
+  return rawPages.map(asPreviewPage).sort((left, right) => left.page - right.page)
+})
+
+const chunkData = useApiData<Record<string, unknown> | null>(async () => {
+  if (!chunkId.value) return null
+  if (auth.isPreview) return null
+  return unwrapRecord(await apiGet(`/kb/chunks/${chunkId.value}`))
+})
+
+const currentDocument = computed(() => documentData.data.value)
+const pages = computed(() => pagesData.data.value ?? [])
+const topic = computed(() => findTopic(currentDocument.value?.topicId))
+const chapterList = computed<DocumentChapter[]>(() => currentDocument.value?.chapters ?? [])
+const validity = computed(() => {
+  const value = currentDocument.value
+  if (!value) return '—'
+  if (value.validFrom && value.validTo) return `${value.validFrom} 至 ${value.validTo}`
+  if (value.validFrom) return `${value.validFrom} 起长期有效`
+  if (value.validTo) return `有效期至 ${value.validTo}`
+  return '以原文及最新通知为准'
+})
+
+function resolveInitialPage(): void {
+  const fromQuery = Number(route.query.page)
+  if (Number.isInteger(fromQuery) && fromQuery > 0) {
+    currentPage.value = fromQuery
+    return
+  }
+  currentPage.value = pages.value[0]?.page ?? 1
+}
+
+async function goToPage(page: number): Promise<void> {
+  currentPage.value = page
+  await router.replace({ query: { ...route.query, page: String(page) } })
+  await nextTick()
+  document.getElementById(`reader-page-${page}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+async function copyLink(): Promise<void> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(window.location.href)
+    } else {
+      const input = document.createElement('input')
+      input.value = window.location.href
+      document.body.appendChild(input)
+      input.select()
+      document.execCommand('copy')
+      input.remove()
+    }
+    ElMessage.success('当前文档链接已复制')
+  } catch {
+    ElMessage.warning('复制失败，请手动复制地址栏链接')
+  }
+}
+
+watch(
+  () => route.params.documentId,
+  () => {
+    currentPage.value = 1
+    documentData.reload()
+    pagesData.reload()
+    chunkData.reload()
+  },
+)
+
+watch(
+  () => route.query.page,
+  (value) => {
+    const page = Number(value)
+    if (Number.isInteger(page) && page > 0) currentPage.value = page
+  },
+)
+
+watch(
+  pages,
+  () => {
+    resolveInitialPage()
+  },
+  { immediate: true },
+)
+
+watch(
+  () => route.query.chunk,
+  () => {
+    if (chunkId.value) chunkData.reload()
+  },
+)
+</script>
+
+<template>
+  <div class="reader-page">
+    <PageHeader
+      eyebrow="Knowledge base / Document reader"
+      back-to="/kb"
+      back-label="返回知识库"
+      :title="currentDocument?.title || '文档阅读'"
+      :description="currentDocument ? `${currentDocument.department} · ${currentDocument.versionLabel}` : '核对原文依据、版本与引用页码。'"
+    >
+      <template #actions>
+        <button type="button" class="btn btn-ghost btn-sm" @click="copyLink">
+          <AppIcon name="link" :size="15" />
+          复制链接
+        </button>
+      </template>
+    </PageHeader>
+
+    <ApiState :state="documentData.state" :api-ids="['API-028']" :hint="'文档详情接口尚未接入。'" @retry="documentData.reload">
+      <div v-if="currentDocument" class="reader-layout">
+        <aside class="reader-side">
+          <section class="toc-card panel">
+            <span class="eyebrow">Contents</span>
+            <h2>文档目录</h2>
+            <nav v-if="chapterList.length" class="toc-list" aria-label="文档目录">
+              <button
+                v-for="(chapter, index) in chapterList"
+                :key="`${chapter.page}-${chapter.title}`"
+                type="button"
+                class="toc-item"
+                :class="{ 'is-current': currentPage === chapter.page }"
+                @click="goToPage(chapter.page)"
+              >
+                <span class="toc-item__index">{{ String(index + 1).padStart(2, '0') }}</span>
+                <span class="toc-item__title">{{ chapter.title }}</span>
+                <span class="toc-item__page">P.{{ chapter.page }}</span>
+              </button>
+            </nav>
+            <p v-else class="toc-empty">该文档未提供章节目录，可从右侧/下方页码逐页阅读。</p>
+            <div class="toc-pages" v-if="pages.length">
+              <span class="toc-pages__label">预览页码</span>
+              <div class="toc-pages__buttons">
+                <button
+                  v-for="page in pages"
+                  :key="page.page"
+                  type="button"
+                  :class="{ 'is-current': currentPage === page.page }"
+                  @click="goToPage(page.page)"
+                >
+                  {{ page.page }}
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section class="source-card panel">
+            <div class="source-card__icon"><AppIcon name="shield" :size="19" /></div>
+            <h3>引用与版本说明</h3>
+            <p>回答中的角标指向本页原文片段。若制度更新，历史回答仍保留当时的版本号，不自动改写既有结论。</p>
+            <StatusChip label="已发布 · 只读" tone="ok" />
+          </section>
+        </aside>
+
+        <main class="reader-main">
+          <article class="paper">
+            <header class="paper__masthead">
+              <div class="paper__brandline">
+                <span>CampusQ 校园知识库</span>
+            <span>PUBLIC DOCUMENT · {{ currentDocument.fileType || 'FILE' }}</span>
+              </div>
+              <div class="paper__labels">
+                <StatusChip :label="topic?.name || '综合咨询'" tone="gold" :dot="false" />
+            <StatusChip :label="currentDocument.issuedOn ? `发布 ${currentDocument.issuedOn}` : '发布日期待确认'" tone="neutral" :dot="false" />
+              </div>
+            <h1>{{ currentDocument.title }}</h1>
+            <p class="paper__summary">{{ currentDocument.summary || '该文档暂无摘要。' }}</p>
+              <dl class="paper__meta">
+              <div><dt>责任部门</dt><dd>{{ currentDocument.department }}</dd></div>
+              <div><dt>版本</dt><dd>{{ currentDocument.versionLabel || '—' }}</dd></div>
+                <div><dt>有效期</dt><dd>{{ validity }}</dd></div>
+              <div><dt>最新更新</dt><dd>{{ currentDocument.updatedAt || '—' }}</dd></div>
+              <div><dt>来源</dt><dd>{{ currentDocument.source || '—' }}</dd></div>
+              <div><dt>规模</dt><dd>{{ currentDocument.pages }} 页 · {{ currentDocument.chunkCount }} 个检索片段</dd></div>
+              </dl>
+            </header>
+
+            <div v-if="chunkId" class="chunk-banner">
+              <AppIcon name="link" :size="16" />
+              <div>
+                <strong>来自回答引用的定位</strong>
+                <p v-if="auth.isPreview">已请求片段 <code>{{ chunkId }}</code> 的页码定位。当前为预览示例，正式片段高亮需接入片段接口。</p>
+                <template v-else>
+                  <div v-if="chunkData.state.loading" class="chunk-banner__note">正在读取引用片段…</div>
+                  <div v-else-if="chunkData.state.error" class="chunk-banner__note">片段接口暂不可用（API-030），仍可按页码核对原文。</div>
+                  <p v-else-if="chunkData.data.value">
+                    <code>{{ chunkId }}</code>：{{ chunkData.data.value.content || chunkData.data.value.text || '片段正文未返回' }}
+                  </p>
+                </template>
+              </div>
+            </div>
+
+            <ApiState :state="pagesData.state" :api-ids="['API-029']" :hint="'文档正文预览接口尚未接入。'" @retry="pagesData.reload">
+              <div v-if="pages.length" class="paper__pages">
+                <section
+                  v-for="page in pages"
+                  :id="`reader-page-${page.page}`"
+                  :key="page.page"
+                  class="paper-page"
+                  :class="{ 'is-current': currentPage === page.page }"
+                  @click="currentPage = page.page"
+                >
+                  <div class="paper-page__top">
+                    <span>{{ page.heading }}</span>
+              <span>第 {{ page.page }} / {{ currentDocument.pages }} 页</span>
+                  </div>
+                  <h2>{{ page.heading }}</h2>
+                  <template v-if="page.paragraphs.length">
+                    <p v-for="(paragraph, paragraphIndex) in page.paragraphs" :key="paragraphIndex">{{ paragraph }}</p>
+                  </template>
+                  <p v-else class="paper-page__blank">本页正文尚未由预览接口返回。</p>
+                  <div class="paper-page__foot">
+              <span>CampusQ · {{ currentDocument.title }}</span>
+                    <span>{{ page.page }}</span>
+                  </div>
+                </section>
+              </div>
+              <div v-else class="panel empty-block reader-empty">
+                <AppIcon name="file" :size="32" class="empty-block__icon" />
+                <h3>预览接口尚未返回正文</h3>
+                <p>当前仍可查看文档摘要和版本信息。文档处理完成后，页面将按原文页码展示正文。</p>
+              </div>
+            </ApiState>
+
+            <footer class="paper__footer">
+              <p>本文档为 CampusQ 知识库已发布内容的阅读视图。正式使用请以责任部门发布的最新版本为准。</p>
+              <button type="button" class="btn btn-soft btn-sm" @click="router.push('/chat')">
+                <AppIcon name="chat" :size="15" />
+                去智能咨询
+              </button>
+            </footer>
+          </article>
+        </main>
+      </div>
+    </ApiState>
+  </div>
+</template>
+
+<style scoped>
+.reader-page {
+  animation: rise-in 0.35s ease both;
+}
+
+.reader-layout {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: 1.1rem;
+  align-items: start;
+}
+
+.reader-side {
+  position: sticky;
+  top: 1rem;
+  display: grid;
+  gap: 0.8rem;
+}
+
+.toc-card {
+  padding: 1rem 0.8rem 0.9rem;
+}
+
+.toc-card .eyebrow {
+  display: block;
+  padding: 0 0.3rem;
+  font-size: 0.6rem;
+}
+
+.toc-card h2 {
+  margin: 0.15rem 0.3rem 0.8rem;
+  font-size: 1.02rem;
+}
+
+.toc-list {
+  display: grid;
+  gap: 0.12rem;
+}
+
+.toc-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  width: 100%;
+  padding: 0.55rem 0.35rem;
+  border: 0;
+  border-radius: 8px;
+  color: var(--ink-soft);
+  background: transparent;
+  font-size: 0.73rem;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.16s ease;
+}
+
+.toc-item:hover {
+  background: #f4efe3;
+}
+
+.toc-item.is-current {
+  color: var(--forest);
+  background: var(--forest-soft);
+  font-weight: 600;
+}
+
+.toc-item__index {
+  flex: none;
+  color: var(--gold-deep);
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+}
+
+.toc-item__title {
+  flex: 1;
+  min-width: 0;
+}
+
+.toc-item__page {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.61rem;
+}
+
+.toc-empty {
+  padding: 0.4rem 0.3rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.7;
+}
+
+.toc-pages {
+  margin-top: 0.8rem;
+  padding: 0.75rem 0.3rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.toc-pages__label {
+  display: block;
+  margin-bottom: 0.4rem;
+  color: var(--muted);
+  font-size: 0.62rem;
+}
+
+.toc-pages__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.24rem;
+}
+
+.toc-pages__buttons button {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink-soft);
+  background: var(--surface-soft);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  cursor: pointer;
+}
+
+.toc-pages__buttons button.is-current {
+  border-color: var(--forest);
+  color: #fff;
+  background: var(--forest);
+}
+
+.source-card {
+  padding: 1rem;
+  background: linear-gradient(155deg, #edf3ee, #f8f4e9);
+}
+
+.source-card__icon {
+  display: grid;
+  place-items: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  margin-bottom: 0.5rem;
+  border-radius: 10px;
+  color: var(--forest);
+  background: rgb(255 253 248 / 80%);
+}
+
+.source-card h3 {
+  margin-bottom: 0.32rem;
+  font-size: 0.86rem;
+}
+
+.source-card p {
+  margin-bottom: 0.65rem;
+  color: var(--ink-soft);
+  font-size: 0.69rem;
+  line-height: 1.7;
+}
+
+.reader-main {
+  min-width: 0;
+}
+
+.paper {
+  overflow: hidden;
+  border: 1px solid #ded4c1;
+  border-radius: 8px;
+  background: #fffdf8;
+  box-shadow: 0 12px 34px rgb(54 42 23 / 8%);
+}
+
+.paper__masthead {
+  padding: 1.7rem 2rem 1.45rem;
+  border-bottom: 1px solid var(--line);
+  background:
+    linear-gradient(0deg, rgb(255 253 248 / 92%), rgb(255 253 248 / 92%)),
+    repeating-linear-gradient(0deg, transparent 0 27px, rgb(178 152 110 / 10%) 27px 28px);
+}
+
+.paper__brandline {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.7rem;
+  padding-bottom: 0.65rem;
+  border-bottom: 2px solid var(--forest);
+  color: var(--forest);
+  font-family: var(--font-display);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+}
+
+.paper__brandline span:last-child {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+
+.paper__labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 1rem;
+}
+
+.paper__masthead h1 {
+  margin: 0.65rem 0 0.5rem;
+  font-size: clamp(1.45rem, 2.6vw, 2.15rem);
+  line-height: 1.4;
+}
+
+.paper__summary {
+  max-width: 47rem;
+  color: var(--ink-soft);
+  font-size: 0.81rem;
+  line-height: 1.8;
+}
+
+.paper__meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 0.6rem 1rem;
+  margin: 1.15rem 0 0;
+  padding-top: 0.9rem;
+  border-top: 1px dashed var(--line-strong);
+}
+
+.paper__meta dt {
+  color: var(--muted);
+  font-size: 0.63rem;
+}
+
+.paper__meta dd {
+  margin: 0.1rem 0 0;
+  color: var(--ink-soft);
+  font-size: 0.72rem;
+  line-height: 1.6;
+}
+
+.chunk-banner {
+  display: flex;
+  gap: 0.55rem;
+  margin: 0 2rem 0;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid #e3d3b4;
+  border-left: 3px solid var(--gold);
+  border-radius: 0 8px 8px 0;
+  color: var(--ink-soft);
+  background: #fcf5e8;
+  font-size: 0.72rem;
+  transform: translateY(0.8rem);
+}
+
+.chunk-banner > :deep(svg) {
+  flex: none;
+  margin-top: 0.15rem;
+  color: var(--gold-deep);
+}
+
+.chunk-banner strong {
+  display: block;
+  color: var(--gold-deep);
+  font-size: 0.72rem;
+}
+
+.chunk-banner p {
+  margin: 0.2rem 0 0;
+  line-height: 1.7;
+}
+
+.chunk-banner code {
+  padding: 0.05rem 0.25rem;
+  border-radius: 4px;
+  color: var(--forest);
+  background: rgb(255 255 255 / 70%);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+}
+
+.paper__pages {
+  display: grid;
+  gap: 1.25rem;
+  padding: 1.7rem 2rem 0.3rem;
+}
+
+.paper-page {
+  position: relative;
+  padding: 1.25rem 1.45rem 0.75rem;
+  border: 1px solid #e9e0cf;
+  border-radius: 4px;
+  background: #fffef9;
+  box-shadow: 0 2px 5px rgb(54 42 23 / 3%);
+  scroll-margin-top: 0.9rem;
+  cursor: pointer;
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.paper-page.is-current {
+  border-color: #bfa67c;
+  box-shadow: 0 4px 14px rgb(155 120 64 / 10%);
+}
+
+.paper-page__top {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.8rem;
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid #eee7db;
+  color: var(--muted);
+  font-size: 0.63rem;
+}
+
+.paper-page__top span:last-child {
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.paper-page h2 {
+  margin: 1.1rem 0 0.65rem;
+  font-size: 1.1rem;
+}
+
+.paper-page p {
+  margin: 0 0 0.75rem;
+  color: #394a43;
+  font-family: var(--font-display);
+  font-size: 0.9rem;
+  line-height: 2;
+  text-align: justify;
+}
+
+.paper-page__blank {
+  color: var(--muted) !important;
+  font-family: var(--font-body) !important;
+  font-size: 0.76rem !important;
+  text-align: left !important;
+}
+
+.paper-page__foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 1.2rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid #eee7db;
+  color: #a39b8c;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+}
+
+.paper__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 1.2rem;
+  padding: 1rem 2rem;
+  border-top: 1px solid var(--line);
+  background: #faf6ed;
+}
+
+.paper__footer p {
+  color: var(--muted);
+  font-size: 0.66rem;
+  line-height: 1.65;
+}
+
+.paper__footer .btn {
+  flex: none;
+}
+
+.reader-empty {
+  margin: 1.5rem 2rem;
+  border: 1px dashed var(--line-strong);
+}
+
+.reader-empty h3 {
+  margin: 0.15rem 0;
+}
+
+.reader-empty p {
+  max-width: 27rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+@media (max-width: 980px) {
+  .reader-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .reader-side {
+    position: static;
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 680px) {
+  .reader-side {
+    grid-template-columns: 1fr;
+  }
+
+  .paper__masthead,
+  .paper__pages,
+  .paper__footer {
+    padding-right: 1.05rem;
+    padding-left: 1.05rem;
+  }
+
+  .paper__brandline {
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .paper__meta {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .chunk-banner {
+    margin-right: 1.05rem;
+    margin-left: 1.05rem;
+  }
+
+  .paper__footer {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+</style>

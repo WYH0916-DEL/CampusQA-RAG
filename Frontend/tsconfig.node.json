@@ -1,0 +1,28 @@
+// 适用于通过转译或类型擦除在 Node.js 中运行的模块的 TSConfig。
+{
+  "extends": "@tsconfig/node26/tsconfig.json",
+  "include": [
+    "vite.config.*",
+    "vitest.config.*",
+    "cypress.config.*",
+    "playwright.config.*",
+    "eslint.config.*"
+  ],
+  "compilerOptions": {
+    // 多数工具使用转译，而不是 Node.js 原生类型擦除。
+    // 打包器解析模式能提供更顺滑的开发体验。
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+
+    // 只引入 Node.js 类型，避免意外引入其他 `@types/*` 包。
+    "types": ["node"],
+
+    // 仅用于类型检查的 `vue-tsc --build` 不输出文件。
+    "noEmit": true,
+
+    // `vue-tsc --build` 会生成用于增量类型检查的 .tsbuildinfo 文件。
+    // 在这里指定路径，避免把它生成到项目根目录。
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.node.tsbuildinfo"
+  }
+}
