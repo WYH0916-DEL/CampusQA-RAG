@@ -17,7 +17,7 @@ class LlmRouteConfig:
     model: str
     api_key_env: str
     api_key: SecretStr = field(repr=False)
-    priority: int = 0
+    priority: int = 1
 
     @property
     def enabled(self) -> bool:
@@ -54,6 +54,20 @@ class LlmUsage:
 
 
 @dataclass(frozen=True, slots=True)
+class LlmAttemptRecord:
+    "单次上游 HTTP 调用尝试记录；用于 AC-A08-06 分别记录各次上游消耗与 TC52 核对尝试次数。"
+
+    attempt_no: int
+    route_name: str
+    model: str
+    ok: bool
+    category: str
+    latency_ms: int
+    upstream_status: int | None = None
+    usage: LlmUsage | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class LlmCompletion:
     "非流式调用完整结果，model 为上游返回的实际模型标识。"
 
@@ -63,21 +77,25 @@ class LlmCompletion:
     usage: LlmUsage | None
     route_name: str
     latency_ms: int
+    attempts: tuple[LlmAttemptRecord, ...] = ()
 
 
 class LlmStreamEventType(StrEnum):
+    "内部流事件类型；FINISHED 仅表示上游流结束且未持久化，不等于契约 SSE done 帧。"
+
     DELTA = "delta"
-    DONE = "done"
+    FINISHED = "finished"
 
 
 @dataclass(frozen=True, slots=True)
 class LlmStreamEvent:
-    "流式事件：DELTA 只含增量文本；DONE 汇总实际模型、结束原因、用量与耗时。"
+    "流式事件：DELTA 只含增量文本；FINISHED 汇总上游流结果、累计尝试记录与原始首块耗时。"
 
     type: LlmStreamEventType
     delta: str = ""
     model: str = ""
     finish_reason: str | None = None
     usage: LlmUsage | None = None
-    first_token_ms: int | None = None
+    first_raw_token_ms: int | None = None
     latency_ms: int = 0
+    attempts: tuple[LlmAttemptRecord, ...] = ()

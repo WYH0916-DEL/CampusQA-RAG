@@ -40,7 +40,7 @@ class RouteSelfCheckReport:
     actual_model: str | None = None
     non_stream_latency_ms: int | None = None
     stream_latency_ms: int | None = None
-    first_token_ms: int | None = None
+    first_raw_token_ms: int | None = None
     stream_chunk_count: int = 0
     non_stream_reply: str = ""
     stream_reply: str = ""
@@ -55,9 +55,9 @@ class RouteSelfCheckReport:
 
 def _route_from_selector(routes: list[LlmRouteConfig], selector: str) -> list[LlmRouteConfig]:
     if selector == "primary":
-        return [r for r in routes if r.priority == 0][:1]
+        return routes[:1]
     if selector == "backup":
-        return [r for r in routes if r.priority == 10][:1]
+        return routes[1:2]
     return routes
 
 
@@ -119,7 +119,7 @@ async def run_route_self_check(
             stream_parts: list[str] = []
             stream_model = completion.model
             stream_latency_ms: int | None = None
-            first_token_ms: int | None = None
+            first_raw_token_ms: int | None = None
             stream_usage: dict[str, int | None] | None = None
             async for event in llm.stream_events(
                 messages=messages,
@@ -131,10 +131,10 @@ async def run_route_self_check(
                     if event.delta:
                         chunks += 1
                         stream_parts.append(event.delta)
-                else:
+                elif event.type is LlmStreamEventType.FINISHED:
                     stream_model = event.model
                     stream_latency_ms = event.latency_ms
-                    first_token_ms = event.first_token_ms
+                    first_raw_token_ms = event.first_raw_token_ms
                     if event.usage is not None:
                         stream_usage = {
                             "promptTokens": event.usage.prompt_tokens,
@@ -172,7 +172,7 @@ async def run_route_self_check(
                 actual_model=stream_model,
                 non_stream_latency_ms=completion.latency_ms,
                 stream_latency_ms=stream_latency_ms,
-                first_token_ms=first_token_ms,
+                first_raw_token_ms=first_raw_token_ms,
                 stream_chunk_count=chunks,
                 non_stream_reply=non_stream_text[:50],
                 stream_reply=stream_text[:50],

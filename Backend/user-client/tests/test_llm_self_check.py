@@ -70,7 +70,7 @@ def test_self_check_failure_returns_report_not_exception_and_redacts() -> None:
         model="deepseek-chat",
         api_key_env="DEEPSEEK_API_KEY",
         api_key=SecretStr(SECRET),
-        priority=0,
+        priority=1,
     )
     report = asyncio.run(run_route_self_check(route, transport=httpx.MockTransport(handler)))
     public = json.dumps(report.to_public_dict(), ensure_ascii=False)

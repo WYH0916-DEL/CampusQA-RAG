@@ -60,7 +60,7 @@ def make_route(
     key: str = KEY,
     base_url: str = "https://api.deepseek.com",
     model: str = "deepseek-chat",
-    priority: int = 0,
+    priority: int = 1,
 ) -> LlmRouteConfig:
     return LlmRouteConfig(
         name=name,
@@ -292,11 +292,11 @@ def test_stream_decodes_split_utf8_crlf_and_stops_at_done() -> None:
 
     events = asyncio.run(run())
     deltas = [e for e in events if e.type is LlmStreamEventType.DELTA]
-    done = [e for e in events if e.type is LlmStreamEventType.DONE]
+    done = [e for e in events if e.type is LlmStreamEventType.FINISHED]
     assert "".join(e.delta for e in deltas) == "借书正常。"
     assert all(e.model == "served-model-x" for e in deltas)
     assert len(done) == 1 and done[0].finish_reason == "stop"
-    assert done[0].first_token_ms is not None
+    assert done[0].first_raw_token_ms is not None
 
 
 def test_stream_limited_retries_503_before_open() -> None:
@@ -421,7 +421,7 @@ def test_llm_provider_stream_port_yields_plain_strings() -> None:
 
 def _two_routes() -> list[LlmRouteConfig]:
     return [
-        make_route(name="primary", key=KEY, base_url="https://api.deepseek.com", priority=0),
+        make_route(name="primary", key=KEY, base_url="https://api.deepseek.com", priority=1),
         make_route(
             name="backup",
             key="sk-backup-secret",
@@ -508,8 +508,8 @@ def test_stream_first_token_latency_includes_header_wait() -> None:
         return events[-1]
 
     done = asyncio.run(run())
-    assert done.first_token_ms is not None and done.first_token_ms >= 75
-    assert done.latency_ms >= done.first_token_ms
+    assert done.first_raw_token_ms is not None and done.first_raw_token_ms >= 75
+    assert done.latency_ms >= done.first_raw_token_ms
 
 
 def test_self_check_keeps_stream_usage_none_when_missing() -> None:

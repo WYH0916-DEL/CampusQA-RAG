@@ -11,6 +11,7 @@ import httpx
 from app.core.config import Settings
 from app.integrations.llm_errors import LlmConfigurationError, LlmError
 from app.integrations.llm_types import (
+    LlmAttemptRecord,
     LlmCompletion,
     LlmRouteConfig,
     LlmStreamEvent,
@@ -30,7 +31,7 @@ def build_route_configs(settings: Settings) -> list[LlmRouteConfig]:
         model=settings.deepseek_model,
         api_key_env="DEEPSEEK_API_KEY",
         api_key=settings.deepseek_api_key,
-        priority=0,
+        priority=1,
     )
     backup = LlmRouteConfig(
         name="agnes-backup",
@@ -44,7 +45,7 @@ def build_route_configs(settings: Settings) -> list[LlmRouteConfig]:
 
 
 class LlmRouter:
-    "按优先级选择主/备路由的生成入口；非流式预发正文失败可换备，流式仅首字前可换。"
+    "按优先级选择主/备路由；流式仅在产生正文前切换，并累计记录每次上游尝试与消耗。"
 
     def __init__(
         self,
@@ -59,7 +60,22 @@ class LlmRouter:
         transport: httpx.AsyncBaseTransport | None = None,
         sleeper: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
-        ordered = sorted(routes, key=lambda r: r.priority)
+        enabled = [route for route in routes if route.enabled]
+        for route in enabled:
+            if isinstance(route.priority, bool) or route.priority <= 0:
+                raise LlmConfigurationError(
+                    f"路由 {route.name} 的 priority 必须为正整数",
+                    route_name=route.name,
+                    model=route.model,
+                )
+        priorities = [route.priority for route in enabled]
+        if len(priorities) != len(set(priorities)):
+            raise LlmConfigurationError(
+                "启用路由的 priority 不能重复",
+                route_name="router",
+                model="",
+            )
+        ordered = sorted(enabled, key=lambda r: r.priority)
         self.clients: list[OpenAICompatibleChatClient] = [
             OpenAICompatibleChatClient(
                 route,
@@ -73,7 +89,6 @@ class LlmRouter:
                 sleeper=sleeper,
             )
             for route in ordered
-            if route.enabled
         ]
 
     @classmethod
@@ -128,9 +143,10 @@ class LlmRouter:
         read_timeout: float | None = None,
         allow_failover: bool = True,
     ) -> LlmCompletion:
-        "非流式整段调用未对用户输出，可按优先级在主备间有限切换。"
+        "非流式整段调用未对用户输出，可按优先级在主备间有限切换并保留全部尝试记录。"
 
         clients = self._require_clients()
+        records: list[LlmAttemptRecord] = []
         last_error: LlmError | None = None
         for index, client in enumerate(clients):
             try:
@@ -140,6 +156,7 @@ class LlmRouter:
                     max_tokens=max_tokens,
                     request_id=request_id,
                     read_timeout=read_timeout,
+                    attempt_log=records,
                 )
                 if index > 0:
                     logger.info("llm non-stream served by backup route=%s", client.route.name)
@@ -147,6 +164,7 @@ class LlmRouter:
             except LlmError as exc:
                 last_error = exc
                 if not allow_failover or index == len(clients) - 1:
+                    exc.attempts = tuple(records)
                     raise
                 logger.warning(
                     "llm non-stream failover from=%s to=%s category=%s",
@@ -167,9 +185,10 @@ class LlmRouter:
         read_timeout: float | None = None,
         allow_failover: bool = True,
     ) -> AsyncIterator[LlmStreamEvent]:
-        "流式生成：只在尚未向调用方 yield 任何正文增量前允许切换备用路由。"
+        "流式生成：只在尚未 yield 正文前切换；FINISHED 与异常均携带累计 attempts。"
 
         clients = self._require_clients()
+        records: list[LlmAttemptRecord] = []
         body_emitted = False
         for index, client in enumerate(clients):
             try:
@@ -179,6 +198,7 @@ class LlmRouter:
                     max_tokens=max_tokens,
                     request_id=request_id,
                     read_timeout=read_timeout,
+                    attempt_log=records,
                 ):
                     if event.type is LlmStreamEventType.DELTA and event.delta:
                         body_emitted = True
@@ -192,8 +212,10 @@ class LlmRouter:
                         client.route.name,
                         exc.category,
                     )
+                    exc.attempts = tuple(records)
                     raise
                 if not allow_failover or index == len(clients) - 1:
+                    exc.attempts = tuple(records)
                     raise
                 logger.warning(
                     "llm pre-body failover from=%s to=%s category=%s",

@@ -13,10 +13,10 @@
 uv run python -m app.integrations.self_check --route all --json
 ```
 
-| 角色 / 路由名 | 凭据环境变量引用（apiKeyRef） | 请求模型名 | 上游返回实际模型标识 | 非流式耗时 | 流式总耗时 | 流式首 token 耗时 | 非流式回复 | 流式回复 | 自检结果 |
+| 角色 / 路由名（priority） | 凭据环境变量引用（apiKeyRef） | 请求模型名 | 上游返回实际模型标识 | 非流式耗时 | 流式总耗时 | 原始首块耗时 `firstRawTokenMs` | 非流式回复 | 流式回复 | 自检结果 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 主模型 `deepseek-primary` | `DEEPSEEK_API_KEY` | `deepseek-chat` | `deepseek-flash` | 550 ms | 383 ms | 232 ms | 正常 | 正常 | 通过 |
-| 备用模型 `agnes-backup` | `AGNES_API_KEY` | `agnes-3.0-flash` | `agnes-3·0-flash` | 560 ms | 604 ms | 603 ms | 正常 | 正常 | 通过 |
+| 主模型 `deepseek-primary`（1） | `DEEPSEEK_API_KEY` | `deepseek-chat` | `deepseek-flash` | 284 ms | 314 ms | 见自检 JSON | 正常 | 正常 | 通过 |
+| 备用模型 `agnes-backup`（10） | `AGNES_API_KEY` | `agnes-3.0-flash` | `agnes-3·0-flash` | 774 ms | 507 ms | 见自检 JSON | 正常 | 正常 | 通过 |
 
 Token 用量（由上游响应原样记录；缺失时为未知而非 0）：
 
@@ -26,7 +26,9 @@ Token 用量（由上游响应原样记录；缺失时为未知而非 0）：
 补充实测验证（同一适配器代码）：
 
 1. **多 token 增量流**：对长句探测连续收到 42 个增量文本块并正常收到结束标记，能正确记录首 token 耗时（从发起请求含建连与响应头等待起算）、总耗时、实际模型标识与 token 用量。上游返回的实际模型标识与请求名不完全相同（如 `deepseek-chat` 返回 `deepseek-flash`、agnes 返回带圆点的 `agnes-3·0-flash`），业务 trace 必须记录响应中的实际标识。
-2. **真实主备切换**：故意将主路由密钥设为无效值触发 401 失败，路由层在产生任何正文前自动切换至备用路由 `agnes-backup`，由备用模型完整返回结果（实测约 612 ms），不与主模型文本拼接。
+2. **真实主备切换与分项尝试记录（对应 AC-A08-06、TC52）**：故意将主路由密钥设为无效值触发 401 失败，路由层在产生任何正文前自动切换至备用路由 `agnes-backup` 并完整返回，不与主模型文本拼接。本次实测 `attempts` 共 **2** 条分项记录：第 1 次 `deepseek-primary` `ok=False / category=auth / status=401 / usage=None`（上游未回用量记未知，不填 0），第 2 次 `agnes-backup` `ok=True / category=ok / status=200`（携带备用自身的 `usage`）。适配器内部每次真实发出的 HTTP 请求（含内部重试）也各记一条 `LlmAttemptRecord`；非流式结果附在 `LlmCompletion.attempts`，流式终态汇总在 `FINISHED` 事件、失败时附在异常 `attempts` 上，供后续 A08 审计与 A12 trace 分别落账。
+
+> **字段口径防混淆（对齐 04、05）**：适配器内部流终态事件名为 `FINISHED`（只代表上游流结束、**未持久化**），上层必须在校验通过并写库后才发送契约 SSE `done` 事件（`04:160`）；`first_raw_token_ms`（CLI 报告为 `first_raw_token_ms`）是上游原始首块耗时（含建连与响应头等待），**不等于** `chat_messages.first_token_ms`——数据库 `first_token_ms` 按 `05:274` 是首个通过校验正文的耗时，须由 U02 层在校验通过时计时落库。
 
 ## 2. 环境变量契约
 
@@ -47,14 +49,15 @@ Token 用量（由上游响应原样记录；缺失时为未知而非 0）：
 
 ## 3. 超时、重试与主备切换约定（由单元测试固定）
 
-1. **仅对确定未受理或网关瞬态失败重试**：连接失败、连接超时、连接池超时、HTTP `408`、`429`（尊重 `Retry-After`，上限 5 秒）、`5xx` 在 `max_retries` 次数内指数退避重试；**读超时（结果未知）、`400/401/403/422` 等请求或鉴权错误绝不重试**。自检探测固定 `max_retries=0`，不掩盖首次连通失败。
+1. **仅对确定未受理失败重试（AC-A08-06）**：连接失败、连接超时、连接池超时（请求未到达上游），以及 HTTP `429`（限流拒绝，尊重 `Retry-After` 上限 5 秒）、`503`（网关无可用上游）在 `max_retries` 次数内退避重试；**读超时、`408`、`500/502/504` 均存在上游已受理处理的可能，按"结果未知"处理禁止盲目重发**，`400/401/403/422` 等请求或鉴权错误亦绝不重试。自检探测固定 `max_retries=0`，不掩盖首次连通失败。
 2. **流式开流后不自动重发**：SSE 响应头（HTTP 200 且 `Content-Type` 为 `text/event-stream`）返回后进入流解析，此阶段网络中断、超时、非法 JSON/UTF-8、上游流内错误对象或提前 EOF（无终态）统一抛出 `LlmStreamInterruptedError`，携带 `content_emitted` 标记区分是否已向调用方产出增量正文。
 3. **主备切换只发生在正文输出前**：`LlmRouter` 一旦已向调用方 yield 任意非空正文增量（`body_emitted=True`），后续任何错误**禁止**切换备用路由或拼接另一模型的文字，直接结束并报错；上游流关闭时主动断开连接并原样传播取消信号（`CancelledError` 不包装为模型错误）。
 4. **错误码与对外口径**：模型侧所有上游错误（包括上游返回 401/403）在集成层统一标记错误码 `LLM_UNAVAILABLE`，避免把供应商密钥错误误报成用户登录令牌失效（`AUTH_EXPIRED`）；上游错误正文、异常堆栈、请求头与密钥不进入对外错误消息或普通日志。`messages` 仅接收字符串内容数组，参数非法（如 `temperature` 超出 `0～2`）在发起请求前直接拒绝。
 5. **用量记录**：非流式取自响应 `usage`；流式若上游分块内包含 `usage` 则取流式值，未提供记 `None`（未知），绝不以 `0` 顶替；非流式用量与流式用量分开记录不互相顶替。
+6. **路由优先级与地址安全（05:430、05:427）**：启用路由 `priority` 必须为正整数且互不重复（主默认 `1`、备默认 `10`），否则构造路由即抛配置错误；`base_url` 禁止包含用户名密码或查询参数/片段（防止凭据嵌入 URL），非本机回环地址（非 `127.0.0.1/localhost/::1`）强制 `https://`。
 
 ## 4. 验证命令与结果
 
 - `uv run ruff check app tests`：通过；本次新增与修改的 Python 文件均经 `ruff format` 格式化（自动生成的 `app/api/registry.py` 保持原样未动）。
-- `uv run pytest`：**50 passed**（原脚手架 18 项契约与 RAG 配置测试原样通过，未伪造 `/api/v1/health` 成功状态；新增 32 项覆盖地址规范化、非流式/流式、SSE 跨块汉字与 CRLF、超时重试边界、取消透传、正文后不拼接切换、自检密钥脱敏与用量不顶替）。
+- `uv run pytest`：**71 passed**（原脚手架 18 项契约与 RAG 配置测试原样通过，未伪造 `/api/v1/health` 成功状态；新增 53 项覆盖地址规范化与 URL 禁凭据/https、非流式/流式、SSE 跨块汉字与 CRLF、超时重试边界（500/502/504/408 不重试、429/503 有限重试）、取消透传、正文后不拼接切换、`priority>0` 且不重复、`FINISHED`/`first_raw_token_ms` 口径命名、自检密钥脱敏与用量不顶替、TC52"首句前故障切备用：尝试次数=2、分项记录各次上游消耗"）。
 - 说明：G1-A 范围内契约接口 `/api/v1/health`（API-001）仍保持脚手架 TODO 语义，数据库、认证与依赖就绪联合探活由后续基础设施任务统一接入后再替换。

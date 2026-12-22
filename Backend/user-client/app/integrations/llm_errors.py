@@ -29,6 +29,7 @@ class LlmError(Exception):
         self.retryable = retryable
         self.upstream_status = upstream_status
         self.latency_ms = latency_ms
+        self.attempts: tuple = ()
 
 
 class LlmConfigurationError(LlmError):
