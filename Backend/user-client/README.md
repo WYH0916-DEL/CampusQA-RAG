@@ -7,7 +7,8 @@ CampusQA-RAG 用户端 FastAPI 脚手架，提供 `/api/v1` 前缀下的用户�
 - 已登记 31 个用户端契约接口，全部为 **TODO**：真实实现替换前，通过鉴权的业务请求统一返回 `501 NOT_IMPLEMENTED`。
 - 仅 API-002 `POST /api/v1/auth/login` 公开，但同样未实现；登录、JWT 吊销校验与业务模块待后续开发。
 - `/livez` 为进程存活探针；契约中的 `/api/v1/health`（API-001）也是 TODO 接口。
-- 当前不连接数据库、不调用 Embedding / Reranker / LLM。
+- 当前不连接数据库、不调用 Embedding / Reranker；业务问答接口仍为 TODO 不发起模型调用。
+- LLM 适配器（主 DeepSeek / 备 Agnes）与 G1-A 自检工具已提供，仅在显式调用时请求模型接口。
 
 ## 环境与安装
 
@@ -39,6 +40,18 @@ uv run pytest
 uv run ruff check app tests
 ```
 
+## G1-A 模型脱敏连通自检
+
+在本目录配置好 `.env` 中的 `DEEPSEEK_API_KEY`（主）与 `AGNES_API_KEY`（备）后执行：
+
+```pwsh
+uv run python -m app.integrations.self_check --route all
+uv run python -m app.integrations.self_check --route all --json
+```
+
+自检使用固定短文本各跑一次非流式与流式调用，输出实际模型标识、耗时与用量，不输出密钥；
+通过返回退出码 0，失败返回 1。
+
 ## 代码地图
 
 | 路径 | 内容 |
@@ -50,7 +63,7 @@ uv run ruff check app tests
 | `app/core/` | 配置、统一错误、请求标识、JWT 与密码散列基础函数 |
 | `app/modules/` | 认证、问答、知识库、推荐、用户等模块占位 |
 | `app/rag/` | RAG 各阶段入口与类型边界（均为 TODO） |
-| `app/integrations/` | LLM、Embedding、Reranker 适配器端口（均为 TODO） |
+| `app/integrations/` | LLM OpenAI 兼容适配器与主备路由（已实现）、自检工具，Embedding/Reranker 端口（TODO） |
 | `app/schemas/` | 公共模式与 A07 RAG 七键配置模式 |
 | `tests/` | 接口清单、路由 501/鉴权、配置与 RAG 配置模式测试 |
 
