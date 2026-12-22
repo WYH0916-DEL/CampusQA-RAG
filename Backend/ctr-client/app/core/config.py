@@ -1,0 +1,68 @@
+"管理端服务的类型化运行时配置。"
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    app_name: str = "CampusQA-RAG 管理端 API"
+    service_name: str = "ctr-client"
+    environment: Literal["development", "test", "production"] = "development"
+    host: str = "127.0.0.1"
+    port: int = 8002
+    api_v1_prefix: str = "/api/v1"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    jwt_secret: str = "dev-only-change-me-in-production"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_seconds: int = 28800
+
+    database_url: str = "postgresql+asyncpg://campusqa:campusqa@localhost:5432/campusqa"
+    file_root: str = "../storage"
+    index_worker_poll_seconds: int = 2
+    max_upload_bytes: int = 52428800
+    max_upload_files: int = 10
+
+    embedding_model: str = "BAAI/bge-m3"
+    embedding_dimension: int = 1024
+    reranker_model: str = "BAAI/bge-reranker-v2-m3"
+    deepseek_api_key: str = ""
+    deepseek_model: str = ""
+    deepseek_base_url: str = "https://api.deepseek.com"
+
+    # 固定算法初值，不是 A07 的七项可编辑配置键。
+    rag_vector_candidate_limit: int = 50
+    rag_fulltext_candidate_limit: int = 50
+    rag_rrf_k: int = 60
+    rag_fusion_limit: int = 20
+    rag_chunk_size: int = 500
+    rag_chunk_overlap: int = 80
+    rag_vector_dimension: int = 1024
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @field_validator("jwt_secret")
+    @classmethod
+    def check_production_secret(cls, value: str) -> str:
+        if len(value) < 16:
+            raise ValueError("JWT_SECRET 至少需要 16 个字符")
+        return value
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

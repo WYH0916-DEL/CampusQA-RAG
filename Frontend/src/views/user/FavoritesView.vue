@@ -1,0 +1,358 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+
+import { extractItems } from '@/api/adapters'
+import { apiDelete, apiGet } from '@/api/http'
+import ApiState from '@/components/ApiState.vue'
+import AppIcon from '@/components/AppIcon.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import StatusChip from '@/components/StatusChip.vue'
+import { useApiData } from '@/composables/useApiData'
+import { PREVIEW_FAVORITES } from '@/data/fixtures'
+import { useAuthStore } from '@/stores/auth'
+import type { FavoriteItem } from '@/types/domain'
+import { notifyApiError } from '@/utils/feedback'
+
+const auth = useAuthStore()
+const items = ref<FavoriteItem[]>([])
+const keyword = ref('')
+const typeFilter = ref<'all' | 'qa' | 'document'>('all')
+const removingId = ref<string | null>(null)
+
+const { state, data, reload } = useApiData<FavoriteItem[]>(async () => {
+  if (auth.isPreview) return PREVIEW_FAVORITES.map((item) => ({ ...item }))
+  return extractItems<FavoriteItem>(await apiGet('/favorites'))
+})
+
+watch(
+  data,
+  (value) => {
+    items.value = value ?? []
+  },
+  { immediate: true },
+)
+
+const filtered = computed(() => {
+  const query = keyword.value.trim().toLowerCase()
+  return items.value.filter((item) => {
+    const matchesType = typeFilter.value === 'all' || item.type === typeFilter.value
+    const matchesKeyword = !query || item.title.toLowerCase().includes(query) || item.excerpt.toLowerCase().includes(query)
+    return matchesType && matchesKeyword
+  })
+})
+
+function targetRoute(item: FavoriteItem): string {
+  if (!item.valid) return '#'
+  if (item.type === 'document') return item.documentId ? `/kb/${item.documentId}` : '/kb'
+  return '/history'
+}
+
+async function remove(item: FavoriteItem): Promise<void> {
+  if (removingId.value) return
+  removingId.value = item.id
+  if (auth.isPreview) {
+    items.value = items.value.filter((entry) => entry.id !== item.id)
+    ElMessage.success('已在本地预览中取消收藏')
+    removingId.value = null
+    return
+  }
+  try {
+    await apiDelete(`/favorites/${item.id}`)
+    await reload()
+    ElMessage.success('已取消收藏')
+  } catch (error) {
+    notifyApiError(error, '取消收藏')
+  } finally {
+    removingId.value = null
+  }
+}
+</script>
+
+<template>
+  <div class="favorites-page">
+    <PageHeader
+      eyebrow="Saved for later"
+      title="我的收藏"
+      description="收藏的问答与校园文档，随时回来继续阅读。取消收藏不会删除原会话或公共文档。"
+    >
+      <template #actions>
+        <RouterLink to="/kb" class="btn btn-soft">
+          <AppIcon name="book" :size="17" />
+          浏览知识库
+        </RouterLink>
+      </template>
+    </PageHeader>
+
+    <ApiState :state="state" :api-ids="['API-016']" :hint="'收藏列表接口尚未接入。'" @retry="reload">
+      <div class="favorites-toolbar panel">
+        <div class="search-box">
+          <AppIcon name="search" :size="18" class="search-box__icon" />
+          <input v-model="keyword" class="input" type="search" placeholder="搜索收藏的标题或内容" aria-label="搜索收藏" />
+        </div>
+        <div class="segmented" role="tablist" aria-label="收藏类型">
+          <button
+            v-for="option in [
+              { id: 'all', label: '全部' },
+              { id: 'qa', label: '问答' },
+              { id: 'document', label: '文档' },
+            ]"
+            :key="option.id"
+            type="button"
+            role="tab"
+            class="segmented__item"
+            :class="{ 'is-active': typeFilter === option.id }"
+            :aria-selected="typeFilter === option.id"
+            @click="typeFilter = option.id as 'all' | 'qa' | 'document'"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+        <span class="result-count">{{ filtered.length }} 条收藏</span>
+      </div>
+
+      <div v-if="filtered.length" class="favorite-grid">
+        <article v-for="item in filtered" :key="item.id" class="favorite-card panel" :class="{ 'is-invalid': !item.valid }">
+          <div class="favorite-card__top">
+            <span class="favorite-type" :class="`favorite-type--${item.type}`">
+              <AppIcon :name="item.type === 'qa' ? 'chat' : 'book'" :size="15" />
+              {{ item.type === 'qa' ? '问答收藏' : '文档收藏' }}
+            </span>
+            <StatusChip v-if="!item.valid" label="暂不可用" tone="warn" />
+            <StatusChip v-else label="可查看" tone="ok" />
+          </div>
+          <h2>{{ item.title }}</h2>
+          <p>{{ item.excerpt }}</p>
+          <div v-if="!item.valid && item.invalidReason" class="invalid-reason">
+            <AppIcon name="alert-triangle" :size="14" />
+            {{ item.invalidReason }}
+          </div>
+          <footer class="favorite-card__footer">
+            <span class="saved-at"><AppIcon name="clock" :size="13" /> 收藏于 {{ item.savedAt }}</span>
+            <div class="favorite-actions">
+              <RouterLink v-if="item.valid" :to="targetRoute(item)" class="btn btn-ghost btn-sm">
+                {{ item.type === 'qa' ? '查看会话' : '打开文档' }}
+                <AppIcon name="arrow-right" :size="14" />
+              </RouterLink>
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm bookmark-remove"
+                :disabled="removingId === item.id"
+                @click="remove(item)"
+              >
+                <AppIcon name="bookmark" :size="14" />
+                {{ removingId === item.id ? '处理中…' : '取消收藏' }}
+              </button>
+            </div>
+          </footer>
+        </article>
+      </div>
+
+      <div v-else-if="items.length" class="empty-block">
+        <span class="empty-block__icon"><AppIcon name="search" :size="23" /></span>
+        <h3>没有符合条件的收藏</h3>
+        <p>换一个关键词，或切换到其他收藏类型。</p>
+        <button type="button" class="btn btn-soft btn-sm" @click="keyword = ''; typeFilter = 'all'">清除筛选</button>
+      </div>
+
+      <div v-else class="empty-block">
+        <span class="empty-block__icon"><AppIcon name="bookmark" :size="23" /></span>
+        <h3>把有用的内容留在这里</h3>
+        <p>在回答或文档页面点击收藏，下次就能快速找到。</p>
+        <RouterLink to="/kb" class="btn btn-primary btn-sm">去知识库看看</RouterLink>
+      </div>
+    </ApiState>
+  </div>
+</template>
+
+<style scoped>
+.favorites-page {
+  animation: rise-in 0.35s ease both;
+}
+
+.favorites-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  padding: 0.8rem;
+  margin-bottom: 1rem;
+}
+
+.search-box {
+  position: relative;
+  flex: 1 1 16rem;
+  max-width: 28rem;
+}
+
+.search-box__icon {
+  position: absolute;
+  top: 50%;
+  left: 0.78rem;
+  z-index: 1;
+  color: var(--muted);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.search-box .input {
+  padding-left: 2.35rem;
+  background: var(--surface-soft);
+}
+
+.segmented {
+  display: inline-flex;
+  gap: 0.12rem;
+  padding: 0.22rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+
+.segmented__item {
+  padding: 0.4rem 0.75rem;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.segmented__item.is-active {
+  color: var(--forest);
+  background: var(--surface);
+  box-shadow: 0 1px 5px rgb(38 49 39 / 9%);
+}
+
+.result-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.favorite-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.favorite-card {
+  display: flex;
+  flex-direction: column;
+  padding: 1.15rem;
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.16s ease;
+}
+
+.favorite-card:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-2px);
+}
+
+.favorite-card.is-invalid {
+  background: #fbf8f1;
+}
+
+.favorite-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.favorite-type {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--muted);
+  font-size: 0.69rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.favorite-type--qa {
+  color: var(--forest);
+}
+
+.favorite-type--document {
+  color: #8d6a35;
+}
+
+.favorite-card h2 {
+  margin: 0.7rem 0 0.4rem;
+  font-size: 1.04rem;
+  line-height: 1.55;
+}
+
+.favorite-card p {
+  flex: 1;
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  line-height: 1.75;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.invalid-reason {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  margin-top: 0.7rem;
+  padding: 0.45rem 0.55rem;
+  border-radius: 8px;
+  color: #8d5e26;
+  background: #fbefdb;
+  font-size: 0.7rem;
+  line-height: 1.55;
+}
+
+.invalid-reason :deep(svg) {
+  flex: none;
+  margin-top: 0.08rem;
+}
+
+.favorite-card__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.95rem;
+  padding-top: 0.72rem;
+  border-top: 1px solid #ece4d6;
+}
+
+.saved-at {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.favorite-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.1rem;
+}
+
+.bookmark-remove {
+  color: var(--muted);
+}
+
+@media (max-width: 760px) {
+  .favorite-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .result-count {
+    width: 100%;
+    margin-left: 0;
+  }
+}
+</style>

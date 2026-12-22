@@ -1,0 +1,474 @@
+<script setup lang="ts">
+import { computed, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+
+import { extractItems } from '@/api/adapters'
+import { apiGet, apiPatch, apiPost } from '@/api/http'
+import ApiState from '@/components/ApiState.vue'
+import AppIcon from '@/components/AppIcon.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import StatusChip from '@/components/StatusChip.vue'
+import { useApiData } from '@/composables/useApiData'
+import { PREVIEW_MODEL_ROUTES, type ModelRoute } from '@/data/adminFixtures'
+import { useAuthStore } from '@/stores/auth'
+import { notifyApiError } from '@/utils/feedback'
+
+interface RouteRow extends ModelRoute {
+  revision: string
+}
+
+interface RouteForm {
+  name: string
+  provider: string
+  modelName: string
+  baseUrl: string
+  apiKeyRef: string
+  priority: number
+  enabled: boolean
+}
+
+const auth = useAuthStore()
+const modalOpen = ref(false)
+const editingId = ref('')
+const saving = ref(false)
+const busyId = ref('')
+const testingId = ref('')
+const form = reactive<RouteForm>(emptyForm())
+
+function emptyForm(): RouteForm {
+  return { name: '', provider: 'OpenAI 兼容网关', modelName: '', baseUrl: '', apiKeyRef: 'LLM_PRIMARY_API_KEY', priority: 10, enabled: true }
+}
+
+function normalize(item: Record<string, unknown>, index: number): RouteRow {
+  return {
+    id: String(item.id ?? `route-${index + 1}`),
+    name: String(item.name ?? '未命名路由'),
+    provider: String(item.provider ?? '—'),
+    model: String(item.modelName ?? item.model ?? '—'),
+    apiKeyRef: String(item.apiKeyRef ?? '—'),
+    priority: Number(item.priority ?? index + 1),
+    baseUrl: String(item.baseUrl ?? '—'),
+    enabled: Boolean(item.enabled),
+    healthy: Boolean(item.healthy),
+    latencyMs: Number(item.latencyMs ?? 0),
+    checkedAt: String(item.checkedAt ?? ''),
+    revision: String(item.revision ?? item.version ?? ''),
+  }
+}
+
+const result = useApiData<RouteRow[]>(async () => {
+  if (auth.isPreview) {
+    return PREVIEW_MODEL_ROUTES.map((item, index) => ({ ...item, revision: String(index + 1) }))
+  }
+  const payload = await apiGet<unknown>('/admin/model-routes')
+  return extractItems<Record<string, unknown>>(payload).map(normalize)
+})
+
+const routes = computed(() => [...(result.data.value ?? [])].sort((a, b) => a.priority - b.priority))
+const enabledCount = computed(() => routes.value.filter((item) => item.enabled).length)
+const healthyCount = computed(() => routes.value.filter((item) => item.enabled && item.healthy).length)
+const primaryRoute = computed(() => routes.value.find((item) => item.enabled))
+
+function openCreate(): void {
+  editingId.value = ''
+  Object.assign(form, emptyForm(), { priority: Math.max(10, ...routes.value.map((item) => item.priority + 10)) })
+  modalOpen.value = true
+}
+
+function openEdit(item: RouteRow): void {
+  editingId.value = item.id
+  Object.assign(form, {
+    name: item.name,
+    provider: item.provider,
+    modelName: item.model,
+    baseUrl: item.baseUrl === '—' ? '' : item.baseUrl,
+    apiKeyRef: item.apiKeyRef === '—' ? '' : item.apiKeyRef,
+    priority: item.priority,
+    enabled: item.enabled,
+  })
+  modalOpen.value = true
+}
+
+function validate(): string | null {
+  if (!form.name.trim() || !form.provider.trim() || !form.modelName.trim()) return '请填写路由名称、服务商与模型名称'
+  if (!/^[A-Z][A-Z0-9_]*$/.test(form.apiKeyRef.trim())) return 'apiKeyRef 只能是环境变量名（大写字母、数字、下划线），不能填写明文密钥'
+  if (!form.baseUrl.trim()) return '请填写模型服务地址'
+  if (!Number.isInteger(form.priority) || form.priority < 1) return '优先级必须为正整数'
+  if (routes.value.some((item) => item.id !== editingId.value && item.priority === form.priority)) return '优先级不可重复，请更换一个整数'
+  return null
+}
+
+function payloadFromForm(): Record<string, unknown> {
+  return { ...form, name: form.name.trim(), provider: form.provider.trim(), modelName: form.modelName.trim(), baseUrl: form.baseUrl.trim(), apiKeyRef: form.apiKeyRef.trim() }
+}
+
+function headersFor(item: RouteRow): Record<string, string> {
+  return item.revision ? { 'If-Match': item.revision } : {}
+}
+
+async function save(): Promise<void> {
+  if (saving.value) return
+  const message = validate()
+  if (message) {
+    ElMessage.warning(message)
+    return
+  }
+  const payload = payloadFromForm()
+  if (auth.isPreview) {
+    if (editingId.value) {
+      result.data.value = (result.data.value ?? []).map((item) =>
+        item.id === editingId.value
+          ? { ...item, ...payload, name: String(payload.name), provider: String(payload.provider), model: String(payload.modelName), baseUrl: String(payload.baseUrl), apiKeyRef: String(payload.apiKeyRef), priority: Number(payload.priority), enabled: Boolean(payload.enabled), revision: String(Number(item.revision || 0) + 1) }
+          : item,
+      )
+      ElMessage.success('本地预览：路由已更新')
+    } else {
+      const created: RouteRow = {
+        id: `route-preview-${Date.now()}`,
+        name: String(payload.name),
+        provider: String(payload.provider),
+        model: String(payload.modelName),
+        baseUrl: String(payload.baseUrl),
+        apiKeyRef: String(payload.apiKeyRef),
+        priority: Number(payload.priority),
+        enabled: Boolean(payload.enabled),
+        healthy: false,
+        latencyMs: 0,
+        checkedAt: '尚未检测',
+        revision: '1',
+      }
+      result.data.value = [...(result.data.value ?? []), created]
+      ElMessage.success('本地预览：路由已登记，请手动测试连通性')
+    }
+    modalOpen.value = false
+    return
+  }
+  saving.value = true
+  try {
+    if (editingId.value) {
+      const target = routes.value.find((item) => item.id === editingId.value)
+      await apiPatch(`/admin/model-routes/${encodeURIComponent(editingId.value)}`, payload, { headers: target ? headersFor(target) : {} })
+    } else {
+      await apiPost('/admin/model-routes', payload)
+    }
+    modalOpen.value = false
+    await result.reload()
+    ElMessage.success(editingId.value ? '路由已更新' : '路由已登记')
+  } catch (error) {
+    notifyApiError(error, '保存模型路由')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function toggleRoute(item: RouteRow): Promise<void> {
+  if (busyId.value) return
+  const next = !item.enabled
+  if (!next && routes.value.filter((row) => row.enabled).length === 1) {
+    ElMessage.warning('必须至少保留一个已启用路由')
+    return
+  }
+  if (auth.isPreview) {
+    item.enabled = next
+    if (!next) item.healthy = false
+    ElMessage.success(next ? '本地预览：路由已启用' : '本地预览：路由已停用')
+    return
+  }
+  busyId.value = item.id
+  try {
+    await apiPatch(`/admin/model-routes/${encodeURIComponent(item.id)}`, { enabled: next }, { headers: headersFor(item) })
+    await result.reload()
+    ElMessage.success(next ? '路由已启用' : '路由已停用')
+  } catch (error) {
+    notifyApiError(error, '切换路由状态')
+  } finally {
+    busyId.value = ''
+  }
+}
+
+async function testRoute(item: RouteRow): Promise<void> {
+  if (testingId.value) return
+  testingId.value = item.id
+  try {
+    if (auth.isPreview) {
+      item.healthy = item.enabled
+      item.latencyMs = item.enabled ? 640 : 0
+      item.checkedAt = new Date().toLocaleString('zh-CN', { hour12: false })
+      ElMessage.success(item.healthy ? '本地预览：连通性测试通过' : '本地预览：停用路由不发起探测')
+      return
+    }
+    const probe = await apiPost<Record<string, unknown>>(`/admin/model-routes/${encodeURIComponent(item.id)}/test`, {})
+    item.healthy = Boolean(probe.healthy)
+    item.latencyMs = Number(probe.latencyMs ?? 0)
+    item.checkedAt = String(probe.checkedAt ?? '')
+    ElMessage[item.healthy ? 'success' : 'warning'](item.healthy ? '路由连通正常' : '探测未通过，请查看服务端健康状态')
+  } catch (error) {
+    notifyApiError(error, '连通性测试')
+  } finally {
+    testingId.value = ''
+  }
+}
+</script>
+
+<template>
+  <div>
+    <PageHeader
+      eyebrow="Model Routing"
+      title="模型路由"
+      description="按 priority 升序优先使用健康路由。主备切换只发生在首个用户可见正文产生前；密钥只登记环境变量引用，不保存明文。"
+    >
+      <template #actions>
+        <button type="button" class="btn btn-ghost btn-sm" @click="result.reload">
+          <AppIcon name="refresh" :size="15" />
+          刷新
+        </button>
+        <button type="button" class="btn btn-primary btn-sm" @click="openCreate">
+          <AppIcon name="plus" :size="15" />
+          登记路由
+        </button>
+      </template>
+    </PageHeader>
+
+    <div class="mr-summary">
+      <div class="ap-panel mr-stat"><span>路由总数</span><strong>{{ routes.length }}</strong><small>按优先级升序排列</small></div>
+      <div class="ap-panel mr-stat"><span>已启用</span><strong>{{ enabledCount }}</strong><small>参与主备选择</small></div>
+      <div class="ap-panel mr-stat"><span>健康路由</span><strong>{{ healthyCount }}</strong><small>最近一次主动探测</small></div>
+      <div class="ap-panel mr-stat"><span>当前主路由</span><strong class="mr-primary">{{ primaryRoute?.name || '—' }}</strong><small>{{ primaryRoute ? `优先级 ${primaryRoute.priority}` : '等待登记路由' }}</small></div>
+    </div>
+
+    <section class="ap-panel">
+      <div class="ap-head">
+        <div>
+          <h2>路由列表</h2>
+          <p>优先级不可重复，也不得停用最后一个有效主路由。健康状态以主动探测结果为准，不等同于「已启用」。</p>
+        </div>
+        <span class="ap-count">{{ routes.length }} 条</span>
+      </div>
+
+      <ApiState :state="result.state" :api-ids="['API-075', 'API-076', 'API-077', 'API-078']" hint="模型路由管理接口尚未实现。" :rows="4" @retry="result.reload">
+        <div v-if="routes.length" class="table-scroll">
+          <table class="data-table mr-table">
+            <thead>
+              <tr><th>优先级</th><th>路由</th><th>服务商 / 模型</th><th>密钥引用与地址</th><th>启用</th><th>健康状态</th><th><span class="sr-only">操作</span></th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in routes" :key="item.id">
+                <td><span class="mr-priority">{{ item.priority }}</span></td>
+                <td>
+                  <strong>{{ item.name }}</strong>
+                  <small>修订号 {{ item.revision || '待返回' }}</small>
+                </td>
+                <td>
+                  {{ item.provider }}
+                  <small>{{ item.model }}</small>
+                </td>
+                <td class="mr-secrets">
+                  <code>{{ item.apiKeyRef }}</code>
+                  <small>{{ item.baseUrl }}</small>
+                </td>
+                <td><StatusChip :label="item.enabled ? '已启用' : '已停用'" :tone="item.enabled ? 'ok' : 'neutral'" /></td>
+                <td>
+                  <StatusChip :label="item.healthy ? '健康' : item.checkedAt ? '待确认' : '未探测'" :tone="item.healthy ? 'ok' : 'warn'" />
+                  <small>{{ item.checkedAt || '尚无探测记录' }}{{ item.healthy ? ` · ${item.latencyMs} ms` : '' }}</small>
+                </td>
+                <td>
+                  <div class="mr-actions">
+                    <button type="button" class="btn btn-ghost btn-sm" :disabled="testingId === item.id" @click="testRoute(item)">
+                      <AppIcon name="activity" :size="14" />
+                      {{ testingId === item.id ? '探测中…' : '测试连通' }}
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-sm" @click="openEdit(item)">
+                      <AppIcon name="edit" :size="14" />
+                      编辑
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-sm" :disabled="busyId === item.id" @click="toggleRoute(item)">
+                      {{ item.enabled ? '停用' : '启用' }}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else class="empty-block">
+          <AppIcon name="route" :size="32" class="empty-block__icon" />
+          <h3>尚未登记模型路由</h3>
+          <p>登记主路由与备用路由，并为它们设置不重复的优先级。</p>
+        </div>
+      </ApiState>
+      <p class="ap-note">
+        <AppIcon name="shield" :size="15" />
+        页面只展示 apiKeyRef 与模型地址；供应商的原始错误文本、请求头与密钥不会回显。
+      </p>
+    </section>
+
+    <div v-if="modalOpen" class="ap-layer" @click.self="modalOpen = false">
+      <section class="ap-modal" role="dialog" aria-modal="true" aria-label="模型路由编辑窗口">
+        <header>
+          <h2>{{ editingId ? '编辑模型路由' : '登记模型路由' }}</h2>
+          <button type="button" class="ap-icon-button" aria-label="关闭窗口" @click="modalOpen = false">
+            <AppIcon name="x" :size="17" />
+          </button>
+        </header>
+        <div class="mr-form-grid">
+          <label class="field">
+            <span>路由名称 <em class="ap-required">*</em></span>
+            <input v-model="form.name" class="input" type="text" maxlength="60" placeholder="例如：主力问答模型" />
+          </label>
+          <label class="field">
+            <span>优先级 <em class="ap-required">*</em></span>
+            <input v-model.number="form.priority" class="input" type="number" min="1" step="1" />
+          </label>
+          <label class="field">
+            <span>服务商 <em class="ap-required">*</em></span>
+            <input v-model="form.provider" class="input" type="text" maxlength="60" placeholder="OpenAI 兼容网关" />
+          </label>
+          <label class="field">
+            <span>模型名称 <em class="ap-required">*</em></span>
+            <input v-model="form.modelName" class="input" type="text" maxlength="120" placeholder="例如：deepseek-chat" />
+          </label>
+        </div>
+        <label class="field">
+          <span>服务地址 <em class="ap-required">*</em></span>
+          <input v-model="form.baseUrl" class="input" type="url" placeholder="由环境变量解析或填写脱敏后的网关地址" />
+        </label>
+        <label class="field">
+          <span>密钥环境变量名 <em class="ap-required">*</em></span>
+          <input v-model="form.apiKeyRef" class="input mr-mono" type="text" maxlength="80" placeholder="LLM_PRIMARY_API_KEY" />
+          <small class="ap-muted">只填写环境变量名，不得粘贴 API Key 明文。</small>
+        </label>
+        <label class="mr-check">
+          <input v-model="form.enabled" type="checkbox" />
+          <span>登记后立即启用，参与主备路由选择</span>
+        </label>
+        <footer>
+          <button type="button" class="btn btn-ghost btn-sm" @click="modalOpen = false">取消</button>
+          <button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存路由' }}</button>
+        </footer>
+      </section>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.mr-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 0.85rem;
+}
+
+.mr-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.75rem 0.85rem;
+}
+
+.mr-stat > span {
+  color: var(--muted);
+  font-size: 0.66rem;
+}
+
+.mr-stat strong {
+  color: var(--forest);
+  font-family: var(--font-mono);
+  font-size: 1.25rem;
+}
+
+.mr-stat .mr-primary {
+  overflow: hidden;
+  font-size: 0.95rem;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mr-stat small {
+  color: var(--muted);
+  font-size: 0.6rem;
+}
+
+.mr-table {
+  min-width: 62rem;
+}
+
+.mr-table strong {
+  display: block;
+  font-size: 0.74rem;
+}
+
+.mr-table small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.62rem;
+  line-height: 1.5;
+}
+
+.mr-priority {
+  display: inline-grid;
+  min-width: 2.1rem;
+  padding: 0.22rem 0.35rem;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--forest);
+  background: var(--surface-soft);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+}
+
+.mr-secrets code {
+  padding: 0.12rem 0.3rem;
+  border-radius: 4px;
+  background: #f3eee2;
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 0.61rem;
+}
+
+.mr-secrets small {
+  max-width: 12rem;
+  overflow-wrap: anywhere;
+}
+
+.mr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem;
+  min-width: 11rem;
+}
+
+.mr-form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.7fr);
+  gap: 0 0.7rem;
+}
+
+.mr-mono {
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+}
+
+.mr-check {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.3rem;
+  color: var(--ink-soft);
+  font-size: 0.71rem;
+  cursor: pointer;
+}
+
+@media (max-width: 900px) {
+  .mr-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .mr-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

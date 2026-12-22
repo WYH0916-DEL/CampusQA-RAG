@@ -1,0 +1,757 @@
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+
+import { extractItems } from '@/api/adapters'
+import { apiGet, apiPatch, apiPost } from '@/api/http'
+import ApiState from '@/components/ApiState.vue'
+import AppIcon from '@/components/AppIcon.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import StatusChip from '@/components/StatusChip.vue'
+import { useApiData } from '@/composables/useApiData'
+import { PREVIEW_PROFILE } from '@/data/fixtures'
+import { useAuthStore } from '@/stores/auth'
+import type { PreviewProfile } from '@/types/domain'
+import { notifyApiError } from '@/utils/feedback'
+
+interface NotificationItem {
+  id: string
+  title: string
+  body: string
+  createdAt: string
+  read: boolean
+}
+
+interface CorrectionRecord {
+  id: string
+  type: string
+  content: string
+  status: string
+  createdAt: string
+  reply?: string
+}
+
+const auth = useAuthStore()
+const fileInput = ref<HTMLInputElement | null>(null)
+const saving = ref(false)
+const uploading = ref(false)
+const markBusyId = ref<string | null>(null)
+
+const previewCorrections: CorrectionRecord[] = [
+  {
+    id: 'corr-preview-01',
+    type: '补充依据',
+    content: '示例：补充所在学院关于缓考申请材料清单的通知链接。',
+    status: '已受理',
+    createdAt: '2026-12-20 14:20',
+    reply: '感谢补充，工作人员将核对当年通知后更新知识库。',
+  },
+]
+const previewNotifications: NotificationItem[] = [
+  {
+    id: 'note-preview-01',
+    title: '你的纠错已进入审核',
+    body: '示例通知：你提交的补充依据已受理，处理结果会在这里通知你。',
+    createdAt: '2026-12-20 14:22',
+    read: false,
+  },
+]
+
+const profileData = useApiData<PreviewProfile>(async () => {
+  if (auth.isPreview) return { ...PREVIEW_PROFILE }
+  const payload = await apiGet<unknown>('/profile')
+  const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+  return {
+    nickname: typeof record.nickname === 'string' ? record.nickname : auth.user?.nickname ?? '',
+    username: typeof record.username === 'string' ? record.username : auth.user?.username ?? '',
+    identityLabel: typeof record.identityLabel === 'string' ? record.identityLabel : '本科生',
+    studentNo: typeof record.studentNo === 'string' ? record.studentNo : '—',
+    department: typeof record.department === 'string' ? record.department : '—',
+    email: typeof record.email === 'string' ? record.email : '—',
+    notifications: record.notifications !== false,
+  }
+})
+
+const { state, data, reload } = profileData
+
+const correctionsData = useApiData<CorrectionRecord[]>(async () => {
+  if (auth.isPreview) return previewCorrections
+  return extractItems<CorrectionRecord>(await apiGet('/profile/corrections'))
+})
+
+const notificationsData = useApiData<NotificationItem[]>(async () => {
+  if (auth.isPreview) return previewNotifications.map((item) => ({ ...item }))
+  const items = extractItems<Record<string, unknown>>(await apiGet('/notifications'))
+  return items.map((item) => ({
+    id: String(item.id ?? ''),
+    title: String(item.title ?? '通知'),
+    body: String(item.content ?? item.body ?? ''),
+    createdAt: String(item.createdAt ?? ''),
+    read: Boolean(item.read ?? item.isRead),
+  }))
+})
+
+const form = reactive({
+  nickname: '',
+  identityLabel: '本科生',
+  notifications: true,
+})
+const identities = ['本科生', '研究生', '教职工', '其他']
+
+watch(
+  data,
+  (value) => {
+    if (!value) return
+    form.nickname = value.nickname
+    form.identityLabel = value.identityLabel
+    form.notifications = value.notifications
+  },
+  { immediate: true },
+)
+
+const isDirty = computed(() => {
+  const current = data.value
+  return current
+    ? form.nickname.trim() !== current.nickname || form.identityLabel !== current.identityLabel || form.notifications !== current.notifications
+    : false
+})
+
+const avatarInitial = computed(() => (data.value?.nickname || '同').trim().slice(0, 1) || '同')
+
+function resetForm(): void {
+  if (!data.value) return
+  form.nickname = data.value.nickname
+  form.identityLabel = data.value.identityLabel
+  form.notifications = data.value.notifications
+}
+
+async function saveProfile(): Promise<void> {
+  if (!data.value || saving.value) return
+  const nickname = form.nickname.trim()
+  if (!nickname) {
+    ElMessage.warning('昵称不能为空')
+    return
+  }
+  if (nickname.length > 30) {
+    ElMessage.warning('昵称不能超过 30 个字符')
+    return
+  }
+  const snapshot = { nickname, identityLabel: form.identityLabel, notifications: form.notifications }
+  if (auth.isPreview) {
+    data.value = { ...data.value, ...snapshot }
+    ElMessage.success('个人资料已在本地预览中更新')
+    return
+  }
+  saving.value = true
+  try {
+    await apiPatch('/profile', snapshot)
+    await reload()
+    ElMessage.success('个人资料已保存')
+  } catch (error) {
+    notifyApiError(error, '保存个人资料')
+  } finally {
+    saving.value = false
+  }
+}
+
+function chooseAvatar(): void {
+  fileInput.value?.click()
+}
+
+async function onAvatarChange(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    ElMessage.warning('头像仅支持 JPG、PNG 或 WebP')
+    return
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    ElMessage.warning('头像文件不能超过 2 MB')
+    return
+  }
+  if (auth.isPreview) {
+    ElMessage.info('以上传校验通过。预览模式不会真正上传文件。')
+    return
+  }
+  uploading.value = true
+  try {
+    const formData = new FormData()
+    formData.append('file', file)
+    await apiPost('/profile/avatar', formData)
+    ElMessage.success('头像已更新')
+    await reload()
+  } catch (error) {
+    notifyApiError(error, '上传头像')
+  } finally {
+    uploading.value = false
+  }
+}
+
+async function markRead(item: NotificationItem): Promise<void> {
+  if (item.read || markBusyId.value) return
+  if (auth.isPreview) {
+    item.read = true
+    notificationsData.data.value = [...(notificationsData.data.value ?? [])]
+    ElMessage.success('已在本地预览中标记为已读')
+    return
+  }
+  markBusyId.value = item.id
+  try {
+    await apiPatch(`/notifications/${item.id}`)
+    item.read = true
+  } catch (error) {
+    notifyApiError(error, '标记通知已读')
+  } finally {
+    markBusyId.value = null
+  }
+}
+
+function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
+  if (status.includes('采纳') || status.includes('完成') || status.includes('已处理')) return 'ok'
+  if (status.includes('驳回')) return 'neutral'
+  return 'warn'
+}
+</script>
+
+<template>
+  <div class="profile-page">
+    <PageHeader
+      eyebrow="Your CampusQ account"
+      title="个人中心"
+      description="管理你的称呼与咨询偏好，查看纠错处理进度和站内通知。"
+    />
+
+    <div class="profile-grid">
+      <aside class="profile-side">
+        <section class="identity-card panel">
+          <div class="identity-card__top">
+            <span class="avatar">{{ avatarInitial }}</span>
+            <div>
+              <h2>{{ data?.nickname || auth.user?.nickname || '同学' }}</h2>
+              <p>@{{ data?.username || auth.user?.username || '—' }}</p>
+            </div>
+          </div>
+          <dl class="identity-facts">
+            <div><dt>咨询身份</dt><dd>{{ data?.identityLabel || '—' }}</dd></div>
+            <div><dt>院系 / 部门</dt><dd>{{ data?.department || '—' }}</dd></div>
+            <div><dt>学号</dt><dd>{{ data?.studentNo || '—' }}</dd></div>
+          </dl>
+          <button type="button" class="btn btn-soft btn-sm btn-block" :disabled="uploading" @click="chooseAvatar">
+            <AppIcon name="upload" :size="15" />
+            {{ uploading ? '上传中…' : '更换头像' }}
+          </button>
+          <input ref="fileInput" class="sr-only" type="file" accept="image/jpeg,image/png,image/webp" @change="onAvatarChange" />
+          <p class="avatar-hint">JPG / PNG / WebP，不超过 2 MB。{{ auth.isPreview ? '预览模式不会上传文件。' : '' }}</p>
+        </section>
+
+        <section class="privacy-note">
+          <AppIcon name="shield" :size="17" />
+          <div>
+            <strong>你的资料边界</strong>
+            <p>昵称、身份与通知偏好仅用于个人化和咨询范围判断；普通用户不能自行修改账号、角色或权限。</p>
+          </div>
+        </section>
+      </aside>
+
+      <div class="profile-main">
+        <ApiState :state="state" :api-ids="['API-019']" hint="个人资料接口尚未接入。" @retry="reload">
+          <section class="panel panel-pad">
+            <div class="section-head">
+              <div>
+                <span class="eyebrow">Basic information</span>
+                <h2>基本资料与偏好</h2>
+              </div>
+              <StatusChip :label="isDirty ? '有未保存修改' : '已同步'" :tone="isDirty ? 'warn' : 'neutral'" />
+            </div>
+            <form class="form-grid profile-form" @submit.prevent="saveProfile">
+              <label class="field">
+                <span>昵称</span>
+                <input v-model="form.nickname" class="input" type="text" maxlength="30" placeholder="怎么称呼你" />
+              </label>
+              <label class="field">
+                <span>咨询身份</span>
+                <select v-model="form.identityLabel" class="select">
+                  <option v-for="identity in identities" :key="identity" :value="identity">{{ identity }}</option>
+                </select>
+                <small>身份只影响可咨询范围，不代表账号权限。</small>
+              </label>
+              <label class="field field--full">
+                <span>账号</span>
+                <input class="input" type="text" :value="data?.username || ''" disabled />
+                <small>账号与角色由管理员维护，不能在个人中心修改。</small>
+              </label>
+              <div class="field field--full switch-field">
+                <div>
+                  <span>站内通知</span>
+                  <small>接收纠错审核结果和系统通知；不会用于营销推送。</small>
+                </div>
+                <button
+                  type="button"
+                  class="switch"
+                  :class="{ 'is-on': form.notifications }"
+                  role="switch"
+                  :aria-checked="form.notifications"
+                  aria-label="站内通知"
+                  @click="form.notifications = !form.notifications"
+                >
+                  <span></span>
+                </button>
+              </div>
+            </form>
+            <div class="form-actions">
+              <button type="button" class="btn btn-ghost btn-sm" :disabled="!isDirty" @click="resetForm">放弃修改</button>
+              <button type="button" class="btn btn-primary btn-sm" :disabled="!isDirty || saving" @click="saveProfile">
+                <AppIcon name="check" :size="15" />
+                {{ saving ? '保存中…' : '保存修改' }}
+              </button>
+            </div>
+          </section>
+        </ApiState>
+
+        <div class="records-grid">
+          <section class="panel record-panel">
+            <div class="section-head section-head--compact">
+              <div>
+                <span class="eyebrow">Notifications</span>
+                <h2>站内通知</h2>
+              </div>
+              <StatusChip
+                v-if="notificationsData.data.value?.some((item) => !item.read)"
+                :label="`${notificationsData.data.value?.filter((item) => !item.read).length} 条未读`"
+                tone="gold"
+              />
+            </div>
+            <ApiState
+              :state="notificationsData.state"
+              :api-ids="['API-023']"
+              hint="通知接口尚未接入。"
+              @retry="notificationsData.reload"
+            >
+              <ul v-if="notificationsData.data.value?.length" class="record-list">
+                <li v-for="item in notificationsData.data.value" :key="item.id" class="notification-item" :class="{ 'is-unread': !item.read }">
+                  <span class="notification-dot"></span>
+                  <div class="notification-copy">
+                    <strong>{{ item.title }}</strong>
+                    <p>{{ item.body }}</p>
+                    <time>{{ item.createdAt }}</time>
+                  </div>
+                  <button v-if="!item.read" type="button" class="text-button" :disabled="markBusyId === item.id" @click="markRead(item)">
+                    标为已读
+                  </button>
+                </li>
+              </ul>
+              <div v-else class="mini-empty">
+                <AppIcon name="bell" :size="22" class="icon-fallback" />
+                <p>暂时没有通知。</p>
+              </div>
+            </ApiState>
+          </section>
+
+          <section class="panel record-panel">
+            <div class="section-head section-head--compact">
+              <div>
+                <span class="eyebrow">Your feedback</span>
+                <h2>我的纠错记录</h2>
+              </div>
+            </div>
+            <ApiState
+              :state="correctionsData.state"
+              :api-ids="['API-022']"
+              hint="纠错记录接口尚未接入。"
+              @retry="correctionsData.reload"
+            >
+              <ul v-if="correctionsData.data.value?.length" class="record-list">
+                <li v-for="item in correctionsData.data.value" :key="item.id" class="correction-item">
+                  <div class="correction-head">
+                    <StatusChip :label="item.type || '纠错'" tone="neutral" />
+                    <StatusChip :label="item.status || '待审核'" :tone="correctionTone(item.status || '')" />
+                    <time>{{ item.createdAt }}</time>
+                  </div>
+                  <p>{{ item.content }}</p>
+                  <div v-if="item.reply" class="correction-reply">
+                    <strong>处理回复</strong>
+                    <span>{{ item.reply }}</span>
+                  </div>
+                </li>
+              </ul>
+              <div v-else class="mini-empty">
+                <AppIcon name="flag" :size="22" />
+                <p>你还没有提交过纠错或补充依据。</p>
+              </div>
+            </ApiState>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.profile-page {
+  animation: rise-in 0.35s ease both;
+}
+
+.profile-grid {
+  display: grid;
+  grid-template-columns: 17rem minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.profile-side {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.identity-card {
+  padding: 1.2rem;
+  text-align: center;
+}
+
+.identity-card__top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 4.4rem;
+  height: 4.4rem;
+  border: 3px solid #f4ead7;
+  border-radius: 50%;
+  color: #fffdf5;
+  background: linear-gradient(145deg, #2e6b52, #174f3e);
+  font-family: var(--font-display);
+  font-size: 1.55rem;
+  font-weight: 700;
+  box-shadow: 0 5px 15px rgb(23 79 62 / 18%);
+}
+
+.identity-card h2 {
+  margin: 0;
+  font-size: 1.08rem;
+}
+
+.identity-card__top p {
+  margin: 0.15rem 0 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.identity-facts {
+  display: grid;
+  gap: 0.5rem;
+  margin: 1.1rem 0;
+  padding: 0.8rem 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.identity-facts div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.8rem;
+  font-size: 0.76rem;
+}
+
+.identity-facts dt {
+  color: var(--muted);
+}
+
+.identity-facts dd {
+  margin: 0;
+  color: var(--ink-soft);
+  text-align: right;
+}
+
+.avatar-hint {
+  margin: 0.55rem 0 0;
+  color: var(--muted);
+  font-size: 0.65rem;
+  line-height: 1.55;
+}
+
+.privacy-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.85rem;
+  border: 1px dashed #cdd8c5;
+  border-radius: 12px;
+  color: var(--forest);
+  background: #f1f6ee;
+  font-size: 0.71rem;
+  line-height: 1.65;
+}
+
+.privacy-note > :deep(svg) {
+  flex: none;
+  margin-top: 0.1rem;
+}
+
+.privacy-note strong {
+  display: block;
+  font-size: 0.76rem;
+}
+
+.privacy-note p {
+  margin: 0.18rem 0 0;
+  color: var(--ink-soft);
+}
+
+.profile-main {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.8rem;
+  margin-bottom: 1rem;
+}
+
+.section-head--compact {
+  margin-bottom: 0.75rem;
+}
+
+.section-head .eyebrow {
+  margin-bottom: 0.18rem;
+  font-size: 0.61rem;
+}
+
+.section-head h2 {
+  margin: 0;
+  font-size: 1.06rem;
+}
+
+.profile-form {
+  margin-bottom: 1rem;
+}
+
+.field small {
+  color: var(--muted);
+  font-size: 0.66rem;
+  line-height: 1.5;
+}
+
+.field--full {
+  grid-column: 1 / -1;
+}
+
+.switch-field {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-soft);
+}
+
+.switch-field > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.switch-field span {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 2.55rem;
+  height: 1.45rem;
+  padding: 0.15rem;
+  border-radius: 99px;
+  background: #c8c4b8;
+  transition: background 0.16s ease;
+}
+
+.switch span {
+  display: block;
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 20%);
+  transition: transform 0.16s ease;
+}
+
+.switch.is-on {
+  background: var(--forest);
+}
+
+.switch.is-on span {
+  transform: translateX(1.08rem);
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.45rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--line);
+}
+
+.records-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.9rem;
+  align-items: start;
+}
+
+.record-panel {
+  padding: 1rem;
+}
+
+.record-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notification-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.7rem 0;
+  border-top: 1px solid #eee7db;
+}
+
+.notification-item:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.notification-dot {
+  flex: none;
+  width: 0.42rem;
+  height: 0.42rem;
+  margin-top: 0.35rem;
+  border-radius: 50%;
+  background: #d5cfc2;
+}
+
+.notification-item.is-unread .notification-dot {
+  background: var(--gold);
+  box-shadow: 0 0 0 3px rgb(176 138 74 / 14%);
+}
+
+.notification-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.notification-copy strong {
+  display: block;
+  color: var(--ink);
+  font-size: 0.77rem;
+  font-weight: 600;
+}
+
+.notification-copy p {
+  margin: 0.2rem 0;
+  color: var(--ink-soft);
+  font-size: 0.72rem;
+  line-height: 1.65;
+}
+
+.notification-copy time {
+  color: var(--muted);
+  font-size: 0.64rem;
+}
+
+.correction-item {
+  padding: 0.7rem 0;
+  border-top: 1px solid #eee7db;
+}
+
+.correction-item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.correction-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.correction-head time {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.64rem;
+}
+
+.correction-item > p {
+  margin: 0.45rem 0 0;
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+  line-height: 1.65;
+}
+
+.correction-reply {
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: 8px;
+  background: #f4f7ef;
+  color: var(--ink-soft);
+  font-size: 0.7rem;
+  line-height: 1.6;
+}
+
+.correction-reply strong {
+  display: block;
+  margin-bottom: 0.12rem;
+  color: var(--forest);
+  font-size: 0.68rem;
+}
+
+.mini-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 1.3rem 0.5rem;
+  color: var(--muted);
+  font-size: 0.74rem;
+  text-align: center;
+}
+
+.mini-empty p {
+  margin: 0;
+}
+
+@media (max-width: 1000px) {
+  .profile-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .profile-side {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  .profile-side,
+  .records-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>
