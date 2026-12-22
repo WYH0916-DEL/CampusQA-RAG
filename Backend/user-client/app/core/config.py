@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -32,9 +32,18 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://campusqa:campusqa@localhost:5432/campusqa"
     file_root: str = "../storage"
 
-    deepseek_api_key: str = ""
+    deepseek_api_key: SecretStr = SecretStr("")
     deepseek_model: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
+    agnes_api_key: SecretStr = SecretStr("")
+    agnes_model: str = "agnes-3.0-flash"
+    agnes_base_url: str = "https://api.agnes-ai.cn/v1"
+    llm_connect_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    llm_read_timeout_seconds: float = Field(default=60.0, gt=0, le=300)
+    llm_max_retries: int = Field(default=1, ge=0, le=3)
+    llm_retry_backoff_seconds: float = Field(default=0.5, ge=0, le=10)
+    llm_max_tokens: int = Field(default=2048, ge=1, le=65536)
+    llm_self_check_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
     embedding_model: str = "BAAI/bge-m3"
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
 
