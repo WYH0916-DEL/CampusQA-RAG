@@ -91,14 +91,14 @@ export interface KbDocumentItem {
   versionNo: number
 }
 
-/** API-031 `GET /kb/search` 搜索项（04 契约字段）。 */
+/** API-031 `GET /kb/search` 搜索项（04 契约字段；pageStart/pageEnd 可空，05 chunks.page_no 无法映射页码时可空）。 */
 export interface KbSearchItem {
   documentId: string
   title: string
   chunkId: string
   section: string
-  pageStart: number
-  pageEnd: number
+  pageStart: number | null
+  pageEnd: number | null
   snippet: string
   highlights?: number[][]
 }

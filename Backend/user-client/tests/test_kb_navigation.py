@@ -523,6 +523,21 @@ def test_invalid_or_unexpected_query_parameters_return_422(
     assert body["requestId"] == response.headers["X-Request-Id"]
 
 
+@pytest.mark.parametrize("query", ["foo=1", "deptId=1", "topicId=2", "page=1", "foo=1&foo=2"])
+def test_departments_rejects_unknown_and_duplicate_query_parameters(
+    kb_client: TestClient, query: str
+) -> None:
+    response = kb_client.get(f"/api/v1/kb/departments?{query}", headers=_auth_headers())
+    assert response.status_code == 422
+    body = response.json()
+    assert body["code"] == "VALIDATION_ERROR"
+    assert body["requestId"] == response.headers["X-Request-Id"]
+    expected_name = "foo" if query.startswith("foo") else query.split("=")[0]
+    assert any(
+        detail["loc"] == ["query", expected_name] for detail in body["details"]
+    )
+
+
 def test_document_query_uses_beijing_business_date(kb_client: TestClient, kb_repo: Any) -> None:
     response = kb_client.get("/api/v1/kb/documents", headers=_auth_headers())
     assert response.status_code == 200

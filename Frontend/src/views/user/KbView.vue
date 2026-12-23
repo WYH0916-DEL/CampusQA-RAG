@@ -14,6 +14,7 @@ import { useAuthStore } from '@/stores/auth'
 import type { KbDocument, KbDocumentItem, KbOption, KbSearchItem } from '@/types/domain'
 
 interface KbCard {
+  cardKey: string
   id: string
   title: string
   deptName: string
@@ -36,6 +37,7 @@ const auth = useAuthStore()
 const router = useRouter()
 const keyword = ref('')
 const appliedKeyword = ref('')
+const keywordError = ref('')
 const departmentId = ref('')
 const topicId = ref('')
 const departmentOptions = ref<KbOption[]>([])
@@ -45,6 +47,7 @@ const pageSize = 8
 
 function previewCard(document: KbDocument): KbCard {
   return {
+    cardKey: `preview:${document.id}`,
     id: document.id,
     title: document.title,
     deptName: document.department,
@@ -61,6 +64,7 @@ function previewCard(document: KbDocument): KbCard {
 
 function listCard(item: KbDocumentItem): KbCard {
   return {
+    cardKey: `doc:${item.id}`,
     id: item.id,
     title: item.title,
     deptName: item.deptName,
@@ -77,10 +81,11 @@ function listCard(item: KbDocumentItem): KbCard {
 
 function searchCard(item: KbSearchItem): KbCard {
   return {
+    cardKey: `search:${item.documentId}:${item.chunkId}`,
     id: item.documentId,
     title: item.title,
     deptName: '',
-    topicName: item.section,
+    topicName: '',
     versionLabel: '',
     summary: item.snippet,
     issuedOn: '',
@@ -163,7 +168,14 @@ const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize))
 const hasFilters = computed(() => Boolean(appliedKeyword.value || departmentId.value || topicId.value))
 
 function search(): void {
-  appliedKeyword.value = keyword.value.trim()
+  const next = keyword.value.trim()
+  const keywordLength = Array.from(next).length
+  if (keywordLength === 1) {
+    keywordError.value = '关键词至少需要 2 个字'
+    return
+  }
+  keywordError.value = ''
+  appliedKeyword.value = next
   page.value = 1
   reload()
 }
@@ -177,6 +189,7 @@ function goPage(next: number): void {
 function reset(): void {
   keyword.value = ''
   appliedKeyword.value = ''
+  keywordError.value = ''
   departmentId.value = ''
   topicId.value = ''
   page.value = 1
@@ -204,9 +217,20 @@ void loadOptions()
         <label for="kb-keyword" class="sr-only">搜索知识库</label>
         <div class="kb-search__field">
           <AppIcon name="search" :size="19" />
-          <input id="kb-keyword" v-model="keyword" type="search" placeholder="试试：缓考、奖学金、校园卡…" />
+          <input
+            id="kb-keyword"
+            v-model="keyword"
+            type="search"
+            placeholder="试试：缓考、奖学金、校园卡…"
+            :aria-invalid="keywordError ? 'true' : undefined"
+            :aria-describedby="keywordError ? 'kb-keyword-error' : undefined"
+            @input="keywordError = ''"
+          />
           <button type="submit" class="btn btn-primary btn-sm">检索</button>
         </div>
+        <p v-if="keywordError" id="kb-keyword-error" class="kb-search__error" role="alert">
+          {{ keywordError }}
+        </p>
         <div class="kb-search__filters">
           <label>
             <span>责任部门</span>
@@ -249,7 +273,7 @@ void loadOptions()
 
     <ApiState :state="state" :api-ids="['API-027', 'API-031']" :hint="'知识库文档接口尚未接入，真实文档列表暂不可用。'" @retry="reload">
       <div v-if="documents.length" class="kb-grid">
-        <article v-for="(document, index) in documents" :key="document.id" class="kb-card" @click="router.push(`/kb/${document.id}`)">
+        <article v-for="(document, index) in documents" :key="document.cardKey" class="kb-card" @click="router.push(`/kb/${document.id}`)">
           <div class="kb-card__stripe" :class="`kb-card__stripe--${index % 4}`"></div>
           <div class="kb-card__body">
             <div class="kb-card__meta">
@@ -419,6 +443,13 @@ void loadOptions()
 
 .kb-search__field input::placeholder {
   color: #899083;
+}
+
+.kb-search__error {
+  margin: 0.4rem 0 0 0.2rem;
+  color: #ffd9c2;
+  font-size: 0.68rem;
+  line-height: 1.5;
 }
 
 .kb-search__filters {

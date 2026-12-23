@@ -15,6 +15,7 @@ from app.schemas.common import ErrorResponse
 
 # 已用真实实现替换 501 占位的用户端接口；登记表 api-todo.csv 不因此改写状态。
 IMPLEMENTED_USER_ENDPOINT_IDS = frozenset({"API-025", "API-027"})
+ALLOWED_DEPARTMENT_QUERY_PARAMS: frozenset[str] = frozenset()
 ALLOWED_DOCUMENT_QUERY_PARAMS = frozenset({"deptId", "topicId", "page", "pageSize"})
 
 router = APIRouter(tags=["知识库只读"])
@@ -41,11 +42,19 @@ def _validation_details(name: str, message: str, error_type: str) -> list[dict[s
     return [{"loc": ["query", name], "msg": message, "type": error_type}]
 
 
-def validate_document_query(request: Request) -> None:
+_VALIDATION_ERROR_RESPONSE: dict[int | str, dict[str, object]] = {
+    422: {
+        "model": ErrorResponse,
+        "description": "VALIDATION_ERROR：查询参数非法、重复或属于未约定参数。",
+    },
+}
+
+
+def _reject_query_params(request: Request, allowed: frozenset[str]) -> None:
     """拒绝未约定的查询参数与重复参数，避免前端筛选静默失效。"""
 
     items = list(request.query_params.multi_items())
-    unknown = sorted({key for key, _ in items} - ALLOWED_DOCUMENT_QUERY_PARAMS)
+    unknown = sorted({key for key, _ in items} - allowed)
     if unknown:
         details: list[dict[str, object]] = []
         for name in unknown:
@@ -65,6 +74,18 @@ def validate_document_query(request: Request) -> None:
         raise AppError(422, "VALIDATION_ERROR", "请求参数校验失败", details)
 
 
+def validate_department_query(request: Request) -> None:
+    """部门选项接口不接受任何查询参数。"""
+
+    _reject_query_params(request, ALLOWED_DEPARTMENT_QUERY_PARAMS)
+
+
+def validate_document_query(request: Request) -> None:
+    """文档列表接口只接受 deptId/topicId/page/pageSize。"""
+
+    _reject_query_params(request, ALLOWED_DOCUMENT_QUERY_PARAMS)
+
+
 @router.get(
     "/kb/departments",
     response_model=list[DepartmentItem],
@@ -72,10 +93,11 @@ def validate_document_query(request: Request) -> None:
     summary="GET /kb/departments",
     description=(
         "部门选项：按 04 契约返回裸数组，每项含 id、name、sortOrder；"
-        "仅返回启用部门，按 sortOrder、id 升序。"
+        "仅返回启用部门，按 sortOrder、id 升序；不接受任何查询参数，"
+        "未知或重复参数返回 422 VALIDATION_ERROR。"
     ),
-    dependencies=[Depends(get_current_principal)],
-    responses=_AUTH_ERROR_RESPONSE,
+    dependencies=[Depends(get_current_principal), Depends(validate_department_query)],
+    responses={**_AUTH_ERROR_RESPONSE, **_VALIDATION_ERROR_RESPONSE},
 )
 async def list_departments(
     service: Annotated[KnowledgeService, Depends(get_knowledge_service)],
@@ -95,7 +117,7 @@ async def list_departments(
         "排序固定为发文日期倒序、文档 ID 倒序。"
     ),
     dependencies=[Depends(get_current_principal), Depends(validate_document_query)],
-    responses=_AUTH_ERROR_RESPONSE,
+    responses={**_AUTH_ERROR_RESPONSE, **_VALIDATION_ERROR_RESPONSE},
 )
 async def list_documents(
     service: Annotated[KnowledgeService, Depends(get_knowledge_service)],
