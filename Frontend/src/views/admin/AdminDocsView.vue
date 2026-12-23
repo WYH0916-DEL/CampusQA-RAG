@@ -1,48 +1,125 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
-import { apiGet, apiPost } from '@/api/http'
+import { ApiError, apiGet, apiPost } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
-import { DEPARTMENTS, PREVIEW_DOCUMENTS, topicName } from '@/data/fixtures'
+import { PREVIEW_DOCUMENTS } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
-import type { KbDocument } from '@/types/domain'
+import type { ParseStatus, PublishStatus } from '@/types/domain'
 import { notifyApiError } from '@/utils/feedback'
 import { PARSE_LABELS, PARSE_TONES, PUBLISH_LABELS, PUBLISH_TONES } from '@/utils/labels'
 
+type DepartmentState = 'idle' | 'loading' | 'ready' | 'error'
+type ChipTone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info' | 'gold'
+
+interface DepartmentOption {
+  id: string
+  name: string
+}
+
+interface DocumentListItem {
+  id: string
+  title: string
+  deptId: string
+  topicId: string
+  status: ParseStatus | ''
+  publishStatus: PublishStatus | ''
+  versionNo: number | null
+  publishedVersionNo: number | null
+  revision: number | null
+  createdAt: string
+  updatedAt: string
+}
+
 interface DocumentPage {
-  items: KbDocument[]
+  items: DocumentListItem[]
   total: number
 }
 
-function mapRealDocument(item: Record<string, unknown>, index: number): KbDocument {
-  const deptIndex = Number(item.deptId)
-  const status = String(item.status ?? 'pending')
+interface UploadOutcome {
+  index: number
+  fileName: string
+  ok: boolean
+  message: string
+}
+
+const DECIMAL_ID = /^[1-9][0-9]{0,18}$/
+const MAX_BIGINT_TEXT = '9223372036854775807'
+const PREVIEW_DEPARTMENTS: DepartmentOption[] = Array.from(
+  new Set(PREVIEW_DOCUMENTS.map((item) => item.department.trim()).filter(Boolean)),
+).map((name) => ({ id: name, name }))
+
+function isPositiveId(value: string): boolean {
+  return DECIMAL_ID.test(value) && (value.length < 19 || value <= MAX_BIGINT_TEXT)
+}
+
+function parseDepartments(payload: unknown): DepartmentOption[] {
+  const options: DepartmentOption[] = []
+  const seen = new Set<string>()
+  for (const raw of extractItems<Record<string, unknown>>(payload)) {
+    const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+    const name = typeof raw.name === 'string' ? raw.name.trim() : ''
+    if (!isPositiveId(id) || !name || seen.has(id)) continue
+    seen.add(id)
+    options.push({ id, name })
+  }
+  return options
+}
+
+function textValue(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function nullableInt(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) ? value : null
+}
+
+function parseStatusOf(value: unknown): ParseStatus | '' {
+  return value === 'pending' || value === 'processing' || value === 'ready' || value === 'failed' ? value : ''
+}
+
+function publishStatusOf(value: unknown): PublishStatus | '' {
+  return value === 'draft' || value === 'published' || value === 'disabled' || value === 'deleted' ? value : ''
+}
+
+function mapRealDocument(item: Record<string, unknown>): DocumentListItem {
   return {
-    id: String(item.id ?? `document-${index + 1}`),
-    title: String(item.title ?? '未命名文档'),
-    department: DEPARTMENTS[deptIndex - 1] ?? `部门 ${String(item.deptId ?? '—')}`,
+    id: String(item.id ?? ''),
+    title: textValue(item.title) || '未命名文档',
+    deptId: String(item.deptId ?? ''),
     topicId: String(item.topicId ?? ''),
-    versionLabel: item.versionNo == null ? '待生成候选稿' : `第 ${String(item.versionNo)} 版候选稿`,
-    issuedOn: String(item.issuedOn ?? ''),
-    updatedAt: String(item.updatedAt ?? ''),
-    pages: 0,
-    chunkCount: Number(item.chunkCount ?? 0),
-    summary: '',
-    source: String(item.sourceUrl ?? ''),
-    owner: DEPARTMENTS[deptIndex - 1] ?? '',
-    parseStatus: status as KbDocument['parseStatus'],
-    publishStatus: String(item.publishStatus ?? 'draft') as KbDocument['publishStatus'],
-    chapters: [],
-    parseMessage: typeof item.errorMsg === 'string' ? item.errorMsg : undefined,
-    processingProgress: status === 'processing' ? 50 : status === 'ready' ? 100 : 0,
-    fileType: typeof item.fileType === 'string' ? item.fileType.toUpperCase() : undefined,
+    status: parseStatusOf(item.status),
+    publishStatus: publishStatusOf(item.publishStatus),
+    versionNo: nullableInt(item.versionNo),
+    publishedVersionNo: nullableInt(item.publishedVersionNo),
+    revision: nullableInt(item.revision),
+    createdAt: textValue(item.createdAt),
+    updatedAt: textValue(item.updatedAt),
+  }
+}
+
+function mapPreviewDocument(item: (typeof PREVIEW_DOCUMENTS)[number], index: number): DocumentListItem {
+  const matchedVersion = /第\s*(\d+)\s*版/.exec(item.versionLabel)
+  const versionNo = matchedVersion ? Number(matchedVersion[1]) : null
+  return {
+    id: item.id,
+    title: item.title,
+    deptId: item.department,
+    topicId: item.topicId,
+    status: item.parseStatus,
+    publishStatus: item.publishStatus,
+    versionNo,
+    publishedVersionNo: item.publishStatus === 'published' ? versionNo : null,
+    revision: index + 1,
+    createdAt: item.updatedAt,
+    updatedAt: item.updatedAt,
   }
 }
 
@@ -50,13 +127,96 @@ const auth = useAuthStore()
 const router = useRouter()
 const uploadInput = ref<HTMLInputElement | null>(null)
 const uploading = ref(false)
+const uploadDeptId = ref('')
+const uploadTopicId = ref('')
+const uploadResults = ref<UploadOutcome[]>([])
+const departments = ref<DepartmentOption[]>([])
+const departmentState = ref<DepartmentState>('idle')
+const departmentError = ref('')
+let uploadAttempt: { signature: string; key: string } | undefined
 const keyword = ref('')
 const appliedKeyword = ref('')
 const parseStatus = ref('')
 const publishStatus = ref('')
-const department = ref('')
+const departmentId = ref('')
 const page = ref(1)
 const pageSize = 8
+
+const departmentById = computed(() => new Map(departments.value.map((item) => [item.id, item.name])))
+
+async function loadDepartments(): Promise<void> {
+  if (auth.isPreview) {
+    departments.value = PREVIEW_DEPARTMENTS
+    departmentState.value = 'ready'
+    departmentError.value = ''
+    return
+  }
+  departmentState.value = 'loading'
+  departmentError.value = ''
+  try {
+    const payload = await apiGet<unknown>('/kb/departments')
+    const options = parseDepartments(payload)
+    if (!options.length) throw new Error('部门字典为空或格式异常')
+    departments.value = options
+    departmentState.value = 'ready'
+    if (departmentId.value && !options.some((item) => item.id === departmentId.value)) {
+      departmentId.value = ''
+    }
+    if (uploadDeptId.value && !options.some((item) => item.id === uploadDeptId.value)) {
+      uploadDeptId.value = ''
+    }
+  } catch (error) {
+    departments.value = []
+    departmentState.value = 'error'
+    departmentError.value =
+      error instanceof ApiError
+        ? `部门字典加载失败（${error.code}：${error.message}）`
+        : error instanceof Error
+          ? `部门字典加载失败：${error.message}`
+          : '部门字典加载失败'
+  }
+}
+
+onMounted(() => {
+  void loadDepartments()
+})
+
+function departmentLabel(deptId: string): string {
+  const name = departmentById.value.get(deptId)
+  if (name) return name
+  if (!deptId) return '—'
+  if (departmentState.value === 'error') return `部门 #${deptId}（部门字典不可用）`
+  if (departmentState.value === 'loading' || departmentState.value === 'idle') {
+    return `部门 #${deptId}（部门字典加载中）`
+  }
+  return `部门 #${deptId}`
+}
+
+function parseLabel(status: ParseStatus | ''): string {
+  return status ? PARSE_LABELS[status] : '状态未返回'
+}
+
+function parseTone(status: ParseStatus | ''): ChipTone {
+  return status ? PARSE_TONES[status] : 'neutral'
+}
+
+function publishLabel(status: PublishStatus | ''): string {
+  return status ? PUBLISH_LABELS[status] : '状态未返回'
+}
+
+function publishTone(status: PublishStatus | ''): ChipTone {
+  return status ? PUBLISH_TONES[status] : 'neutral'
+}
+
+function candidateVersionLabel(document: DocumentListItem): string {
+  return document.versionNo == null ? '候选版本待生成' : `候选版本 v${document.versionNo}`
+}
+
+function publishedVersionLabel(document: DocumentListItem): string {
+  return document.publishedVersionNo == null
+    ? '线上：未发布'
+    : `线上版本 v${document.publishedVersionNo}`
+}
 
 const { state, data, reload } = useApiData<DocumentPage>(async () => {
   if (auth.isPreview) {
@@ -66,8 +226,8 @@ const { state, data, reload } = useApiData<DocumentPage>(async () => {
         (!query || document.title.toLowerCase().includes(query) || document.id.toLowerCase().includes(query)) &&
         (!parseStatus.value || document.parseStatus === parseStatus.value) &&
         (!publishStatus.value || document.publishStatus === publishStatus.value) &&
-        (!department.value || document.department === department.value),
-    )
+        (!departmentId.value || document.department === departmentId.value),
+    ).map(mapPreviewDocument)
     const start = (page.value - 1) * pageSize
     return { items: rows.slice(start, start + pageSize), total: rows.length }
   }
@@ -75,10 +235,7 @@ const { state, data, reload } = useApiData<DocumentPage>(async () => {
   if (appliedKeyword.value) params.set('keyword', appliedKeyword.value)
   if (parseStatus.value) params.set('status', parseStatus.value)
   if (publishStatus.value) params.set('publishStatus', publishStatus.value)
-  if (department.value) {
-    const deptId = DEPARTMENTS.indexOf(department.value) + 1
-    if (deptId > 0) params.set('deptId', String(deptId))
-  }
+  if (departmentId.value) params.set('deptId', departmentId.value)
   params.set('page', String(page.value))
   params.set('pageSize', String(pageSize))
   const payload = await apiGet<unknown>(`/admin/documents?${params.toString()}`)
@@ -90,8 +247,8 @@ const { state, data, reload } = useApiData<DocumentPage>(async () => {
 const documents = computed(() => data.value?.items ?? [])
 const total = computed(() => data.value?.total ?? 0)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
-const readyCount = computed(() => documents.value.filter((item) => item.parseStatus === 'ready').length)
-const processingCount = computed(() => documents.value.filter((item) => ['pending', 'processing'].includes(item.parseStatus)).length)
+const readyCount = computed(() => documents.value.filter((item) => item.status === 'ready').length)
+const processingCount = computed(() => documents.value.filter((item) => item.status === 'pending' || item.status === 'processing').length)
 const publishedCount = computed(() => documents.value.filter((item) => item.publishStatus === 'published').length)
 
 function search(): void {
@@ -105,7 +262,7 @@ function reset(): void {
   appliedKeyword.value = ''
   parseStatus.value = ''
   publishStatus.value = ''
-  department.value = ''
+  departmentId.value = ''
   page.value = 1
   reload()
 }
@@ -117,7 +274,115 @@ function goPage(next: number): void {
 }
 
 function chooseFiles(): void {
+  if (uploading.value) return
+  if (!uploadTarget()) return
   uploadInput.value?.click()
+}
+
+function uploadTarget(): { deptId: string; topicId: string } | null {
+  const deptId = uploadDeptId.value.trim()
+  const topicId = uploadTopicId.value.trim()
+  if (
+    !deptId ||
+    departmentState.value !== 'ready' ||
+    !departments.value.some((item) => item.id === deptId)
+  ) {
+    ElMessage.warning('请先选择有效的责任部门（需等待部门字典加载完成）')
+    return null
+  }
+  if (!auth.isPreview && !isPositiveId(deptId)) {
+    ElMessage.warning('责任部门 ID 必须为正整数')
+    return null
+  }
+  if (!isPositiveId(topicId)) {
+    ElMessage.warning('主题 ID 必须为正整数，请填写数据库中已启用的真实主题 ID')
+    return null
+  }
+  return { deptId, topicId }
+}
+
+function uploadFailureLabel(code: string): string {
+  const labels: Record<string, string> = {
+    UNSUPPORTED_TYPE: '文件类型不支持（仅支持 PDF、DOCX、PPTX）',
+    TOO_LARGE: '文件超过 50 MB',
+    NO_TEXT: '文件无可用文本',
+    ENCRYPTED_FILE: '文件已加密，无法读取',
+    DUPLICATE_FILE: '文件内容已存在',
+    STORAGE_ERROR: '文件保存失败，请稍后重试',
+    UNKNOWN: '未返回失败原因',
+  }
+  return labels[code] ?? code
+}
+
+function buildUploadOutcomes(items: unknown[], files: File[]): UploadOutcome[] {
+  if (!Array.isArray(items) || !items.length) return []
+  const byIndex = new Map<number, Record<string, unknown>>()
+  items.forEach((raw, position) => {
+    if (!raw || typeof raw !== 'object') return
+    const item = raw as Record<string, unknown>
+    const indexValue = item.index
+    const index =
+      typeof indexValue === 'number' && Number.isInteger(indexValue) && indexValue >= 0 && indexValue < files.length
+        ? indexValue
+        : position
+    if (index < files.length && !byIndex.has(index)) byIndex.set(index, item)
+  })
+  if (!byIndex.size) return []
+  return files.map((file, index) => {
+    const fileName = file.name || `第 ${index + 1} 个文件`
+    const item = byIndex.get(index)
+    if (!item) {
+      return { index, fileName, ok: false, message: '上传失败：服务端未返回该文件处理结果' }
+    }
+    const documentId = typeof item.documentId === 'string' ? item.documentId : ''
+    if (documentId) {
+      const versionNo = nullableInt(item.versionNo)
+      const pendingText = item.status === 'pending' ? '待解析' : ''
+      const detail = [versionNo == null ? '' : `候选版本 v${versionNo}`, pendingText].filter(Boolean).join('，')
+      return {
+        index,
+        fileName,
+        ok: true,
+        message: `上传成功：文档 #${documentId}${detail ? `（${detail}）` : ''}`,
+      }
+    }
+    const code = typeof item.code === 'string' && item.code ? item.code : 'UNKNOWN'
+    const existingId = typeof item.existingId === 'string' ? item.existingId : ''
+    return {
+      index,
+      fileName,
+      ok: false,
+      message: `上传失败：${uploadFailureLabel(code)}${existingId ? `（已有文档 #${existingId}）` : ''}`,
+    }
+  })
+}
+
+function hasPerFileDetails(details: unknown[]): boolean {
+  return details.some(
+    (raw) => raw && typeof raw === 'object' && typeof (raw as Record<string, unknown>).index === 'number',
+  )
+}
+
+function reportUploadOutcomes(outcomes: UploadOutcome[]): void {
+  for (const outcome of outcomes) {
+    const message = `${outcome.fileName}：${outcome.message}`
+    if (outcome.ok) ElMessage.success(message)
+    else ElMessage.warning(message)
+  }
+}
+
+function uploadSignature(target: { deptId: string; topicId: string }, files: File[]): string {
+  return JSON.stringify([
+    target.deptId,
+    target.topicId,
+    ...files.map((file) => [file.name, file.size, file.lastModified, file.type]),
+  ])
+}
+
+function uploadMayHaveStarted(error: unknown): boolean {
+  return error instanceof ApiError && (
+    error.status === 0 || error.status >= 500 || error.code === 'IN_PROGRESS'
+  )
 }
 
 async function uploadFiles(event: Event): Promise<void> {
@@ -134,19 +399,46 @@ async function uploadFiles(event: Event): Promise<void> {
     ElMessage.warning(`${tooLarge.name} 超过 50 MB，请压缩或拆分后再上传`)
     return
   }
+  const target = uploadTarget()
+  if (!target) return
   if (auth.isPreview) {
-    ElMessage.success(`已校验 ${files.length} 个文件。预览模式不会上传或创建解析任务。`)
+    const deptName = departments.value.find((item) => item.id === target.deptId)?.name ?? target.deptId
+    ElMessage.success(`已校验 ${files.length} 个文件（${deptName}，主题 #${target.topicId}）。预览模式不会上传或创建解析任务。`)
     return
   }
   uploading.value = true
+  uploadResults.value = []
+  const signature = uploadSignature(target, files)
+  if (uploadAttempt?.signature !== signature) {
+    uploadAttempt = { signature, key: crypto.randomUUID() }
+  }
+  const idempotencyKey = uploadAttempt.key
   try {
     const body = new FormData()
+    body.append('deptId', target.deptId)
+    body.append('topicId', target.topicId)
     for (const file of files) body.append('files', file)
-    await apiPost('/admin/documents/upload', body)
-    ElMessage.success('文件已提交，系统将逐件校验并生成候选稿')
+    const payload = await apiPost<unknown>('/admin/documents/upload', body, {
+      headers: { 'Idempotency-Key': idempotencyKey },
+    })
+    uploadAttempt = undefined
+    const outcomes = buildUploadOutcomes(extractItems<unknown>(payload), files)
+    if (!outcomes.length) throw new Error('上传接口未返回逐件结果')
+    uploadResults.value = outcomes
+    reportUploadOutcomes(outcomes)
     page.value = 1
     await reload()
   } catch (error) {
+    if (error instanceof ApiError && error.status === 422 && Array.isArray(error.details) && hasPerFileDetails(error.details)) {
+      const outcomes = buildUploadOutcomes(error.details, files)
+      if (outcomes.length) {
+        uploadAttempt = undefined
+        uploadResults.value = outcomes
+        reportUploadOutcomes(outcomes)
+        return
+      }
+    }
+    if (!uploadMayHaveStarted(error)) uploadAttempt = undefined
     notifyApiError(error, '上传文档')
   } finally {
     uploading.value = false
@@ -166,7 +458,12 @@ async function uploadFiles(event: Event): Promise<void> {
           <AppIcon name="refresh" :size="15" />
           刷新
         </button>
-        <button type="button" class="btn btn-primary btn-sm" :disabled="uploading" @click="chooseFiles">
+        <button
+          type="button"
+          class="btn btn-primary btn-sm"
+          :disabled="uploading || departmentState !== 'ready'"
+          @click="chooseFiles"
+        >
           <AppIcon name="upload" :size="15" />
           {{ uploading ? '上传中…' : '上传文档' }}
         </button>
@@ -175,7 +472,7 @@ async function uploadFiles(event: Event): Promise<void> {
           class="sr-only"
           type="file"
           multiple
-          accept=".pdf,.docx,.md,.markdown,.txt"
+          accept=".pdf,.docx,.pptx"
           @change="uploadFiles"
         />
       </template>
@@ -201,6 +498,69 @@ async function uploadFiles(event: Event): Promise<void> {
     </div>
 
     <section class="panel docs-panel">
+      <div class="docs-upload-panel" data-testid="upload-config">
+        <label class="field docs-upload-dept">
+          <span>上传责任部门</span>
+          <select
+            v-model="uploadDeptId"
+            class="select"
+            aria-label="上传责任部门"
+            :disabled="departmentState !== 'ready' || uploading"
+          >
+            <option value="">
+              {{
+                departmentState === 'ready'
+                  ? '请选择上传部门'
+                  : departmentState === 'loading'
+                    ? '部门字典加载中…'
+                    : departmentState === 'error'
+                      ? '部门字典加载失败'
+                      : '部门字典未加载'
+              }}
+            </option>
+            <option v-for="item in departments" :key="item.id" :value="item.id">{{ item.name }}</option>
+          </select>
+        </label>
+        <label class="field docs-upload-topic">
+          <span>上传主题 ID（正整数）</span>
+          <input
+            v-model="uploadTopicId"
+            class="input"
+            type="text"
+            inputmode="numeric"
+            maxlength="19"
+            aria-label="上传主题 ID"
+            placeholder="填写已启用主题的数字 ID"
+            :disabled="uploading"
+          />
+          <small>主题字典接口暂未提供，请填写数据库中已启用的真实主题 ID（正整数），不会使用示例主题编号。</small>
+        </label>
+      </div>
+      <div class="docs-dict-status" role="status" data-testid="department-dict-status">
+        <template v-if="departmentState === 'loading'">部门字典加载中（GET /kb/departments）…</template>
+        <template v-else-if="departmentState === 'error'">
+          <span>{{ departmentError }}</span>
+          <button type="button" class="btn btn-ghost btn-sm" @click="loadDepartments">重试加载部门字典</button>
+        </template>
+        <template v-else-if="departmentState === 'ready' && auth.isPreview">预览模式：部门选项来自本地预览文档。</template>
+        <template v-else-if="departmentState === 'ready'">部门字典已从 API-025 加载，共 {{ departments.length }} 项。</template>
+      </div>
+      <div v-if="uploadResults.length" class="docs-upload-results" data-testid="upload-results" role="status">
+        <strong>本次上传逐件结果</strong>
+        <ul>
+          <li
+            v-for="outcome in uploadResults"
+            :key="`${outcome.index}-${outcome.fileName}`"
+            :class="outcome.ok ? 'is-ok' : 'is-failed'"
+          >
+            <StatusChip :label="outcome.ok ? '已受理' : '未通过'" :tone="outcome.ok ? 'ok' : 'danger'" />
+            <span>
+              <strong>{{ outcome.fileName }}</strong>
+              <small>{{ outcome.message }}</small>
+            </span>
+          </li>
+        </ul>
+      </div>
       <div class="docs-toolbar">
         <form class="docs-toolbar__query" @submit.prevent="search">
           <AppIcon name="search" :size="16" />
@@ -220,9 +580,25 @@ async function uploadFiles(event: Event): Promise<void> {
           <option value="disabled">已停用</option>
           <option value="deleted">已删除</option>
         </select>
-        <select v-model="department" class="select" aria-label="责任部门" @change="search">
-          <option value="">全部部门</option>
-          <option v-for="item in DEPARTMENTS" :key="item" :value="item">{{ item }}</option>
+        <select
+          v-model="departmentId"
+          class="select"
+          aria-label="责任部门"
+          :disabled="departmentState !== 'ready'"
+          @change="search"
+        >
+          <option value="">
+            {{
+              departmentState === 'ready'
+                ? '全部部门'
+                : departmentState === 'loading'
+                  ? '部门字典加载中…'
+                  : departmentState === 'error'
+                    ? '部门字典加载失败'
+                    : '全部部门'
+            }}
+          </option>
+          <option v-for="item in departments" :key="item.id" :value="item.id">{{ item.name }}</option>
         </select>
         <button type="button" class="btn btn-ghost btn-sm" @click="reset">
           <AppIcon name="x" :size="14" />
@@ -251,23 +627,26 @@ async function uploadFiles(event: Event): Promise<void> {
                     <span class="doc-icon"><AppIcon name="file" :size="17" /></span>
                     <div>
                       <strong>{{ document.title }}</strong>
-                      <small>{{ topicName(document.topicId) }} · {{ document.pages }} 页 · {{ document.chunkCount }} 段</small>
+                      <small>
+                        文档编号 {{ document.id || '—' }} · 主题 #{{ document.topicId || '—' }} · 修订号
+                        {{ document.revision ?? '—' }}
+                      </small>
                     </div>
                   </div>
                 </td>
-                <td>{{ document.department }}</td>
+                <td>{{ departmentLabel(document.deptId) }}</td>
                 <td>
-                  <StatusChip :label="PARSE_LABELS[document.parseStatus] || document.parseStatus" :tone="PARSE_TONES[document.parseStatus] || 'neutral'" />
-                  <div v-if="document.processingProgress != null" class="progress-track" :title="`解析进度 ${document.processingProgress}%`">
-                    <span :style="{ width: `${document.processingProgress}%` }"></span>
-                  </div>
+                  <StatusChip :label="parseLabel(document.status)" :tone="parseTone(document.status)" />
                 </td>
-                <td><StatusChip :label="PUBLISH_LABELS[document.publishStatus] || document.publishStatus" :tone="PUBLISH_TONES[document.publishStatus] || 'neutral'" /></td>
+                <td><StatusChip :label="publishLabel(document.publishStatus)" :tone="publishTone(document.publishStatus)" /></td>
                 <td>
-                  <span class="cell-strong">{{ document.versionLabel || '待确认' }}</span>
-                  <small class="cell-sub">{{ document.issuedOn || '发布日期待确认' }}</small>
+                  <span class="cell-strong">{{ candidateVersionLabel(document) }}</span>
+                  <small class="cell-sub">{{ publishedVersionLabel(document) }}</small>
                 </td>
-                <td class="cell-muted">{{ document.updatedAt }}</td>
+                <td class="cell-muted">
+                  <span>{{ document.updatedAt || '—' }}</span>
+                  <small class="cell-sub">创建于 {{ document.createdAt || '—' }}</small>
+                </td>
                 <td>
                   <RouterLink :to="`/admin/docs/${document.id}`" class="row-link" @click.stop>
                     查看
@@ -305,7 +684,7 @@ async function uploadFiles(event: Event): Promise<void> {
 
     <p class="admin-docs__note">
       <AppIcon name="info" :size="15" />
-      上传约束：单次 1–10 份、单份不超过 50 MB，支持 PDF、DOCX、Markdown 与纯文本。单件校验失败不影响同一批次其他文件，处理结果以服务端逐件回执为准。
+      上传约束：单次 1–10 份、单份不超过 50 MB，仅支持文本 PDF（.pdf）、DOCX（.docx）与 PPTX（.pptx）。上传须先选择真实部门并填写已启用主题的数字 ID；单件校验失败不影响同一批次其他文件，处理结果以服务端逐件回执为准。
     </p>
   </div>
 </template>
@@ -376,6 +755,77 @@ async function uploadFiles(event: Event): Promise<void> {
 
 .docs-panel {
   overflow: hidden;
+}
+
+.docs-upload-panel {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  padding: 0.9rem 1rem 0.4rem;
+  border-bottom: 1px solid var(--line);
+  background: #fbf7ef;
+}
+
+.docs-upload-dept {
+  min-width: 14rem;
+}
+
+.docs-upload-topic {
+  flex: 1 1 18rem;
+}
+
+.docs-upload-panel .field small {
+  color: var(--muted);
+  font-size: 0.63rem;
+  line-height: 1.5;
+}
+
+.docs-dict-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.35rem 1rem;
+  color: var(--muted);
+  font-size: 0.66rem;
+  border-bottom: 1px solid var(--line);
+  background: #fffdf8;
+}
+
+.docs-upload-results {
+  padding: 0.65rem 1rem;
+  border-bottom: 1px solid var(--line);
+  background: #fffdf8;
+}
+
+.docs-upload-results > strong {
+  display: block;
+  margin-bottom: 0.35rem;
+  color: var(--ink);
+  font-size: 0.72rem;
+}
+
+.docs-upload-results ul {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docs-upload-results li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  font-size: 0.69rem;
+}
+
+.docs-upload-results li small {
+  display: block;
+  margin-top: 0.1rem;
+  color: var(--muted);
+  font-size: 0.64rem;
 }
 
 .docs-toolbar {

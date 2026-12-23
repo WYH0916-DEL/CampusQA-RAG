@@ -1,20 +1,64 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
-import { apiDelete, apiGet, apiPatch, apiPost } from '@/api/http'
+import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
-import { DEPARTMENTS, TOPICS, findDocument, topicName } from '@/data/fixtures'
+import { PREVIEW_DOCUMENTS, findDocument } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
-import type { KbDocument } from '@/types/domain'
+import type { KbDocument, ParseStatus, PublishStatus } from '@/types/domain'
 import { notifyApiError } from '@/utils/feedback'
 import { PARSE_LABELS, PARSE_TONES, PUBLISH_LABELS, PUBLISH_TONES } from '@/utils/labels'
+
+type DepartmentState = 'idle' | 'loading' | 'ready' | 'error'
+type ChipTone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info' | 'gold'
+
+interface DepartmentOption {
+  id: string
+  name: string
+}
+
+interface AdminPolicy {
+  validFrom: string | null
+  validTo: string | null
+  audiences: string[]
+  grades: number[]
+  campuses: string[]
+  supersedesId: string | null
+}
+
+interface AdminDocumentDetail {
+  id: string
+  title: string
+  deptId: string
+  topicId: string
+  status: ParseStatus | ''
+  publishStatus: PublishStatus | ''
+  versionNo: number | null
+  publishedVersionNo: number | null
+  revision: number | null
+  createdAt: string
+  updatedAt: string
+  uploadedBy: string
+  fileName: string
+  fileType: string
+  fileSize: number | null
+  progress: number | null
+  step: string
+  errorCode: string | null
+  errorMsg: string | null
+  policy: AdminPolicy
+  policyNo: string | null
+  sourceUrl: string | null
+  issuedOn: string | null
+  chunkCount: number | null
+}
 
 interface AdminChunk {
   id: string
@@ -30,39 +74,137 @@ interface VersionRow {
   id: string
   versionNo: number
   label: string
-  status: KbDocument['publishStatus']
+  status: PublishStatus
   createdAt: string
   note: string
 }
 
-function mapRealDocument(record: Record<string, unknown>): KbDocument {
-  const status = String(record.status ?? 'pending')
-  const policy =
-    record.policy && typeof record.policy === 'object'
-      ? (record.policy as Record<string, unknown>)
-      : {}
-  const deptIndex = Number(record.deptId)
+const DECIMAL_ID = /^[1-9][0-9]{0,18}$/
+const MAX_BIGINT_TEXT = '9223372036854775807'
+const PREVIEW_DEPARTMENTS: DepartmentOption[] = Array.from(
+  new Set(PREVIEW_DOCUMENTS.map((item) => item.department.trim()).filter(Boolean)),
+).map((name) => ({ id: name, name }))
+
+function isPositiveId(value: string): boolean {
+  return DECIMAL_ID.test(value) && (value.length < 19 || value <= MAX_BIGINT_TEXT)
+}
+
+function textValue(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function nullableInt(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) ? value : null
+}
+
+function parseStatusOf(value: unknown): ParseStatus | '' {
+  return value === 'pending' || value === 'processing' || value === 'ready' || value === 'failed' ? value : ''
+}
+
+function publishStatusOf(value: unknown): PublishStatus | '' {
+  return value === 'draft' || value === 'published' || value === 'disabled' || value === 'deleted' ? value : ''
+}
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+}
+
+function integerArray(value: unknown): number[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is number => typeof item === 'number' && Number.isInteger(item))
+    : []
+}
+
+function mapPolicy(raw: unknown): AdminPolicy {
+  const record = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  return {
+    validFrom: typeof record.validFrom === 'string' && record.validFrom ? record.validFrom : null,
+    validTo: typeof record.validTo === 'string' && record.validTo ? record.validTo : null,
+    audiences: stringArray(record.audiences),
+    grades: integerArray(record.grades),
+    campuses: stringArray(record.campuses),
+    supersedesId:
+      typeof record.supersedesId === 'string' && record.supersedesId ? record.supersedesId : null,
+  }
+}
+
+function parseDepartments(payload: unknown): DepartmentOption[] {
+  const options: DepartmentOption[] = []
+  const seen = new Set<string>()
+  for (const raw of extractItems<Record<string, unknown>>(payload)) {
+    const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+    const name = typeof raw.name === 'string' ? raw.name.trim() : ''
+    if (!isPositiveId(id) || !name || seen.has(id)) continue
+    seen.add(id)
+    options.push({ id, name })
+  }
+  return options
+}
+
+function mapRealDocument(record: Record<string, unknown>): AdminDocumentDetail {
   return {
     id: String(record.id ?? ''),
-    title: String(record.title ?? '未命名文档'),
-    department: DEPARTMENTS[deptIndex - 1] ?? String(record.deptId ?? ''),
+    title: textValue(record.title),
+    deptId: String(record.deptId ?? ''),
     topicId: String(record.topicId ?? ''),
-    versionLabel: record.versionNo == null ? '待生成候选稿' : `第 ${String(record.versionNo)} 版候选稿`,
-    issuedOn: String(record.issuedOn ?? ''),
-    validFrom: typeof policy.validFrom === 'string' ? policy.validFrom : null,
-    validTo: typeof policy.validTo === 'string' ? policy.validTo : null,
-    updatedAt: String(record.updatedAt ?? ''),
-    pages: 0,
-    chunkCount: Number(record.chunkCount ?? 0),
-    summary: '',
-    source: String(record.sourceUrl ?? ''),
-    owner: DEPARTMENTS[deptIndex - 1] ?? `部门 ${String(record.deptId ?? '—')}`,
-    parseStatus: status as KbDocument['parseStatus'],
-    publishStatus: String(record.publishStatus ?? 'draft') as KbDocument['publishStatus'],
-    chapters: [],
-    parseMessage: typeof record.errorMsg === 'string' ? record.errorMsg : undefined,
-    processingProgress: status === 'processing' ? Number(record.progress ?? 50) : status === 'ready' ? 100 : 0,
-    fileType: typeof record.fileType === 'string' ? record.fileType.toUpperCase() : undefined,
+    status: parseStatusOf(record.status),
+    publishStatus: publishStatusOf(record.publishStatus),
+    versionNo: nullableInt(record.versionNo),
+    publishedVersionNo: nullableInt(record.publishedVersionNo),
+    revision: nullableInt(record.revision),
+    createdAt: textValue(record.createdAt),
+    updatedAt: textValue(record.updatedAt),
+    uploadedBy: String(record.uploadedBy ?? ''),
+    fileName: textValue(record.fileName),
+    fileType: textValue(record.fileType).toUpperCase(),
+    fileSize: nullableInt(record.fileSize),
+    progress: nullableInt(record.progress),
+    step: textValue(record.step),
+    errorCode: typeof record.errorCode === 'string' ? record.errorCode : null,
+    errorMsg: typeof record.errorMsg === 'string' ? record.errorMsg : null,
+    policy: mapPolicy(record.policy),
+    policyNo: typeof record.policyNo === 'string' ? record.policyNo : null,
+    sourceUrl: typeof record.sourceUrl === 'string' ? record.sourceUrl : null,
+    issuedOn: typeof record.issuedOn === 'string' ? record.issuedOn : null,
+    chunkCount: nullableInt(record.chunkCount),
+  }
+}
+
+function mapPreviewDocument(record: KbDocument): AdminDocumentDetail {
+  const matchedVersion = /第\s*(\d+)\s*版/.exec(record.versionLabel)
+  const versionNo = matchedVersion ? Number(matchedVersion[1]) : null
+  return {
+    id: record.id,
+    title: record.title,
+    deptId: record.department,
+    topicId: record.topicId,
+    status: record.parseStatus,
+    publishStatus: record.publishStatus,
+    versionNo,
+    publishedVersionNo: record.publishStatus === 'published' ? versionNo : null,
+    revision: 1,
+    createdAt: record.updatedAt,
+    updatedAt: record.updatedAt,
+    uploadedBy: '',
+    fileName: '',
+    fileType: record.fileType ?? '',
+    fileSize: null,
+    progress: record.processingProgress ?? null,
+    step: record.parseStatus,
+    errorCode: null,
+    errorMsg: record.parseMessage ?? null,
+    policy: {
+      validFrom: record.validFrom ?? null,
+      validTo: record.validTo ?? null,
+      audiences: [],
+      grades: [],
+      campuses: [],
+      supersedesId: null,
+    },
+    policyNo: null,
+    sourceUrl: record.source || null,
+    issuedOn: record.issuedOn || null,
+    chunkCount: record.chunkCount,
   }
 }
 
@@ -75,18 +217,90 @@ const parseProgress = ref<number | null>(null)
 const chunkDialogOpen = ref(false)
 const savingChunk = ref(false)
 const editingChunkId = ref('')
+const editingChunkRevision = ref(0)
 const chunkEditContent = ref('')
 const chunkEditReason = ref('')
+const departments = ref<DepartmentOption[]>([])
+const departmentState = ref<DepartmentState>('idle')
+const departmentError = ref('')
+
+const departmentById = computed(() => new Map(departments.value.map((item) => [item.id, item.name])))
+
+async function loadDepartments(): Promise<void> {
+  if (auth.isPreview) {
+    departments.value = PREVIEW_DEPARTMENTS
+    departmentState.value = 'ready'
+    departmentError.value = ''
+    return
+  }
+  departmentState.value = 'loading'
+  departmentError.value = ''
+  try {
+    const payload = await apiGet<unknown>('/kb/departments')
+    const options = parseDepartments(payload)
+    if (!options.length) throw new Error('部门字典为空或格式异常')
+    departments.value = options
+    departmentState.value = 'ready'
+  } catch (error) {
+    departments.value = []
+    departmentState.value = 'error'
+    departmentError.value =
+      error instanceof ApiError
+        ? `部门字典加载失败（${error.code}：${error.message}）`
+        : error instanceof Error
+          ? `部门字典加载失败：${error.message}`
+          : '部门字典加载失败'
+  }
+}
+
+onMounted(() => {
+  void loadDepartments()
+})
+
+function departmentLabel(deptId: string): string {
+  const name = departmentById.value.get(deptId)
+  if (name) return name
+  if (!deptId) return '—'
+  if (departmentState.value === 'error') return `部门 #${deptId}（部门字典不可用）`
+  if (departmentState.value === 'loading' || departmentState.value === 'idle') {
+    return `部门 #${deptId}（部门字典加载中）`
+  }
+  return `部门 #${deptId}`
+}
+
+function parseLabel(status: ParseStatus | ''): string {
+  return status ? PARSE_LABELS[status] : '状态未返回'
+}
+
+function parseTone(status: ParseStatus | ''): ChipTone {
+  return status ? PARSE_TONES[status] : 'neutral'
+}
+
+function publishLabel(status: PublishStatus | ''): string {
+  return status ? PUBLISH_LABELS[status] : '状态未返回'
+}
+
+function publishTone(status: PublishStatus | ''): ChipTone {
+  return status ? PUBLISH_TONES[status] : 'neutral'
+}
+
+function candidateVersionLabel(document: AdminDocumentDetail): string {
+  return document.versionNo == null ? '候选版本待生成' : `候选版本 v${document.versionNo}`
+}
+
+function publishedVersionLabel(document: AdminDocumentDetail): string {
+  return document.publishedVersionNo == null
+    ? '线上：未发布'
+    : `线上版本 v${document.publishedVersionNo}`
+}
 
 const form = reactive({
   title: '',
-  department: '',
+  deptId: '',
   topicId: '',
-  versionLabel: '',
   issuedOn: '',
   validFrom: '',
   validTo: '',
-  summary: '',
   sourceUrl: '',
 })
 
@@ -127,11 +341,11 @@ function buildPreviewVersions(document: KbDocument): VersionRow[] {
   ]
 }
 
-const documentResult = useApiData<KbDocument>(async () => {
+const documentResult = useApiData<AdminDocumentDetail>(async () => {
   if (auth.isPreview) {
     const found = findDocument(documentId.value)
     if (!found) throw new Error('未找到该文档，请返回工作台确认编号。')
-    return JSON.parse(JSON.stringify(found)) as KbDocument
+    return mapPreviewDocument(found)
   }
   const payload = await apiGet<unknown>(`/admin/documents/${documentId.value}`)
   const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
@@ -167,7 +381,7 @@ const versionsResult = useApiData<VersionRow[]>(async () => {
     id: String(item.id ?? ''),
     versionNo: Number(item.versionNo ?? index + 1),
     label: item.publishedAt ? '已发布记录' : String(item.changeType ?? `第 ${index + 1} 版`),
-    status: (item.publishedAt ? 'published' : 'draft') as KbDocument['publishStatus'],
+    status: item.publishedAt ? 'published' : 'draft',
     createdAt: String(item.createdAt ?? item.updatedAt ?? ''),
     note: String(item.summary ?? ''),
   }))
@@ -178,15 +392,14 @@ watch(
   (value) => {
     if (!value) return
     form.title = value.title
-    form.department = value.department
+    form.deptId = value.deptId
     form.topicId = value.topicId
-    form.versionLabel = value.versionLabel
     form.issuedOn = value.issuedOn ?? ''
-    form.validFrom = value.validFrom ?? ''
-    form.validTo = value.validTo ?? ''
-    form.summary = value.summary
-    form.sourceUrl = value.source || ''
-    parseProgress.value = value.processingProgress ?? null
+    form.validFrom = value.policy.validFrom ?? ''
+    form.validTo = value.policy.validTo ?? ''
+    form.sourceUrl = value.sourceUrl ?? ''
+    parseProgress.value =
+      value.progress == null ? null : Math.max(0, Math.min(100, value.progress))
   },
   { immediate: true },
 )
@@ -203,9 +416,10 @@ watch(
 
 function checkRequired(): string | null {
   if (!form.title.trim()) return '请填写文档标题'
-  if (!form.department) return '请选择责任部门'
-  if (!form.topicId) return '请选择咨询主题'
-  if (!form.versionLabel.trim()) return '请填写版本标识'
+  if (!form.deptId.trim()) return '请选择责任部门'
+  if (!auth.isPreview && !isPositiveId(form.deptId.trim())) return '责任部门 ID 必须为正整数'
+  if (!form.topicId.trim()) return '请填写咨询主题 ID'
+  if (!auth.isPreview && !isPositiveId(form.topicId.trim())) return '咨询主题 ID 必须为正整数'
   if (!auth.isPreview) {
     if (!form.issuedOn) return '请填写发布日期'
     if (!form.sourceUrl.trim()) return '请填写原文来源地址'
@@ -216,34 +430,51 @@ function checkRequired(): string | null {
 }
 
 async function saveMetadata(): Promise<void> {
-  if (!document.value || actionBusy.value) return
+  const current = document.value
+  if (!current || actionBusy.value) return
   const problem = checkRequired()
   if (problem) {
     ElMessage.warning(problem)
     return
   }
+  const policy: AdminPolicy = {
+    ...current.policy,
+    validFrom: form.validFrom || null,
+    validTo: form.validTo || null,
+    audiences: [...current.policy.audiences],
+    grades: [...current.policy.grades],
+    campuses: [...current.policy.campuses],
+  }
   const payload = {
     title: form.title.trim(),
-    deptId: String(DEPARTMENTS.indexOf(form.department) + 1) || form.department,
-    topicId: form.topicId,
+    deptId: form.deptId.trim(),
+    topicId: form.topicId.trim(),
     issuedOn: form.issuedOn || null,
     sourceUrl: form.sourceUrl.trim() || null,
-    policy: {
-      validFrom: form.validFrom || null,
-      validTo: form.validTo || null,
-      audiences: [],
-      grades: [],
-      campuses: [],
-    },
+    policy,
   }
   if (auth.isPreview) {
-    documentResult.data.value = { ...document.value, title: form.title.trim(), department: form.department, topicId: form.topicId, versionLabel: form.versionLabel.trim(), issuedOn: form.issuedOn, validFrom: form.validFrom || null, validTo: form.validTo || null, summary: form.summary.trim() }
+    documentResult.data.value = {
+      ...current,
+      title: payload.title,
+      deptId: payload.deptId,
+      topicId: payload.topicId,
+      issuedOn: payload.issuedOn,
+      sourceUrl: payload.sourceUrl,
+      policy,
+    }
     ElMessage.success('已保存到本地预览（不会修改真实文档）')
+    return
+  }
+  if (current.revision == null) {
+    ElMessage.warning('文档修订号未返回，请刷新后重试')
     return
   }
   actionBusy.value = 'save'
   try {
-    await apiPatch(`/admin/documents/${documentId.value}`, payload)
+    await apiPatch(`/admin/documents/${documentId.value}`, payload, {
+      headers: { 'If-Match': String(current.revision) },
+    })
     await documentResult.reload()
     ElMessage.success('文档元数据已保存')
   } catch (error) {
@@ -256,7 +487,7 @@ async function saveMetadata(): Promise<void> {
 async function publishDocument(): Promise<void> {
   const current = document.value
   if (!current || actionBusy.value) return
-  if (current.parseStatus !== 'ready') {
+  if (current.status !== 'ready') {
     ElMessage.warning('解析未完成或失败，不能发布当前候选稿')
     return
   }
@@ -265,7 +496,7 @@ async function publishDocument(): Promise<void> {
     return
   }
   if (auth.isPreview) {
-    if (current.parseStatus === 'ready') {
+    if (current.status === 'ready') {
       documentResult.data.value = { ...current, publishStatus: 'published', updatedAt: '2026-12-22' }
       ElMessage.success('本地预览：已模拟发布当前候选稿')
     }
@@ -278,7 +509,20 @@ async function publishDocument(): Promise<void> {
   }
   actionBusy.value = 'publish'
   try {
-    await apiPost(`/admin/documents/${documentId.value}/publish`, { versionNo: versionsResult.data.value?.[0]?.versionNo ?? 1 })
+    if (current.versionNo == null) {
+      ElMessage.warning('当前文档没有可发布的候选版本号')
+      return
+    }
+    if (current.revision == null) {
+      ElMessage.warning('文档修订号未返回，请刷新后重试')
+      return
+    }
+    await apiPost(`/admin/documents/${documentId.value}/publish`, { versionNo: current.versionNo }, {
+      headers: {
+        'If-Match': String(current.revision),
+        'Idempotency-Key': crypto.randomUUID(),
+      },
+    })
     await documentResult.reload()
     ElMessage.success('发布成功')
   } catch (error) {
@@ -314,7 +558,16 @@ async function disableDocument(): Promise<void> {
   }
   actionBusy.value = 'disable'
   try {
-    await apiPost(`/admin/documents/${documentId.value}/disable`, { reason })
+    if (current.revision == null) {
+      ElMessage.warning('文档修订号未返回，请刷新后重试')
+      return
+    }
+    await apiPost(`/admin/documents/${documentId.value}/disable`, { reason }, {
+      headers: {
+        'If-Match': String(current.revision),
+        'Idempotency-Key': crypto.randomUUID(),
+      },
+    })
     await documentResult.reload()
     ElMessage.success('文档已停用')
   } catch (error) {
@@ -327,7 +580,7 @@ async function disableDocument(): Promise<void> {
 async function reprocessDocument(): Promise<void> {
   const current = document.value
   if (!current || actionBusy.value) return
-  if (current.parseStatus === 'processing') {
+  if (current.status === 'processing') {
     ElMessage.info('该文档正在解析中，请等待当前任务完成')
     return
   }
@@ -342,7 +595,16 @@ async function reprocessDocument(): Promise<void> {
   }
   actionBusy.value = 'reprocess'
   try {
-    await apiPost(`/admin/documents/${documentId.value}/reprocess`, {})
+    if (current.revision == null) {
+      ElMessage.warning('文档修订号未返回，请刷新后重试')
+      return
+    }
+    await apiPost(`/admin/documents/${documentId.value}/reprocess`, {}, {
+      headers: {
+        'If-Match': String(current.revision),
+        'Idempotency-Key': crypto.randomUUID(),
+      },
+    })
     await documentResult.reload()
     ElMessage.success('已提交重新处理任务')
   } catch (error) {
@@ -354,6 +616,7 @@ async function reprocessDocument(): Promise<void> {
 
 function openChunkEdit(chunk: AdminChunk): void {
   editingChunkId.value = chunk.id
+  editingChunkRevision.value = chunk.revision
   chunkEditContent.value = chunk.content
   chunkEditReason.value = ''
   chunkDialogOpen.value = true
@@ -381,10 +644,14 @@ async function saveChunkEdit(): Promise<void> {
   }
   savingChunk.value = true
   try {
-    await apiPatch(`/admin/chunks/${editingChunkId.value}`, {
-      content: chunkEditContent.value.trim(),
-      reason: chunkEditReason.value.trim(),
-    })
+    await apiPatch(
+      `/admin/chunks/${editingChunkId.value}`,
+      {
+        content: chunkEditContent.value.trim(),
+        reason: chunkEditReason.value.trim(),
+      },
+      { headers: { 'If-Match': String(editingChunkRevision.value) } },
+    )
     chunkDialogOpen.value = false
     await chunksResult.reload()
     ElMessage.success('候选分块已保存')
@@ -407,7 +674,9 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
     return
   }
   try {
-    await apiDelete(`/admin/chunks/${chunk.id}`)
+    await apiDelete(`/admin/chunks/${chunk.id}`, {
+      headers: { 'If-Match': String(chunk.revision) },
+    })
     await chunksResult.reload()
     ElMessage.success('候选分块已移除')
   } catch (error) {
@@ -423,7 +692,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
       back-label="返回文档工作台"
       eyebrow="Document review"
       :title="document?.title || '文档详情'"
-      :description="document ? `${document.department} · ${topicName(document.topicId)} · ${document.versionLabel}` : '查看处理稿状态、分块候选与版本记录。'"
+      :description="document ? `${departmentLabel(document.deptId)} · 主题 #${document.topicId || '—'} · ${candidateVersionLabel(document)} · ${publishedVersionLabel(document)}` : '查看处理稿状态、分块候选与版本记录。'"
     >
       <template #actions>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="actionBusy === 'reprocess'" @click="reprocessDocument">
@@ -444,12 +713,15 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
       <template v-if="document">
         <section class="doc-status-strip panel">
           <div class="doc-status-strip__main">
-            <StatusChip :label="PARSE_LABELS[document.parseStatus] || document.parseStatus" :tone="PARSE_TONES[document.parseStatus] || 'neutral'" />
-            <StatusChip :label="PUBLISH_LABELS[document.publishStatus] || document.publishStatus" :tone="PUBLISH_TONES[document.publishStatus] || 'neutral'" />
-            <span class="doc-status-strip__meta">{{ document.fileType || '文件类型未返回' }} · {{ document.pages }} 页 · {{ document.chunkCount }} 个分块</span>
+            <StatusChip :label="parseLabel(document.status)" :tone="parseTone(document.status)" />
+            <StatusChip :label="publishLabel(document.publishStatus)" :tone="publishTone(document.publishStatus)" />
+            <span class="doc-status-strip__meta">
+              {{ document.fileName || '文件名未返回' }} · {{ document.fileType || '文件类型未返回' }} ·
+              {{ document.chunkCount ?? '—' }} 个分块
+            </span>
           </div>
-          <div v-if="document.parseMessage || parseProgress != null" class="doc-status-strip__message">
-            <span>{{ document.parseMessage || `解析进度 ${parseProgress ?? 0}%` }}</span>
+          <div v-if="document.errorMsg || parseProgress != null" class="doc-status-strip__message">
+            <span>{{ document.errorMsg || `解析进度 ${parseProgress ?? 0}%` }}</span>
             <div v-if="parseProgress != null" class="progress-track"><span :style="{ width: `${parseProgress}%` }"></span></div>
           </div>
         </section>
@@ -489,19 +761,40 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
               <div class="form-grid form-grid--pair">
                 <label class="field">
                   <span>责任部门</span>
-                  <select v-model="form.department" class="select">
-                    <option v-for="item in DEPARTMENTS" :key="item" :value="item">{{ item }}</option>
+                  <select
+                    v-model="form.deptId"
+                    class="select"
+                    aria-label="责任部门"
+                    :disabled="departmentState === 'loading'"
+                  >
+                    <option
+                      v-if="form.deptId && !departments.some((item) => item.id === form.deptId)"
+                      :value="form.deptId"
+                    >
+                      部门 #{{ form.deptId }}
+                    </option>
+                    <option v-for="item in departments" :key="item.id" :value="item.id">{{ item.name }}</option>
                   </select>
+                  <small v-if="departmentState === 'error'" role="status">
+                    {{ departmentError }}
+                    <button type="button" class="btn btn-ghost btn-sm" @click="loadDepartments">重试</button>
+                  </small>
+                  <small v-else-if="departmentState === 'loading'" role="status">
+                    部门字典加载中（GET /kb/departments）…
+                  </small>
                 </label>
                 <label class="field">
-                  <span>咨询主题</span>
-                  <select v-model="form.topicId" class="select">
-                    <option v-for="item in TOPICS" :key="item.id" :value="item.id">{{ item.name }}</option>
-                  </select>
-                </label>
-                <label class="field">
-                  <span>版本标识</span>
-                  <input v-model="form.versionLabel" class="input" type="text" placeholder="例如：2026 修订 · 第 2 版" />
+                  <span>咨询主题 ID</span>
+                  <input
+                    v-model="form.topicId"
+                    class="input"
+                    type="text"
+                    inputmode="numeric"
+                    maxlength="19"
+                    aria-label="咨询主题 ID"
+                    placeholder="请输入启用主题的数字 ID"
+                  />
+                  <small>主题字典接口暂未提供，请填写数据库中已启用的真实主题 ID（正整数）。</small>
                 </label>
                 <label class="field">
                   <span>发布日期</span>
@@ -528,10 +821,13 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                   <small>留空表示长期有效；是否适用仍以政策原文与咨询日期为准。</small>
                 </label>
               </div>
-              <label class="field field--full">
-                <span>内容摘要</span>
-                <textarea v-model="form.summary" class="textarea" rows="3" maxlength="500"></textarea>
-              </label>
+              <p class="field field--full detail-version-summary">
+                <span>版本信息</span>
+                <strong>
+                  {{ candidateVersionLabel(document) }} · {{ publishedVersionLabel(document) }} · 修订号
+                  {{ document.revision ?? '—' }}
+                </strong>
+              </p>
               <div class="form-actions">
                 <RouterLink :to="`/kb/${document.id}`" class="btn btn-ghost btn-sm" target="_blank">
                   <AppIcon name="external" :size="15" />
@@ -549,9 +845,9 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                 <span class="eyebrow">Publish checklist</span>
                 <h2>发布前检查</h2>
                 <ul class="check-list">
-                  <li :class="{ 'is-done': document.parseStatus === 'ready' }">
-                    <span><AppIcon :name="document.parseStatus === 'ready' ? 'check' : 'clock'" :size="14" /></span>
-                    <div><strong>解析与分块完成</strong><small>当前：{{ PARSE_LABELS[document.parseStatus] || document.parseStatus }}</small></div>
+                  <li :class="{ 'is-done': document.status === 'ready' }">
+                    <span><AppIcon :name="document.status === 'ready' ? 'check' : 'clock'" :size="14" /></span>
+                    <div><strong>解析与分块完成</strong><small>当前：{{ parseLabel(document.status) }}</small></div>
                   </li>
                   <li :class="{ 'is-done': (document.chunkCount ?? 0) > 0 }">
                     <span><AppIcon name="layers" :size="14" /></span>
@@ -559,7 +855,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                   </li>
                   <li :class="{ 'is-done': document.publishStatus === 'published' }">
                     <span><AppIcon name="check-circle" :size="14" /></span>
-                    <div><strong>原子发布</strong><small>当前：{{ PUBLISH_LABELS[document.publishStatus] || document.publishStatus }}</small></div>
+                    <div><strong>原子发布</strong><small>当前：{{ publishLabel(document.publishStatus) }}</small></div>
                   </li>
                 </ul>
                 <p class="side-note">真实发布接口还会校验版本号、索引完备性与证据；仅前端状态就绪不代表服务端允许发布。</p>
@@ -567,8 +863,9 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
               <section class="panel panel-pad source-panel">
                 <span class="eyebrow">Source & ownership</span>
                 <dl class="source-list">
-                  <div><dt>来源</dt><dd>{{ document.source || '待确认' }}</dd></div>
-                  <div><dt>文档负责人</dt><dd>{{ document.owner || '待确认' }}</dd></div>
+                  <div><dt>来源</dt><dd>{{ document.sourceUrl || '待确认' }}</dd></div>
+                  <div><dt>政策文号</dt><dd>{{ document.policyNo || '—' }}</dd></div>
+                  <div><dt>上传人</dt><dd>{{ document.uploadedBy ? `#${document.uploadedBy}` : '—' }}</dd></div>
                   <div><dt>最近更新</dt><dd>{{ document.updatedAt || '—' }}</dd></div>
                   <div><dt>文档编号</dt><dd class="mono">{{ document.id }}</dd></div>
                 </dl>
@@ -805,6 +1102,23 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
 
 .field--full {
   margin-bottom: 0.8rem;
+}
+
+.detail-version-summary {
+  margin-top: 0;
+}
+
+.detail-version-summary span {
+  display: block;
+  margin-bottom: 0.15rem;
+  color: var(--muted);
+  font-size: 0.64rem;
+}
+
+.detail-version-summary strong {
+  color: var(--ink-soft);
+  font-size: 0.72rem;
+  font-weight: 600;
 }
 
 .form-grid--pair {

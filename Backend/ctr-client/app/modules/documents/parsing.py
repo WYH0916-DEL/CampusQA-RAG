@@ -228,15 +228,7 @@ def embed_text(text: str) -> list[float]:
     """确定性哈希向量（1024 维、L2 归一化），用于隔离测试与无模型环境回归。"""
 
     vector = [0.0] * EMBEDDING_DIMENSION
-    tokens = re.findall(r"[\w\u4e00-\u9fff]+", text.lower())
-    features: list[str] = []
-    for token in tokens:
-        if len(token) == 1 or ord(token[0]) < 128:
-            features.append(token)
-        else:
-            features.extend(token[i : i + 2] for i in range(max(1, len(token) - 1)))
-    if not features:
-        features = [text]
+    features = search_tokens(text) or [text.lower()]
     for feature in features:
         digest = hashlib.sha256(feature.encode("utf-8")).digest()
         index = int.from_bytes(digest[:4], "big") % EMBEDDING_DIMENSION
@@ -247,6 +239,27 @@ def embed_text(text: str) -> list[float]:
         vector[0] = 1.0
         return vector
     return [value / norm for value in vector]
+
+
+def search_tokens(text: str) -> list[str]:
+    """应用侧中文二元切词 + ASCII 词元；结果写入 simple 全文检索列。"""
+
+    features: list[str] = []
+    for token in re.findall(r"[A-Za-z0-9_]+|[\u4e00-\u9fff]+", text.lower()):
+        if ord(token[0]) < 128:
+            features.append(token)
+        elif len(token) == 1:
+            features.append(token)
+        else:
+            features.extend(token[index : index + 2] for index in range(len(token) - 1))
+    return features
+
+
+def search_index_fields(text: str, *, context: str = "") -> tuple[str, int]:
+    """返回写入 search_text 的空格分隔词元及正整数 token_count。"""
+
+    tokens = search_tokens(f"{context} {text}".strip()) or [text.strip() or "blank"]
+    return " ".join(tokens), max(1, len(tokens))
 
 
 def vector_literal(vector: list[float]) -> str:

@@ -18,6 +18,7 @@ def upgrade() -> None:
             topic_id bigint NOT NULL REFERENCES public.topics(id) ON DELETE RESTRICT,
             uploaded_by bigint NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
             current_version integer,
+            candidate_version integer,
             status text NOT NULL DEFAULT 'pending',
             publish_status text NOT NULL DEFAULT 'draft',
             error_msg text,
@@ -32,6 +33,9 @@ def upgrade() -> None:
                 publish_status IN ('draft','published','disabled','deleted')
             ),
             CONSTRAINT ck_documents_version_positive CHECK (current_version IS NULL OR current_version > 0),
+            CONSTRAINT ck_documents_candidate_version_positive CHECK (
+                candidate_version IS NULL OR candidate_version > 0
+            ),
             CONSTRAINT ck_documents_revision_positive CHECK (revision > 0),
             CONSTRAINT ck_documents_deleted_at CHECK (
                 (publish_status = 'deleted' AND deleted_at IS NOT NULL)
@@ -50,6 +54,8 @@ def upgrade() -> None:
             summary text,
             created_by bigint NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
             title varchar(255) NOT NULL,
+            dept_id bigint NOT NULL REFERENCES public.departments(id) ON DELETE RESTRICT,
+            topic_id bigint NOT NULL REFERENCES public.topics(id) ON DELETE RESTRICT,
             file_name varchar(255) NOT NULL,
             file_type varchar(10) NOT NULL,
             file_size bigint NOT NULL,
@@ -82,6 +88,7 @@ def upgrade() -> None:
             created_at timestamptz NOT NULL DEFAULT now(),
             updated_at timestamptz NOT NULL DEFAULT now(),
             CONSTRAINT uq_document_versions_document_version UNIQUE (document_id, version_no),
+            CONSTRAINT uq_document_versions_created_task UNIQUE (created_by, task_key),
             CONSTRAINT ck_document_versions_version_positive CHECK (version_no > 0),
             CONSTRAINT ck_document_versions_change_type CHECK (
                 change_type IN ('upload','reprocess','chunk_edit','rollback')
@@ -121,36 +128,52 @@ def upgrade() -> None:
     )
     op.execute(
         """
+        ALTER TABLE public.documents
+            ADD CONSTRAINT fk_documents_candidate_version
+            FOREIGN KEY (id, candidate_version)
+            REFERENCES public.document_versions(document_id, version_no)
+            ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED
+        """
+    )
+    op.execute(
+        """
         CREATE TABLE public.chunks (
             id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
             document_id bigint NOT NULL,
             version_no integer NOT NULL,
             chunk_index integer NOT NULL,
             section_title text,
-            page_start integer,
+            page_no integer,
             page_end integer,
             char_start integer NOT NULL,
             char_end integer NOT NULL,
+            source_text text NOT NULL,
             content text NOT NULL,
-            original_content text,
+            search_text text NOT NULL,
+            token_count integer NOT NULL,
             revision integer NOT NULL DEFAULT 1,
             is_deleted boolean NOT NULL DEFAULT false,
             embedding public.vector(1024),
             embedding_model varchar(100),
-            search_text tsvector GENERATED ALWAYS AS (
-                to_tsvector('simple'::regconfig, coalesce(content, ''))
+            search_vector tsvector GENERATED ALWAYS AS (
+                to_tsvector('simple'::regconfig, coalesce(search_text, ''))
             ) STORED,
+            source_locator jsonb NOT NULL DEFAULT '[]'::jsonb,
+            edit_reason varchar(500),
             created_at timestamptz NOT NULL DEFAULT now(),
             updated_at timestamptz NOT NULL DEFAULT now(),
             CONSTRAINT fk_chunks_version FOREIGN KEY (document_id, version_no)
                 REFERENCES public.document_versions(document_id, version_no) ON DELETE CASCADE,
             CONSTRAINT ck_chunks_index_positive CHECK (chunk_index > 0),
             CONSTRAINT ck_chunks_page_range CHECK (
-                (page_start IS NULL AND page_end IS NULL)
-                OR (page_start > 0 AND page_end >= page_start)
+                (page_no IS NULL AND page_end IS NULL)
+                OR (page_no > 0 AND page_end >= page_no)
             ),
             CONSTRAINT ck_chunks_char_range CHECK (char_start >= 0 AND char_end > char_start),
             CONSTRAINT ck_chunks_content_nonempty CHECK (btrim(content) <> ''),
+            CONSTRAINT ck_chunks_search_text_nonempty CHECK (btrim(search_text) <> ''),
+            CONSTRAINT ck_chunks_token_count_positive CHECK (token_count > 0),
+            CONSTRAINT ck_chunks_source_locator_array CHECK (jsonb_typeof(source_locator) = 'array'),
             CONSTRAINT ck_chunks_revision_positive CHECK (revision > 0)
         )
         """
@@ -163,7 +186,7 @@ def upgrade() -> None:
         "CREATE INDEX ix_chunks_document_version ON public.chunks (document_id, version_no, chunk_index)"
     )
     op.execute(
-        "CREATE INDEX ix_chunks_search_text ON public.chunks USING gin (search_text)"
+        "CREATE INDEX ix_chunks_search_vector ON public.chunks USING gin (search_vector)"
     )
     op.execute(
         "CREATE INDEX ix_chunks_embedding_hnsw ON public.chunks "
@@ -223,6 +246,9 @@ def downgrade() -> None:
     op.execute("DROP TABLE public.chunks")
     op.execute(
         "ALTER TABLE public.documents DROP CONSTRAINT IF EXISTS fk_documents_current_version"
+    )
+    op.execute(
+        "ALTER TABLE public.documents DROP CONSTRAINT IF EXISTS fk_documents_candidate_version"
     )
     op.execute("DROP TABLE public.document_versions")
     op.execute("DROP TABLE public.documents")

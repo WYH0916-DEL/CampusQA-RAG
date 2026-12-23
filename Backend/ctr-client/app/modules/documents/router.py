@@ -1,7 +1,8 @@
-"""G2-C 文档管理接口（管理员统一 JWT 鉴权）。"""
+"""G2-C 文档管理接口（管理员统一 JWT 鉴权、If-Match 与 POST 幂等）。"""
 
 from __future__ import annotations
 
+from hashlib import sha256
 from typing import Annotated, Any
 
 from fastapi import (
@@ -19,7 +20,10 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 
 from app.api.deps import AdminPrincipal, require_admin_principal
+from app.core.errors import AppError
+from app.db.operations import parse_idempotency_key
 from app.modules.documents import service
+from app.modules.documents.idempotency import run_idempotent
 from app.modules.documents.schemas import (
     AddChunkRequest,
     ChunkOperationOut,
@@ -47,6 +51,24 @@ def _rid(request: Request) -> str:
     return str(request.state.request_id)
 
 
+def _header(request: Request, name: str) -> str | None:
+    values = request.headers.getlist(name)
+    if len(values) > 1:
+        raise AppError(400, "BAD_REQUEST", f"{name} 请求头只能提供一次")
+    return values[0] if values else None
+
+
+def _idempotency_key(request: Request, value: str | None) -> str:
+    _header(request, "Idempotency-Key")
+    return parse_idempotency_key(value)
+
+
+def _if_match(request: Request, value: str | None) -> str:
+    _header(request, "If-Match")
+    service.parse_if_match(value)
+    return value or ""
+
+
 @router.post("/documents/upload", status_code=202)
 async def upload_documents(
     request: Request,
@@ -54,26 +76,41 @@ async def upload_documents(
     files: Annotated[list[UploadFile], File()],
     dept_id: Annotated[str, Form(alias="deptId")],
     topic_id: Annotated[str, Form(alias="topicId")],
-) -> Any:
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> Response:
     """API-032：批量上传 1～10 份，逐件校验，部分受理返回 202。"""
 
+    key = _idempotency_key(request, idempotency_key)
     if not 1 <= len(files) <= service.MAX_UPLOAD_FILES:
-        from app.core.errors import AppError
-
         raise AppError(422, "VALIDATION_ERROR", "每批必须上传 1～10 份文件")
     payload: list[tuple[str, str, bytes]] = []
     for item in files:
         data = await item.read(MAX_READ)
         payload.append((item.filename or "", item.content_type or "", data))
         await item.close()
-    result = await service.upload_documents(
-        files=payload,
-        dept_id=dept_id,
-        topic_id=topic_id,
+    fingerprint = [
+        [name, content_type, len(data), sha256(data).hexdigest()]
+        for name, content_type, data in payload
+    ]
+
+    async def operation() -> tuple[int, Any]:
+        return 202, await service.upload_documents(
+            files=payload,
+            dept_id=dept_id,
+            topic_id=topic_id,
+            actor_id=_actor(principal),
+            request_id=_rid(request),
+            idempotency_key=key,
+        )
+
+    status, body = await run_idempotent(
         actor_id=_actor(principal),
-        request_id=_rid(request),
+        path=request.url.path,
+        key=key,
+        payload={"deptId": dept_id, "topicId": topic_id, "files": fingerprint},
+        operation=operation,
     )
-    return JSONResponse(status_code=202, content=result)
+    return JSONResponse(status_code=status, content=body)
 
 
 @router.get("/documents")
@@ -101,7 +138,7 @@ async def list_documents(
 
 @router.get("/documents/{id}", response_model=DocumentDetail)
 async def get_document(id: str = Path(description="文档 ID")) -> DocumentDetail:
-    """API-034：读取处理稿/候选稿进度与线上发布版本；pending 时触发一次安全处理尝试。"""
+    """API-034：读取候选稿进度与线上发布版本。"""
 
     return await service.get_document(id)
 
@@ -112,14 +149,16 @@ async def patch_document(
     request: Request,
     principal: AdminPrincipal,
     id: str = Path(description="文档 ID"),
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
 ) -> DocumentDetail:
-    """API-035：局部更新候选稿标题、分类与政策元数据。"""
+    """API-035：If-Match 乐观锁局部更新候选稿元数据。"""
 
     return await service.patch_document(
         document_id=id,
         body=body,
         actor_id=_actor(principal),
         request_id=_rid(request),
+        if_match=_if_match(request, if_match),
     )
 
 
@@ -128,11 +167,15 @@ async def delete_document(
     request: Request,
     principal: AdminPrincipal,
     id: str = Path(description="文档 ID"),
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
 ) -> Response:
-    """API-036：软删文档，立即退出检索与浏览，保留 30 天清理窗口。"""
+    """API-036：If-Match 软删文档并立即退出检索。"""
 
     await service.delete_document(
-        document_id=id, actor_id=_actor(principal), request_id=_rid(request)
+        document_id=id,
+        actor_id=_actor(principal),
+        request_id=_rid(request),
+        if_match=_if_match(request, if_match),
     )
     return Response(status_code=204)
 
@@ -143,15 +186,31 @@ async def publish_document(
     body: PublishRequest,
     request: Request,
     principal: AdminPrincipal,
-) -> PublishOut:
-    """API-037：校验版本、ready、证据元数据与向量齐备后原子切换发布指针。"""
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> Response:
+    """API-037：If-Match + Idempotency-Key 原子发布候选稿。"""
 
-    return await service.publish_document(
-        document_id=id,
-        body=body,
+    key = _idempotency_key(request, idempotency_key)
+    expected = _if_match(request, if_match)
+
+    async def operation() -> tuple[int, Any]:
+        return 200, await service.publish_document(
+            document_id=id,
+            body=body,
+            actor_id=_actor(principal),
+            request_id=_rid(request),
+            if_match=expected,
+        )
+
+    status, result = await run_idempotent(
         actor_id=_actor(principal),
-        request_id=_rid(request),
+        path=request.url.path,
+        key=key,
+        payload=body.model_dump(mode="json", by_alias=True),
+        operation=operation,
     )
+    return JSONResponse(status_code=status, content=result)
 
 
 @router.post("/documents/{id}/disable", response_model=DocumentDetail)
@@ -160,15 +219,31 @@ async def disable_document(
     body: DisableRequest,
     request: Request,
     principal: AdminPrincipal,
-) -> DocumentDetail:
-    """API-038：填写原因即时停用已发布文档。"""
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> Response:
+    """API-038：If-Match + Idempotency-Key 即时停用已发布文档。"""
 
-    return await service.disable_document(
-        document_id=id,
-        reason=body.reason,
+    key = _idempotency_key(request, idempotency_key)
+    expected = _if_match(request, if_match)
+
+    async def operation() -> tuple[int, Any]:
+        return 200, await service.disable_document(
+            document_id=id,
+            reason=body.reason,
+            actor_id=_actor(principal),
+            request_id=_rid(request),
+            if_match=expected,
+        )
+
+    status, result = await run_idempotent(
         actor_id=_actor(principal),
-        request_id=_rid(request),
+        path=request.url.path,
+        key=key,
+        payload=body.model_dump(mode="json", by_alias=True),
+        operation=operation,
     )
+    return JSONResponse(status_code=status, content=result)
 
 
 @router.post("/documents/{id}/reprocess", status_code=202)
@@ -177,13 +252,31 @@ async def reprocess_document(
     _body: ReprocessRequest,
     request: Request,
     principal: AdminPrincipal,
-) -> JSONResponse:
-    """API-039：以原件新建候选修订并返回 202 任务号，不覆盖已发布版本。"""
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> Response:
+    """API-039：If-Match + Idempotency-Key 新建候选修订并返回 202 任务号。"""
 
-    result = await service.reprocess_document(
-        document_id=id, actor_id=_actor(principal), request_id=_rid(request)
+    key = _idempotency_key(request, idempotency_key)
+    expected = _if_match(request, if_match)
+
+    async def operation() -> tuple[int, Any]:
+        return 202, await service.reprocess_document(
+            document_id=id,
+            actor_id=_actor(principal),
+            request_id=_rid(request),
+            if_match=expected,
+            idempotency_key=key,
+        )
+
+    status, result = await run_idempotent(
+        actor_id=_actor(principal),
+        path=request.url.path,
+        key=key,
+        payload={},
+        operation=operation,
     )
-    return JSONResponse(status_code=202, content=result)
+    return JSONResponse(status_code=status, content=result)
 
 
 @router.get("/documents/{id}/chunks")
@@ -195,11 +288,9 @@ async def list_chunks(
 ) -> Any:
     """API-040：按 chunkIndex 升序分页查看草稿块与修订号。"""
 
-    result = await service.list_chunks(
+    return await service.list_chunks(
         document_id=id, version_no=version_no, page=page, page_size=page_size
     )
-    # 响应保留分页元数据；契约模型仅约束 items 字段。
-    return result
 
 
 @router.post("/documents/{id}/chunks", response_model=ChunkOut)
@@ -208,12 +299,31 @@ async def add_chunk(
     body: AddChunkRequest,
     request: Request,
     principal: AdminPrincipal,
-) -> Any:
-    """API-041：按 versionNo 与原文码点范围新增草稿知识块并重算向量。"""
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> Response:
+    """API-041：If-Match 草稿修订号 + 幂等新增知识块。"""
 
-    return await service.add_chunk(
-        document_id=id, body=body, actor_id=_actor(principal), request_id=_rid(request)
+    key = _idempotency_key(request, idempotency_key)
+    expected = _if_match(request, if_match)
+
+    async def operation() -> tuple[int, Any]:
+        return 200, await service.add_chunk(
+            document_id=id,
+            body=body,
+            actor_id=_actor(principal),
+            request_id=_rid(request),
+            if_match=expected,
+        )
+
+    status, result = await run_idempotent(
+        actor_id=_actor(principal),
+        path=request.url.path,
+        key=key,
+        payload=body.model_dump(mode="json", by_alias=True),
+        operation=operation,
     )
+    return JSONResponse(status_code=status, content=result)
 
 
 @router.patch("/chunks/{id}", response_model=ChunkOut)
@@ -224,12 +334,14 @@ async def edit_chunk(
     principal: AdminPrincipal,
     if_match: Annotated[str | None, Header(alias="If-Match")] = None,
 ) -> Any:
-    """API-042：编辑草稿知识块，保留原始片段，reason 必填，更新后重算向量。"""
+    """API-042：If-Match 知识块修订号必填，编辑草稿块并保留原始片段。"""
 
-    if if_match is not None:
-        body = body.model_copy(update={"if_match": if_match})
     return await service.edit_chunk(
-        chunk_id=id, body=body, actor_id=_actor(principal), request_id=_rid(request)
+        chunk_id=id,
+        body=body,
+        actor_id=_actor(principal),
+        request_id=_rid(request),
+        if_match=_if_match(request, if_match),
     )
 
 
@@ -238,10 +350,16 @@ async def delete_chunk(
     id: str,
     request: Request,
     principal: AdminPrincipal,
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
 ) -> Response:
-    """API-043：软删草稿知识块，重新编号并同步块数/向量状态。"""
+    """API-043：If-Match 软删草稿知识块并重新编号。"""
 
-    await service.delete_chunk(chunk_id=id, actor_id=_actor(principal), request_id=_rid(request))
+    await service.delete_chunk(
+        chunk_id=id,
+        actor_id=_actor(principal),
+        request_id=_rid(request),
+        if_match=_if_match(request, if_match),
+    )
     return Response(status_code=204)
 
 
@@ -250,12 +368,25 @@ async def merge_chunks(
     body: MergeChunksRequest,
     request: Request,
     principal: AdminPrincipal,
-) -> Any:
-    """API-044：合并同文同版相邻知识块并消除重叠文字。"""
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> Response:
+    """API-044：按草稿 revision 合并同文同版相邻知识块。"""
 
-    return await service.merge_chunks(
-        body=body, actor_id=_actor(principal), request_id=_rid(request)
+    key = _idempotency_key(request, idempotency_key)
+
+    async def operation() -> tuple[int, Any]:
+        return 200, await service.merge_chunks(
+            body=body, actor_id=_actor(principal), request_id=_rid(request)
+        )
+
+    status, result = await run_idempotent(
+        actor_id=_actor(principal),
+        path=request.url.path,
+        key=key,
+        payload=body.model_dump(mode="json", by_alias=True),
+        operation=operation,
     )
+    return JSONResponse(status_code=status, content=result)
 
 
 @router.post("/chunks/{id}/split", response_model=ChunkOperationOut)
@@ -264,13 +395,26 @@ async def split_chunk(
     body: SplitChunkRequest,
     request: Request,
     principal: AdminPrincipal,
-) -> Any:
-    """API-045：按块内码点 offset 拆分为两个知识块并重算坐标/向量。"""
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> Response:
+    """API-045：按草稿 revision + 块内 offset 拆分知识块。"""
 
-    items = await service.split_chunk(
-        chunk_id=id, body=body, actor_id=_actor(principal), request_id=_rid(request)
+    key = _idempotency_key(request, idempotency_key)
+
+    async def operation() -> tuple[int, Any]:
+        items = await service.split_chunk(
+            chunk_id=id, body=body, actor_id=_actor(principal), request_id=_rid(request)
+        )
+        return 200, {"items": items}
+
+    status, result = await run_idempotent(
+        actor_id=_actor(principal),
+        path=request.url.path,
+        key=key,
+        payload=body.model_dump(mode="json", by_alias=True),
+        operation=operation,
     )
-    return {"items": items}
+    return JSONResponse(status_code=status, content=result)
 
 
 @router.get("/documents/{id}/versions")
@@ -291,20 +435,42 @@ async def upload_alternative_version(
     principal: AdminPrincipal,
     file: Annotated[UploadFile, File()],
     summary: Annotated[str | None, Form()] = None,
-) -> JSONResponse:
-    """API-047：上传替代原件只创建新候选稿，不覆盖线上版本。"""
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> Response:
+    """API-047：If-Match + Idempotency-Key 上传替代原件，仅生成新候选稿。"""
 
+    key = _idempotency_key(request, idempotency_key)
+    expected = _if_match(request, if_match)
     data = await file.read(MAX_READ)
     filename = file.filename or ""
     content_type = file.content_type or ""
     await file.close()
-    result = await service.create_alternative_version(
-        document_id=id,
-        filename=filename,
-        content_type=content_type,
-        data=data,
-        summary=summary,
+
+    async def operation() -> tuple[int, Any]:
+        return 202, await service.create_alternative_version(
+            document_id=id,
+            filename=filename,
+            content_type=content_type,
+            data=data,
+            summary=summary,
+            actor_id=_actor(principal),
+            request_id=_rid(request),
+            if_match=expected,
+            idempotency_key=key,
+        )
+
+    status, result = await run_idempotent(
         actor_id=_actor(principal),
-        request_id=_rid(request),
+        path=request.url.path,
+        key=key,
+        payload={
+            "fileName": filename,
+            "contentType": content_type,
+            "size": len(data),
+            "sha256": sha256(data).hexdigest(),
+            "summary": summary,
+        },
+        operation=operation,
     )
-    return JSONResponse(status_code=202, content=result)
+    return JSONResponse(status_code=status, content=result)

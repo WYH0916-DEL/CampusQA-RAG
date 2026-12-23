@@ -109,7 +109,6 @@ class EditChunkRequest(Schema):
     content: str | None = Field(default=None, max_length=20000)
     section_title: str | None = Field(default=None, alias="sectionTitle", max_length=255)
     reason: str = Field(min_length=1, max_length=500)
-    if_match: str | None = Field(default=None, alias="ifMatch")
 
     @model_validator(mode="after")
     def has_change(self) -> Self:
@@ -124,11 +123,13 @@ class EditChunkRequest(Schema):
 
 class MergeChunksRequest(Schema):
     chunk_ids: list[IdStr] = Field(alias="chunkIds", min_length=2, max_length=100)
+    revision: int = Field(ge=1)
     reason: str | None = Field(default=None, max_length=500)
 
 
 class SplitChunkRequest(Schema):
     offset: int = Field(ge=1)
+    revision: int = Field(ge=1)
     reason: str | None = Field(default=None, max_length=500)
 
 

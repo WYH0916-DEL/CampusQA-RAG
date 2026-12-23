@@ -25,6 +25,7 @@ from app.modules.documents.parsing import (
     chunk_document,
     embed_text,
     parse_document,
+    search_index_fields,
     vector_literal,
 )
 from app.modules.documents.schemas import (
@@ -81,6 +82,15 @@ async def _db(*, timeout: float = 15.0) -> AsyncIterator[asyncpg.Connection]:
         raise DatabaseUnavailable("Document database unavailable") from None
     try:
         yield connection
+    except asyncpg.exceptions.UniqueViolationError:
+        raise AppError(409, "CONFLICT", "资源状态冲突，请刷新后重试") from None
+    except (
+        asyncpg.exceptions.ForeignKeyViolationError,
+        asyncpg.exceptions.CheckViolationError,
+        asyncpg.exceptions.NotNullViolationError,
+        asyncpg.exceptions.StringDataRightTruncationError,
+    ):
+        raise AppError(422, "VALIDATION_ERROR", "提交的数据不满足约束") from None
     except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError):
         raise DatabaseUnavailable("Document database unavailable") from None
     finally:
@@ -99,6 +109,27 @@ def _bigint(value: str | int, name: str = "id") -> int:
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def parse_if_match(value: str | None) -> int:
+    """解析必填 If-Match 修订号；缺失或非法返回 400。"""
+
+    if value is None or not value.strip():
+        raise AppError(400, "BAD_REQUEST", "缺少 If-Match 请求头")
+    token = value.strip()
+    if len(token) >= 2 and token[0] == token[-1] == '"':
+        token = token[1:-1].strip()
+    if not token.isdigit() or token.startswith("0"):
+        raise AppError(400, "BAD_REQUEST", "If-Match 必须为正整数修订号")
+    revision = int(token)
+    if revision > 2**31 - 1:
+        raise AppError(400, "BAD_REQUEST", "If-Match 修订号超出范围")
+    return revision
+
+
+def _require_revision(actual: int, expected: int) -> None:
+    if actual != expected:
+        raise AppError(409, "REVISION_CONFLICT", "资源版本已变化，请刷新后重试")
 
 
 async def _audit(
@@ -220,9 +251,9 @@ def _row_detail(row: asyncpg.Record) -> DocumentDetail:
     )
     return DocumentDetail(
         id=str(row["id"]),
-        title=row["title"],
-        deptId=str(row["dept_id"]),
-        topicId=str(row["topic_id"]),
+        title=row["version_title"] or row["title"],
+        deptId=str(row["version_dept_id"] or row["dept_id"]),
+        topicId=str(row["version_topic_id"] or row["topic_id"]),
         uploadedBy=str(row["uploaded_by"]),
         status=row["status"],
         publishStatus=row["publish_status"],
@@ -250,7 +281,9 @@ def _row_detail(row: asyncpg.Record) -> DocumentDetail:
 
 _DETAIL_SELECT = """
     SELECT d.*, dp.name AS dept_name, tp.name AS topic_name,
-           v.version_no, v.file_name, v.file_type, v.file_size, v.file_hash,
+           v.version_no, v.title AS version_title, v.dept_id AS version_dept_id,
+           v.topic_id AS version_topic_id, v.embedding_model,
+           v.file_name, v.file_type, v.file_size, v.file_hash,
            v.storage_path, v.progress, v.stage, v.chunk_count,
            v.error_code, v.error_msg, v.policy_no, v.source_url, v.issued_on,
            v.valid_from, v.valid_to, v.audiences, v.grades, v.campuses,
@@ -260,7 +293,7 @@ _DETAIL_SELECT = """
     JOIN public.departments AS dp ON dp.id = d.dept_id
     JOIN public.topics AS tp ON tp.id = d.topic_id
     LEFT JOIN public.document_versions AS v
-      ON v.document_id = d.id AND v.version_no = d.current_version
+      ON v.document_id = d.id AND v.version_no = d.candidate_version
     WHERE d.id = $1
 """
 
@@ -279,6 +312,8 @@ async def _create_version_row(
     conn: asyncpg.Connection,
     *,
     document_id: int,
+    dept_id: int,
+    topic_id: int,
     actor_id: int,
     title: str,
     file_name: str,
@@ -287,6 +322,7 @@ async def _create_version_row(
     change_type: str,
     summary: str | None = None,
     source: asyncpg.Record | None = None,
+    task_key: str | None = None,
 ) -> tuple[int, int, str]:
     version_no = int(
         await conn.fetchval(
@@ -306,11 +342,12 @@ async def _create_version_row(
             """
             INSERT INTO public.document_versions (
                 document_id, version_no, change_type, summary, created_by, title,
-                file_name, file_type, file_size, file_hash, storage_path, preview_path,
+                dept_id, topic_id, file_name, file_type, file_size, file_hash,
+                storage_path, preview_path,
                 policy_no, source_url, issued_on, valid_from, valid_to, audiences, grades,
                 campuses, supersedes_id, status, stage, progress, task_key
             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
-                      $20,$21,'pending','queued',0,$22)
+                      $20,$21,$22,$23,'pending','queued',0,$24)
             RETURNING id
             """,
             document_id,
@@ -319,6 +356,8 @@ async def _create_version_row(
             summary,
             actor_id,
             title,
+            dept_id,
+            topic_id,
             file_name,
             file_type,
             len(data),
@@ -334,7 +373,7 @@ async def _create_version_row(
             (list(source["grades"]) if source is not None else []),
             (list(source["campuses"]) if source is not None else []),
             (source["supersedes_id"] if source is not None else None),
-            str(uuid4()),
+            task_key or str(uuid4()),
         )
     except Exception:
         if source is None:
@@ -350,6 +389,7 @@ async def upload_documents(
     topic_id: str,
     actor_id: int,
     request_id: str,
+    idempotency_key: str = "",
 ) -> dict[str, Any]:
     if not 1 <= len(files) <= MAX_UPLOAD_FILES:
         raise AppError(422, "VALIDATION_ERROR", "每批必须上传 1～10 份文件")
@@ -402,15 +442,18 @@ async def upload_documents(
                     version_id, version_no, _ = await _create_version_row(
                         conn,
                         document_id=document_id,
+                        dept_id=dept,
+                        topic_id=topic,
                         actor_id=actor_id,
                         title=title,
                         file_name=filename,
                         file_type=file_type,
                         data=data,
                         change_type="upload",
+                        task_key=f"{idempotency_key}:{index}" if idempotency_key else None,
                     )
                     await conn.execute(
-                        "UPDATE public.documents SET current_version = $2, updated_at = now() "
+                        "UPDATE public.documents SET candidate_version = $2, updated_at = now() "
                         "WHERE id = $1",
                         document_id,
                         version_no,
@@ -450,8 +493,11 @@ async def create_alternative_version(
     summary: str | None,
     actor_id: int,
     request_id: str,
+    if_match: str | None = None,
+    idempotency_key: str = "",
 ) -> dict[str, Any]:
     doc_id = _bigint(document_id)
+    expected_revision = parse_if_match(if_match)
     try:
         file_type = _validate_file(filename, content_type, data)
     except ValueError as exc:
@@ -465,11 +511,14 @@ async def create_alternative_version(
             )
             if doc is None:
                 raise AppError(404, "NOT_FOUND", "文档不存在")
+            _require_revision(int(doc["revision"]), expected_revision)
             if doc["status"] in {"pending", "processing"}:
                 raise AppError(409, "PROCESSING", "文档当前任务尚未结束")
             version_id, version_no, _ = await _create_version_row(
                 conn,
                 document_id=doc_id,
+                dept_id=int(doc["dept_id"]),
+                topic_id=int(doc["topic_id"]),
                 actor_id=actor_id,
                 title=doc["title"],
                 file_name=Path(filename).name[:255],
@@ -477,9 +526,10 @@ async def create_alternative_version(
                 data=data,
                 change_type="upload",
                 summary=summary,
+                task_key=f"{idempotency_key}:version" if idempotency_key else None,
             )
             await conn.execute(
-                "UPDATE public.documents SET current_version = $2, status = 'pending', "
+                "UPDATE public.documents SET candidate_version = $2, status = 'pending', "
                 "error_msg = NULL, revision = revision + 1, updated_at = now() WHERE id = $1",
                 doc_id,
                 version_no,
@@ -501,8 +551,16 @@ async def create_alternative_version(
     }
 
 
-async def reprocess_document(*, document_id: str, actor_id: int, request_id: str) -> dict[str, Any]:
+async def reprocess_document(
+    *,
+    document_id: str,
+    actor_id: int,
+    request_id: str,
+    if_match: str | None = None,
+    idempotency_key: str = "",
+) -> dict[str, Any]:
     doc_id = _bigint(document_id)
+    expected_revision = parse_if_match(if_match)
     async with _db() as conn:
         async with conn.transaction():
             doc = await conn.fetchrow(
@@ -512,12 +570,13 @@ async def reprocess_document(*, document_id: str, actor_id: int, request_id: str
             )
             if doc is None:
                 raise AppError(404, "NOT_FOUND", "文档不存在")
+            _require_revision(int(doc["revision"]), expected_revision)
             if doc["status"] in {"pending", "processing"}:
                 raise AppError(409, "PROCESSING", "文档当前任务占用中")
             source = await conn.fetchrow(
                 "SELECT * FROM public.document_versions WHERE document_id = $1 AND version_no = $2",
                 doc_id,
-                doc["current_version"],
+                doc["candidate_version"],
             )
             if source is None:
                 raise AppError(409, "PROCESSING", "无可用候选稿")
@@ -528,6 +587,8 @@ async def reprocess_document(*, document_id: str, actor_id: int, request_id: str
             version_id, version_no, _ = await _create_version_row(
                 conn,
                 document_id=doc_id,
+                dept_id=int(source["dept_id"]),
+                topic_id=int(source["topic_id"]),
                 actor_id=actor_id,
                 title=str(source["title"]),
                 file_name=str(source["file_name"]),
@@ -536,9 +597,10 @@ async def reprocess_document(*, document_id: str, actor_id: int, request_id: str
                 change_type="reprocess",
                 summary="管理员发起重新解析",
                 source=source,
+                task_key=f"{idempotency_key}:reprocess" if idempotency_key else None,
             )
             await conn.execute(
-                "UPDATE public.documents SET current_version = $2, status = 'pending', "
+                "UPDATE public.documents SET candidate_version = $2, status = 'pending', "
                 "error_msg = NULL, revision = revision + 1, updated_at = now() WHERE id = $1",
                 doc_id,
                 version_no,
@@ -573,7 +635,11 @@ async def process_pending_document(document_id: int) -> bool:
                 error_code = NULL, error_msg = NULL, updated_at = now()
             WHERE id = (
                 SELECT id FROM public.document_versions
-                WHERE document_id = $2 AND status = 'pending'
+                WHERE document_id = $2
+                  AND (
+                      status = 'pending'
+                      OR (status = 'processing' AND lease_until < now())
+                  )
                 ORDER BY version_no DESC LIMIT 1 FOR UPDATE SKIP LOCKED
             )
             RETURNING id, document_id, version_no, file_type, storage_path, title
@@ -585,7 +651,7 @@ async def process_pending_document(document_id: int) -> bool:
             return False
         await conn.execute(
             "UPDATE public.documents SET status = 'processing', updated_at = now() "
-            "WHERE id = $1 AND current_version = $2",
+            "WHERE id = $1 AND candidate_version = $2",
             document_id,
             claimed["version_no"],
         )
@@ -617,13 +683,23 @@ async def process_pending_document(document_id: int) -> bool:
                     version_id,
                 )
                 for item, vector in embedded:
+                    search_text, token_count = search_index_fields(
+                        item.content, context=str(claimed["title"])
+                    )
                     await conn.execute(
                         """
                         INSERT INTO public.chunks (
                             document_id, version_no, chunk_index, section_title,
-                            page_start, page_end, char_start, char_end, content,
-                            original_content, embedding, embedding_model
-                        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::text::vector,$12)
+                            page_no, page_end, char_start, char_end, content,
+                            source_text, search_text, token_count, embedding, embedding_model,
+                            source_locator
+                        ) VALUES (
+                            $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::text::vector,$14,
+                            jsonb_build_array(jsonb_build_object(
+                                'pageNo', $5::integer, 'charStart', $7::integer,
+                                'charEnd', $8::integer
+                            ))
+                        )
                         """,
                         document_id,
                         version_no,
@@ -635,6 +711,8 @@ async def process_pending_document(document_id: int) -> bool:
                         item.char_end,
                         item.content,
                         item.content,
+                        search_text,
+                        token_count,
                         vector_literal(vector),
                         EMBEDDING_MODEL,
                     )
@@ -651,7 +729,7 @@ async def process_pending_document(document_id: int) -> bool:
                 )
                 await conn.execute(
                     "UPDATE public.documents SET status = 'ready', error_msg = NULL, "
-                    "updated_at = now() WHERE id = $1 AND current_version = $2",
+                    "updated_at = now() WHERE id = $1 AND candidate_version = $2",
                     document_id,
                     version_no,
                 )
@@ -670,6 +748,26 @@ async def process_pending_document(document_id: int) -> bool:
             "处理任务失败，请重试或重新解析",
         )
         return True
+
+
+async def process_next_pending_document() -> bool:
+    """独立 Worker 每轮选取最早待处理/租约过期的文档执行任务。"""
+
+    async with _db() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT DISTINCT document_id
+            FROM public.document_versions
+            WHERE status = 'pending'
+               OR (status = 'processing' AND lease_until < now())
+            ORDER BY document_id
+            LIMIT 20
+            """
+        )
+    for row in rows:
+        if await process_pending_document(int(row["document_id"])):
+            return True
+    return False
 
 
 async def _mark_failed(
@@ -693,7 +791,7 @@ async def _mark_failed(
             )
             await conn.execute(
                 "UPDATE public.documents SET status = 'failed', error_msg = $2, updated_at = now() "
-                "WHERE id = $1 AND current_version = $3",
+                "WHERE id = $1 AND candidate_version = $3",
                 document_id,
                 message[:500],
                 version_no,
@@ -704,9 +802,8 @@ async def get_document(document_id: str) -> DocumentDetail:
     doc_id = _bigint(document_id)
     async with _db() as conn:
         row = await _fetch_detail(conn, doc_id)
-        if row["version_no"] is not None and row["status"] in {"pending", "processing"}:
-            await process_pending_document(doc_id)
-            row = await _fetch_detail(conn, doc_id)
+    if row["publish_status"] == "deleted":
+        raise AppError(404, "NOT_FOUND", "文档不存在")
     return _row_detail(row)
 
 
@@ -763,7 +860,7 @@ async def list_documents(
             topicId=str(row["topic_id"]),
             status=row["status"],
             publishStatus=row["publish_status"],
-            versionNo=row["current_version"],
+            versionNo=row["candidate_version"],
             publishedVersionNo=(
                 row["current_version"]
                 if row["publish_status"] in {"published", "disabled"}
@@ -784,35 +881,42 @@ async def patch_document(
     body: DocumentPatch,
     actor_id: int,
     request_id: str,
+    if_match: str | None = None,
 ) -> DocumentDetail:
     doc_id = _bigint(document_id)
+    expected_revision = parse_if_match(if_match)
     fields = body.model_dump(exclude_unset=True)
     async with _db() as conn:
         async with conn.transaction():
             row = await _fetch_detail(conn, doc_id, lock=True)
+            _require_revision(int(row["revision"]), expected_revision)
             if row["publish_status"] == "deleted":
                 raise AppError(404, "NOT_FOUND", "文档不存在")
             if row["version_no"] is None:
                 raise AppError(409, "PROCESSING", "文档尚无候选稿")
-            if row["published_at"] is not None or row["publish_status"] == "published":
+            if row["published_at"] is not None:
                 raise AppError(409, "NOT_DRAFT", "已发布修订不可原地修改，请上传替代原件生成候选稿")
             dept_id = (
                 _bigint(fields["dept_id"])
                 if "dept_id" in fields and fields["dept_id"]
-                else row["dept_id"]
+                else (row["version_dept_id"] or row["dept_id"])
             )
             topic_id = (
                 _bigint(fields["topic_id"])
                 if "topic_id" in fields and fields["topic_id"]
-                else row["topic_id"]
+                else (row["version_topic_id"] or row["topic_id"])
             )
             await _require_dictionary(conn, dept_id=dept_id, topic_id=topic_id)
-            title = fields.get("title", row["title"])
+            title = fields.get("title", row["version_title"] or row["title"])
             if title is not None:
                 title = title.strip()
                 if not title:
                     raise AppError(422, "VALIDATION_ERROR", "title 不得为空")
             updates: dict[str, Any] = {}
+            if "dept_id" in fields and fields["dept_id"]:
+                updates["dept_id"] = dept_id
+            if "topic_id" in fields and fields["topic_id"]:
+                updates["topic_id"] = topic_id
             if "policy" in fields and body.policy is not None:
                 policy = body.policy
                 supersedes = None
@@ -848,6 +952,8 @@ async def patch_document(
                 updates["source_url"] = source_url
             if "issued_on" in fields:
                 updates["issued_on"] = fields["issued_on"]
+            if "title" in fields:
+                updates["title"] = title
             if updates:
                 sets = ", ".join(f"{key} = ${idx + 3}" for idx, key in enumerate(updates))
                 await conn.execute(
@@ -857,16 +963,11 @@ async def patch_document(
                     row["version_no"],
                     *updates.values(),
                 )
-            if "title" in fields:
-                await conn.execute(
-                    "UPDATE public.document_versions SET title = $3, revision = revision + 1, "
-                    "updated_at = now() WHERE document_id = $1 AND version_no = $2",
-                    doc_id,
-                    row["version_no"],
-                    title,
-                )
             await conn.execute(
-                "UPDATE public.documents SET title = $2, dept_id = $3, topic_id = $4, "
+                "UPDATE public.documents SET "
+                "title = CASE WHEN current_version IS NULL THEN $2 ELSE title END, "
+                "dept_id = CASE WHEN current_version IS NULL THEN $3 ELSE dept_id END, "
+                "topic_id = CASE WHEN current_version IS NULL THEN $4 ELSE topic_id END, "
                 "revision = revision + 1, updated_at = now() WHERE id = $1",
                 doc_id,
                 title,
@@ -887,34 +988,70 @@ async def patch_document(
 
 
 async def publish_document(
-    *, document_id: str, body: PublishRequest, actor_id: int, request_id: str
+    *,
+    document_id: str,
+    body: PublishRequest,
+    actor_id: int,
+    request_id: str,
+    if_match: str | None = None,
 ) -> PublishOut:
     doc_id = _bigint(document_id)
+    expected_revision = parse_if_match(if_match)
     async with _db() as conn:
         async with conn.transaction():
             row = await _fetch_detail(conn, doc_id, lock=True)
+            _require_revision(int(row["revision"]), expected_revision)
             if row["publish_status"] == "deleted":
                 raise AppError(404, "NOT_FOUND", "文档不存在")
             if row["version_no"] != body.version_no:
-                raise AppError(409, "VERSION_CHANGED", "候选稿版本已变化，请刷新后重试")
+                raise AppError(409, "REVISION_CONFLICT", "候选稿版本已变化，请刷新后重试")
             if row["status"] != "ready" or row["chunk_count"] <= 0:
                 raise AppError(409, "NOT_READY", "仅 ready 且存在有效知识块的修订可发布")
-            if not row["issued_on"] or not row["source_url"]:
-                raise AppError(422, "VALIDATION_ERROR", "发布前须补齐 issuedOn 与 sourceUrl")
+            if (
+                not row["issued_on"]
+                or not row["source_url"]
+                or not row["grades"]
+                or not row["campuses"]
+            ):
+                raise AppError(
+                    422,
+                    "VALIDATION_ERROR",
+                    "发布前须补齐 issuedOn、sourceUrl、grades 与 campuses",
+                )
             if row["valid_from"] and row["valid_to"] and row["valid_from"] > row["valid_to"]:
                 raise AppError(422, "VALIDATION_ERROR", "政策日期范围非法")
             if row["supersedes_id"] == doc_id:
                 raise AppError(422, "VALIDATION_ERROR", "替代关系禁止自指")
+            cursor = row["supersedes_id"]
+            visited = {doc_id}
+            while cursor is not None:
+                if cursor in visited:
+                    raise AppError(422, "VALIDATION_ERROR", "替代关系禁止成环")
+                visited.add(cursor)
+                cursor = await conn.fetchval(
+                    """
+                    SELECT v.supersedes_id
+                    FROM public.documents AS d
+                    LEFT JOIN public.document_versions AS v
+                      ON v.document_id = d.id
+                     AND v.version_no = COALESCE(d.candidate_version, d.current_version)
+                    WHERE d.id = $1
+                    """,
+                    cursor,
+                )
             stats = await conn.fetchrow(
                 """
                 SELECT count(*) AS total,
-                       count(*) FILTER (WHERE embedding IS NOT NULL) AS embedded,
+                       count(*) FILTER (
+                           WHERE embedding IS NOT NULL AND embedding_model = $3
+                       ) AS embedded,
                        count(*) FILTER (WHERE btrim(content) <> '') AS nonempty
                 FROM public.chunks
                 WHERE document_id = $1 AND version_no = $2 AND NOT is_deleted
                 """,
                 doc_id,
                 body.version_no,
+                row["embedding_model"],
             )
             valid = stats["total"] if stats else None
             if (
@@ -924,7 +1061,7 @@ async def publish_document(
                 or int(stats["nonempty"]) != int(valid)
             ):
                 raise AppError(409, "NOT_READY", "知识块或向量索引不完整，禁止发布")
-            if row["publish_status"] == "published":
+            if row["publish_status"] == "published" and row["current_version"] == body.version_no:
                 return PublishOut(
                     id=str(doc_id),
                     versionNo=body.version_no,
@@ -940,11 +1077,14 @@ async def publish_document(
             revision = int(
                 await conn.fetchval(
                     "UPDATE public.documents SET publish_status = 'published', "
-                    "current_version = $2, status = 'ready', revision = revision + 1, "
-                    "updated_at = now() "
+                    "current_version = $2, title = $3, dept_id = $4, topic_id = $5, "
+                    "status = 'ready', revision = revision + 1, updated_at = now() "
                     "WHERE id = $1 RETURNING revision",
                     doc_id,
                     body.version_no,
+                    row["version_title"],
+                    row["version_dept_id"],
+                    row["version_topic_id"],
                 )
             )
             await _audit(
@@ -965,12 +1105,19 @@ async def publish_document(
 
 
 async def disable_document(
-    *, document_id: str, reason: str, actor_id: int, request_id: str
+    *,
+    document_id: str,
+    reason: str,
+    actor_id: int,
+    request_id: str,
+    if_match: str | None = None,
 ) -> DocumentDetail:
     doc_id = _bigint(document_id)
+    expected_revision = parse_if_match(if_match)
     async with _db() as conn:
         async with conn.transaction():
             row = await _fetch_detail(conn, doc_id, lock=True)
+            _require_revision(int(row["revision"]), expected_revision)
             if row["publish_status"] != "published":
                 raise AppError(409, "INVALID_TRANSITION", "仅已发布文档可停用")
             await conn.execute(
@@ -991,11 +1138,15 @@ async def disable_document(
     return _row_detail(fresh)
 
 
-async def delete_document(*, document_id: str, actor_id: int, request_id: str) -> None:
+async def delete_document(
+    *, document_id: str, actor_id: int, request_id: str, if_match: str | None = None
+) -> None:
     doc_id = _bigint(document_id)
+    expected_revision = parse_if_match(if_match)
     async with _db() as conn:
         async with conn.transaction():
             row = await _fetch_detail(conn, doc_id, lock=True)
+            _require_revision(int(row["revision"]), expected_revision)
             if row["publish_status"] == "deleted":
                 raise AppError(404, "NOT_FOUND", "文档不存在")
             await conn.execute(
@@ -1022,7 +1173,7 @@ async def _draft_version(
     )
     if doc is None or doc["publish_status"] == "deleted":
         raise AppError(404, "NOT_FOUND", "文档不存在")
-    version_no = doc["current_version"] if version_no is None else version_no
+    version_no = doc["candidate_version"] if version_no is None else version_no
     version = await conn.fetchrow(
         "SELECT * FROM public.document_versions WHERE document_id = $1 AND version_no = $2",
         document_id,
@@ -1030,9 +1181,9 @@ async def _draft_version(
     )
     if version is None:
         raise AppError(404, "NOT_FOUND", "版本不存在")
-    if version["published_at"] is not None or doc["publish_status"] == "published":
+    if version["published_at"] is not None:
         raise AppError(409, "NOT_DRAFT", "仅草稿修订允许编辑知识块")
-    if version_no != doc["current_version"]:
+    if version_no != doc["candidate_version"]:
         raise AppError(409, "NOT_DRAFT", "仅当前候选稿允许编辑知识块")
     if version["status"] in {"pending", "processing"}:
         raise AppError(409, "PROCESSING", "候选稿仍在处理中")
@@ -1046,7 +1197,7 @@ def _chunk_out(row: asyncpg.Record) -> dict[str, Any]:
         versionNo=row["version_no"],
         chunkIndex=row["chunk_index"],
         sectionTitle=row["section_title"],
-        pageStart=row["page_start"],
+        pageStart=row["page_no"],
         pageEnd=row["page_end"],
         charStart=row["char_start"],
         charEnd=row["char_end"],
@@ -1168,7 +1319,7 @@ async def list_chunks(
         doc = await _fetch_detail(conn, doc_id)
         if doc["publish_status"] == "deleted":
             raise AppError(404, "NOT_FOUND", "文档不存在")
-        selected = doc["current_version"] if version_no is None else version_no
+        selected = doc["candidate_version"] if version_no is None else version_no
         version = await conn.fetchrow(
             "SELECT * FROM public.document_versions WHERE document_id = $1 AND version_no = $2",
             doc_id,
@@ -1203,14 +1354,21 @@ async def list_chunks(
 
 
 async def add_chunk(
-    *, document_id: str, body: AddChunkRequest, actor_id: int, request_id: str
+    *,
+    document_id: str,
+    body: AddChunkRequest,
+    actor_id: int,
+    request_id: str,
+    if_match: str | None = None,
 ) -> ChunkOut:
     doc_id = _bigint(document_id)
+    expected_revision = parse_if_match(if_match)
     if body.char_end <= body.char_start:
         raise AppError(422, "INVALID_BOUNDARY", "charEnd 必须大于 charStart")
     async with _db() as conn:
         async with conn.transaction():
             _, version = await _draft_version(conn, doc_id, body.version_no)
+            _require_revision(int(version["revision"]), expected_revision)
             text = version["extracted_text"]
             if text is None or body.char_end > len(text):
                 raise AppError(422, "INVALID_BOUNDARY", "知识块坐标越界")
@@ -1225,12 +1383,15 @@ async def add_chunk(
                     body.version_no,
                 )
             )
+            search_text, token_count = search_index_fields(content)
             row = await conn.fetchrow(
                 """
                 INSERT INTO public.chunks (
                     document_id, version_no, chunk_index, section_title,
-                    char_start, char_end, content, original_content, embedding, embedding_model
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8::text::vector,$9) RETURNING *
+                    char_start, char_end, content, source_text, search_text,
+                    token_count, embedding, embedding_model
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10::text::vector,$11)
+                RETURNING *
                 """,
                 doc_id,
                 body.version_no,
@@ -1239,6 +1400,8 @@ async def add_chunk(
                 body.char_start,
                 body.char_end,
                 content,
+                search_text,
+                token_count,
                 vector_literal(embed_text(content)),
                 EMBEDDING_MODEL,
             )
@@ -1266,16 +1429,22 @@ async def _get_draft_chunk(
 
 
 async def edit_chunk(
-    *, chunk_id: str, body: EditChunkRequest, actor_id: int, request_id: str
+    *,
+    chunk_id: str,
+    body: EditChunkRequest,
+    actor_id: int,
+    request_id: str,
+    if_match: str | None = None,
 ) -> ChunkOut:
     cid = _bigint(chunk_id)
+    expected_revision = parse_if_match(if_match)
     async with _db() as conn:
         async with conn.transaction():
             _, version, chunk = await _get_draft_chunk(conn, cid)
-            if body.if_match is not None and body.if_match.strip('"') != str(chunk["revision"]):
-                raise AppError(409, "REVISION_CONFLICT", "知识块版本已变化")
-            old_content = str(chunk["content"])
-            new_content = body.content.strip() if body.content is not None else old_content
+            _require_revision(int(chunk["revision"]), expected_revision)
+            new_content = (
+                body.content.strip() if body.content is not None else str(chunk["content"])
+            )
             new_title = (
                 body.section_title
                 if "section_title" in body.model_fields_set
@@ -1283,15 +1452,19 @@ async def edit_chunk(
             )
             if not new_content:
                 raise AppError(422, "INVALID_BOUNDARY", "知识块内容不得为空")
+            search_text, token_count = search_index_fields(new_content)
             row = await conn.fetchrow(
                 "UPDATE public.chunks SET content = $2, section_title = $3, "
-                "original_content = COALESCE(original_content, $4), embedding = $5::text::vector, "
-                "embedding_model = $6, revision = revision + 1, updated_at = now() "
+                "search_text = $4, token_count = $5, edit_reason = $6, "
+                "embedding = $7::text::vector, embedding_model = $8, "
+                "revision = revision + 1, updated_at = now() "
                 "WHERE id = $1 RETURNING *",
                 cid,
                 new_content,
                 new_title,
-                old_content,
+                search_text,
+                token_count,
+                body.reason.strip(),
                 vector_literal(embed_text(new_content)),
                 EMBEDDING_MODEL,
             )
@@ -1308,11 +1481,15 @@ async def edit_chunk(
     return _chunk_out(row)
 
 
-async def delete_chunk(*, chunk_id: str, actor_id: int, request_id: str) -> None:
+async def delete_chunk(
+    *, chunk_id: str, actor_id: int, request_id: str, if_match: str | None = None
+) -> None:
     cid = _bigint(chunk_id)
+    expected_revision = parse_if_match(if_match)
     async with _db() as conn:
         async with conn.transaction():
             _, version, chunk = await _get_draft_chunk(conn, cid)
+            _require_revision(int(chunk["revision"]), expected_revision)
             await conn.execute(
                 "UPDATE public.chunks SET is_deleted = true, revision = revision + 1, "
                 "updated_at = now() WHERE id = $1",
@@ -1354,6 +1531,8 @@ async def merge_chunks(*, body: MergeChunksRequest, actor_id: int, request_id: s
             _, version = await _draft_version(
                 conn, int(first["document_id"]), int(first["version_no"])
             )
+            if body.revision != version["revision"]:
+                raise AppError(409, "REVISION_CONFLICT", "候选稿版本已变化，请刷新后重试")
             ordered = [by_id[cid] for cid in ids]
             if any(
                 row["document_id"] != first["document_id"]
@@ -1370,14 +1549,18 @@ async def merge_chunks(*, body: MergeChunksRequest, actor_id: int, request_id: s
             if not merged.strip():
                 raise AppError(422, "INVALID_BOUNDARY", "合并结果为空")
             vector = vector_literal(embed_text(merged))
+            merged_search, merged_tokens = search_index_fields(merged)
             updated = await conn.fetchrow(
-                "UPDATE public.chunks SET content = $2, page_start = $3, page_end = $4, "
-                "char_start = $5, char_end = $6, embedding = $7::text::vector, "
-                "embedding_model = $8, "
+                "UPDATE public.chunks SET content = $2, search_text = $3, token_count = $4, "
+                "edit_reason = $5, page_no = $6, page_end = $7, char_start = $8, char_end = $9, "
+                "embedding = $10::text::vector, embedding_model = $11, "
                 "revision = revision + 1, updated_at = now() WHERE id = $1 RETURNING *",
                 ids[0],
                 merged,
-                ordered[0]["page_start"],
+                merged_search,
+                merged_tokens,
+                (body.reason or "合并相邻知识块").strip(),
+                ordered[0]["page_no"],
                 ordered[-1]["page_end"],
                 ordered[0]["char_start"],
                 ordered[-1]["char_end"],
@@ -1414,6 +1597,8 @@ async def split_chunk(
     async with _db() as conn:
         async with conn.transaction():
             _, version, chunk = await _get_draft_chunk(conn, cid)
+            if body.revision != version["revision"]:
+                raise AppError(409, "REVISION_CONFLICT", "候选稿版本已变化，请刷新后重试")
             content = str(chunk["content"])
             if body.offset <= 0 or body.offset >= len(content):
                 raise AppError(422, "INVALID_BOUNDARY", "offset 必须严格位于正文内部")
@@ -1423,12 +1608,17 @@ async def split_chunk(
             boundary = int(chunk["char_start"]) + body.offset
             if boundary <= chunk["char_start"] or boundary >= chunk["char_end"]:
                 raise AppError(422, "INVALID_BOUNDARY", "拆分坐标越界")
+            left_search, left_tokens = search_index_fields(left)
+            right_search, right_tokens = search_index_fields(right)
             await conn.execute(
-                "UPDATE public.chunks SET content = $2, char_end = $3, "
-                "embedding = $4::text::vector, "
-                "embedding_model = $5, revision = revision + 1, updated_at = now() WHERE id = $1",
+                "UPDATE public.chunks SET content = $2, search_text = $3, token_count = $4, "
+                "edit_reason = $5, char_end = $6, embedding = $7::text::vector, "
+                "embedding_model = $8, revision = revision + 1, updated_at = now() WHERE id = $1",
                 cid,
                 left,
+                left_search,
+                left_tokens,
+                (body.reason or "拆分知识块").strip(),
                 boundary,
                 vector_literal(embed_text(left)),
                 EMBEDDING_MODEL,
@@ -1455,20 +1645,24 @@ async def split_chunk(
                 """
                 INSERT INTO public.chunks (
                     document_id, version_no, chunk_index, section_title,
-                    page_start, page_end, char_start, char_end, content,
-                    original_content, embedding, embedding_model
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::text::vector,$12) RETURNING id
+                    page_no, page_end, char_start, char_end, content,
+                    source_text, search_text, token_count, edit_reason, embedding, embedding_model
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::text::vector,$15)
+                RETURNING id
                 """,
                 chunk["document_id"],
                 chunk["version_no"],
                 int(chunk["chunk_index"]) + 1,
                 chunk["section_title"],
-                chunk["page_start"],
+                chunk["page_no"],
                 chunk["page_end"],
                 boundary,
                 chunk["char_end"],
                 right,
                 right,
+                right_search,
+                right_tokens,
+                (body.reason or "拆分知识块").strip(),
                 vector_literal(embed_text(right)),
                 EMBEDDING_MODEL,
             )

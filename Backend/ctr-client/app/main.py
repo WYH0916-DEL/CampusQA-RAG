@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 from campusqa_platform.auth import AuthStore
@@ -18,6 +19,7 @@ from app.core.errors import register_exception_handlers
 from app.core.middleware import RequestIdMiddleware
 from app.modules.documents.router import router as documents_router
 from app.modules.model_routes.router import router as model_routes_router
+from app.workers.document_worker import document_worker_loop
 
 MODEL_ROUTE_IMPLEMENTED_IDS = frozenset({"API-075", "API-076", "API-077", "API-078"})
 DOCUMENT_IMPLEMENTED_IDS = frozenset(f"API-{number:03d}" for number in range(32, 48))
@@ -26,10 +28,19 @@ IMPLEMENTED_ADMIN_ENDPOINT_IDS = MODEL_ROUTE_IMPLEMENTED_IDS | DOCUMENT_IMPLEMEN
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    yield
-    engine = getattr(app.state, "model_route_engine", None)
-    if engine is not None:
-        await engine.dispose()
+    worker_task: asyncio.Task[None] | None = None
+    if get_settings().database_url.get_secret_value().strip():
+        worker_task = asyncio.create_task(document_worker_loop(), name="document-worker")
+    try:
+        yield
+    finally:
+        if worker_task is not None:
+            worker_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker_task
+        engine = getattr(app.state, "model_route_engine", None)
+        if engine is not None:
+            await engine.dispose()
 
 
 def create_app() -> FastAPI:
