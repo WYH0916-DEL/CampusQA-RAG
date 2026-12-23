@@ -246,6 +246,59 @@ async def _audit_counts(actor_id: int) -> tuple[int, int]:
         await connection.close()
 
 
+async def _seed_audit_logs(ids: dict[str, int]) -> None:
+    connection = await asyncpg.connect(_OWNER_DSN, timeout=10)
+    try:
+        rows = [
+            (
+                ids["user_a"],
+                "feedback.vote",
+                "chat_message",
+                ids["a1"],
+                '{"type":"up","requestId":"seed-1"}',
+                "2026-12-23 15:59:59+00",
+            ),
+            (
+                ids["admin"],
+                "qa_record.list",
+                "qa_record_query",
+                ids["admin"],
+                '{"resultCount":4,"total":4}',
+                "2026-12-23 16:30:00+00",
+            ),
+            (
+                ids["admin"],
+                "quality_mark.create",
+                "quality_mark",
+                1,
+                '{"note":"可查看","password":"never-show","nested":{"token":"never-show"}}',
+                "2026-12-23 17:00:00+00",
+            ),
+            (
+                ids["admin"],
+                "idempotency.result",
+                "operation_key",
+                1,
+                '{"statusCode":201,"body":{"sensitive":"never-show"}}',
+                "2026-12-23 18:00:00+00",
+            ),
+        ]
+        for actor, action, target_type, target_id, detail, created_at in rows:
+            await connection.execute(
+                "INSERT INTO public.audit_logs "
+                "(actor_id,action,target_type,target_id,detail,created_at) "
+                "VALUES ($1,$2,$3,$4,$5::jsonb,$6::timestamptz)",
+                actor,
+                action,
+                target_type,
+                target_id,
+                detail,
+                datetime.fromisoformat(created_at),
+            )
+    finally:
+        await connection.close()
+
+
 @pytest.fixture
 def qa_env(
     migrated_database: TestDatabaseSuite,
@@ -532,3 +585,63 @@ def test_quality_mark_create_idempotency_conflict_and_list_filters(
     )
     detail = client.get(f"/api/v1/admin/qa-records/{ids['a2']}", headers=admin).json()
     assert {item["reason"] for item in detail["qualityMarks"]} == {"incomplete", "off_topic"}
+
+
+def test_audit_log_filters_pagination_and_redaction(
+    qa_env: tuple[TestClient, dict[str, str], dict[str, str], dict[str, int]],
+) -> None:
+    client, admin, regular, ids = qa_env
+    asyncio.run(_seed_audit_logs(ids))
+    path = "/api/v1/admin/audit-logs"
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=regular).status_code == 403
+    response = client.get(path, headers=admin, params={"actorId": ids["admin"]})
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert page["total"] == 3 and page["page"] == 1 and page["pageSize"] == 20
+    assert [item["action"] for item in page["items"]] == [
+        "idempotency.result",
+        "quality_mark.create",
+        "qa_record.list",
+    ]
+    cached = page["items"][0]["detail"]
+    assert cached["redacted"] is True and cached["statusCode"] == 201 and "body" not in cached
+    mark = page["items"][1]["detail"]
+    assert mark["note"] == "可查看"
+    assert mark["password"] == "[REDACTED]" and mark["nested"]["token"] == "[REDACTED]"
+    assert "never-show" not in response.text
+
+    def audit_actions(**params: object) -> list[str]:
+        result = client.get(path, headers=admin, params=params)
+        assert result.status_code == 200, result.text
+        return [item["action"] for item in result.json()["items"]]
+
+    assert audit_actions(actorId=ids["user_a"]) == ["feedback.vote"]
+    assert audit_actions(actorId=ids["admin"], action="quality_mark.create") == [
+        "quality_mark.create"
+    ]
+    assert audit_actions(
+        actorId=ids["user_a"], **{"from": "2026-12-23", "to": "2026-12-23"}
+    ) == ["feedback.vote"]
+    assert audit_actions(
+        actorId=ids["admin"], **{"from": "2026-12-24", "to": "2026-12-24"}
+    ) == [
+        "idempotency.result",
+        "quality_mark.create",
+        "qa_record.list",
+    ]
+    assert audit_actions(actorId=ids["admin"], action="qa_record.list") == ["qa_record.list"]
+    assert audit_actions(actorId=ids["admin"], action="no.such.action") == []
+    paged = client.get(
+        path,
+        headers=admin,
+        params={"actorId": ids["admin"], "page": 2, "pageSize": 2},
+    ).json()
+    assert paged["total"] == 3 and [i["action"] for i in paged["items"]] == ["qa_record.list"]
+    for params in (
+        {"actorId": "abc"},
+        {"action": "Bad Action"},
+        {"from": "2026-12-23T00:00:00"},
+        {"from": "2026-12-25", "to": "2026-12-24"},
+    ):
+        assert client.get(path, headers=admin, params=params).status_code == 422
