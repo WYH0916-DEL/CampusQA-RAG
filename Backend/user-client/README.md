@@ -5,7 +5,7 @@ CampusQA-RAG 用户端 FastAPI 脚手架，提供 `/api/v1` 前缀下的用户�
 ## 当前状态
 
 - 已登记 31 个用户端契约接口：API-025 `GET /api/v1/kb/departments`、API-027 `GET /api/v1/kb/documents` 的契约、参数校验与可见性规则已就绪（G2-D，PR #7）；真实 PostgreSQL 仓储待 G2-C 接入，接入前带鉴权请求明确返回 `503 UNAVAILABLE`（不返回伪造数据）；其余 29 项接口为 **TODO**，通过鉴权后返回 `501 NOT_IMPLEMENTED`。
-- 仅 API-002 `POST /api/v1/auth/login` 公开，但同样未实现；登录、JWT 吊销校验与其余业务模块待后续开发。
+- 公开接口为 API-001 `GET /api/v1/health` 与 API-002 `POST /api/v1/auth/login`（未带令牌也直接返回 501）；其余 29 项未带令牌返回 401、鉴权后返回 501；登录、JWT 吊销校验与其余业务模块待后续开发。
 - `/livez` 为进程存活探针；契约中的 `/api/v1/health`（API-001）也是 TODO 接口。
 - 当前不连接数据库、不调用 Embedding / Reranker；业务问答接口仍为 TODO 不发起模型调用。
 - LLM 适配器与主备路由核心实现位于共享包 `Backend/shared`（`campusqa_shared.llm`），`app/integrations/` 下原模块为薄 re-export，原 import 路径与 53 项模型测试保持不变。
@@ -63,7 +63,7 @@ uv run python -m app.integrations.self_check --route all --json
 | `app/api/registry.py` | 自动生成的 31 项用户端契约登记表（请勿手工编辑） |
 | `app/api/routes.py` | 将登记表挂载为带鉴权的 TODO 路由 |
 | `app/api/deps.py` | JWT 鉴权依赖 |
-| `app/core/` | 配置、统一错误、请求标识、JWT 与密码散列基础函数 |
+| `app/core/` | 配置、统一错误、请求标识、JWT 签发与校验基础函数（密码散列待 G1-C 认证实现） |
 | `app/modules/` | 认证、问答、知识库、推荐、用户等模块占位 |
 | `app/rag/` | RAG 各阶段入口与类型边界（均为 TODO） |
 | `app/integrations/` | LLM OpenAI 兼容适配器与主备路由（已实现）、自检工具，Embedding/Reranker 端口（TODO） |
@@ -78,4 +78,4 @@ uv run python -m app.integrations.self_check --route all --json
 python Backend/scripts/generate_contracts.py
 ```
 
-该脚本会同步生成用户端与管理端的 `app/api/registry.py`，以及 `Frontend/src/api/generated/endpoints.ts`。接口完成实现、接入真实仓储并复核签字前，所有条目的状态保持 `TODO`。
+该脚本会同步生成用户端与管理端的 `app/api/registry.py`，以及 `Frontend/src/api/generated/endpoints.ts`。接口实现完成前，所有条目的状态保持 `TODO`。
