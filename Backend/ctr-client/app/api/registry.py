@@ -505,7 +505,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': '不返回密钥原文'},
+  'notes': '不返回密钥原文 ； 按 (priority, id) 升序返回 items ，含 04 字段与 healthStatus/revision/baseUrl/apiKeyRef ； '
+           '仅管理员（401 AUTH_EXPIRED / 403 FORBIDDEN） ； 分支 feature/model-routes-admin 提交 c66a3a8 （未合并 / 未复核签字，按 '
+           'SDD 8.4 保留 TODO） ； 证据 test_model_routes_api.py 与 test_model_routes_migration.py （真实 PG 16 ，ctr '
+           'pytest 20 passed）'},
  {'id': 'API-076',
   'group': '管理端·配置、统计与模型',
   'method': 'POST',
@@ -516,7 +519,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': ''},
+  'notes': '201 ，enabled 默认 false ，extra=forbid ； apiKeyRef 须为已配置非空的环境变量名否则 422 INVALID_ROUTE ； priority=1 '
+           '留给环境主路由，启用 priority/名称冲突 409 ROUTE_CONFLICT （新增业务码已写入接口说明） ； enabled=true 先单次探测，失败 409 NOT_READY '
+           '整次回滚 ； 缺 operation_keys/audit_logs/users 表，统一幂等回放与库内审计待上游组件接入 ； 提交 c66a3a8 未合并保留 TODO ； 证据 '
+           'test_model_routes_api.py （mock 上游，非真实资源实测）'},
  {'id': 'API-077',
   'group': '管理端·配置、统计与模型',
   'method': 'PATCH',
@@ -527,7 +533,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'If-Match 缺失/非法 400 BAD_REQUEST ，版本不符 409 REVISION_CONFLICT ； 条件更新 revision 自增与表锁防 TOCTOU ； '
+           '停用最后健康启用路由 409 INVALID_TRANSITION ； 连接参数变更未通过探测时 409 保留旧值旧健康，停用时 health_status 重置 unknown ； 冲突 '
+           '409 ROUTE_CONFLICT ； 提交 c66a3a8 未合并保留 TODO ； 证据 test_model_routes_api.py 并发与 TC51 原子性用例'},
  {'id': 'API-078',
   'group': '管理端·配置、统计与模型',
   'method': 'POST',
@@ -538,7 +546,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': '契约口径见 D-01'},
+  'notes': '契约口径见 D-01 ： 仅 POST （GET test 返回 405），空 body ，恒 200 回 healthy/latencyMs/checkedAt/errorCode ； '
+           'max_retries=0 单次探测并更新 health_status ，失败码 LLM_UNAVAILABLE 或 INVALID_ROUTE ，不泄密钥与供应商原文 ； 两次探测恢复落在 '
+           'user-client app/integrations/health_gate.py ； 提交 c66a3a8 未合并保留 TODO ； 证据 '
+           'test_model_routes_api.py 与迁移权限测试'},
  {'id': 'API-079',
   'group': '管理端·版本差异与对比实验（V3.0 新增）',
   'method': 'GET',
