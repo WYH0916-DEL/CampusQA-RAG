@@ -1,17 +1,19 @@
 """以唯一数据源（docs/Api/api-todo.csv）为准同步生成接口脚手架。
 
-修改接口清单后，请在仓库根目录执行：
-
-    python Backend/scripts/generate_contracts.py
+用法（在仓库根目录执行）：
+    python Backend/scripts/generate_contracts.py          # 重新生成三份生成文件
+    python Backend/scripts/generate_contracts.py --check  # 只读检查生成文件是否与 CSV 同步
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
+import json
 import pprint
+import sys
 from pathlib import Path
 from typing import Any
-
 
 ROOT = Path(__file__).resolve().parents[2]
 CSV_PATH = ROOT / "docs" / "Api" / "api-todo.csv"
@@ -59,9 +61,9 @@ def is_admin(row: dict[str, str]) -> bool:
     return row["path"] == "/admin" or row["path"].startswith("/admin/")
 
 
-def write_python_registry(path: Path, rows: list[dict[str, str]], title: str) -> None:
+def render_python_registry(rows: list[dict[str, str]], title: str) -> str:
     body = pprint.pformat(tuple(rows), width=110, sort_dicts=False)
-    content = f'''"""由 Backend/scripts/generate_contracts.py 自动生成，请勿手工编辑。
+    return f'''"""由 Backend/scripts/generate_contracts.py 自动生成，请勿手工编辑。
 
 来源：docs/Api/api-todo.csv（{title}，共 {len(rows)} 个接口）。
 """
@@ -87,15 +89,11 @@ class Endpoint(TypedDict):
 
 ENDPOINTS: tuple[Endpoint, ...] = {body}
 '''
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8", newline="\n")
 
 
-def write_frontend_registry(rows: list[dict[str, str]]) -> None:
-    data: list[dict[str, Any]] = []
-    for row in rows:
-        data.append(row)
-
+def render_frontend_registry(rows: list[dict[str, Any]]) -> str:
+    data = list(rows)
+    payload = json.dumps(data, ensure_ascii=False, indent=2)
     lines = [
         "// 由 Backend/scripts/generate_contracts.py 自动生成，请勿手工编辑。",
         "// 数据来源：docs/Api/api-todo.csv；接口状态请统一通过该生成器同步。",
@@ -114,7 +112,7 @@ def write_frontend_registry(rows: list[dict[str, str]]) -> None:
         "  readonly notes: string",
         "}",
         "",
-        f"export const API_ENDPOINTS = {__import__('json').dumps(data, ensure_ascii=False, indent=2)} as const satisfies readonly ApiEndpointContract[]",
+        f"export const API_ENDPOINTS = {payload} as const satisfies readonly ApiEndpointContract[]",
         "",
         "export type ApiId = (typeof API_ENDPOINTS)[number]['id']",
         "",
@@ -129,25 +127,52 @@ def write_frontend_registry(rows: list[dict[str, str]]) -> None:
         "}",
         "",
     ]
-    FRONTEND_REGISTRY.parent.mkdir(parents=True, exist_ok=True)
-    FRONTEND_REGISTRY.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+    return "\n".join(lines)
 
 
-def main() -> None:
-    rows = load_rows()
+def render_outputs(rows: list[dict[str, str]]) -> dict[Path, str]:
     user_rows = [row for row in rows if not is_admin(row)]
     admin_rows = [row for row in rows if is_admin(row)]
+    return {
+        USER_REGISTRY: render_python_registry(user_rows, "用户端 user-client"),
+        ADMIN_REGISTRY: render_python_registry(admin_rows, "管理端 ctr-client"),
+        FRONTEND_REGISTRY: render_frontend_registry(rows),
+    }
 
-    if len(user_rows) != 31 or len(admin_rows) != 53:
-        raise SystemExit(
-            f"Unexpected split: user={len(user_rows)}, admin={len(admin_rows)}; expected 31/53."
-        )
 
-    write_python_registry(USER_REGISTRY, user_rows, "用户端 user-client")
-    write_python_registry(ADMIN_REGISTRY, admin_rows, "管理端 ctr-client")
-    write_frontend_registry(rows)
-    print(f"Generated {len(user_rows)} user + {len(admin_rows)} admin = {len(rows)} endpoints.")
+def main() -> int:
+    parser = argparse.ArgumentParser(description="从 api-todo.csv 生成前后端接口契约文件")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="只读校验生成文件是否与 CSV 一致，不写文件",
+    )
+    args = parser.parse_args()
+
+    rows = load_rows()
+    outputs = render_outputs(rows)
+    user_count = sum(1 for row in rows if not is_admin(row))
+    admin_count = len(rows) - user_count
+
+    if args.check:
+        stale = [
+            str(path.relative_to(ROOT))
+            for path, expected in outputs.items()
+            if not path.is_file() or path.read_text(encoding="utf-8") != expected
+        ]
+        if stale:
+            print("[FAIL] 生成文件与 api-todo.csv 不同步：" + "、".join(stale))
+            print("请运行 python Backend/scripts/generate_contracts.py 重新生成。")
+            return 1
+        print(f"[OK] 3 份生成文件与 api-todo.csv 一致（{user_count}+{admin_count}={len(rows)}）。")
+        return 0
+
+    for path, content in outputs.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8", newline="\n")
+    print(f"Generated {user_count} user + {admin_count} admin = {len(rows)} endpoints.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -5,7 +5,7 @@
 > **当前状态：可运行的界面与接口脚手架，业务能力尚未实现。**
 >
 > - 前端用户端、管理端页面和交互已可运行；数据来自仅限开发预览的示意数据，**不代表真实校园政策**。
-> - 后端已登记 84 个契约接口（用户端 31 个、管理端 53 个），CSV 状态全部为 **TODO**。其中模型路由管理 4 项（API-075～078）已挂载真实实现与迁移，但因复核签字、真实备用资源验收及统一鉴权/审计幂等组件未闭环仍保留 TODO（见管理端 README 与基线 D-19）；其余 80 项未携带有效令牌时返回 401，通过鉴权后返回 `501 NOT_IMPLEMENTED`。当前请使用开发预览模式浏览前端。
+> - 后端已登记 84 个契约接口（用户端 31 个、管理端 53 个），CSV 状态全部为 **TODO**。其中模型路由管理 4 项（API-075～078）已挂载真实实现与迁移，但因复核签字、真实备用资源验收及统一鉴权/审计幂等组件未闭环仍保留 TODO（见管理端 README 与基线 D-19）；其余 80 项为脚手架 501 TODO（其中 API-001 `/health` 与 API-002 `/auth/login` 公开、未带令牌也直接返回 501，其余 78 项未携带有效令牌返回 401、鉴权通过后返回 `501 NOT_IMPLEMENTED`）。当前请使用开发预览模式浏览前端。
 > - 除 FR-A08 模型路由管理已接入 PostgreSQL 与连通探测、共享包已实现 LLM 适配器外，业务问答、入库与认证主链路尚不调用数据库业务表或大模型；向量检索、Embedding、Reranker 与问答主链将在后续阶段按基线文档接入。
 
 ## 文档导航
@@ -191,7 +191,7 @@ uv run ruff check app tests
 ## 开发约定
 
 - **唯一接口数据源**：`docs/Api/api-todo.csv`。修改清单后执行 `python Backend/scripts/generate_contracts.py`（仅使用 Python 标准库），同步更新 `Backend/user-client/app/api/registry.py`、`Backend/ctr-client/app/api/registry.py` 与 `Frontend/src/api/generated/endpoints.ts`；不要手工编辑生成文件。
-- **基线与文档一致性**：接口/任务 CSV 变化后执行 `python Backend/scripts/check_docs_consistency.py --fix` 同步基线表格，再运行不带参数的 `python Backend/scripts/check_docs_consistency.py`（断链、FR/AC/TC 与表格差异会拦截提交）；原始 01～08 归档在 `archive/main-baseline/` 只读不改动。
+- **基线与文档一致性**：接口/任务 CSV 变化后执行 `python Backend/scripts/check_docs_consistency.py --fix` 同步基线表格，再运行不带参数的 `python Backend/scripts/check_docs_consistency.py`（断链、FR/AC/TC 与表格差异会拦截提交）；01～07 Markdown 中已废止的冲突条款已按 v1.1 基线清理，08 Word、V3.0 工作簿与课程 PDF 在 `archive/main-baseline/` 保持只读。
 - **TODO 口径**：接口只有在真实实现完成、鉴权接入并通过测试/联调后，才能从 `TODO` 改为已实现；不得返回伪造成功数据。
 - **开发预览隔离**：预览数据只能通过开发环境开关进入，不能作为生产数据或绕过鉴权；正式能力接入后，页面通过 `src/api/` 中的请求封装切换到真实接口。
 - **注释与文档**：源码注释使用中文；变更接口、参数、目录或启动方式时，同时更新对应的 README 与基线文档。

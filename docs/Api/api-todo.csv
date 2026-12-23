@@ -4,7 +4,7 @@ API-002,认证与权限,POST,/auth/login,账号密码登录，签发 8 小时访
 API-003,认证与权限,POST,/auth/logout,立即撤销当前令牌，重复使用旧令牌 401,FR-C01,P0,G1,梁展榕,TODO,
 API-004,认证与权限,GET,/auth/me,读取当前账号、角色与可访问范围,FR-C02,P0,G1,梁展榕,TODO,
 API-005,会话与流式问答,GET,/chat/sessions,本人会话分页/搜索；置顶优先、更新时间倒序,FR-U08,P0,G3,王祎豪,TODO,
-API-006,会话与流式问答,POST,/chat/sessions,新建会话；未传标题暂用“新会话”，首问落库时默认标题自动改为脱敏前20字,FR-U01,P0,G3,王祎豪,TODO,手动标题（1～80字）不被自动改名覆盖；默认标题规则见 04:L95/L99 与基线 B.2
+API-006,会话与流式问答,POST,/chat/sessions,新建会话；未传标题暂用“新会话”，首问落库时默认标题自动改为脱敏前20字,FR-U01,P0,G3,王祎豪,TODO,手动标题（1～80字）不被自动改名覆盖；默认标题规则见 04 会话节与基线 B.2
 API-007,会话与流式问答,PATCH,/chat/sessions/{id},重命名或置顶本人会话,FR-U08,P0,G3,王祎豪,TODO,
 API-008,会话与流式问答,DELETE,/chat/sessions/{id},软删本人会话；生成中返回 409 SESSION_BUSY,FR-U08,P0,G3,王祎豪,TODO,
 API-009,会话与流式问答,GET,/chat/sessions/{id}/messages,按时间升序取消息；可按 clientRequestId 精确查一轮,FR-U01 / FR-U08,P0,G3,王祎豪,TODO,
@@ -35,7 +35,7 @@ API-033,管理端·文档与知识块,GET,/admin/documents,按关键词/解析�
 API-034,管理端·文档与知识块,GET,/admin/documents/{id},读取处理稿状态、线上版本、任务进度与错误,FR-A01,P0,G2,梁展榕,TODO,versionNo 为当前处理/候选稿版本号，publishedVersionNo 为线上发布版本号（未发布为 null），publishStatus 为主表发布状态（D-10）
 API-035,管理端·文档与知识块,PATCH,/admin/documents/{id},局部更新元数据/policy；仅作用于候选稿,FR-A10,P0,G2,梁展榕,TODO,
 API-036,管理端·文档与知识块,DELETE,/admin/documents/{id},软删文档，退出检索与浏览，30 天后清理,FR-A10,P0,G2,梁展榕,TODO,
-API-037,管理端·文档与知识块,POST,/admin/documents/{id}/publish,校验 versionNo、ready、证据与索引后原子发布,FR-A10,P0,G2,梁展榕,TODO,受影响块向量在发布事务外重算齐备后才可发布；发布事务只复核完整性并原子切指针（02:L51）
+API-037,管理端·文档与知识块,POST,/admin/documents/{id}/publish,校验 versionNo、ready、证据与索引后原子发布,FR-A10,P0,G2,梁展榕,TODO,受影响块向量在发布事务外重算齐备后才可发布；发布事务只复核完整性并原子切指针（见基线 B.3 发布事务）
 API-038,管理端·文档与知识块,POST,/admin/documents/{id}/disable,填写原因并即时停用；相关 FAQ 转复核,FR-A10,P0,G2,梁展榕,TODO,
 API-039,管理端·文档与知识块,POST,/admin/documents/{id}/reprocess,为文档重建候选稿并返回 202；占用时 409,FR-A01,P0,G2,梁展榕,TODO,
 API-040,管理端·文档与知识块,GET,/admin/documents/{id}/chunks,按 chunkIndex 升序分页查看草稿块与 revision,FR-A02,P0,G2,梁展榕,TODO,
@@ -53,8 +53,8 @@ API-051,管理端·审计与治理,POST,/admin/qa-records/{messageId}/mark,提�
 API-052,管理端·审计与治理,GET,/admin/qa-records/{messageId}/trace,只读检索过程：阶段耗时、双路名次、RRF、重排、引用,FR-A12,P1,G4,王祎豪,TODO,不返回内部推理/密钥/完整提示词
 API-053,管理端·审计与治理,GET,/admin/quality-marks,按状态/原因分页处理低质量标记,FR-A05,P1,G4,梁展榕,TODO,
 API-054,管理端·审计与治理,PATCH,/admin/quality-marks/{id},解决或重开质量标记，备注需写明依据,FR-A05,P1,G4,曾谞炫,TODO,后端代码实现归曾谞炫（06 交叉分工，D-11）；调用梁展榕审计写入函数；A05 业务牵头仍按交接清单
-API-055,管理端·审计与治理,GET,/admin/corrections,分页查看用户纠错/补充记录,FR-A05 / FR-U07,P1,G4,曾谞炫,TODO,后端代码实现归曾谞炫（06:L23，D-11）；梁展榕保留纠错后台规则审核与审计组件
-API-056,管理端·审计与治理,PATCH,/admin/corrections/{id},接受或驳回纠错并填写回复、触发本人通知,FR-A05 / FR-U07,P1,G4,曾谞炫,TODO,后端代码实现归曾谞炫（06:L23，D-11）；裁决触发通知按 event_key 去重并尊重 notifyEnabled，调用梁展榕审计写入函数
+API-055,管理端·审计与治理,GET,/admin/corrections,分页查看用户纠错/补充记录,FR-A05 / FR-U07,P1,G4,曾谞炫,TODO,后端代码实现归曾谞炫（见 06 交叉分工与基线 D-11）；梁展榕保留纠错后台规则审核与审计组件
+API-056,管理端·审计与治理,PATCH,/admin/corrections/{id},接受或驳回纠错并填写回复、触发本人通知,FR-A05 / FR-U07,P1,G4,曾谞炫,TODO,后端代码实现归曾谞炫（见 06 交叉分工与基线 D-11）；裁决触发通知按 event_key 去重并尊重 notifyEnabled，调用梁展榕审计写入函数
 API-057,管理端·审计与治理,GET,/admin/audit-logs,按操作者/动作/时间分页查看脱敏审计日志,FR-A04（审计扩展）,P1,G4,梁展榕,TODO,
 API-058,管理端·审计与治理,GET,/admin/gaps,按状态/主题/时间分页查看脱敏知识缺口，频次降序,FR-A11,P1,G4,梁展榕,TODO,
 API-059,管理端·审计与治理,POST,/admin/gaps,从消息建立或合并知识缺口,FR-A11,P1,G4,梁展榕,TODO,
@@ -80,6 +80,6 @@ API-078,管理端·配置、统计与模型,POST,/admin/model-routes/{id}/test,�
 API-079,管理端·版本差异与对比实验（V3.0 新增）,GET,/admin/documents/{id}/versions/diff,比较两个正整数版本：新增/删除/变化块、条件差异、关联 FAQ 数,FR-A03,P1,G4,梁展榕,TODO,V3.0 新增接口
 API-081,管理端·版本差异与对比实验（V3.0 新增）,GET,/admin/experiments,按创建人/状态分页查看实验批次，区分 sandbox 与已解封 offline,FR-A13,P1,G4,王祎豪,TODO,V3.0 新增接口
 API-082,管理端·版本差异与对比实验（V3.0 新增）,POST,/admin/experiments,提交固定条件与 B～F 至少两组；202 返回 runId 与状态,FR-A13,P1,G4,王祎豪,TODO,V3.0 新增接口；仅接受 B～F 至少两组，在线夹带 A 组返回 422（TC56，A 组只读展示归档离线结果）；运行前提供预计调用数/模型标识/费用上限
-API-083,管理端·版本差异与对比实验（V3.0 新增）,GET,/admin/experiments/{id},查看固定条件、分组输出、证据、耗时；盲测解封前屏蔽金标与组名,FR-A13,P1,G4,王祎豪,TODO,非创建人/未授权批次访问返回 404（04:L502）；盲测解封前不返回金标与组名；人工评分匿名打乱组号判完才揭示
+API-083,管理端·版本差异与对比实验（V3.0 新增）,GET,/admin/experiments/{id},查看固定条件、分组输出、证据、耗时；盲测解封前屏蔽金标与组名,FR-A13,P1,G4,王祎豪,TODO,非创建人/未授权批次访问返回 404（04 版本历史与对比实验节）；盲测解封前不返回金标与组名；人工评分匿名打乱组号判完才揭示
 API-084,管理端·版本差异与对比实验（V3.0 新增）,POST,/admin/experiments/{id}/cancel,仅取消未完成项；已结束重复操作保留原状态,FR-A13,P1,G4,王祎豪,TODO,仅取消未完成项；已完成项保留，整批状态按结果记 succeeded/partial_failed/cancelled；单列重跑另建批次并带 parentRunId
 API-085,管理端·版本差异与对比实验（V3.0 新增）,POST,/admin/experiments/{id}/ratings,保存人工 verdict/reason；同复核人同项重复提交不新增记录，版本冲突 409,FR-A13,P1,G4,王祎豪,TODO,"字段不合法 422；唯一约束 (item_id, reviewer_id)：重复相同评分幂等返回原记录（TC59），并发修改带版本校验冲突 409；支持评审甲/乙独立评分与第三人仲裁"
