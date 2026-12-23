@@ -35,6 +35,37 @@ interface VersionRow {
   note: string
 }
 
+function mapRealDocument(record: Record<string, unknown>): KbDocument {
+  const status = String(record.status ?? 'pending')
+  const policy =
+    record.policy && typeof record.policy === 'object'
+      ? (record.policy as Record<string, unknown>)
+      : {}
+  const deptIndex = Number(record.deptId)
+  return {
+    id: String(record.id ?? ''),
+    title: String(record.title ?? '未命名文档'),
+    department: DEPARTMENTS[deptIndex - 1] ?? String(record.deptId ?? ''),
+    topicId: String(record.topicId ?? ''),
+    versionLabel: record.versionNo == null ? '待生成候选稿' : `第 ${String(record.versionNo)} 版候选稿`,
+    issuedOn: String(record.issuedOn ?? ''),
+    validFrom: typeof policy.validFrom === 'string' ? policy.validFrom : null,
+    validTo: typeof policy.validTo === 'string' ? policy.validTo : null,
+    updatedAt: String(record.updatedAt ?? ''),
+    pages: 0,
+    chunkCount: Number(record.chunkCount ?? 0),
+    summary: '',
+    source: String(record.sourceUrl ?? ''),
+    owner: DEPARTMENTS[deptIndex - 1] ?? `部门 ${String(record.deptId ?? '—')}`,
+    parseStatus: status as KbDocument['parseStatus'],
+    publishStatus: String(record.publishStatus ?? 'draft') as KbDocument['publishStatus'],
+    chapters: [],
+    parseMessage: typeof record.errorMsg === 'string' ? record.errorMsg : undefined,
+    processingProgress: status === 'processing' ? Number(record.progress ?? 50) : status === 'ready' ? 100 : 0,
+    fileType: typeof record.fileType === 'string' ? record.fileType.toUpperCase() : undefined,
+  }
+}
+
 const auth = useAuthStore()
 const route = useRoute()
 const documentId = computed(() => String(route.params.id ?? ''))
@@ -56,6 +87,7 @@ const form = reactive({
   validFrom: '',
   validTo: '',
   summary: '',
+  sourceUrl: '',
 })
 
 function buildPreviewChunks(document: KbDocument): AdminChunk[] {
@@ -104,7 +136,7 @@ const documentResult = useApiData<KbDocument>(async () => {
   const payload = await apiGet<unknown>(`/admin/documents/${documentId.value}`)
   const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
   const nested = record.document && typeof record.document === 'object' ? record.document : record
-  return nested as unknown as KbDocument
+  return mapRealDocument(nested as Record<string, unknown>)
 })
 const document = computed(() => documentResult.data.value)
 
@@ -117,10 +149,10 @@ const chunksResult = useApiData<AdminChunk[]>(async () => {
   return extractItems<Record<string, unknown>>(payload).map((item, index) => ({
     id: String(item.id ?? ''),
     chunkIndex: Number(item.chunkIndex ?? index + 1),
-    section: String(item.section ?? item.sectionPath ?? '未命名章节'),
+    section: String(item.sectionTitle ?? item.section ?? '未命名章节'),
     content: String(item.content ?? ''),
     revision: Number(item.revision ?? 1),
-    charCount: Number(item.charCount ?? String(item.content ?? '').length),
+    charCount: Number(item.charEnd ?? 0) - Number(item.charStart ?? 0) || String(item.content ?? '').length,
     enabled: item.enabled !== false,
   }))
 })
@@ -134,10 +166,10 @@ const versionsResult = useApiData<VersionRow[]>(async () => {
   return extractItems<Record<string, unknown>>(payload).map((item, index) => ({
     id: String(item.id ?? ''),
     versionNo: Number(item.versionNo ?? index + 1),
-    label: String(item.label ?? item.versionLabel ?? `第 ${index + 1} 版`),
-    status: String(item.status ?? item.publishStatus ?? 'draft') as KbDocument['publishStatus'],
+    label: item.publishedAt ? '已发布记录' : String(item.changeType ?? `第 ${index + 1} 版`),
+    status: (item.publishedAt ? 'published' : 'draft') as KbDocument['publishStatus'],
     createdAt: String(item.createdAt ?? item.updatedAt ?? ''),
-    note: String(item.note ?? item.changeNote ?? ''),
+    note: String(item.summary ?? ''),
   }))
 })
 
@@ -153,6 +185,7 @@ watch(
     form.validFrom = value.validFrom ?? ''
     form.validTo = value.validTo ?? ''
     form.summary = value.summary
+    form.sourceUrl = value.source || ''
     parseProgress.value = value.processingProgress ?? null
   },
   { immediate: true },
@@ -173,7 +206,12 @@ function checkRequired(): string | null {
   if (!form.department) return '请选择责任部门'
   if (!form.topicId) return '请选择咨询主题'
   if (!form.versionLabel.trim()) return '请填写版本标识'
+  if (!auth.isPreview) {
+    if (!form.issuedOn) return '请填写发布日期'
+    if (!form.sourceUrl.trim()) return '请填写原文来源地址'
+  }
   if (form.validFrom && form.validTo && form.validTo < form.validFrom) return '有效期结束日不能早于开始日'
+  if (!auth.isPreview && !/^https?:\/\//i.test(form.sourceUrl.trim())) return '原文来源须为 http(s) 地址'
   return null
 }
 
@@ -186,16 +224,20 @@ async function saveMetadata(): Promise<void> {
   }
   const payload = {
     title: form.title.trim(),
-    department: form.department,
+    deptId: String(DEPARTMENTS.indexOf(form.department) + 1) || form.department,
     topicId: form.topicId,
-    versionLabel: form.versionLabel.trim(),
     issuedOn: form.issuedOn || null,
-    validFrom: form.validFrom || null,
-    validTo: form.validTo || null,
-    summary: form.summary.trim(),
+    sourceUrl: form.sourceUrl.trim() || null,
+    policy: {
+      validFrom: form.validFrom || null,
+      validTo: form.validTo || null,
+      audiences: [],
+      grades: [],
+      campuses: [],
+    },
   }
   if (auth.isPreview) {
-    documentResult.data.value = { ...document.value, ...payload, issuedOn: form.issuedOn, validFrom: form.validFrom || null, validTo: form.validTo || null }
+    documentResult.data.value = { ...document.value, title: form.title.trim(), department: form.department, topicId: form.topicId, versionLabel: form.versionLabel.trim(), issuedOn: form.issuedOn, validFrom: form.validFrom || null, validTo: form.validTo || null, summary: form.summary.trim() }
     ElMessage.success('已保存到本地预览（不会修改真实文档）')
     return
   }
@@ -300,7 +342,7 @@ async function reprocessDocument(): Promise<void> {
   }
   actionBusy.value = 'reprocess'
   try {
-    await apiPost(`/admin/documents/${documentId.value}/reprocess`)
+    await apiPost(`/admin/documents/${documentId.value}/reprocess`, {})
     await documentResult.reload()
     ElMessage.success('已提交重新处理任务')
   } catch (error) {
@@ -464,6 +506,17 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                 <label class="field">
                   <span>发布日期</span>
                   <input v-model="form.issuedOn" class="input" type="date" />
+                </label>
+                <label class="field">
+                  <span>原文来源地址</span>
+                  <input
+                    v-model="form.sourceUrl"
+                    class="input"
+                    type="text"
+                    inputmode="url"
+                    placeholder="https://www.dgut.edu.cn/…"
+                    :required="!auth.isPreview"
+                  />
                 </label>
                 <label class="field">
                   <span>生效开始日</span>

@@ -21,6 +21,31 @@ interface DocumentPage {
   total: number
 }
 
+function mapRealDocument(item: Record<string, unknown>, index: number): KbDocument {
+  const deptIndex = Number(item.deptId)
+  const status = String(item.status ?? 'pending')
+  return {
+    id: String(item.id ?? `document-${index + 1}`),
+    title: String(item.title ?? '未命名文档'),
+    department: DEPARTMENTS[deptIndex - 1] ?? `部门 ${String(item.deptId ?? '—')}`,
+    topicId: String(item.topicId ?? ''),
+    versionLabel: item.versionNo == null ? '待生成候选稿' : `第 ${String(item.versionNo)} 版候选稿`,
+    issuedOn: String(item.issuedOn ?? ''),
+    updatedAt: String(item.updatedAt ?? ''),
+    pages: 0,
+    chunkCount: Number(item.chunkCount ?? 0),
+    summary: '',
+    source: String(item.sourceUrl ?? ''),
+    owner: DEPARTMENTS[deptIndex - 1] ?? '',
+    parseStatus: status as KbDocument['parseStatus'],
+    publishStatus: String(item.publishStatus ?? 'draft') as KbDocument['publishStatus'],
+    chapters: [],
+    parseMessage: typeof item.errorMsg === 'string' ? item.errorMsg : undefined,
+    processingProgress: status === 'processing' ? 50 : status === 'ready' ? 100 : 0,
+    fileType: typeof item.fileType === 'string' ? item.fileType.toUpperCase() : undefined,
+  }
+}
+
 const auth = useAuthStore()
 const router = useRouter()
 const uploadInput = ref<HTMLInputElement | null>(null)
@@ -48,13 +73,16 @@ const { state, data, reload } = useApiData<DocumentPage>(async () => {
   }
   const params = new URLSearchParams()
   if (appliedKeyword.value) params.set('keyword', appliedKeyword.value)
-  if (parseStatus.value) params.set('parseStatus', parseStatus.value)
+  if (parseStatus.value) params.set('status', parseStatus.value)
   if (publishStatus.value) params.set('publishStatus', publishStatus.value)
-  if (department.value) params.set('department', department.value)
+  if (department.value) {
+    const deptId = DEPARTMENTS.indexOf(department.value) + 1
+    if (deptId > 0) params.set('deptId', String(deptId))
+  }
   params.set('page', String(page.value))
   params.set('pageSize', String(pageSize))
   const payload = await apiGet<unknown>(`/admin/documents?${params.toString()}`)
-  const items = extractItems<KbDocument>(payload)
+  const items = extractItems<Record<string, unknown>>(payload).map(mapRealDocument)
   const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
   return { items, total: typeof record.total === 'number' ? record.total : items.length }
 })
