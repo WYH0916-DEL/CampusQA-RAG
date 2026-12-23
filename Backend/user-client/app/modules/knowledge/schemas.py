@@ -9,29 +9,11 @@
 
 from __future__ import annotations
 
-import re
-from typing import Annotated
+from pydantic import Field
 
-from pydantic import AfterValidator, Field
-from pydantic_core import PydanticCustomError
+from app.schemas.common import IdStr, Page, Schema
 
-from app.schemas.common import Page, Schema
-
-MAX_BIGINT = 9223372036854775807
-_ID_PATTERN = re.compile(r"^[1-9][0-9]{0,18}$")
-
-
-def _validate_id(value: str) -> str:
-    if not _ID_PATTERN.fullmatch(value) or int(value) > MAX_BIGINT:
-        raise PydanticCustomError(
-            "id_format",
-            "ID 必须是 1～{max} 的十进制正整数字符串",
-            {"max": MAX_BIGINT},
-        )
-    return value
-
-
-IdStr = Annotated[str, AfterValidator(_validate_id)]
+__all__ = ["DepartmentItem", "IdStr", "KbDocumentItem", "KbDocumentPage"]
 
 
 class DepartmentItem(Schema):

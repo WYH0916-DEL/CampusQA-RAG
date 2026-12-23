@@ -1,0 +1,21 @@
+{
+  "items": [
+    {
+      "id": "76",
+      "messageId": "80",
+      "status": "accepted",
+      "reply": "已核对原文并修订引用版本，感谢反馈。",
+      "updatedAt": "2026-09-01T10:01:00+08:00"
+    },
+    {
+      "id": "77",
+      "messageId": "82",
+      "status": "pending",
+      "reply": null,
+      "updatedAt": "2026-09-02T08:30:00+08:00"
+    }
+  ],
+  "page": 1,
+  "pageSize": 20,
+  "total": 2
+}
