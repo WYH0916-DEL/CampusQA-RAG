@@ -677,7 +677,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "工作树已实现 POST：管理员 UUID Idempotency-Key 必填；助手消息201/用户或不存在404；reason白名单+note≤1000、非法422；同键回放201、同消息同原因重复open 409 MARK_EXISTS；写 quality_mark.create 审计。真实库自动化通过，仍 TODO 待复核签字"
   },
   {
     "id": "API-052",
@@ -703,7 +703,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "工作树已实现 GET：管理员按 status/reason 白名单过滤分页，返回 adminId/note/createdAt 等，非法筛选422，写 quality_mark.list 审计。真实库自动化通过，仍 TODO 待复核签字"
   },
   {
     "id": "API-054",

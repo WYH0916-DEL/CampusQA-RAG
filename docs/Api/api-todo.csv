@@ -49,9 +49,9 @@ API-047,管理端·文档与知识块,POST,/admin/documents/{id}/versions,上传
 API-048,管理端·文档与知识块,POST,/admin/documents/{id}/versions/{v}/rollback,从指定版本复制新候选稿；reason、If-Match、幂等,FR-A03,P1,G4,梁展榕,TODO,202 任务号，非原地覆盖
 API-049,管理端·审计与治理,GET,/admin/qa-records,按时间/用户/主题/关键词/满意度/终态分页审计问答,FR-A04,P0,G3,梁展榕,TODO,工作树已实现 GET /admin/qa-records：from/to/userId/topicId/keyword/satisfaction/outcome/status/page/pageSize 交集、北京日界、软删标识与 qa_record.list 访问审计；真实库测试通过，仍 TODO 待复核签字
 API-050,管理端·审计与治理,GET,/admin/qa-records/{messageId},查看单轮问答、引用和已有标记的只读详情,FR-A04,P0,G3,梁展榕,TODO,工作树已实现 GET /admin/qa-records/{messageId}：仅助手消息，返回完整问答、citations、qualityMarks、corrections 并写 qa_record.read 审计；真实库测试通过，仍 TODO 待复核签字
-API-051,管理端·审计与治理,POST,/admin/qa-records/{messageId}/mark,提交低质量标记（原因白名单+备注）,FR-A05,P1,G4,梁展榕,TODO,
+API-051,管理端·审计与治理,POST,/admin/qa-records/{messageId}/mark,提交低质量标记（原因白名单+备注）,FR-A05,P1,G4,梁展榕,TODO,工作树已实现 POST：管理员 UUID Idempotency-Key 必填；助手消息201/用户或不存在404；reason白名单+note≤1000、非法422；同键回放201、同消息同原因重复open 409 MARK_EXISTS；写 quality_mark.create 审计。真实库自动化通过，仍 TODO 待复核签字
 API-052,管理端·审计与治理,GET,/admin/qa-records/{messageId}/trace,只读检索过程：阶段耗时、双路名次、RRF、重排、引用,FR-A12,P1,G4,王祎豪,TODO,不返回内部推理/密钥/完整提示词
-API-053,管理端·审计与治理,GET,/admin/quality-marks,按状态/原因分页处理低质量标记,FR-A05,P1,G4,梁展榕,TODO,
+API-053,管理端·审计与治理,GET,/admin/quality-marks,按状态/原因分页处理低质量标记,FR-A05,P1,G4,梁展榕,TODO,工作树已实现 GET：管理员按 status/reason 白名单过滤分页，返回 adminId/note/createdAt 等，非法筛选422，写 quality_mark.list 审计。真实库自动化通过，仍 TODO 待复核签字
 API-054,管理端·审计与治理,PATCH,/admin/quality-marks/{id},解决或重开质量标记，备注需写明依据,FR-A05,P1,G4,曾谞炫,TODO,后端代码实现归曾谞炫（06 交叉分工，D-11）；调用梁展榕审计写入函数；A05 业务牵头仍按交接清单
 API-055,管理端·审计与治理,GET,/admin/corrections,分页查看用户纠错/补充记录,FR-A05 / FR-U07,P1,G4,曾谞炫,TODO,后端代码实现归曾谞炫（见 06 交叉分工与基线 D-11）；梁展榕保留纠错后台规则审核与审计组件
 API-056,管理端·审计与治理,PATCH,/admin/corrections/{id},接受或驳回纠错并填写回复、触发本人通知,FR-A05 / FR-U07,P1,G4,曾谞炫,TODO,后端代码实现归曾谞炫（见 06 交叉分工与基线 D-11）；裁决触发通知按 event_key 去重并尊重 notifyEnabled，调用梁展榕审计写入函数

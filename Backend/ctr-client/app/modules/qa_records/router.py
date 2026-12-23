@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
+from fastapi.responses import JSONResponse
 
 from app.api.deps import AdminPrincipal, require_admin_principal
+from app.core.errors import AppError
+from app.db.operations import parse_idempotency_key
+from app.modules.documents.idempotency import run_idempotent
 from app.modules.qa_records import service
-from app.modules.qa_records.schemas import QaRecordDetail, QaRecordPage
+from app.modules.qa_records.schemas import (
+    QaRecordDetail,
+    QaRecordPage,
+    QualityMarkCreated,
+    QualityMarkCreateRequest,
+    QualityMarkPage,
+)
 
-QA_RECORD_ENDPOINT_IDS = frozenset({"API-049", "API-050"})
+QA_RECORD_ENDPOINT_IDS = frozenset({"API-049", "API-050", "API-051", "API-053"})
 
 router = APIRouter(
     tags=["管理端·问答审计"],
@@ -61,6 +71,60 @@ async def get_qa_record(
 
     return await service.get_qa_record(
         raw_message_id=message_id,
+        actor_id=int(principal.subject),
+        request_id=str(request.state.request_id),
+    )
+
+
+@router.post("/qa-records/{messageId}/mark", status_code=201, response_model=QualityMarkCreated)
+async def create_quality_mark(
+    request: Request,
+    principal: AdminPrincipal,
+    body: QualityMarkCreateRequest,
+    message_id: str = Path(alias="messageId", description="助手消息 ID"),
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> Response:
+    """API-051：管理员对助手消息提交低质量标记，UUID 幂等键必填。"""
+
+    if len(request.headers.getlist("Idempotency-Key")) > 1:
+        raise AppError(400, "BAD_REQUEST", "Idempotency-Key 请求头只能提供一次")
+    key = parse_idempotency_key(idempotency_key)
+
+    async def operation() -> tuple[int, Any]:
+        result = await service.create_quality_mark(
+            raw_message_id=message_id,
+            body=body,
+            actor_id=int(principal.subject),
+            request_id=str(request.state.request_id),
+        )
+        return 201, result
+
+    status_code, result = await run_idempotent(
+        actor_id=int(principal.subject),
+        path=request.url.path,
+        key=key,
+        payload=body.model_dump(mode="json", by_alias=True),
+        operation=operation,
+    )
+    return JSONResponse(status_code=status_code, content=result)
+
+
+@router.get("/quality-marks", response_model=QualityMarkPage)
+async def list_quality_marks(
+    request: Request,
+    principal: AdminPrincipal,
+    status: str | None = None,
+    reason: str | None = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(alias="pageSize", ge=1, le=100)] = 20,
+) -> QualityMarkPage:
+    """API-053：按状态/原因分页查看低质量标记。"""
+
+    return await service.list_quality_marks(
+        status=status,
+        reason=reason,
+        page=page,
+        page_size=page_size,
         actor_id=int(principal.subject),
         request_id=str(request.state.request_id),
     )

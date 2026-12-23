@@ -281,6 +281,10 @@ def qa_env(
                     [ids["admin"], ids["user_a"], ids["user_b"]],
                 )
                 await connection.execute(
+                    "DELETE FROM public.operation_keys WHERE actor_id = ANY($1::bigint[])",
+                    [ids["admin"], ids["user_a"], ids["user_b"]],
+                )
+                await connection.execute(
                     "DELETE FROM public.chat_sessions WHERE user_id = ANY($1::bigint[])",
                     [ids["admin"], ids["user_a"], ids["user_b"]],
                 )
@@ -440,3 +444,91 @@ def test_qa_record_detail_citations_marks_corrections_and_read_audit(
     _lists, reads = asyncio.run(_audit_counts(ids["admin"]))
     # a1 + a3 + a2 三次成功详情；q1/999999 不写成功访问审计。
     assert reads == before_reads + 3
+
+
+def test_quality_mark_create_idempotency_conflict_and_list_filters(
+    qa_env: tuple[TestClient, dict[str, str], dict[str, str], dict[str, int]],
+) -> None:
+    client, admin, regular, ids = qa_env
+    url = f"/api/v1/admin/qa-records/{ids['a2']}/mark"
+    body = {"reason": "incomplete", "note": "缺少申请截止时间"}
+    assert client.post(url, json=body, headers=admin).status_code == 400
+    assert client.post(url, json=body, headers=regular).status_code in {400, 403}
+    key = str(uuid4())
+    headers = {**admin, "Idempotency-Key": key}
+    created = client.post(url, json=body, headers=headers)
+    assert created.status_code == 201, created.text
+    mark = created.json()
+    assert mark["messageId"] == str(ids["a2"]) and mark["status"] == "open"
+    assert mark["revision"] == 1
+    replay = client.post(url, json=body, headers=headers)
+    assert replay.status_code == 201 and replay.json() == mark
+    duplicate = client.post(url, json=body, headers={**admin, "Idempotency-Key": str(uuid4())})
+    assert duplicate.status_code == 409 and duplicate.json()["code"] == "MARK_EXISTS"
+    conflict_body = client.post(
+        url,
+        json={"reason": "off_topic", "note": "答非所问"},
+        headers={**admin, "Idempotency-Key": str(uuid4())},
+    )
+    assert conflict_body.status_code == 201 and conflict_body.json()["id"] != mark["id"]
+    assert (
+        client.post(
+            f"/api/v1/admin/qa-records/{ids['q1']}/mark",
+            json=body,
+            headers={**admin, "Idempotency-Key": str(uuid4())},
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            "/api/v1/admin/qa-records/999999/mark",
+            json=body,
+            headers={**admin, "Idempotency-Key": str(uuid4())},
+        ).status_code
+        == 404
+    )
+    invalid = client.post(
+        url,
+        json={"reason": "other"},
+        headers={**admin, "Idempotency-Key": str(uuid4())},
+    )
+    assert invalid.status_code == 422
+
+    listed = client.get("/api/v1/admin/quality-marks", headers=admin)
+    assert listed.status_code == 200
+    page = listed.json()
+    assert page["total"] == 3 and len(page["items"]) == 3
+    assert {item["reason"] for item in page["items"]} == {
+        "inaccurate",
+        "incomplete",
+        "off_topic",
+    }
+    assert all(
+        item["status"] == "open" and item["adminId"] == str(ids["admin"]) for item in page["items"]
+    )
+    filtered = client.get(
+        "/api/v1/admin/quality-marks",
+        params={"reason": "incomplete", "status": "open"},
+        headers=admin,
+    ).json()
+    assert filtered["total"] == 1 and filtered["items"][0]["id"] == mark["id"]
+    assert (
+        client.get(
+            "/api/v1/admin/quality-marks", params={"status": "resolved"}, headers=admin
+        ).json()["total"]
+        == 0
+    )
+    assert (
+        client.get(
+            "/api/v1/admin/quality-marks", params={"status": "other"}, headers=admin
+        ).status_code
+        == 422
+    )
+    assert (
+        client.get(
+            "/api/v1/admin/quality-marks", params={"reason": "other"}, headers=admin
+        ).status_code
+        == 422
+    )
+    detail = client.get(f"/api/v1/admin/qa-records/{ids['a2']}", headers=admin).json()
+    assert {item["reason"] for item in detail["qualityMarks"]} == {"incomplete", "off_topic"}
