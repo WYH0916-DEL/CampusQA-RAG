@@ -339,7 +339,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "廖沅恒",
     "status": "TODO",
-    "notes": ""
+    "notes": "裸数组；仅启用项按 sortOrder、id 升序；未知/重复参数 422；PR #4 87bba9e；真实 DB 仓储待 G2-C，未接前 503；证据 test_kb_navigation.py"
   },
   {
     "id": "API-026",
@@ -365,7 +365,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "廖沅恒",
     "status": "TODO",
-    "notes": ""
+    "notes": "deptId/topicId 交集；未知/重复参数 422；按可见性规则过滤，不读 documents.status；PR #4 87bba9e；DB 仓储待 G2-C（未接前 503）；证据 test_kb_navigation.py"
   },
   {
     "id": "API-028",

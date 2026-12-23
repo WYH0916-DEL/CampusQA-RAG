@@ -25,13 +25,6 @@ class DepartmentRow:
 
 
 @dataclass(frozen=True, slots=True)
-class TopicRow:
-    id: int
-    name: str
-    sort_order: int
-
-
-@dataclass(frozen=True, slots=True)
 class DocumentRow:
     id: int
     title: str
@@ -47,10 +40,6 @@ class KnowledgeRepository(Protocol):
 
     async def list_departments(self) -> Sequence[DepartmentRow]:
         """返回启用部门，按 sort_order ASC, id ASC 排序。"""
-        ...
-
-    async def list_topics(self) -> Sequence[TopicRow]:
-        """返回启用主题，按 sort_order ASC, id ASC 排序。"""
         ...
 
     async def list_visible_documents(
@@ -75,9 +64,6 @@ class UnavailableKnowledgeRepository:
     """数据库未接入时的默认实现：每个查询都明确报告存储不可用。"""
 
     async def list_departments(self) -> Sequence[DepartmentRow]:
-        raise KnowledgeStoreUnavailable("知识库存储尚未就绪")
-
-    async def list_topics(self) -> Sequence[TopicRow]:
         raise KnowledgeStoreUnavailable("知识库存储尚未就绪")
 
     async def list_visible_documents(

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from app.api.deps import get_current_principal
 from app.core.errors import AppError
 from app.modules.knowledge.repository import KnowledgeRepository, get_knowledge_repository
-from app.modules.knowledge.schemas import DepartmentList, IdStr, KbDocumentPage
+from app.modules.knowledge.schemas import DepartmentItem, IdStr, KbDocumentPage
 from app.modules.knowledge.service import KnowledgeService
 from app.schemas.common import ErrorResponse
 
@@ -67,16 +67,19 @@ def validate_document_query(request: Request) -> None:
 
 @router.get(
     "/kb/departments",
-    response_model=DepartmentList,
+    response_model=list[DepartmentItem],
     operation_id="api_api_025_departments",
     summary="GET /kb/departments",
-    description="部门选项（id、name、sortOrder）；仅返回启用部门，按 sortOrder、id 升序。",
+    description=(
+        "部门选项：按 04 契约返回裸数组，每项含 id、name、sortOrder；"
+        "仅返回启用部门，按 sortOrder、id 升序。"
+    ),
     dependencies=[Depends(get_current_principal)],
     responses=_AUTH_ERROR_RESPONSE,
 )
 async def list_departments(
     service: Annotated[KnowledgeService, Depends(get_knowledge_service)],
-) -> DepartmentList:
+) -> list[DepartmentItem]:
     return await service.list_departments()
 
 

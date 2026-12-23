@@ -11,15 +11,11 @@ from app.modules.knowledge.repository import (
     DocumentRow,
     KnowledgeRepository,
     KnowledgeStoreUnavailable,
-    TopicRow,
 )
 from app.modules.knowledge.schemas import (
     DepartmentItem,
-    DepartmentList,
     KbDocumentItem,
     KbDocumentPage,
-    TopicItem,
-    TopicList,
 )
 
 # 北京时间固定 UTC+8，无夏令时；不依赖 Windows 上的 IANA 时区数据库。
@@ -38,10 +34,6 @@ def _unavailable_error() -> AppError:
 
 def _to_department_item(row: DepartmentRow) -> DepartmentItem:
     return DepartmentItem(id=str(row.id), name=row.name, sort_order=row.sort_order)
-
-
-def _to_topic_item(row: TopicRow) -> TopicItem:
-    return TopicItem(id=str(row.id), name=row.name, sort_order=row.sort_order)
 
 
 def _to_document_item(row: DocumentRow) -> KbDocumentItem:
@@ -67,19 +59,12 @@ class KnowledgeService:
         self._repository = repository
         self._today_provider = today_provider
 
-    async def list_departments(self) -> DepartmentList:
+    async def list_departments(self) -> list[DepartmentItem]:
         try:
             rows = await self._repository.list_departments()
         except KnowledgeStoreUnavailable as exc:
             raise _unavailable_error() from exc
-        return DepartmentList(items=[_to_department_item(row) for row in rows])
-
-    async def list_topics(self) -> TopicList:
-        try:
-            rows = await self._repository.list_topics()
-        except KnowledgeStoreUnavailable as exc:
-            raise _unavailable_error() from exc
-        return TopicList(items=[_to_topic_item(row) for row in rows])
+        return [_to_department_item(row) for row in rows]
 
     async def list_documents(
         self,

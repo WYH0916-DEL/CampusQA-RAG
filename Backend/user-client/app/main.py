@@ -23,7 +23,8 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         version="0.1.0",
         description=(
-            "CampusQA-RAG 用户端 API。已登记 31 项契约，其中 API-025、API-027 已实现；"
+            "CampusQA-RAG 用户端 API。已登记 31 项契约；API-025、API-027 的契约、参数校验与"
+            "可见性规则已就绪，真实 PostgreSQL 仓储待 G2-C 接入（接入前返回 503 UNAVAILABLE）；"
             "其余业务接口为 TODO，调用返回 501 NOT_IMPLEMENTED，不返回伪造的业务数据。"
         ),
         docs_url="/docs",
@@ -50,7 +51,10 @@ def create_app() -> FastAPI:
             "docs": "/docs",
             "openapi": "/openapi.json",
             "liveness": "/livez",
-            "note": "API-025、API-027 已实现；其余业务接口为 TODO，/api/v1/health 也尚未实现。",
+            "note": (
+                "API-025、API-027 契约与校验就绪，DB 仓储待 G2-C 接入；"
+                "其余业务接口与 /api/v1/health 为 TODO。"
+            ),
         }
 
     @app.get("/livez", include_in_schema=False)
