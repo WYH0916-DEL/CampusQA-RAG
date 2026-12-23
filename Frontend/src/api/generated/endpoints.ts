@@ -86,13 +86,13 @@ export const API_ENDPOINTS = [
     "group": "会话与流式问答",
     "method": "POST",
     "path": "/chat/sessions",
-    "purpose": "新建会话；未传标题时为“新会话”",
+    "purpose": "新建会话；未传标题暂用“新会话”，首问落库时默认标题自动改为脱敏前20字",
     "requirements": "FR-U01",
     "priority": "P0",
     "stage": "G3",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": ""
+    "notes": "手动标题（1～80字）不被自动改名覆盖；默认标题规则见 04:L95/L99 与基线 B.2"
   },
   {
     "id": "API-007",
@@ -144,7 +144,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "fetch POST + Accept: text/event-stream"
+    "notes": "fetch POST SSE；仅连接失败/429/503有限重试；流中依据失效按5.6停止；重排无佐证故障记技术error（D-12）"
   },
   {
     "id": "API-011",
@@ -157,7 +157,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": ""
+    "notes": "取消置cancelled（error_code=NULL），关闭SSE不再发done（D-15）"
   },
   {
     "id": "API-012",
@@ -196,7 +196,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "type取up/down/null；撤票删投票行；仅本人status=done助手消息可投，否则409 MESSAGE_NOT_READY"
   },
   {
     "id": "API-015",
@@ -339,7 +339,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "廖沅恒",
     "status": "TODO",
-    "notes": ""
+    "notes": "按FR-U11定P1（D-11）；G2-D仅做查询服务准备，正式接口验收归G4"
   },
   {
     "id": "API-026",
@@ -365,7 +365,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "廖沅恒",
     "status": "TODO",
-    "notes": ""
+    "notes": "P1/G4 正式验收（D-11）；G2-D 可提前实现查询服务但不计入 G2 的 15 项接口验收"
   },
   {
     "id": "API-028",
@@ -456,7 +456,7 @@ export const API_ENDPOINTS = [
     "stage": "G2",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "versionNo 为当前处理/候选稿版本号，publishedVersionNo 为线上发布版本号（未发布为 null），publishStatus 为主表发布状态（D-10）"
   },
   {
     "id": "API-035",
@@ -495,7 +495,7 @@ export const API_ENDPOINTS = [
     "stage": "G2",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "受影响块向量在发布事务外重算齐备后才可发布；发布事务只复核完整性并原子切指针（02:L51）"
   },
   {
     "id": "API-038",
@@ -547,7 +547,7 @@ export const API_ENDPOINTS = [
     "stage": "G2",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "改动块在事务外重新向量化并核验一致后才可发布"
   },
   {
     "id": "API-042",
@@ -560,7 +560,7 @@ export const API_ENDPOINTS = [
     "stage": "G2",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "改动块在事务外重新向量化并核验一致后才可发布"
   },
   {
     "id": "API-043",
@@ -586,7 +586,7 @@ export const API_ENDPOINTS = [
     "stage": "G2",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "改动块在事务外重新向量化并核验一致后才可发布"
   },
   {
     "id": "API-045",
@@ -599,7 +599,7 @@ export const API_ENDPOINTS = [
     "stage": "G2",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "改动块在事务外重新向量化并核验一致后才可发布"
   },
   {
     "id": "API-046",
@@ -714,9 +714,9 @@ export const API_ENDPOINTS = [
     "requirements": "FR-A05",
     "priority": "P1",
     "stage": "G4",
-    "owner": "梁展榕",
+    "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "后端代码实现归曾谞炫（06 交叉分工，D-11）；调用梁展榕审计写入函数；A05 业务牵头仍按交接清单"
   },
   {
     "id": "API-055",
@@ -727,9 +727,9 @@ export const API_ENDPOINTS = [
     "requirements": "FR-A05 / FR-U07",
     "priority": "P1",
     "stage": "G4",
-    "owner": "梁展榕",
+    "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "后端代码实现归曾谞炫（06:L23，D-11）；梁展榕保留纠错后台规则审核与审计组件"
   },
   {
     "id": "API-056",
@@ -740,9 +740,9 @@ export const API_ENDPOINTS = [
     "requirements": "FR-A05 / FR-U07",
     "priority": "P1",
     "stage": "G4",
-    "owner": "梁展榕",
+    "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "后端代码实现归曾谞炫（06:L23，D-11）；裁决触发通知按 event_key 去重并尊重 notifyEnabled，调用梁展榕审计写入函数"
   },
   {
     "id": "API-057",
@@ -989,46 +989,46 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "不返回密钥原文 ； 按 (priority, id) 升序返回 items ，含 04 字段与 healthStatus/revision/baseUrl/apiKeyRef ； 仅管理员（401 AUTH_EXPIRED / 403 FORBIDDEN） ； 分支 feature/model-routes-admin 提交 c66a3a8 （未合并 / 未复核签字，按 SDD 8.4 保留 TODO） ； 证据 test_model_routes_api.py 与 test_model_routes_migration.py （真实 PG 16 ，ctr pytest 20 passed）"
+    "notes": "已合入 main（合并提交 587facd）；复核签字与统一 users/audit_logs/operation_keys 审计幂等未齐，按 SDD 8.4 保留 TODO；按 (priority, id) 升序返回表内 items（含 healthStatus/revision/baseUrl/apiKeyRef，不返回密钥原文）；环境变量主路由 priority=1 在运行时 route_resolver 合并、不落表（D-16）；证据 test_model_routes_api.py"
   },
   {
     "id": "API-076",
     "group": "管理端·配置、统计与模型",
     "method": "POST",
     "path": "/admin/model-routes",
-    "purpose": "登记路由；apiKeyRef 仅环境变量名，priority 不可重复",
+    "purpose": "登记路由；apiKeyRef 仅环境变量名，启用项 priority 不重复（priority=1 保留主路由）",
     "requirements": "FR-A08",
     "priority": "P1",
     "stage": "G4",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "201 ，enabled 默认 false ，extra=forbid ； apiKeyRef 须为已配置非空的环境变量名否则 422 INVALID_ROUTE ； priority=1 留给环境主路由，启用 priority/名称冲突 409 ROUTE_CONFLICT （新增业务码已写入接口说明） ； enabled=true 先单次探测，失败 409 NOT_READY 整次回滚 ； 缺 operation_keys/audit_logs/users 表，统一幂等回放与库内审计待上游组件接入 ； 提交 c66a3a8 未合并保留 TODO ； 证据 test_model_routes_api.py （mock 上游，非真实资源实测）"
+    "notes": "已合入 main（合并提交 587facd）；复核签字与统一 users/audit_logs/operation_keys 审计幂等未齐，按 SDD 8.4 保留 TODO；201，enabled 默认 false，extra=forbid；apiKeyRef 须匹配 ^[A-Z_][A-Z0-9_]*$ 且环境变量已配置非空（禁含 sk-）否则 422 INVALID_ROUTE；启用 priority=1 或启用 priority/名称冲突 409 ROUTE_CONFLICT，停用项可重复 priority；enabled=true 先在事务外以 max_retries=0 探测，失败 409 NOT_READY 整次回滚"
   },
   {
     "id": "API-077",
     "group": "管理端·配置、统计与模型",
     "method": "PATCH",
     "path": "/admin/model-routes/{id}",
-    "purpose": "If-Match 修改路由；不得停用最后一个有效主路由",
+    "purpose": "If-Match 修改路由；保护最后健康启用路由集合非空",
     "requirements": "FR-A08",
     "priority": "P1",
     "stage": "G4",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "If-Match 缺失/非法 400 BAD_REQUEST ，版本不符 409 REVISION_CONFLICT ； 条件更新 revision 自增与表锁防 TOCTOU ； 停用最后健康启用路由 409 INVALID_TRANSITION ； 连接参数变更未通过探测时 409 保留旧值旧健康，停用时 health_status 重置 unknown ； 冲突 409 ROUTE_CONFLICT ； 提交 c66a3a8 未合并保留 TODO ； 证据 test_model_routes_api.py 并发与 TC51 原子性用例"
+    "notes": "已合入 main（合并提交 587facd）；复核签字与统一 users/audit_logs/operation_keys 审计幂等未齐，按 SDD 8.4 保留 TODO；If-Match 缺失/非法 400 BAD_REQUEST，版本不符 409 REVISION_CONFLICT；条件更新 revision 自增与表锁防 TOCTOU；使健康启用路由集合变空返回 409 INVALID_TRANSITION；启用 priority/名称冲突 409 ROUTE_CONFLICT；连接参数变更探测失败 409 保留旧值旧健康，停用重置 health_status=unknown"
   },
   {
     "id": "API-078",
     "group": "管理端·配置、统计与模型",
     "method": "POST",
     "path": "/admin/model-routes/{id}/test",
-    "purpose": "主动连通探测，返回 healthy、latencyMs、checkedAt",
+    "purpose": "主动连通探测，返回 healthy、latencyMs、checkedAt、errorCode",
     "requirements": "FR-A08",
     "priority": "P1",
     "stage": "G4",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "契约口径见 D-01 ： 仅 POST （GET test 返回 405），空 body ，恒 200 回 healthy/latencyMs/checkedAt/errorCode ； max_retries=0 单次探测并更新 health_status ，失败码 LLM_UNAVAILABLE 或 INVALID_ROUTE ，不泄密钥与供应商原文 ； 两次探测恢复落在 user-client app/integrations/health_gate.py ； 提交 c66a3a8 未合并保留 TODO ； 证据 test_model_routes_api.py 与迁移权限测试"
+    "notes": "已合入 main（合并提交 587facd）；复核签字与统一 users/audit_logs/operation_keys 审计幂等未齐，按 SDD 8.4 保留 TODO；D-01：仅 POST（GET 返回 405），空对象 {}，恒 200 回 healthy/latencyMs/checkedAt/errorCode（成功 errorCode=null）；max_retries=0 单次探测并更新 health_status，失败码 LLM_UNAVAILABLE 或 INVALID_ROUTE，不泄密钥/上游原文；运行时恢复准入由 user-client health_gate.py 连续 2 次探测通过判定"
   },
   {
     "id": "API-079",
@@ -1067,7 +1067,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "V3.0 新增接口"
+    "notes": "V3.0 新增接口；仅接受 B～F 至少两组，在线夹带 A 组返回 422（TC56，A 组只读展示归档离线结果）；运行前提供预计调用数/模型标识/费用上限"
   },
   {
     "id": "API-083",
@@ -1080,7 +1080,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": ""
+    "notes": "非创建人/未授权批次访问返回 404（04:L502）；盲测解封前不返回金标与组名；人工评分匿名打乱组号判完才揭示"
   },
   {
     "id": "API-084",
@@ -1093,20 +1093,20 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": ""
+    "notes": "仅取消未完成项；已完成项保留，整批状态按结果记 succeeded/partial_failed/cancelled；单列重跑另建批次并带 parentRunId"
   },
   {
     "id": "API-085",
     "group": "管理端·版本差异与对比实验（V3.0 新增）",
     "method": "POST",
     "path": "/admin/experiments/{id}/ratings",
-    "purpose": "保存人工 verdict/reason；版本冲突 409，字段错 422",
+    "purpose": "保存人工 verdict/reason；同复核人同项重复提交不新增记录，版本冲突 409",
     "requirements": "FR-A13",
     "priority": "P1",
     "stage": "G4",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": ""
+    "notes": "字段不合法 422；唯一约束 (item_id, reviewer_id)：重复相同评分幂等返回原记录（TC59），并发修改带版本校验冲突 409；支持评审甲/乙独立评分与第三人仲裁"
   }
 ] as const satisfies readonly ApiEndpointContract[]
 

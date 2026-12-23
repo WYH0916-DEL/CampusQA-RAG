@@ -63,5 +63,5 @@ def decode_access_token(token: str) -> Principal:
         or not isinstance(exp, int)
     ):
         raise AppError(401, "AUTH_EXPIRED", "登录状态无效或已过期")
-    # TODO(G1-AUTH): 按 allowed_tokens 拒绝已撤销或已登出的 jti。
+    # TODO(G1-AUTH): 按 login_sessions 拒绝已撤销或已登出的 jti。
     return Principal(subject=subject, role=role, jti=jti, exp=exp)
