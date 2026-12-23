@@ -1,0 +1,19 @@
+{
+  "items": [
+    {
+      "id": "1",
+      "name": "学籍与考务",
+      "sortOrder": 10
+    },
+    {
+      "id": "2",
+      "name": "奖助评优",
+      "sortOrder": 20
+    },
+    {
+      "id": "3",
+      "name": "财务与缴费",
+      "sortOrder": 30
+    }
+  ]
+}

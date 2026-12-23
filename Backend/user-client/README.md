@@ -4,10 +4,10 @@ CampusQA-RAG 用户端 FastAPI 脚手架，提供 `/api/v1` 前缀下的用户�
 
 ## 当前状态
 
-- 已登记 31 个用户端契约接口，全部为 **TODO**：真实实现替换前，通过鉴权的业务请求统一返回 `501 NOT_IMPLEMENTED`。
-- 仅 API-002 `POST /api/v1/auth/login` 公开，但同样未实现；登录、JWT 吊销校验与业务模块待后续开发。
+- 已登记 31 个用户端契约接口：API-025 `GET /api/v1/kb/departments`、API-027 `GET /api/v1/kb/documents` 已实现，知识库存储未接入时明确返回 `503 UNAVAILABLE`（不返回伪造数据）；其余接口为 **TODO**，通过鉴权后返回 `501 NOT_IMPLEMENTED`。
+- 仅 API-002 `POST /api/v1/auth/login` 公开，但同样未实现；登录、JWT 吊销校验与其余业务模块待后续开发。
 - `/livez` 为进程存活探针；契约中的 `/api/v1/health`（API-001）也是 TODO 接口。
-- 当前不连接数据库、不调用 Embedding / Reranker；业务问答接口仍为 TODO 不发起模型调用。
+- 当前不连接数据库、不调用 Embedding / Reranker；问答接口仍为 TODO 不发起模型调用。
 - LLM 适配器（主 DeepSeek / 备 Agnes）与 G1-A 自检工具已提供，仅在显式调用时请求模型接口。
 
 ## 环境与安装

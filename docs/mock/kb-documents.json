@@ -1,0 +1,25 @@
+{
+  "items": [
+    {
+      "id": "12",
+      "title": "东莞理工学院本科生学籍管理规定（2025 年修订）",
+      "deptId": "1",
+      "deptName": "教务处",
+      "topicId": "1",
+      "topicName": "学籍与考务",
+      "versionNo": 2
+    },
+    {
+      "id": "9",
+      "title": "东莞理工学院课程考核与成绩管理办法",
+      "deptId": "1",
+      "deptName": "教务处",
+      "topicId": "1",
+      "topicName": "学籍与考务",
+      "versionNo": 1
+    }
+  ],
+  "page": 1,
+  "pageSize": 20,
+  "total": 2
+}
