@@ -424,7 +424,18 @@ class OpenAICompatibleChatClient:
                         reason="非 JSON 响应",
                         latency_ms=latency_ms,
                     ) from exc
-                parsed = self._parse_completion(body, req_model, latency_ms)
+                try:
+                    parsed = self._parse_completion(body, req_model, latency_ms)
+                except LlmResponseFormatError:
+                    self._record_attempt(
+                        records,
+                        model=req_model,
+                        ok=False,
+                        category="invalid_response",
+                        latency_ms=latency_ms,
+                        upstream_status=response.status_code,
+                    )
+                    raise
                 self._record_attempt(
                     records,
                     model=parsed.model,
@@ -455,12 +466,18 @@ class OpenAICompatibleChatClient:
         choices = body.get("choices") if isinstance(body, dict) else None
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             raise LlmResponseFormatError(
-                route_name=self.route.name, model=req_model, reason="缺少 choices"
+                route_name=self.route.name,
+                model=req_model,
+                reason="缺少 choices",
+                latency_ms=latency_ms,
             )
         message = choices[0].get("message")
         if not isinstance(message, dict) or not isinstance(message.get("content"), str):
             raise LlmResponseFormatError(
-                route_name=self.route.name, model=req_model, reason="缺少 message.content"
+                route_name=self.route.name,
+                model=req_model,
+                reason="缺少 message.content",
+                latency_ms=latency_ms,
             )
         actual_model = body.get("model")
         return LlmCompletion(

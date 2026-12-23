@@ -2,7 +2,7 @@
 FR-C01,登录与退出,P0,G1,梁展榕,/auth/login,TC01,4,"AC-C01-01 空密码不发请求。
 AC-C01-02 未知账号和错误密码提示一致。
 AC-C01-03 登出后复用原令牌返回 401。
-AC-C01-04 过期重登不自动发送草稿。",未执行,docs/G1-C-验收记录.md（PR #6 隔离测试工作记录；实测：用户端 134 passed、管理端 79 passed、平台 96 passed/17 subtests、前端 12 passed，均 0 skipped；未合并、未复核签字，未准入）
+AC-C01-04 过期重登不自动发送草稿。",未执行,docs/G1-C-验收记录.md（PR #6 隔离测试工作记录；最新隔离实测（合并 main 7e48b42..22a6f9c，含 PR #7/PR #8 与 G1-A 复核）：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files）；未合并、未复核签字，未准入）
 FR-C02,角色、身份与数据隔离,P0,G1,梁展榕,/auth/me,TC02 / TC03,4,"AC-C02-01 匿名预览返回 401。
 AC-C02-02 普通账号请求管理接口返回 403。
 AC-C02-03 用户甲不能读取乙的收藏或引用。

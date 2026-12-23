@@ -248,3 +248,57 @@ def test_ac_a08_06_failed_attempts_usage_recorded_separately_on_total_failure() 
     assert len(attempts) == 2
     assert attempts[0].upstream_status == 503 and attempts[1].upstream_status == 401
     assert all(a.usage is None for a in attempts)
+
+
+def test_non_stream_invalid_response_failover_records_both_attempts() -> None:
+    """主路由 200 但结构非法后切备用，仍须记录两次真实上游请求。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "primary" in str(request.url):
+            return httpx.Response(200, json={"unexpected": []})
+        return httpx.Response(
+            200,
+            json={
+                "model": "backup-served",
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "备用结果"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 9, "completion_tokens": 4, "total_tokens": 13},
+            },
+        )
+
+    routes = [
+        make_route("primary", "k1", "https://primary.example.com/v1", 1),
+        make_route("backup", "k2", "https://backup.example.com/v1", 10),
+    ]
+
+    async def run():
+        async with LlmRouter(
+            routes, transport=httpx.MockTransport(handler), max_retries=0
+        ) as router:
+            return await router.complete(messages=MESSAGES)
+
+    result = asyncio.run(run())
+    assert result.text == "备用结果"
+    assert result.route_name == "backup"
+    assert len(result.attempts) == 2
+
+    first, second = result.attempts
+    assert first.attempt_no == 1
+    assert first.route_name == "primary"
+    assert first.ok is False
+    assert first.category == "invalid_response"
+    assert first.upstream_status == 200
+    assert first.usage is None
+
+    assert second.attempt_no == 2
+    assert second.route_name == "backup"
+    assert second.ok is True
+    assert second.category == "ok"
+    assert second.model == "backup-served"
+    assert second.upstream_status == 200
+    assert second.usage is not None
+    assert second.usage.total_tokens == 13

@@ -85,7 +85,7 @@ psql -X -w --file deploy/prune-operation-keys.sql
 - 建立连接后核对 `current_database()` 与 `current_user`，确认实际连接与已验证目标/角色一致后再执行 SQL。
 - 运行角色 `campusqa_app` 无 `TRUNCATE`/`DELETE` 权限，审计表仅允许 `INSERT`；测试清理使用迁移账号的独立 engine 执行 `TRUNCATE`/删除，不复用运行角色会话。
 
-从各自服务目录执行（最终实测见 [G1-C 验收记录](../../docs/G1-C-验收记录.md)：用户端 134 passed、管理端 79 passed、平台 96 passed/17 subtests、前端 12 passed，均 0 skipped）：
+从各自服务目录执行（最新隔离实测（合并 main 7e48b42..22a6f9c，含 PR #7/PR #8 与 G1-A 复核）见 [G1-C 验收记录](../../docs/G1-C-验收记录.md)：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过）：
 
 ```sh
 # user-client

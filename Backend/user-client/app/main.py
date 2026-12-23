@@ -18,13 +18,15 @@ from app.core.errors import register_exception_handlers
 from app.core.middleware import RequestIdMiddleware
 from app.modules.auth.router import AUTH_ENDPOINT_IDS
 from app.modules.auth.router import router as auth_router
+from app.modules.knowledge.router import IMPLEMENTED_USER_ENDPOINT_IDS
+from app.modules.knowledge.router import router as knowledge_router
 
 _AUTH_READINESS = """
     SELECT u.recent_failed_at, s.login_request_digest, b.recent_failed_at
     FROM public.users AS u
     CROSS JOIN public.login_sessions AS s
     CROSS JOIN public.login_attempt_buckets AS b
-    WHERE false
+WHERE false
 """
 
 
@@ -34,8 +36,10 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         version="0.1.0",
         description=(
-            "CampusQA-RAG 用户端 API。提供登录、退出和当前账号查询；"
-            "尚未接入的契约接口返回 501 NOT_IMPLEMENTED。"
+            "CampusQA-RAG 用户端 API。已登记 31 项契约；登录、退出、当前账号与就绪探测已接入"
+            "统一认证基础设施；API-025、API-027 的契约、参数校验与可见性规则已就绪，"
+            "真实 PostgreSQL 仓储待 G2-C 接入（接入前返回 503 UNAVAILABLE）；"
+            "其余业务接口为 TODO，调用返回 501 NOT_IMPLEMENTED，不返回伪造的业务数据。"
         ),
         docs_url="/docs",
         redoc_url=None,
@@ -64,7 +68,10 @@ def create_app() -> FastAPI:
             "docs": "/docs",
             "openapi": "/openapi.json",
             "liveness": "/livez",
-            "note": "认证与就绪接口已接入。",
+            "note": (
+                "认证、就绪接口与模型路由管理已接入；API-025、API-027 契约与校验就绪，"
+                "DB 仓储待 G2-C 接入；其余业务接口为 TODO。"
+            ),
         }
 
     @app.get("/livez", include_in_schema=False)
@@ -96,12 +103,13 @@ def create_app() -> FastAPI:
         return {"status": "unavailable"}
 
     app.include_router(auth_router, prefix=prefix)
+    app.include_router(knowledge_router, prefix=settings.api_v1_prefix)
     register_contract_routes(
         app,
         ENDPOINTS,
         get_current_principal,
         public_ids=PUBLIC_USER_ENDPOINT_IDS,
-        skip_ids=AUTH_ENDPOINT_IDS | {"API-001"},
+        skip_ids=AUTH_ENDPOINT_IDS | IMPLEMENTED_USER_ENDPOINT_IDS | {"API-001"},
     )
     return app
 

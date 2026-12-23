@@ -4,7 +4,7 @@ CampusQA-RAG 管理端（运营管理）FastAPI 服务，提供 `/api/v1/admin` 
 
 ## 当前状态
 
-- 53 个管理端契约接口**全部保持 `TODO`**。PR #6（当前工作分支，**未合并、未复核签字**）已在工作区实现 FR-A08 模型路由 4 项（API-075～078）并接入统一管理员登录态、库内审计与 24h 幂等回放，同时完成 D-22/D-23 修正并附隔离测试记录（见 [G1-C 验收记录](../../docs/G1-C-验收记录.md)，最终实测：用户端 134 passed、管理端 79 passed、平台 96 passed/17 subtests、前端 12 passed，均 0 skipped）；未合并、未签字前不解除 TODO。其余 49 项为鉴权后返回 `501 NOT_IMPLEMENTED` 的脚手架 TODO。
+- 53 个管理端契约接口**全部保持 `TODO`**。PR #6（当前工作分支，**未合并、未复核签字**）已在工作区实现 FR-A08 模型路由 4 项（API-075～078）并接入统一管理员登录态、库内审计与 24h 幂等回放，同时完成 D-22/D-23 修正并附隔离测试记录（见 [G1-C 验收记录](../../docs/G1-C-验收记录.md)，最新隔离实测（合并 main 7e48b42..22a6f9c，含 PR #7 G2-D、PR #8 G1-A 复核修正）：用户端 173 passed/0 skipped（ruff 通过）、管理端 79 passed/0 skipped（ruff 通过）、平台 96 passed/17 subtests/0 skipped（ruff 通过）、前端 12 passed（3 test files；type-check 与 build 通过））；未合并、未签字前不解除 TODO。其余 49 项为鉴权后返回 `501 NOT_IMPLEMENTED` 的脚手架 TODO。
 - 管理员通过用户端取得令牌；本服务核验签名、有效期、数据库登录态与管理员角色，两端共同识别登出或账号停用。
 - `/livez` 检查进程存活；统一探活契约为用户端 `/api/v1/health`。
 - 生产 JWT fail-fast（D-24）：`ENVIRONMENT=production` 时 `JWT_SECRET` 为空、UTF-8 不足 32 字节或含 `dev-only`/`change-me`/`password`/`secret` 等占位词，`Settings` 构造即抛 `ValidationError`；非生产空值约定不变，非空值始终要求至少 32 字节。`JWT_SECRET` 须与用户端一致。
@@ -68,7 +68,7 @@ $env:CAMPUSQA_REQUIRE_DB_TESTS = "1"
 uv run --locked pytest
 ```
 
-测试库名须匹配 `test_*` 或 `*_test`，仅本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`），不得与生产目标或其它套件复用同一测试库；同套两连接指向同一测试库且账号不同，连接后核对 `current_database()`/`current_user`。`campusqa_app` 无 `TRUNCATE`/`DELETE`、审计仅 `INSERT`；测试清理使用迁移账号独立 engine，破坏性 SQL/downgrade 前先通过护栏校验。管理端测试覆盖角色守卫、契约、A07 参数与 A08 并发、事务、审计/幂等和迁移回退；最终实测结果见 [G1-C 验收记录](../../docs/G1-C-验收记录.md)：用户端 134 passed、管理端 79 passed、平台 96 passed/17 subtests、前端 12 passed，均 0 skipped，不得把 skip 写成全量通过。
+测试库名须匹配 `test_*` 或 `*_test`，仅本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`），不得与生产目标或其它套件复用同一测试库；同套两连接指向同一测试库且账号不同，连接后核对 `current_database()`/`current_user`。`campusqa_app` 无 `TRUNCATE`/`DELETE`、审计仅 `INSERT`；测试清理使用迁移账号独立 engine，破坏性 SQL/downgrade 前先通过护栏校验。管理端测试覆盖角色守卫、契约、A07 参数与 A08 并发、事务、审计/幂等和迁移回退；最新隔离实测结果（合并 main 7e48b42..22a6f9c，含 PR #7/PR #8 与 G1-A 复核）：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过；详见 [G1-C 验收记录](../../docs/G1-C-验收记录.md)，不得把 skip 写成全量通过。
 
 ## 代码地图
 

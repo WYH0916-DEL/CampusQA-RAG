@@ -10,8 +10,8 @@
 | 接口契约清单（生成器输入源） | [api-todo.csv](Api/api-todo.csv) | 84 个唯一“方法+路径”接口的唯一 CSV 源；修改后须运行代码生成器同步后端注册表与前端契约 |
 | 任务计划与证据 | [delivery-plan.csv](Api/delivery-plan.csv) | 25 项任务牵头人/复核人、交付边界、优先级、窗口与状态（前九列与基线 6.3 机器同步） |
 | 需求追踪矩阵 | [requirements-traceability.csv](Api/requirements-traceability.csv) | 29 项 FR（14 P0/15 P1）、133 条 AC、TC01～TC62（62 个回归场景）映射与整项验收结论 |
-| 模型连通与适配契约记录 | [G1-A 模型脱敏连通记录](G1-A-模型脱敏连通记录.md) | G1-A 脱敏自检与首句前主备切换实测证据；模型环境变量、重试边界与 `attempts` 口径说明 |
-| G1-C 认证与工程基础复核记录 | [G1-C 验收记录](G1-C-验收记录.md) | PR #6（待批准合并）的认证/健康探针、模型路由修正、测试库护栏、隔离测试记录与 TC03/U02/真实备用资源/签字阻塞；最终实测：用户端 134 passed、管理端 79 passed、平台 96 passed/17 subtests、前端 12 passed，均 0 skipped |
+| 模型连通与适配契约记录 | [G1-A 模型脱敏连通记录](G1-A-模型脱敏连通记录.md) | G1-A 脱敏自检与首句前主备切换实测证据；模型环境变量、重试边界与 `attempts` 口径说明；含 PR #8 复核复验记录（2026-12-23 代码与替身测试复核通过并签署，任务正式关闭待 G1 阶段门禁及当前提交真实模型自检重放闭环） |
+| G1-C 认证与工程基础复核记录 | [G1-C 验收记录](G1-C-验收记录.md) | PR #6（待批准合并）的认证/健康探针、模型路由修正、测试库护栏、隔离测试记录与 TC03/U02/真实备用资源/签字阻塞；2026-12-23 合并 main 7e48b42..22a6f9c（含 PR #7 G2-D、PR #8 G1-A 复核修正）后实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过 |
 | 项目运行与启动说明 | [根 README.md](../README.md) | 本地依赖安装、开发预览、三个进程启动命令、质量检查命令与四套测试库配置 |
 | 历史资料归档 | [archive/main-baseline/](../archive/main-baseline/) | 01～07 Markdown（`Markdown/` 子目录，已按 v1.1 基线与 D-22～D-24 同步相关条款）；08 Word、V3.0 工作簿与课程要求 PDF **只读保留**；开发统一以基线与 CSV 为准 |
 
@@ -24,9 +24,9 @@
 
 ## 3. 状态与完成口径（防虚报）
 
-- **接口 `实现状态`**：在“代码合并 + 契约/权限正反向实测证据 + 负责人和复核人签字”三者闭环前统一为 `TODO`。当前 [api-todo.csv](Api/api-todo.csv) **84 项全部为 `TODO`**：PR #6（当前工作分支，**未合并、未复核签字**）已在工作区实现 API-001～004（`/health` 就绪探针、登录、退出、当前用户）与 API-075～078（模型路由 A08，含 D-22/D-23 修正）共 8 项并附隔离测试记录，仍不解除 TODO；其余 76 项为脚手架 501 TODO。测试数与最终 `PASSED/SKIPPED` 记录见 [G1-C 验收记录](G1-C-验收记录.md)：用户端 134 passed、管理端 79 passed、平台 96 passed/17 subtests、前端 12 passed，均 0 skipped；隔离测试通过不等于正式验收或签字。
+- **接口 `实现状态`**：在“代码合并 + 契约/权限正反向实测证据 + 负责人和复核人签字”三者闭环前统一为 `TODO`。当前 [api-todo.csv](Api/api-todo.csv) **84 项全部为 `TODO`**：PR #6（当前工作分支，**未合并、未复核签字**）已在工作区实现 API-001～004（`/health` 就绪探针、登录、退出、当前用户）与 API-075～078（模型路由 A08，含 D-22/D-23 修正）共 8 项并附隔离测试记录，仍不解除 TODO；最新 main 的 PR #7 G2-D 已为 API-025、API-027 挂载知识库部门/文档查询契约与路由实现（真实 PostgreSQL 仓储待 G2-C 接入，接入前带鉴权请求返回 `503 UNAVAILABLE`，不返回伪造数据），同样保留 TODO；其余 74 项为脚手架 501 TODO。最新隔离实测（合并 main 7e48b42..22a6f9c，含 PR #7 G2-D、PR #8 G1-A 复核修正）：用户端 173 passed/0 skipped（ruff 通过）、管理端 79 passed/0 skipped（ruff 通过）、平台 96 passed/17 subtests/0 skipped（ruff 通过）、前端 12 passed（3 test files；type-check 与 build 通过），详见 [G1-C 验收记录](G1-C-验收记录.md)；隔离测试通过不等于正式验收或签字。
 - **进程探针 vs 契约探针**：`GET /livez` 是已实现的进程存活探针；`GET /api/v1/health`（API-001）是目标就绪契约，最新 main 旧脚手架仍按测试约定返回 501 TODO，PR #6 工作区已实现真实就绪探测（校验 JWT 配置并检查认证表可读；200 `status=ok` / 503 `status=unavailable`），但未合并、未复核签字，CSV 保持 TODO，不得把 `/livez` 或工作区实现冒充已准入的契约能力。
-- **任务与需求状态**：任务状态词表为 `未开始 / 进行中 / 待复核 / 已完成 / 阻塞`（定义见基线 6.1）。当前交付计划中 G1-A `待复核`，G1-B、G1-C、G4-A08 `进行中`，其余 `未开始`。FR 的 `当前结论` 只允许 `未执行 / 通过 / 失败 / 阻塞`；当前为 27 项 `未执行`（含已改回 `未执行` 的 FR-C01）、FR-C02 与 FR-A08 `阻塞`，无 FR 记通过。外部资源缺失或未执行记未执行/阻塞，不计入通过。
+- **任务与需求状态**：任务状态词表为 `未开始 / 进行中 / 待复核 / 已完成 / 阻塞`（定义见基线 6.1）。当前交付计划中 G1-A `待复核`（2026-12-23 复核人已签署，任务正式关闭待 G1 阶段门禁及当前提交真实模型自检重放闭环）、G2-D `待复核`（G2-D 契约/样例/单测已提交，DB 仓储待 G2-C 接入）、G1-B、G1-C、G4-A08 `进行中`，其余 `未开始`。FR 的 `当前结论` 只允许 `未执行 / 通过 / 失败 / 阻塞`；当前为 27 项 `未执行`（含已改回 `未执行` 的 FR-C01）、FR-C02 与 FR-A08 `阻塞`，无 FR 记通过。外部资源缺失或未执行记未执行/阻塞，不计入通过。
 
 ## 4. 修改与校验流程（提交前必做）
 
@@ -41,7 +41,7 @@ python Backend/scripts/generate_contracts.py --check
 python Backend/scripts/check_docs_consistency.py --fix
 python Backend/scripts/check_docs_consistency.py
 
-# 3. 后端代码/生成物变更后运行静态检查与隔离测试（须按 D-24 配置四套测试库；测试数/证据见 G1-C 验收记录最终回填）
+# 3. 后端代码/生成物变更后运行静态检查与隔离测试（须按 D-24 配置四套测试库；最新实测：用户端 173 passed、管理端 79 passed、平台 96 passed/17 subtests、前端 12 passed（3 test files），ruff/type-check/build 通过，详见 G1-C 验收记录）
 cd Backend/user-client && uv run --locked ruff check app tests && uv run --locked pytest
 cd ../ctr-client && uv run --locked ruff check app tests && uv run --locked pytest
 cd ../platform && uv run --locked ruff check src tests && uv run --locked --extra migrations pytest
@@ -74,7 +74,7 @@ CAMPUSQA_REQUIRE_DB_TESTS=1 uv run --locked pytest
 
 规则提醒：
 
-- **测试库护栏（D-24）**：同套两连接须指向同一测试库且账号不同，运行账号必须为 `campusqa_app`；四套测试库目标两两互斥；库名须匹配 `test_*` 或 `*_test`；主机限本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`）；不得与生产目标 `DATABASE_URL`/`CAMPUSQA_MIGRATION_DATABASE_URL` 同 host/port/db。执行破坏性 SQL/downgrade 前校验目标，连接后核对 `current_database()`/`current_user`；`campusqa_app` 无 `TRUNCATE`/`DELETE`、审计仅 `INSERT`；测试清理使用迁移账号独立 engine。不得把缺少数据库时的 `SKIPPED` 写成全量通过；真实 `PASSED/SKIPPED` 与已完成范围见 [G1-C 验收记录](G1-C-验收记录.md)。
+- **测试库护栏（D-24）**：同套两连接须指向同一测试库且账号不同，运行账号必须为 `campusqa_app`；四套测试库目标两两互斥；库名须匹配 `test_*` 或 `*_test`；主机限本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`）；不得与生产目标 `DATABASE_URL`/`CAMPUSQA_MIGRATION_DATABASE_URL` 同 host/port/db。执行破坏性 SQL/downgrade 前校验目标，连接后核对 `current_database()`/`current_user`；`campusqa_app` 无 `TRUNCATE`/`DELETE`、审计仅 `INSERT`；测试清理使用迁移账号独立 engine。不得把缺少数据库时的 `SKIPPED` 写成全量通过；真实 `PASSED/SKIPPED` 与已完成范围以 [G1-C 验收记录](G1-C-验收记录.md)（2026-12-23 合并 main 7e48b42..22a6f9c 实测）为准。
 - 生成文件（两份 `app/api/registry.py`、`Frontend/src/api/generated/endpoints.ts`）**禁止手工编辑**。
 - `archive/main-baseline/` 的 08 Word、V3.0 工作簿与课程 PDF **禁止修改**；01～07 Markdown 已按 D-22～D-24 同步密钥命名空间、`/test` 语义与测试库/安全条款。后续改变规则时在本基线正文修改并在附录 C 顺序追加下一个 `D-xx`（当前已用到 D-24，下一个为 D-25），写明原条款与影响的 AC/TC，并同步清理分册旧字面。编号 `API-080` 永久作废不复用。
 - 不得提交 `.env`、密钥、个人数据、盲题金标、文件卷产物或临时脚本；`CAMPUSQA_MODEL_ROUTE_KEYS` 与模型密钥只经 Settings 严格校验读取，`apiKeyRef` 仅允许 `LLM_*` 或显式 `DEEPSEEK_API_KEY`/`AGNES_API_KEY`，硬黑名单 `JWT_SECRET`/`DATABASE_URL`/`CAMPUSQA_*`/`A08_*` 绝不读取，所有模型 HTTP 客户端 `follow_redirects=False`。
