@@ -2,10 +2,10 @@
 
 基于大语言模型与检索增强生成（RAG）的校园智能咨询系统。仓库包含 Vue 3 双端前端、FastAPI 用户端/管理端 API 脚手架，以及企业级软件开发基线文档。
 
-> **当前状态：可运行的界面、认证/健康探针与模型路由工作分支；业务问答主链尚未实现。**
+> **当前状态：界面、认证/健康探针与模型路由代码已合入主干；业务问答主链尚未实现。**
 >
 > - 前端用户端、管理端页面和交互已可运行；数据来自仅限开发预览的示意数据，**不代表真实校园政策**。
-> - 后端已登记 84 个契约接口（用户端 31 个、管理端 53 个），**CSV 全部为 `TODO`**。已合入 `main`（合并提交 `d30b3c4`）的用户端认证/健康探针 API-001～004（`/health`、`/auth/login`、`/auth/logout`、`/auth/me`）与 A08 模型路由 API-075～078（含 D-22/D-23 修正），共 8 项并附隔离测试记录，仍保留 TODO；PR #7 G2-D 已为 API-025、API-027（知识库部门/文档查询）挂载契约与查询路由，真实 PostgreSQL 仓储待 G2-C 接入（接入前带鉴权请求返回 `503 UNAVAILABLE`），同样保留 TODO；其余 74 项为脚手架 501 TODO。PR #6 合并前树 `e00cb12`（含 PR #7/PR #8）隔离实测：用户端 173 passed/0 skipped（ruff 通过）、管理端 79 passed/0 skipped（ruff 通过）、平台 96 passed/17 subtests/0 skipped（ruff 通过）、前端 12 passed（3 test files；type-check 与 build 通过），详见 [G1-C 验收记录](docs/G1-C-验收记录.md)。
+> - 后端已登记 84 个契约接口（用户端 31 个、管理端 53 个），**CSV 全部为 `TODO`**。已合入 `main`（合并提交 `d30b3c4`）的用户端认证/健康探针 API-001～004（`/health`、`/auth/login`、`/auth/logout`、`/auth/me`）与 A08 模型路由 API-075～078（含 D-22/D-23 修正），共 8 项并附隔离测试记录，仍保留 TODO；PR #7 G2-D 已为 API-025、API-027（知识库部门/文档查询）挂载契约与查询路由，真实 PostgreSQL 仓储待 G2-C 接入（接入前带鉴权请求返回 `503 UNAVAILABLE`），同样保留 TODO；其余 74 项为鉴权后 501 的脚手架 TODO（公开直接 501 已清零）。PR #6 合并前树 `e00cb12`（含 PR #7/PR #8）隔离实测：用户端 173 passed/0 skipped（ruff 通过）、管理端 79 passed/0 skipped（ruff 通过）、平台 96 passed/17 subtests/0 skipped（ruff 通过）、前端 12 passed（3 test files；type-check 与 build 通过），详见 [G1-C 验收记录](docs/G1-C-验收记录.md)。
 > - 当前仓库除上述认证、健康探针、PR #7 G2-D 知识库查询契约与 FR-A08 模型路由已接入代码、共享包已实现 LLM 适配器与主备路由边界外，真实 DB 业务仓储、业务问答、文档入库、向量检索、Embedding、Reranker 等主链仍为 TODO；正式主链将在后续阶段按基线文档接入。
 
 ## 文档导航
@@ -205,7 +205,7 @@ uv run --locked pytest
 │  ├─ platform/                     共享认证存储、Argon2id/JWT、测试库护栏与配置安全包
 │  ├─ shared/                       共享模型适配与模型路由规则包
 │  ├─ migrations/                   Alembic 迁移
-│  └─ scripts/generate_contracts.py 从 CSV 生成契约登记表与前端接口清单
+│  └─ scripts/                        generate_contracts.py（契约生成）、check_docs_consistency.py（一致性校验）
 ├─ docs/                            企业级开发基线、接口/需求/任务登记表
 ├─ README.md
 └─ .gitignore
