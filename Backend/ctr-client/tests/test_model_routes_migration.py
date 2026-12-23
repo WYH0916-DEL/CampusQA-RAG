@@ -20,8 +20,10 @@ _A08_REVISION = "20261223_a08_routes"
 _G1_REVISION = "0001_platform"
 _AUTH_REVISION = "0002_auth_boundaries"
 _OPERATION_REVISION = "0003_operation_records"
+_DOCUMENT_REVISION = "0004_documents"
 _G1_TABLES = ["users", "login_sessions", "login_attempt_buckets", "departments", "topics"]
 _OPERATION_TABLES = ["audit_logs", "operation_keys"]
+_DOCUMENT_TABLES = ["documents", "document_versions", "chunks"]
 _ROUTE_TABLE = "model_routes"
 _INSERT_ROUTE = (
     "INSERT INTO public.model_routes "
@@ -322,9 +324,27 @@ async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> N
             "SELECT * FROM public.model_routes WHERE id = $1", existing_id
         )
         await asyncio.to_thread(run_alembic, migration_url, "upgrade", "head")
-        all_tables = [_ROUTE_TABLE, *_G1_TABLES, *_OPERATION_TABLES]
-        await _assert_schema(owner, _OPERATION_REVISION, all_tables)
+        all_tables = [
+            _ROUTE_TABLE,
+            *_G1_TABLES,
+            *_OPERATION_TABLES,
+            *_DOCUMENT_TABLES,
+        ]
+        await _assert_schema(owner, _DOCUMENT_REVISION, all_tables)
         await _assert_operation_record_grants(owner, runtime)
+        for table in _DOCUMENT_TABLES:
+            assert (
+                await runtime.fetchval(
+                    "SELECT has_table_privilege('campusqa_app', $1, 'DELETE')", f"public.{table}"
+                )
+                is False
+            )
+            assert (
+                await runtime.fetchval(
+                    "SELECT has_table_privilege('campusqa_app', $1, 'TRUNCATE')", f"public.{table}"
+                )
+                is False
+            )
 
         await asyncio.to_thread(run_alembic, migration_url, "downgrade", _AUTH_REVISION)
         await _assert_schema(owner, _AUTH_REVISION, [_ROUTE_TABLE, *_G1_TABLES])
@@ -341,7 +361,7 @@ async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> N
         await asyncio.to_thread(run_alembic, migration_url, "downgrade", "base")
         await _assert_schema(owner, None, [])
         await asyncio.to_thread(run_alembic, migration_url, "upgrade", "head")
-        await _assert_schema(owner, _OPERATION_REVISION, all_tables)
+        await _assert_schema(owner, _DOCUMENT_REVISION, all_tables)
         await _assert_a08_objects(owner)
         await _assert_runtime_route_grants(runtime)
         await owner.execute("DELETE FROM public.model_routes WHERE name = 'runtime-role-check'")

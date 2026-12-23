@@ -12,6 +12,11 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Protocol
 
+import asyncpg
+from campusqa_platform.db import normalize_database_url
+
+from app.core.config import get_settings
+
 
 class KnowledgeStoreUnavailable(RuntimeError):
     """知识库存储尚未就绪或暂时不可用。"""
@@ -78,10 +83,132 @@ class UnavailableKnowledgeRepository:
         raise KnowledgeStoreUnavailable("知识库存储尚未就绪")
 
 
+class PostgresKnowledgeRepository:
+    """G2-C 落地的 PostgreSQL 只读仓储：只读取当前发布且就绪的有效版本。"""
+
+    def __init__(self, database_url: str) -> None:
+        self._dsn = normalize_database_url(database_url)
+
+    async def _connect(self) -> asyncpg.Connection:
+        try:
+            return await asyncpg.connect(
+                self._dsn,
+                timeout=5.0,
+                command_timeout=5.0,
+                server_settings={"search_path": "public, pg_temp"},
+            )
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, ValueError, TypeError):
+            raise KnowledgeStoreUnavailable("知识库存储暂不可用") from None
+
+    async def list_departments(self) -> Sequence[DepartmentRow]:
+        try:
+            connection = await self._connect()
+            try:
+                rows = await connection.fetch(
+                    "SELECT id, name, sort_order FROM public.departments "
+                    "WHERE enabled = true ORDER BY sort_order ASC, id ASC"
+                )
+            finally:
+                await connection.close()
+        except KnowledgeStoreUnavailable:
+            raise
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
+            raise KnowledgeStoreUnavailable("知识库存储暂不可用") from None
+        return [
+            DepartmentRow(
+                id=int(row["id"]), name=str(row["name"]), sort_order=int(row["sort_order"])
+            )
+            for row in rows
+        ]
+
+    async def list_visible_documents(
+        self,
+        *,
+        dept_id: int | None,
+        topic_id: int | None,
+        page: int,
+        page_size: int,
+        today: date,
+    ) -> tuple[Sequence[DocumentRow], int]:
+        query = """
+            SELECT d.id, d.title, d.dept_id, dp.name AS dept_name,
+                   d.topic_id, tp.name AS topic_name, d.current_version AS version_no,
+                   count(*) OVER() AS total_count
+            FROM public.documents AS d
+            JOIN public.departments AS dp ON dp.id = d.dept_id
+            JOIN public.topics AS tp ON tp.id = d.topic_id
+            JOIN public.document_versions AS v
+              ON v.document_id = d.id AND v.version_no = d.current_version
+            WHERE d.publish_status = 'published'
+              AND d.current_version IS NOT NULL
+              AND v.status = 'ready'
+              AND v.chunk_count > 0
+              AND (v.valid_from IS NULL OR v.valid_from <= $1::date)
+              AND (v.valid_to IS NULL OR v.valid_to >= $1::date)
+              AND ($2::bigint IS NULL OR d.dept_id = $2::bigint)
+              AND ($3::bigint IS NULL OR d.topic_id = $3::bigint)
+            ORDER BY v.issued_on DESC NULLS LAST, d.id DESC
+            LIMIT $4 OFFSET $5
+        """
+        offset = (page - 1) * page_size
+        try:
+            connection = await self._connect()
+            try:
+                async with connection.transaction(isolation="repeatable_read", readonly=True):
+                    rows = await connection.fetch(
+                        query, today, dept_id, topic_id, page_size, offset
+                    )
+            finally:
+                await connection.close()
+        except KnowledgeStoreUnavailable:
+            raise
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
+            raise KnowledgeStoreUnavailable("知识库存储暂不可用") from None
+        total = int(rows[0]["total_count"]) if rows else 0
+        if not rows and page > 1:
+            count_query = """
+                SELECT count(*)
+                FROM public.documents AS d
+                JOIN public.document_versions AS v
+                  ON v.document_id = d.id AND v.version_no = d.current_version
+                WHERE d.publish_status = 'published'
+                  AND d.current_version IS NOT NULL
+                  AND v.status = 'ready' AND v.chunk_count > 0
+                  AND (v.valid_from IS NULL OR v.valid_from <= $1::date)
+                  AND (v.valid_to IS NULL OR v.valid_to >= $1::date)
+                  AND ($2::bigint IS NULL OR d.dept_id = $2::bigint)
+                  AND ($3::bigint IS NULL OR d.topic_id = $3::bigint)
+            """
+            try:
+                connection = await self._connect()
+                try:
+                    total = int(await connection.fetchval(count_query, today, dept_id, topic_id))
+                finally:
+                    await connection.close()
+            except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
+                raise KnowledgeStoreUnavailable("知识库存储暂不可用") from None
+        items = [
+            DocumentRow(
+                id=int(row["id"]),
+                title=str(row["title"]),
+                dept_id=int(row["dept_id"]),
+                dept_name=str(row["dept_name"]),
+                topic_id=int(row["topic_id"]),
+                topic_name=str(row["topic_name"]),
+                version_no=int(row["version_no"]),
+            )
+            for row in rows
+        ]
+        return items, total
+
+
 def get_knowledge_repository() -> KnowledgeRepository:
     """FastAPI 依赖：返回当前知识库仓库。
 
-    TODO(G2-C): 迁移与数据库依赖就绪后，在此按配置构造 Postgres 仓储实现。
+    配置了数据库地址时返回 G2-C PostgreSQL 仓储；未配置时明确报告 503。
     """
 
-    return UnavailableKnowledgeRepository()
+    database_url = get_settings().database_url.get_secret_value().strip()
+    if not database_url:
+        return UnavailableKnowledgeRepository()
+    return PostgresKnowledgeRepository(database_url)
