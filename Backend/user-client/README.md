@@ -54,7 +54,7 @@ $env:CAMPUSQA_REQUIRE_DB_TESTS = "1"
 uv run --locked pytest
 ```
 
-测试库名须匹配 `test_*` 或 `*_test`，仅本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`），不得与生产目标或其它套件复用同一测试库；连接后核对 `current_database()`/`current_user`。`campusqa_app` 无 `TRUNCATE`/`DELETE`、审计仅 `INSERT`，清理使用迁移账号独立 engine。PR #6 历史合并前树 `e00cb12` 隔离实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files；type-check 与 build 通过）；G2-C 本轮新增 `tests/test_knowledge_repository_postgres.py` 2 项 PostgreSQL 仓储回归，最终全量测试数待主代理合并 PR #11 后回填至 [G2-C 实施记录](../../docs/G2-C-入库与发布实施记录.md)，不得把 skip 写成全量通过。
+测试库名须匹配 `test_*` 或 `*_test`，仅本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`），不得与生产目标或其它套件复用同一测试库；连接后核对 `current_database()`/`current_user`。`campusqa_app` 无 `TRUNCATE`/`DELETE`、审计仅 `INSERT`，清理使用迁移账号独立 engine。PR #6 历史合并前树 `e00cb12` 隔离实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files；type-check 与 build 通过）；G2-C 本轮新增 `tests/test_knowledge_repository_postgres.py` 2 项 PostgreSQL 仓储回归，合并 PR #11 前置后的隔离实测用户端 179 passed/0 skipped、管理端 96 passed/0 skipped、平台 96 passed/17 subtests/0 skipped，详见 [G2-C 实施记录](../../docs/G2-C-入库与发布实施记录.md)，不得把 skip 写成全量通过。
 
 ## G1-A 模型脱敏连通自检
 

@@ -21,15 +21,15 @@
 
 ## 2. 验证记录
 
-- **本轮合并 PR #11 前置后的全量复跑结果：待主代理最终实测回填**（最终准确数字将替换本占位；不把未最终确认的预期数字写成已实测结论）。
+- **本轮合并 PR #11 前置后的隔离全量复跑结果（2026-12-23）**：Python 3.13.12 + PostgreSQL 16.16 + pgvector 0.8.6 + pg_trgm 1.6，`CAMPUSQA_REQUIRE_DB_TESTS=1`，全部 0 skipped。管理端 **96 passed**（含 PR #11 的会话迁移/权限/并发测试及新增 G2-C API 自动化）；用户端 **179 passed**（含 PR #11 模型对齐测试及新增 G2-D PostgreSQL 仓储测试）；平台 96 passed/17 subtests/0 skipped。`alembic heads` 唯一为 `0005_documents`。Ruff 管理端与用户端均通过。
 - 本轮新增/涉及的测试范围：管理端文档 API 状态机、发布指针隔离、If-Match 与幂等自动化 **2 项新增**（`tests/test_documents_api.py`）；用户端 PostgreSQL 仓储 **2 项新增**（`tests/test_knowledge_repository_postgres.py`，覆盖候选/停用/过期/失败不可见与交集分页计数）；原解析/向量纯单测 **9 项**等保留；前端新增 **4 项**（`AdminDocsView.spec.ts`），原 Vitest、类型检查与构建回归继续执行。
-- 预期执行入口（合并后由主代理复跑）：管理端 `uv run --locked pytest`、用户端 `uv run --locked pytest`、平台 `uv run --locked --extra migrations pytest`、前端 `pnpm test` / `pnpm type-check` / `pnpm exec oxlint .` / `pnpm exec eslint .` / `pnpm run build-only`。
-- **前端聚合脚本限制**：`pnpm lint`、`pnpm build` 等聚合脚本在当前沙箱因子进程 `spawn EPERM` 无法全量跑完，**不写成全量通过**；可独立完成的类型检查、oxlint、eslint、build-only 结果将与最终数字一并如实记录。Node.js 24.22.3 环境兼容 package.json 要求（Node 22+）。
+- 本轮实际执行入口：管理端 `.venv/Scripts/python -m pytest -o addopts='' -q`、用户端同命令；前端 `pnpm test -- --pool=threads`、`pnpm type-check`、`pnpm exec oxlint .`、`pnpm exec eslint .`、`pnpm build-only`。
+- **前端实测**：Type-check 通过；Vitest **4 files / 16 passed**（含新增 `AdminDocsView.spec.ts` 4 项）；oxlint 0 warnings/0 errors；eslint 通过；Vite 生产构建 `build-only` 通过。Node.js 24.22.3。**`pnpm test` 默认 forks、`pnpm lint`、`pnpm build` 等聚合脚本受当前沙箱子进程 `spawn EPERM` 限制**，因此不把它们写成“聚合命令通过”，只记录上述独立等价命令的真实通过结果；此限制不是用例断言失败。
 - 真实数据库测试按 D-24 使用隔离测试库与运行角色 `campusqa_app`；队列、迁移回退、权限与 G2-D 查询均不以 mock 数据替代真实 PostgreSQL 验收。历史 PR #6 合并前结果仍保存在 [G1-C 验收记录](G1-C-验收记录.md)，不在本记录中改写。
 
 ## 3. 尚未闭环与阻塞（不得写成已验收）
 
 1. **真实模型未接入**：当前向量化仍为确定性 `local-hash-v1` 离线向量，真实 BGE-M3 1024 维语义嵌入、重排服务与真实模型端到端问答未接入；离线测试向量不构成语义质量验收。正式评测语料仍需按 D-18 核验至少 30 份真实公开材料，当前未完成。
 2. **FAQ 发布失效/停用转复核联动为外部依赖阻塞**：上游当前没有 `faqs` 表/接口（属于 G4/曾谞炫负责），因此 API-037 发布时令相关 FAQ 失效、API-038 停用时将相关 FAQ 转 `review` 的联动**尚未实现**；当前 API-037/038 只完成文档主表、候选/发布指针、必要元数据、版本与审计逻辑，**不得宣称 API-037/038 的 FAQ 联动已完整落地**。待上游提供 FAQ 表/接口后再接入联动与验收。
-3. **G3-C 反馈/问答审计依赖上游**：王祎豪负责的 `chat_sessions/chat_messages/message_citations` 与 G3-A 业务接口尚未在本分支可用，反馈/引用快照与审计查询联动未完成。
+3. **G3-C 反馈/问答审计依赖上游**：本轮已将 PR #11 的 `0004_chat_core` 表/ORM 作为迁移前置并入，但 `chat_messages/chat_sessions/message_citations` 的真实创建、流式完成、引用写入与 G3-A/B 业务接口仍待其负责人交付；反馈、问答审计与资源隔离联动未完成，不把仅有表结构当作 G3-C 完成。
 4. **G2-C 验收与签字**：G2-C 保持 `进行中`；全部 84 个接口保持 `TODO`，需 PR #11 前置合入、PR #10 复核通过、真实模型/语料与 FAQ 外部依赖解除后，由负责人与复核人按证据签署，方可讨论解除 TODO。

@@ -117,7 +117,8 @@ async def _done_assistant(
 async def test_schema_indexes_triggers_and_orm_alignment(chat_db) -> None:
     owner, _, _, _ = chat_db
     version = await owner.fetchval("SELECT version_num FROM public.alembic_version")
-    assert version == "0004_chat_core"
+    # 本分支以 0004_chat_core 为前置继续追加 0005_documents，唯一 head 为 0005。
+    assert version == "0005_documents"
 
     for model in _MODELS:
         table = model.__table__
