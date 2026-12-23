@@ -11,10 +11,25 @@ import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
 import { DEPARTMENTS, PREVIEW_DOCUMENTS, TOPICS, topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
-import type { KbDocument } from '@/types/domain'
+import type { KbDocument, KbDocumentItem, KbOption, KbSearchItem } from '@/types/domain'
+
+interface KbCard {
+  cardKey: string
+  id: string
+  title: string
+  deptName: string
+  topicName: string
+  versionLabel: string
+  summary: string
+  issuedOn: string
+  updatedAt: string
+  pages: number
+  chunkCount: number
+  chapterTitle: string
+}
 
 interface DocumentPage {
-  items: KbDocument[]
+  items: KbCard[]
   total: number
 }
 
@@ -22,10 +37,95 @@ const auth = useAuthStore()
 const router = useRouter()
 const keyword = ref('')
 const appliedKeyword = ref('')
-const department = ref('')
+const keywordError = ref('')
+const departmentId = ref('')
 const topicId = ref('')
+const departmentOptions = ref<KbOption[]>([])
+const topicOptions = ref<KbOption[]>([])
 const page = ref(1)
 const pageSize = 8
+
+function previewCard(document: KbDocument): KbCard {
+  return {
+    cardKey: `preview:${document.id}`,
+    id: document.id,
+    title: document.title,
+    deptName: document.department,
+    topicName: topicName(document.topicId),
+    versionLabel: document.versionLabel,
+    summary: document.summary,
+    issuedOn: document.issuedOn,
+    updatedAt: document.updatedAt,
+    pages: document.pages,
+    chunkCount: document.chunkCount,
+    chapterTitle: document.chapters?.[0]?.title ?? '',
+  }
+}
+
+function listCard(item: KbDocumentItem): KbCard {
+  return {
+    cardKey: `doc:${item.id}`,
+    id: item.id,
+    title: item.title,
+    deptName: item.deptName,
+    topicName: item.topicName,
+    versionLabel: `第 ${item.versionNo} 版`,
+    summary: '',
+    issuedOn: '',
+    updatedAt: '',
+    pages: 0,
+    chunkCount: 0,
+    chapterTitle: '',
+  }
+}
+
+function searchCard(item: KbSearchItem): KbCard {
+  return {
+    cardKey: `search:${item.documentId}:${item.chunkId}`,
+    id: item.documentId,
+    title: item.title,
+    deptName: '',
+    topicName: '',
+    versionLabel: '',
+    summary: item.snippet,
+    issuedOn: '',
+    updatedAt: '',
+    pages: 0,
+    chunkCount: 0,
+    chapterTitle: item.section,
+  }
+}
+
+function toOptions(payload: unknown): KbOption[] {
+  return extractItems<Record<string, unknown>>(payload).flatMap((item) => {
+    const id = item.id
+    const name = item.name
+    if (typeof id !== 'string' || typeof name !== 'string') return []
+    const sortOrder = typeof item.sortOrder === 'number' ? item.sortOrder : undefined
+    return [{ id, name, sortOrder }]
+  })
+}
+
+async function loadOptions(): Promise<void> {
+  if (auth.isPreview) {
+    departmentOptions.value = DEPARTMENTS.map((name) => ({ id: name, name }))
+    topicOptions.value = TOPICS.map((topic) => ({ id: topic.id, name: topic.name }))
+    return
+  }
+  const [departmentPayload, topicPayload] = await Promise.all([
+    apiGet<unknown>('/kb/departments').catch(() => []),
+    apiGet<unknown>('/kb/topics').catch(() => []),
+  ])
+  departmentOptions.value = toOptions(departmentPayload)
+  topicOptions.value = toOptions(topicPayload)
+}
+
+const departmentName = computed(
+  () => departmentOptions.value.find((item) => item.id === departmentId.value)?.name ?? '',
+)
+const topicLabel = computed(
+  () => topicOptions.value.find((item) => item.id === topicId.value)?.name ?? '',
+)
 
 const { state, data, reload } = useApiData<DocumentPage>(async () => {
   if (auth.isPreview) {
@@ -33,27 +133,30 @@ const { state, data, reload } = useApiData<DocumentPage>(async () => {
     const rows = PREVIEW_DOCUMENTS.filter(
       (document) =>
         document.publishStatus === 'published' &&
-        (!department.value || document.department === department.value) &&
+        (!departmentId.value || document.department === departmentId.value) &&
         (!topicId.value || document.topicId === topicId.value) &&
         (!query ||
           [document.title, document.summary, document.department, document.source, topicName(document.topicId)]
             .join(' ')
             .toLowerCase()
             .includes(query)),
-    )
+    ).map(previewCard)
     const start = (page.value - 1) * pageSize
     return { items: rows.slice(start, start + pageSize), total: rows.length }
   }
 
   const params = new URLSearchParams()
-  if (appliedKeyword.value) params.set('q', appliedKeyword.value)
-  if (department.value) params.set('department', department.value)
+  if (departmentId.value) params.set('deptId', departmentId.value)
   if (topicId.value) params.set('topicId', topicId.value)
-  params.set('status', 'published')
   params.set('page', String(page.value))
   params.set('pageSize', String(pageSize))
-  const payload = await apiGet<unknown>(`/kb/documents?${params.toString()}`)
-  const items = extractItems<KbDocument>(payload)
+
+  const endpoint = appliedKeyword.value ? '/kb/search' : '/kb/documents'
+  if (appliedKeyword.value) params.set('q', appliedKeyword.value)
+  const payload = await apiGet<unknown>(`${endpoint}?${params.toString()}`)
+  const items = appliedKeyword.value
+    ? extractItems<KbSearchItem>(payload).map(searchCard)
+    : extractItems<KbDocumentItem>(payload).map(listCard)
   const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
   const total = typeof record.total === 'number' ? record.total : items.length
   return { items, total }
@@ -62,10 +165,17 @@ const { state, data, reload } = useApiData<DocumentPage>(async () => {
 const documents = computed(() => data.value?.items ?? [])
 const total = computed(() => data.value?.total ?? 0)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
-const hasFilters = computed(() => Boolean(appliedKeyword.value || department.value || topicId.value))
+const hasFilters = computed(() => Boolean(appliedKeyword.value || departmentId.value || topicId.value))
 
 function search(): void {
-  appliedKeyword.value = keyword.value.trim()
+  const next = keyword.value.trim()
+  const keywordLength = Array.from(next).length
+  if (keywordLength === 1) {
+    keywordError.value = '关键词至少需要 2 个字'
+    return
+  }
+  keywordError.value = ''
+  appliedKeyword.value = next
   page.value = 1
   reload()
 }
@@ -79,15 +189,14 @@ function goPage(next: number): void {
 function reset(): void {
   keyword.value = ''
   appliedKeyword.value = ''
-  department.value = ''
+  keywordError.value = ''
+  departmentId.value = ''
   topicId.value = ''
   page.value = 1
   reload()
 }
 
-function headingFor(document: KbDocument, index: number): string {
-  return document.chapters?.[0]?.title || `文档导览 ${String(index + 1).padStart(2, '0')}`
-}
+void loadOptions()
 </script>
 
 <template>
@@ -108,22 +217,33 @@ function headingFor(document: KbDocument, index: number): string {
         <label for="kb-keyword" class="sr-only">搜索知识库</label>
         <div class="kb-search__field">
           <AppIcon name="search" :size="19" />
-          <input id="kb-keyword" v-model="keyword" type="search" placeholder="试试：缓考、奖学金、校园卡…" />
+          <input
+            id="kb-keyword"
+            v-model="keyword"
+            type="search"
+            placeholder="试试：缓考、奖学金、校园卡…"
+            :aria-invalid="keywordError ? 'true' : undefined"
+            :aria-describedby="keywordError ? 'kb-keyword-error' : undefined"
+            @input="keywordError = ''"
+          />
           <button type="submit" class="btn btn-primary btn-sm">检索</button>
         </div>
+        <p v-if="keywordError" id="kb-keyword-error" class="kb-search__error" role="alert">
+          {{ keywordError }}
+        </p>
         <div class="kb-search__filters">
           <label>
             <span>责任部门</span>
-            <select v-model="department" class="select">
+            <select v-model="departmentId" class="select">
               <option value="">全部部门</option>
-              <option v-for="item in DEPARTMENTS" :key="item" :value="item">{{ item }}</option>
+              <option v-for="item in departmentOptions" :key="item.id" :value="item.id">{{ item.name }}</option>
             </select>
           </label>
           <label>
             <span>咨询主题</span>
             <select v-model="topicId" class="select">
               <option value="">全部主题</option>
-              <option v-for="topic in TOPICS" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
+              <option v-for="topic in topicOptions" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
             </select>
           </label>
           <button type="button" class="btn btn-ghost btn-sm kb-search__apply" @click="search">应用筛选</button>
@@ -141,8 +261,8 @@ function headingFor(document: KbDocument, index: number): string {
         <span v-if="!state.loading && !state.error && !state.notImplemented" class="kb-toolbar__count">共 {{ total }} 份</span>
         <span v-if="hasFilters" class="kb-toolbar__filters">
           <template v-if="appliedKeyword">关键词「{{ appliedKeyword }}」</template>
-          <template v-if="department"> · {{ department }}</template>
-          <template v-if="topicId"> · {{ topicName(topicId) }}</template>
+          <template v-if="departmentId"> · {{ departmentName }}</template>
+          <template v-if="topicId"> · {{ topicLabel }}</template>
         </span>
       </div>
       <button v-if="hasFilters" type="button" class="btn btn-ghost btn-sm" @click="reset">
@@ -153,23 +273,24 @@ function headingFor(document: KbDocument, index: number): string {
 
     <ApiState :state="state" :api-ids="['API-027', 'API-031']" :hint="'知识库文档接口尚未接入，真实文档列表暂不可用。'" @retry="reload">
       <div v-if="documents.length" class="kb-grid">
-        <article v-for="(document, index) in documents" :key="document.id" class="kb-card" @click="router.push(`/kb/${document.id}`)">
+        <article v-for="(document, index) in documents" :key="document.cardKey" class="kb-card" @click="router.push(`/kb/${document.id}`)">
           <div class="kb-card__stripe" :class="`kb-card__stripe--${index % 4}`"></div>
           <div class="kb-card__body">
             <div class="kb-card__meta">
-              <StatusChip :label="topicName(document.topicId)" tone="neutral" :dot="false" />
-              <span>{{ document.department }}</span>
+              <StatusChip v-if="document.topicName" :label="document.topicName" tone="neutral" :dot="false" />
+              <span v-if="document.deptName">{{ document.deptName }}</span>
             </div>
-            <p class="kb-card__chapter">{{ headingFor(document, index) }}</p>
+            <p v-if="document.chapterTitle" class="kb-card__chapter">{{ document.chapterTitle }}</p>
             <h3>{{ document.title }}</h3>
-            <p class="kb-card__summary">{{ document.summary }}</p>
+            <p v-if="document.summary" class="kb-card__summary">{{ document.summary }}</p>
             <dl class="kb-card__facts">
-              <div><dt>版本</dt><dd>{{ document.versionLabel }}</dd></div>
-              <div><dt>发布日期</dt><dd>{{ document.issuedOn }}</dd></div>
-              <div><dt>页数 / 片段</dt><dd>{{ document.pages }} 页 · {{ document.chunkCount }} 段</dd></div>
+              <div v-if="document.versionLabel"><dt>版本</dt><dd>{{ document.versionLabel }}</dd></div>
+              <div v-if="document.issuedOn"><dt>发布日期</dt><dd>{{ document.issuedOn }}</dd></div>
+              <div v-if="document.pages"><dt>页数 / 片段</dt><dd>{{ document.pages }} 页 · {{ document.chunkCount }} 段</dd></div>
             </dl>
             <div class="kb-card__foot">
-              <span>更新于 {{ document.updatedAt }}</span>
+              <span v-if="document.updatedAt">更新于 {{ document.updatedAt }}</span>
+              <span v-else />
               <RouterLink :to="`/kb/${document.id}`" class="kb-card__link" @click.stop>
                 阅读文档
                 <AppIcon name="arrow-up-right" :size="15" />
@@ -322,6 +443,13 @@ function headingFor(document: KbDocument, index: number): string {
 
 .kb-search__field input::placeholder {
   color: #899083;
+}
+
+.kb-search__error {
+  margin: 0.4rem 0 0 0.2rem;
+  color: #ffd9c2;
+  font-size: 0.68rem;
+  line-height: 1.5;
 }
 
 .kb-search__filters {

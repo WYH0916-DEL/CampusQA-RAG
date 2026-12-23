@@ -65,13 +65,13 @@ Token 用量（由上游响应原样记录；缺失时为未知而非 0）：
 ## 5. 复核复验记录（2026-12-23）
 
 - **复核人**：曾谞炫
-- **复核结论**：**通过**
+- **复核结论**：**代码与替身测试复核通过并签署**；任务正式关闭待 G1 阶段门禁及当前提交真实模型自检重放闭环。
 - **发现并修复**：非流式 HTTP 200 但响应缺少 `choices` 或 `message.content` 时，`_parse_completion()` 在 `_record_attempt()` 之前抛错，导致真实发出的主路由请求未进入 `attempts`。已在共享适配器记录 `invalid_response / status=200` 失败尝试后重抛，并在 `Backend/user-client/tests/test_llm_adapter.py` 与 `test_llm_spec_alignment.py` 补充断言及主备切换回归用例。
-- **最小复现复核**：主路由返回 `200 {"unexpected":[]}`、备用成功时，现在记录 `attempts=2`：第 1 条 `primary / invalid_response / status=200`，第 2 条 `backup / ok / status=200`。
+- **最小复现复核（MockTransport 本地替身复现）**：主路由返回 `200 {"unexpected":[]}`、备用成功时，现在记录 `attempts=2`：第 1 条 `primary / invalid_response / status=200`，第 2 条 `backup / ok / status=200`。
 - **复跑结果**：
   - `Backend/user-client`：`uv run ruff check app tests` 通过。
   - `Backend/user-client`：LLM 相关测试 `54 passed`（`test_llm_adapter.py`、`test_llm_self_check.py`、`test_llm_spec_alignment.py`）。
   - `Backend/user-client`：纯测试子集 `74 passed`（含仓储、RAG 配置与健康门测试；未伪造 `/api/v1/health`）。
   - `Backend/ctr-client`：`uv run pytest --noconftest tests/test_scaffold.py` `11 passed`，`uv run ruff check app tests` 通过。
 - **未重放范围（如实记录）**：5 个依赖 `localhost:55432` PostgreSQL 的 `test_route_resolver.py` 用例因当前环境端口未监听未运行；真实 DeepSeek/Agnes 自检因当前环境未配置 `.env`/密钥未重放，沿用本记录第 1 节 2026-12-22 的脱敏实测结果，不宣称当前已完成实时复验。
-- **复核人签署**：曾谞炫　　**日期**：2026-12-23　　**结论**：通过
+- **复核人签署**：曾谞炫　　**日期**：2026-12-23　　**结论**：代码与替身测试复核通过并签署（任务正式关闭待 G1 阶段门禁及当前提交真实模型自检重放闭环）

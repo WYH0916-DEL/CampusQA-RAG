@@ -1,0 +1,143 @@
+"""知识库只读路由：部门选项与文档列表（G2-D）。"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from app.api.deps import get_current_principal
+from app.core.errors import AppError
+from app.modules.knowledge.repository import KnowledgeRepository, get_knowledge_repository
+from app.modules.knowledge.schemas import DepartmentItem, IdStr, KbDocumentPage
+from app.modules.knowledge.service import KnowledgeService
+from app.schemas.common import ErrorResponse
+
+# 已用真实实现替换 501 占位的用户端接口；登记表 api-todo.csv 不因此改写状态。
+IMPLEMENTED_USER_ENDPOINT_IDS = frozenset({"API-025", "API-027"})
+ALLOWED_DEPARTMENT_QUERY_PARAMS: frozenset[str] = frozenset()
+ALLOWED_DOCUMENT_QUERY_PARAMS = frozenset({"deptId", "topicId", "page", "pageSize"})
+
+router = APIRouter(tags=["知识库只读"])
+
+_AUTH_ERROR_RESPONSE: dict[int | str, dict[str, object]] = {
+    401: {
+        "model": ErrorResponse,
+        "description": "AUTH_EXPIRED：缺少、无效或过期的 Bearer 令牌。",
+    },
+    503: {
+        "model": ErrorResponse,
+        "description": "UNAVAILABLE：知识库存储未就绪或暂时故障，不返回伪造数据。",
+    },
+}
+
+
+def get_knowledge_service(
+    repository: Annotated[KnowledgeRepository, Depends(get_knowledge_repository)],
+) -> KnowledgeService:
+    return KnowledgeService(repository)
+
+
+def _validation_details(name: str, message: str, error_type: str) -> list[dict[str, object]]:
+    return [{"loc": ["query", name], "msg": message, "type": error_type}]
+
+
+_VALIDATION_ERROR_RESPONSE: dict[int | str, dict[str, object]] = {
+    422: {
+        "model": ErrorResponse,
+        "description": "VALIDATION_ERROR：查询参数非法、重复或属于未约定参数。",
+    },
+}
+
+
+def _reject_query_params(request: Request, allowed: frozenset[str]) -> None:
+    """拒绝未约定的查询参数与重复参数，避免前端筛选静默失效。"""
+
+    items = list(request.query_params.multi_items())
+    unknown = sorted({key for key, _ in items} - allowed)
+    if unknown:
+        details: list[dict[str, object]] = []
+        for name in unknown:
+            details.extend(_validation_details(name, "不支持的查询参数", "extra_forbidden"))
+        raise AppError(422, "VALIDATION_ERROR", "请求参数校验失败", details)
+
+    seen: set[str] = set()
+    duplicates: list[str] = []
+    for key, _ in items:
+        if key in seen and key not in duplicates:
+            duplicates.append(key)
+        seen.add(key)
+    if duplicates:
+        details = []
+        for name in duplicates:
+            details.extend(_validation_details(name, "查询参数不能重复", "duplicate_parameter"))
+        raise AppError(422, "VALIDATION_ERROR", "请求参数校验失败", details)
+
+
+def validate_department_query(request: Request) -> None:
+    """部门选项接口不接受任何查询参数。"""
+
+    _reject_query_params(request, ALLOWED_DEPARTMENT_QUERY_PARAMS)
+
+
+def validate_document_query(request: Request) -> None:
+    """文档列表接口只接受 deptId/topicId/page/pageSize。"""
+
+    _reject_query_params(request, ALLOWED_DOCUMENT_QUERY_PARAMS)
+
+
+@router.get(
+    "/kb/departments",
+    response_model=list[DepartmentItem],
+    operation_id="api_api_025_departments",
+    summary="GET /kb/departments",
+    description=(
+        "部门选项：按 04 契约返回裸数组，每项含 id、name、sortOrder；"
+        "仅返回启用部门，按 sortOrder、id 升序；不接受任何查询参数，"
+        "未知或重复参数返回 422 VALIDATION_ERROR。"
+    ),
+    dependencies=[Depends(get_current_principal), Depends(validate_department_query)],
+    responses={**_AUTH_ERROR_RESPONSE, **_VALIDATION_ERROR_RESPONSE},
+)
+async def list_departments(
+    service: Annotated[KnowledgeService, Depends(get_knowledge_service)],
+) -> list[DepartmentItem]:
+    return await service.list_departments()
+
+
+@router.get(
+    "/kb/documents",
+    response_model=KbDocumentPage,
+    operation_id="api_api_027_documents",
+    summary="GET /kb/documents",
+    description=(
+        "按部门/主题分页浏览当前可见文档（publish_status=published、current_version 指向的"
+        "修订 ready、chunk_count>0 且政策有效期覆盖今天）。"
+        "deptId 与 topicId 同时传入时取交集；不接受 q、status、department 等未约定参数。"
+        "排序固定为发文日期倒序、文档 ID 倒序。"
+    ),
+    dependencies=[Depends(get_current_principal), Depends(validate_document_query)],
+    responses={**_AUTH_ERROR_RESPONSE, **_VALIDATION_ERROR_RESPONSE},
+)
+async def list_documents(
+    service: Annotated[KnowledgeService, Depends(get_knowledge_service)],
+    dept_id: Annotated[
+        IdStr | None,
+        Query(alias="deptId", description="部门 ID（十进制正整数字符串）"),
+    ] = None,
+    topic_id: Annotated[
+        IdStr | None,
+        Query(alias="topicId", description="主题 ID（十进制正整数字符串）"),
+    ] = None,
+    page: Annotated[int, Query(ge=1, description="页码，从 1 起")] = 1,
+    page_size: Annotated[
+        int,
+        Query(alias="pageSize", ge=1, le=100, description="每页条数，默认 20，范围 1～100"),
+    ] = 20,
+) -> KbDocumentPage:
+    return await service.list_documents(
+        dept_id=dept_id,
+        topic_id=topic_id,
+        page=page,
+        page_size=page_size,
+    )

@@ -74,6 +74,35 @@ export interface DocumentChapter {
   page: number
 }
 
+export interface KbOption {
+  id: string
+  name: string
+  sortOrder?: number
+}
+
+/** API-027 `GET /kb/documents` 列表卡片 DTO（与后端 KbDocumentItem 及 docs/mock/kb-documents.json 一致）。 */
+export interface KbDocumentItem {
+  id: string
+  title: string
+  deptId: string
+  deptName: string
+  topicId: string
+  topicName: string
+  versionNo: number
+}
+
+/** API-031 `GET /kb/search` 搜索项（04 契约字段；pageStart/pageEnd 可空，05 chunks.page_no 无法映射页码时可空）。 */
+export interface KbSearchItem {
+  documentId: string
+  title: string
+  chunkId: string
+  section: string
+  pageStart: number | null
+  pageEnd: number | null
+  snippet: string
+  highlights?: number[][]
+}
+
 export interface KbDocument {
   id: string
   title: string
