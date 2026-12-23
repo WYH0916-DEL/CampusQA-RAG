@@ -268,8 +268,14 @@ def test_complete_invalid_schema_raises_format_error() -> None:
         ) as client:
             return await client.complete(messages=MESSAGES)
 
-    with pytest.raises(LlmResponseFormatError):
+    with pytest.raises(LlmResponseFormatError) as exc_info:
         asyncio.run(run())
+    assert len(exc_info.value.attempts) == 1
+    failed = exc_info.value.attempts[0]
+    assert failed.ok is False
+    assert failed.category == "invalid_response"
+    assert failed.upstream_status == 200
+    assert failed.usage is None
 
 
 def test_stream_decodes_split_utf8_crlf_and_stops_at_done() -> None:
