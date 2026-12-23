@@ -73,10 +73,10 @@ API-071,管理端·配置、统计与模型,PUT,/admin/rag-configs,If-Match 整�
 API-072,管理端·配置、统计与模型,GET,/admin/stats/overview,总览：提问量、活跃用户、成功/覆盖、主题分布等,FR-A09,P1,G4,王祎豪,TODO,from/to 排除已删会话
 API-073,管理端·配置、统计与模型,GET,/admin/stats/trends,按日/周返回提问量、成功数、覆盖率趋势,FR-A09,P1,G4,王祎豪,TODO,
 API-074,管理端·配置、统计与模型,GET,/admin/stats/satisfaction,赞/踩/未评及满意度（分母为有效投票）,FR-A09,P1,G4,王祎豪,TODO,
-API-075,管理端·配置、统计与模型,GET,/admin/model-routes,按 priority 升序查看主备路由与健康状态,FR-A08,P1,G4,王祎豪,TODO,不返回密钥原文
-API-076,管理端·配置、统计与模型,POST,/admin/model-routes,登记路由；apiKeyRef 仅环境变量名，priority 不可重复,FR-A08,P1,G4,王祎豪,TODO,
-API-077,管理端·配置、统计与模型,PATCH,/admin/model-routes/{id},If-Match 修改路由；不得停用最后一个有效主路由,FR-A08,P1,G4,王祎豪,TODO,
-API-078,管理端·配置、统计与模型,POST,/admin/model-routes/{id}/test,主动连通探测，返回 healthy、latencyMs、checkedAt,FR-A08,P1,G4,王祎豪,TODO,契约口径见 D-01
+API-075,管理端·配置、统计与模型,GET,/admin/model-routes,按 priority 升序查看主备路由与健康状态,FR-A08,P1,G4,王祎豪,TODO,"不返回密钥原文 ； 按 (priority, id) 升序返回 items ，含 04 字段与 healthStatus/revision/baseUrl/apiKeyRef ； 仅管理员（401 AUTH_EXPIRED / 403 FORBIDDEN） ； 分支 feature/model-routes-admin 提交 c66a3a8 （未合并 / 未复核签字，按 SDD 8.4 保留 TODO） ； 证据 test_model_routes_api.py 与 test_model_routes_migration.py （真实 PG 16 ，ctr pytest 20 passed）"
+API-076,管理端·配置、统计与模型,POST,/admin/model-routes,登记路由；apiKeyRef 仅环境变量名，priority 不可重复,FR-A08,P1,G4,王祎豪,TODO,201 ，enabled 默认 false ，extra=forbid ； apiKeyRef 须为已配置非空的环境变量名否则 422 INVALID_ROUTE ； priority=1 留给环境主路由，启用 priority/名称冲突 409 ROUTE_CONFLICT （新增业务码已写入接口说明） ； enabled=true 先单次探测，失败 409 NOT_READY 整次回滚 ； 缺 operation_keys/audit_logs/users 表，统一幂等回放与库内审计待上游组件接入 ； 提交 c66a3a8 未合并保留 TODO ； 证据 test_model_routes_api.py （mock 上游，非真实资源实测）
+API-077,管理端·配置、统计与模型,PATCH,/admin/model-routes/{id},If-Match 修改路由；不得停用最后一个有效主路由,FR-A08,P1,G4,王祎豪,TODO,If-Match 缺失/非法 400 BAD_REQUEST ，版本不符 409 REVISION_CONFLICT ； 条件更新 revision 自增与表锁防 TOCTOU ； 停用最后健康启用路由 409 INVALID_TRANSITION ； 连接参数变更未通过探测时 409 保留旧值旧健康，停用时 health_status 重置 unknown ； 冲突 409 ROUTE_CONFLICT ； 提交 c66a3a8 未合并保留 TODO ； 证据 test_model_routes_api.py 并发与 TC51 原子性用例
+API-078,管理端·配置、统计与模型,POST,/admin/model-routes/{id}/test,主动连通探测，返回 healthy、latencyMs、checkedAt,FR-A08,P1,G4,王祎豪,TODO,契约口径见 D-01 ： 仅 POST （GET test 返回 405），空 body ，恒 200 回 healthy/latencyMs/checkedAt/errorCode ； max_retries=0 单次探测并更新 health_status ，失败码 LLM_UNAVAILABLE 或 INVALID_ROUTE ，不泄密钥与供应商原文 ； 两次探测恢复落在 user-client app/integrations/health_gate.py ； 提交 c66a3a8 未合并保留 TODO ； 证据 test_model_routes_api.py 与迁移权限测试
 API-079,管理端·版本差异与对比实验（V3.0 新增）,GET,/admin/documents/{id}/versions/diff,比较两个正整数版本：新增/删除/变化块、条件差异、关联 FAQ 数,FR-A03,P1,G4,梁展榕,TODO,V3.0 新增接口
 API-081,管理端·版本差异与对比实验（V3.0 新增）,GET,/admin/experiments,按创建人/状态分页查看实验批次，区分 sandbox 与已解封 offline,FR-A13,P1,G4,王祎豪,TODO,V3.0 新增接口
 API-082,管理端·版本差异与对比实验（V3.0 新增）,POST,/admin/experiments,提交固定条件与 B～F 至少两组；202 返回 runId 与状态,FR-A13,P1,G4,王祎豪,TODO,V3.0 新增接口
