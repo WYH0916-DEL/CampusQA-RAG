@@ -42,6 +42,7 @@ from app.modules.profile.schemas import (
     ProfileUpdate,
     detect_avatar_type,
 )
+from app.schemas.common import format_beijing_timestamp
 
 MOCK_DIR = Path(__file__).resolve().parents[3] / "docs" / "mock"
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"0" * 32
@@ -175,6 +176,19 @@ def test_profile_update_cannot_express_role_or_user_identity() -> None:
         assert exc_info.value.errors()[0]["type"] == "extra_forbidden"
 
 
+def test_profile_update_openapi_fields_are_optional_but_not_nullable() -> None:
+    schema = ProfileUpdate.model_json_schema()
+    assert "required" not in schema
+    for name in ("nickname", "identity", "notifyEnabled"):
+        prop = schema["properties"][name]
+        assert "anyOf" not in prop, prop
+        assert prop["type"] != "null", prop
+    # 运行时仍拒绝显式 null（字段定位准确，便于 422 details 返回字段名）。
+    with pytest.raises(ValidationError) as exc_info:
+        ProfileUpdate.model_validate({"nickname": None})
+    assert exc_info.value.errors()[0]["loc"] == ("nickname",)
+
+
 def test_profile_out_serializes_contract_camel_case_without_role() -> None:
     profile = ProfileOut(
         id="21", nickname="青禾", identity="undergraduate", notify_enabled=True
@@ -252,14 +266,16 @@ def test_notification_item_uses_beijing_rfc3339_and_nullable_fields() -> None:
     assert dumped["readAt"] is None
     assert dumped["correctionId"] is None
 
-    # 无时区时间按北京时间解释，而不是 UTC。
-    naive = NotificationItem(
-        id="302",
-        kind="correction_result",
-        summary="摘要",
-        createdAt=datetime(2026, 9, 1, 10, 1, 0),
-    )
-    assert naive.model_dump(mode="json", by_alias=True)["createdAt"] == "2026-09-01T10:01:00+08:00"
+    # 无时区时间直接拒绝，避免落库映射出错时静默偏移 8 小时。
+    with pytest.raises(ValueError, match="必须带时区"):
+        format_beijing_timestamp(datetime(2026, 9, 1, 10, 1, 0))
+    with pytest.raises(ValueError, match="必须带时区"):
+        NotificationItem(
+            id="302",
+            kind="correction_result",
+            summary="摘要",
+            createdAt=datetime(2026, 9, 1, 10, 1, 0),
+        ).model_dump(mode="json", by_alias=True)
 
 
 @pytest.mark.parametrize(

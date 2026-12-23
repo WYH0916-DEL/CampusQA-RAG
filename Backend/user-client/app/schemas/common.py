@@ -14,10 +14,14 @@ BEIJING_TZ = timezone(timedelta(hours=8), name="Asia/Shanghai")
 
 
 def format_beijing_timestamp(value: datetime) -> str:
-    """输出带偏移的 RFC 3339 北京时间字符串，例如 2026-09-01T10:01:00+08:00。"""
+    """输出带偏移的 RFC 3339 北京时间字符串，例如 2026-09-01T10:01:00+08:00。
 
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=BEIJING_TZ)
+    拒绝无时区 datetime：库表列为 timestamptz，正常应传入带时区对象；把无时区
+    时间静默当作北京时间或 UTC 都会在落库映射出错时偏移 8 小时，因此显式报错。
+    """
+
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("时间戳必须带时区（如 UTC 或 +08:00），不接受无时区 datetime")
     return value.astimezone(BEIJING_TZ).isoformat(timespec="seconds")
 
 

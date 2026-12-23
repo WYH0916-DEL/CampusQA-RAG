@@ -2,7 +2,7 @@
 
 > 任务：G1-D「定义个人中心与纠错请求模型，准备两账号隔离样例」（负责人：廖沅恒；复核人：曾谞炫）。
 > 依据：《04 前后端接口契约》v3.0（FR-U07、FR-U10）、《01 需求规格说明书》AC-U07-01～04 / AC-U10-01～11、《05 数据库设计与数据字典》users / corrections / notifications 字段。
-> 状态：模型、样例与隔离测试已提交，任务 `待复核`；不改变接口 `实现状态`（API-015、API-019～024 仍为 `TODO`，运行返回 501 骨架）。
+> 状态：模型、样例与隔离测试已提交（PR #9），任务 `待复核`；不改变接口 `实现状态`（API-015、API-019～024 仍为 `TODO`，未登录返回 401，鉴权后返回 501 骨架）。
 
 ## 1. 本轮交付范围
 
@@ -19,7 +19,7 @@
 |---|---|---|---|
 | API-019 `GET /profile` | — | `ProfileOut` | `id`、`nickname`、`avatarUrl`（可 null）、`identity`、`notifyEnabled`；不返回 `role`、密码哈希或他人信息 |
 | API-020 `PATCH /profile` | `ProfileUpdate` | `ProfileOut` | 至少提交 `nickname`/`identity`/`notifyEnabled` 之一；已提交字段不得为 null；`nickname` 去首尾空白后按 Unicode 码点计 2～20 字；`identity` ∈ `undergraduate`/`graduate`/`staff`/`unset`；`notifyEnabled` 为严格布尔（拒绝 `"true"`、`1`）；**模型不存在 role/userId 字段** |
-| API-021 `POST /profile/avatar` | multipart `file` | `AvatarOut` | `file` 实际内容按文件头魔数判定为 JPG/PNG/WebP（不信任文件名与 Content-Type）；≤2 MB；失败不覆盖旧图（校验函数 `detect_avatar_type` 已测，落盘保留旧图待 G4-D）；错误码 413 `TOO_LARGE`、415 `UNSUPPORTED_TYPE` |
+| API-021 `POST /profile/avatar` | multipart `file` | `AvatarOut` | `file` 实际内容按文件头魔数判定为 JPG/PNG/WebP（不信任文件名与 Content-Type）；≤2 MB；失败不覆盖旧图（校验函数 `detect_avatar_type` 已测，落盘保留旧图待 G4-D）；魔数仅初筛，落盘前须完整解码校验（G4-D）；非豁免 POST，按 04 册写入规则需 `Idempotency-Key`（UUID，缺失/非法 400，24 小时同键同内容重放）；错误码 413 `TOO_LARGE`、415 `UNSUPPORTED_TYPE` |
 | API-015 `POST /messages/{id}/correction` | `CorrectionCreate` | `CorrectionCreated` | `kind` ∈ `correction`/`supplement`；`content` 去首尾空白后 1～500 字（空串、纯空白、501 字拦截）；回执只含 `id` 与固定初始状态 `pending`；404（非本人/非助手/会话已删）、409 `MESSAGE_NOT_READY`（仍在生成）、400（缺 `Idempotency-Key`）口径见第 4 节待落库项 |
 | API-022 `GET /profile/corrections` | 分页 `page`/`pageSize` | `CorrectionPage` | 项含 `id`、`messageId`、`status`（`pending`/`accepted`/`rejected`）、`reply`（可 null）、`updatedAt`；只返回本人记录 |
 | API-023 `GET /notifications` | `unreadOnly?`、`page`/`pageSize` | `NotificationPage` | 项含 `id`、`kind`（本期仅 `correction_result`）、`correctionId`（可 null，纠错到期清理后置空且 `summary` 保留）、`summary`（1～300 字脱敏摘要）、`createdAt`、`readAt`（未读为 null） |
@@ -100,15 +100,16 @@
 2. `reply`、`correctionId` 可空，`summary` 上限 300 字，`updatedAt` 取「已办结=办结时间、未办结=提交时间」的口径；
 3. `NotificationPatch` 仅接受 `{"read": true}`，对 `read=false` 返回 422 而不是 400 的口径；
 4. 头像地址形式 `/api/v1/media/avatars/<userId>.<ext>` 与 413/415 错误码；
-5. 本轮不挂真实路由、7 个接口保持 501 骨架，路由实现与联调统一放在 G4-D；收藏请求模型留待 G3-D 一并冻结。
+5. `POST /profile/avatar`（API-021）同属非豁免 POST，按 04 册写入规则需带 `Idempotency-Key`（UUID，缺失/非法 400，24 小时幂等回放），且同键重放不重复覆盖头像文件；请确认 G4-D 落库时的幂等键与旧图保留口径；
+6. 本轮不挂真实路由、7 个接口保持 501 骨架，路由实现与联调统一放在 G4-D；收藏请求模型留待 G3-D 一并冻结。
 
 ## 6. 本地验证记录（2026-12-23，北京时间）
 
 | 检查 | 命令 | 结果 |
 |---|---|---|
 | 静态检查 | `cd Backend/user-client && uv run ruff check app tests` | **All checks passed** |
-| 用户端全量测试（真实 PG 16.15，user 测试库套件，`CAMPUSQA_REQUIRE_DB_TESTS=1`） | `A08_USER_DATABASE_URL=... A08_USER_RUNTIME_DATABASE_URL=... CAMPUSQA_REQUIRE_DB_TESTS=1 uv run pytest` | **250 passed, 0 skipped**（较 G1-C 记录的 173 项新增 77 项：`test_profile_models.py` 72 项 + `test_two_account_isolation.py` 5 项） |
-| 新增隔离与模型测试 | 同上 `pytest tests/test_profile_models.py tests/test_two_account_isolation.py` | 77 passed（5 项两账号隔离在真实测试库上执行） |
+| 用户端全量测试（真实 PG 16.15，user 测试库套件，`CAMPUSQA_REQUIRE_DB_TESTS=1`） | `A08_USER_DATABASE_URL=... A08_USER_RUNTIME_DATABASE_URL=... CAMPUSQA_REQUIRE_DB_TESTS=1 uv run pytest` | **251 passed, 0 skipped**（较 G1-C 记录的 173 项新增 78 项：`test_profile_models.py` 73 项 + `test_two_account_isolation.py` 5 项；含复核后补的 OpenAPI 非可空校验） |
+| 新增隔离与模型测试 | 同上 `pytest tests/test_profile_models.py tests/test_two_account_isolation.py` | 78 passed（5 项两账号隔离在真实测试库上执行） |
 | 文档一致性 | `python Backend/scripts/check_docs_consistency.py` | 通过（见交付计划 G1-D 状态与基线 6.3 同步） |
 
 环境说明：本机用户测试库原先停在 `20261223_a08_routes`，本轮按 D-24 补齐 `campusqa_app` 运行角色与 `vector`/`pg_trgm` 扩展后升级到 head（`0003_operation_records`），未改动测试库隔离护栏实现。

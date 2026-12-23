@@ -37,7 +37,11 @@ _NULL_FIELD_MESSAGE = "字段不能为 null，如无需修改请省略该字段"
 
 
 def detect_avatar_type(data: bytes) -> str | None:
-    """按文件头魔数识别头像真实类型；不在白名单内返回 None。"""
+    """按文件头魔数初筛头像类型；不在白名单内返回 None。
+
+    仅做模型层初筛：伪造文件头或截断文件仍可能通过，且不校验图片能否解码。
+    G4-D 落盘前必须再完整解码校验为有效图片，失败时保留旧头像（AC-U10-01）。
+    """
 
     if data[:3] == b"\xff\xd8\xff":
         return "image/jpeg"
@@ -61,12 +65,22 @@ class ProfileOut(Schema):
 
 
 class ProfileUpdate(Schema):
-    """PATCH /profile 请求体：至少提交一项，且已提交字段不得为 null。"""
+    """PATCH /profile 请求体：至少提交一项，且已提交字段不得为 null。
 
-    nickname: str | None = Field(default=None, description="昵称，去首尾空白后 2～20 字")
-    identity: Identity | None = Field(default=None, description="咨询身份，修改不改变 role")
-    notify_enabled: StrictBool | None = Field(
-        default=None, alias="notifyEnabled", description="站内提醒开关"
+    三个字段的 OpenAPI 类型均为非可空（默认省略时由运行时校验器拦截显式 null，
+    避免前端按 OpenAPI 生成类型时误以为可以提交 null）。
+    """
+
+    nickname: str = Field(
+        default=None, description="昵称，可省略、不可为 null；去首尾空白后 2～20 字"
+    )
+    identity: Identity = Field(
+        default=None, description="咨询身份，可省略、不可为 null；修改不改变 role"
+    )
+    notify_enabled: StrictBool = Field(
+        default=None,
+        alias="notifyEnabled",
+        description="站内提醒开关，可省略、不可为 null；严格布尔值",
     )
 
     @field_validator("nickname", mode="before")
