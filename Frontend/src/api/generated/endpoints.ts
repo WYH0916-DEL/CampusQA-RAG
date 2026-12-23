@@ -339,7 +339,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "廖沅恒",
     "status": "TODO",
-    "notes": "按FR-U11定P1（D-11）；G2-D仅做查询服务准备，正式接口验收归G4"
+    "notes": "按FR-U11定P1（D-11）；G2-D仅做查询服务准备，正式接口验收归G4；裸数组，仅启用项按 sortOrder、id 升序；不接受任何查询参数，未知/重复参数 422；PR #7；真实 DB 仓储待 G2-C，未接前 503；证据 test_kb_navigation.py"
   },
   {
     "id": "API-026",
@@ -365,7 +365,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "廖沅恒",
     "status": "TODO",
-    "notes": "P1/G4 正式验收（D-11）；G2-D 可提前实现查询服务但不计入 G2 的 15 项接口验收"
+    "notes": "P1/G4 正式验收（D-11）；G2-D 可提前实现查询服务但不计入 G2 的 15 项接口验收；deptId/topicId 交集；未知/重复参数 422；按可见性规则过滤，不读 documents.status；PR #7；DB 仓储待 G2-C（未接前 503）；证据 test_kb_navigation.py"
   },
   {
     "id": "API-028",

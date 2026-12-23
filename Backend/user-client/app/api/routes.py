@@ -93,12 +93,15 @@ def register_contract_routes(
     *,
     public_ids: frozenset[str] = frozenset(),
     admin: bool = False,
+    skip_ids: frozenset[str] = frozenset(),
 ) -> None:
-    "挂载清单中的全部接口；在真实实现替换前，处理函数始终返回 501。"
+    "挂载清单中尚未被真实实现替换的接口；未实现接口返回 501。"
 
     prefix = get_settings().api_v1_prefix.rstrip("/")
     for entry in endpoints:
         api_id = entry["id"]
+        if api_id in skip_ids:
+            continue
         public = api_id in public_ids
         handler = _make_handler(entry)
         full_path = f"{prefix}{entry['path']}"

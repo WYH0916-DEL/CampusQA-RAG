@@ -13,6 +13,8 @@ from app.api.routes import PUBLIC_USER_ENDPOINT_IDS, register_contract_routes
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.middleware import RequestIdMiddleware
+from app.modules.knowledge.router import IMPLEMENTED_USER_ENDPOINT_IDS
+from app.modules.knowledge.router import router as knowledge_router
 
 
 def create_app() -> FastAPI:
@@ -21,8 +23,9 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         version="0.1.0",
         description=(
-            "CampusQA-RAG 用户端 API 脚手架。已登记 31 项契约，全部业务接口均为 TODO；"
-            "当前调用返回 501 NOT_IMPLEMENTED，不返回伪造的业务数据。"
+            "CampusQA-RAG 用户端 API。已登记 31 项契约；API-025、API-027 的契约、参数校验与"
+            "可见性规则已就绪，真实 PostgreSQL 仓储待 G2-C 接入（接入前返回 503 UNAVAILABLE）；"
+            "其余业务接口为 TODO，调用返回 501 NOT_IMPLEMENTED，不返回伪造的业务数据。"
         ),
         docs_url="/docs",
         redoc_url=None,
@@ -48,7 +51,10 @@ def create_app() -> FastAPI:
             "docs": "/docs",
             "openapi": "/openapi.json",
             "liveness": "/livez",
-            "note": "业务接口均为 TODO；/api/v1/health 也尚未实现。",
+            "note": (
+                "API-025、API-027 契约与校验就绪，DB 仓储待 G2-C 接入；"
+                "其余业务接口与 /api/v1/health 为 TODO。"
+            ),
         }
 
     @app.get("/livez", include_in_schema=False)
@@ -57,11 +63,13 @@ def create_app() -> FastAPI:
 
         return {"status": "alive", "service": settings.service_name}
 
+    app.include_router(knowledge_router, prefix=settings.api_v1_prefix)
     register_contract_routes(
         app,
         ENDPOINTS,
         get_current_principal,
         public_ids=PUBLIC_USER_ENDPOINT_IDS,
+        skip_ids=IMPLEMENTED_USER_ENDPOINT_IDS,
     )
     return app
 
