@@ -4,8 +4,8 @@ CampusQA-RAG 用户端 FastAPI 服务，提供 `/api/v1` 前缀下的用户端�
 
 ## 当前状态
 
-- 已登记 31 个用户端契约接口，**全部保持 `TODO`**。PR #6（当前工作分支，**未合并、未复核签字**）已实现 API-001～004：`GET /health` 就绪探针、`POST /auth/login`、`POST /auth/logout`、`GET /auth/me`，并附隔离测试记录（最新隔离实测（合并 main 7e48b42..22a6f9c，含 PR #7 G2-D、PR #8 G1-A 复核修正）：用户端 173 passed/0 skipped（ruff 通过）、管理端 79 passed/0 skipped（ruff 通过）、平台 96 passed/17 subtests/0 skipped（ruff 通过）、前端 12 passed（3 test files；type-check 与 build 通过），详见 [G1-C 验收记录](../../docs/G1-C-验收记录.md)）；未合并入主干、未签字前不解除 TODO。已合入最新 main 的 PR #7 G2-D 已为 API-025 `GET /api/v1/kb/departments`、API-027 `GET /api/v1/kb/documents` 挂载契约、参数校验与可见性规则（契约样例 `docs/mock/kb-*.json`，证据 `tests/test_kb_navigation.py`），但真实 PostgreSQL 仓储待 G2-C 接入，接入前带鉴权请求返回 `503 UNAVAILABLE`（不返回伪造数据），同样保持 TODO；其余 25 项为脚手架 TODO（鉴权通过后返回 `501 NOT_IMPLEMENTED`）。
-- `/livez` 仅检查进程存活；`GET /api/v1/health`（API-001）在 PR #6 已实现真实就绪探测：校验 `JWT_SECRET` 非空并读取认证相关表，就绪返回 200 `{"status":"ok"}`，依赖未就绪返回 503 `{"status":"unavailable"}`，不泄露密钥、地址或堆栈。当前 main 旧脚手架仍为 501 TODO，勿将 `/livez` 当作就绪探针。
+- 已登记 31 个用户端契约接口，**全部保持 `TODO`**。代码已挂载实现（`PR #6` 已合入 `main` `d30b3c4`，CSV 待复核签署回填）： API-001～004：`GET /health` 就绪探针、`POST /auth/login`、`POST /auth/logout`、`GET /auth/me`，并附隔离测试记录（PR #6 合并前树 `e00cb12` 隔离实测：用户端 173 passed/0 skipped（ruff 通过）、管理端 79 passed/0 skipped（ruff 通过）、平台 96 passed/17 subtests/0 skipped（ruff 通过）、前端 12 passed（3 test files；type-check 与 build 通过），详见 [G1-C 验收记录](../../docs/G1-C-验收记录.md)）；复核签署前不解除 TODO。PR #7 G2-D 已为 API-025 `GET /api/v1/kb/departments`、API-027 `GET /api/v1/kb/documents` 挂载契约、参数校验与可见性规则（契约样例 `docs/mock/kb-*.json`，证据 `tests/test_kb_navigation.py`），但真实 PostgreSQL 仓储待 G2-C 接入，接入前带鉴权请求返回 `503 UNAVAILABLE`（不返回伪造数据），同样保持 TODO；其余 25 项为脚手架 TODO（鉴权通过后返回 `501 NOT_IMPLEMENTED`）。
+- `/livez` 仅检查进程存活；`GET /api/v1/health`（API-001）在 PR #6 已实现真实就绪探测：校验 `JWT_SECRET` 非空并读取认证相关表，就绪返回 200 `{"status":"ok"}`，依赖未就绪返回 503 `{"status":"unavailable"}`，不泄露密钥、地址或堆栈。CSV 按 8.4 保持 `TODO`，勿将 `/livez` 当作就绪探针。
 - 认证接口已接入 PostgreSQL：密码校验使用共享包 `campusqa_platform.passwords`（Argon2id 带盐哈希与等时占位校验），登录态/锁定/撤销使用 `campusqa_platform.auth` 与 `login_sessions`；用户端 `app/core/security.py` 只做令牌校验与错误映射，不承载密码散列实现。
 - 环境变量与模型密钥边界（D-22）：`Settings` 继承 `ModelRouteKeySettings`，统一声明并严格校验 `CAMPUSQA_MODEL_ROUTE_KEYS`；`apiKeyRef` 仅允许 `LLM_*` 或显式允许的 `DEEPSEEK_API_KEY`/`AGNES_API_KEY`，`JWT_SECRET`/`DATABASE_URL`/`CAMPUSQA_*`/`A08_*` 等硬黑名单绝不读取。密钥读取源由 `Settings` 统一合并 `.env` 与进程环境并以 `SecretStr` 保存，保存、启用探测、`/test` 与运行时共用同一逻辑，探测接收已解析密钥、不二次读 env。
 - `app/integrations/route_resolver.py` 提供 FR-A08 运行时路由组装：`DEEPSEEK_MODEL`/`DEEPSEEK_BASE_URL`/`DEEPSEEK_API_KEY` 定义主路由并固定 `priority=1`（不落表）；合并 DB 中 `enabled=true` 的备用路由（通过 Settings 提供的 `approved_map` 与 `secret_source` 校验配对并读取密钥，未登记/未配置或优先级冲突则跳过并记录脱敏原因码）；主模型未配置或主备均失败抛 `LlmConfigurationError` / `LlmError`（统一 `code=LLM_UNAVAILABLE`）。所有模型 HTTP 客户端设置 `follow_redirects=False`，3xx 直接失败、不跟随重定向。
@@ -33,7 +33,7 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8001 --reload
 - Swagger UI：<http://127.0.0.1:8001/docs>
 - OpenAPI：<http://127.0.0.1:8001/openapi.json>
 - 存活探针：<http://127.0.0.1:8001/livez>（`{"status":"alive","service":"user-client"}`）
-- 就绪探针：<http://127.0.0.1:8001/api/v1/health>（PR #6 实现，CSV 状态仍为 TODO）
+- 就绪探针：<http://127.0.0.1:8001/api/v1/health>（已挂载实现，CSV 状态待签署回填仍为 TODO）
 
 前端开发服务器将 `/api/v1/*`（`/api/v1/admin/*` 除外）代理到本服务。
 
@@ -54,7 +54,7 @@ $env:CAMPUSQA_REQUIRE_DB_TESTS = "1"
 uv run --locked pytest
 ```
 
-测试库名须匹配 `test_*` 或 `*_test`，仅本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`），不得与生产目标或其它套件复用同一测试库；连接后核对 `current_database()`/`current_user`。`campusqa_app` 无 `TRUNCATE`/`DELETE`、审计仅 `INSERT`，清理使用迁移账号独立 engine。最新隔离实测（合并 main 7e48b42..22a6f9c，含 PR #7 G2-D、PR #8 G1-A 复核修正）：用户端 173 passed/0 skipped（ruff 通过）、管理端 79 passed/0 skipped（ruff 通过）、平台 96 passed/17 subtests/0 skipped（ruff 通过）、前端 12 passed（3 test files；type-check 与 build 通过）；详见 [G1-C 验收记录](../../docs/G1-C-验收记录.md)，不得把 skip 写成全量通过。
+测试库名须匹配 `test_*` 或 `*_test`，仅本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`），不得与生产目标或其它套件复用同一测试库；连接后核对 `current_database()`/`current_user`。`campusqa_app` 无 `TRUNCATE`/`DELETE`、审计仅 `INSERT`，清理使用迁移账号独立 engine。PR #6 合并前树 `e00cb12` 隔离实测：用户端 173 passed/0 skipped（ruff 通过）、管理端 79 passed/0 skipped（ruff 通过）、平台 96 passed/17 subtests/0 skipped（ruff 通过）、前端 12 passed（3 test files；type-check 与 build 通过）；详见 [G1-C 验收记录](../../docs/G1-C-验收记录.md)，不得把 skip 写成全量通过。
 
 ## G1-A 模型脱敏连通自检
 
