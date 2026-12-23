@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     deepseek_api_key: str = ""
     deepseek_model: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
+    llm_self_check_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
 
     # 固定算法初值，不是 A07 的七项可编辑配置键。
     rag_vector_candidate_limit: int = 50

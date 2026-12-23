@@ -5,23 +5,34 @@ description = "CampusQA-RAG 管理端（ctr-client）API 脚手架，业务接�
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "asyncpg>=0.30,<1.0",
+    "campusqa-shared",
     "fastapi>=0.115,<1.0",
+    "httpx>=0.28,<1.0",
     "pydantic-settings>=2.7,<3.0",
     "pyjwt>=2.10,<3.0",
+    "sqlalchemy[asyncio]>=2.0,<3.0",
     "uvicorn[standard]>=0.34,<1.0",
 ]
 
 [dependency-groups]
 dev = [
+    "alembic>=1.14,<2.0",
     "httpx>=0.28,<1.0",
     "pytest>=8.3,<10.0",
+    "pytest-asyncio>=0.24,<1.0",
     "ruff>=0.9,<1.0",
 ]
+
+[tool.uv.sources]
+campusqa-shared = { path = "../shared", editable = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 line-length = 100
