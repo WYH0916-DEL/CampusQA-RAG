@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI
@@ -13,6 +15,17 @@ from app.api.routes import register_contract_routes
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.middleware import RequestIdMiddleware
+from app.modules.model_routes.router import router as model_routes_router
+
+MODEL_ROUTE_IMPLEMENTED_IDS = frozenset({"API-075", "API-076", "API-077", "API-078"})
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    yield
+    engine = getattr(app.state, "model_route_engine", None)
+    if engine is not None:
+        await engine.dispose()
 
 
 def create_app() -> FastAPI:
@@ -21,12 +34,13 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         version="0.1.0",
         description=(
-            "CampusQA-RAG 管理端 API 脚手架。已登记 53 项契约，全部为管理员接口且为 TODO；"
-            "当前调用返回 501 NOT_IMPLEMENTED，不返回伪造的业务数据。"
+            "CampusQA-RAG 管理端 API。已登记 53 项管理员契约；"
+            "API-075～API-078 模型路由已实现，其余 TODO 接口返回 501 NOT_IMPLEMENTED。"
         ),
         docs_url="/docs",
         redoc_url=None,
         openapi_url="/openapi.json",
+        lifespan=lifespan,
     )
 
     register_exception_handlers(app)
@@ -48,7 +62,7 @@ def create_app() -> FastAPI:
             "docs": "/docs",
             "openapi": "/openapi.json",
             "liveness": "/livez",
-            "note": "所有管理端契约均为 TODO；依赖管理员 JWT。",
+            "note": "模型路由 4 项接口已实现，其余管理端契约为 TODO；均依赖管理员 JWT。",
         }
 
     @app.get("/livez", include_in_schema=False)
@@ -57,7 +71,13 @@ def create_app() -> FastAPI:
 
         return {"status": "alive", "service": settings.service_name}
 
-    register_contract_routes(app, ENDPOINTS, require_admin_principal)
+    register_contract_routes(
+        app,
+        ENDPOINTS,
+        require_admin_principal,
+        skip_ids=MODEL_ROUTE_IMPLEMENTED_IDS,
+    )
+    app.include_router(model_routes_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
     return app
 
 

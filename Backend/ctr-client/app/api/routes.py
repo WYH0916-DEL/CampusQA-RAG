@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 
 from fastapi import Depends, FastAPI, Path, Request
@@ -69,9 +69,14 @@ def register_contract_routes(
     app: FastAPI,
     endpoints: tuple[Endpoint, ...],
     auth_dependency: Callable[..., Any],
+    *,
+    skip_ids: Collection[str] = (),
 ) -> None:
     prefix = get_settings().api_v1_prefix.rstrip("/")
+    skipped = frozenset(skip_ids)
     for entry in endpoints:
+        if entry["id"] in skipped:
+            continue
         handler = _make_handler(entry)
         description = (
             f"{entry['purpose']}\n\n"
