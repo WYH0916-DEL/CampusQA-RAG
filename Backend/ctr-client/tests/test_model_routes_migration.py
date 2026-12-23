@@ -20,9 +20,11 @@ _A08_REVISION = "20261223_a08_routes"
 _G1_REVISION = "0001_platform"
 _AUTH_REVISION = "0002_auth_boundaries"
 _OPERATION_REVISION = "0003_operation_records"
-_DOCUMENT_REVISION = "0004_documents"
+_CHAT_REVISION = "0004_chat_core"
+_DOCUMENT_REVISION = "0005_documents"
 _G1_TABLES = ["users", "login_sessions", "login_attempt_buckets", "departments", "topics"]
 _OPERATION_TABLES = ["audit_logs", "operation_keys"]
+_CHAT_TABLES = ["chat_sessions", "chat_messages", "message_citations"]
 _DOCUMENT_TABLES = ["documents", "document_versions", "chunks"]
 _ROUTE_TABLE = "model_routes"
 _INSERT_ROUTE = (
@@ -328,6 +330,7 @@ async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> N
             _ROUTE_TABLE,
             *_G1_TABLES,
             *_OPERATION_TABLES,
+            *_CHAT_TABLES,
             *_DOCUMENT_TABLES,
         ]
         await _assert_schema(owner, _DOCUMENT_REVISION, all_tables)
@@ -346,6 +349,12 @@ async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> N
                 is False
             )
 
+        await asyncio.to_thread(run_alembic, migration_url, "downgrade", _OPERATION_REVISION)
+        await _assert_schema(
+            owner,
+            _OPERATION_REVISION,
+            [_ROUTE_TABLE, *_G1_TABLES, *_OPERATION_TABLES],
+        )
         await asyncio.to_thread(run_alembic, migration_url, "downgrade", _AUTH_REVISION)
         await _assert_schema(owner, _AUTH_REVISION, [_ROUTE_TABLE, *_G1_TABLES])
 

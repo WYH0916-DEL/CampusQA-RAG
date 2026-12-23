@@ -13,6 +13,7 @@
 | 模型连通与适配契约记录 | [G1-A 模型脱敏连通记录](G1-A-模型脱敏连通记录.md) | G1-A 脱敏自检与首句前主备切换实测证据；模型环境变量、重试边界与 `attempts` 口径说明；含 PR #8 复核复验记录（2026-12-23 代码与替身测试复核通过并签署，任务正式关闭待 G1 阶段门禁及当前提交真实模型自检重放闭环） |
 | G1-C 认证与工程基础复核记录 | [G1-C 验收记录](G1-C-验收记录.md) | PR #6（已合入 `main`，`d30b3c4`）的认证/健康探针、模型路由修正、测试库护栏、隔离测试记录与 TC03/U02/真实备用资源/签字阻塞；2026-12-23 合并前树 `e00cb12`（含 PR #7、PR #8）隔离实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过 |
 | G2-C 文档入库与发布实施记录 | [G2-C-入库与发布实施记录](G2-C-入库与发布实施记录.md) | 本轮 G2-C 整改：候选稿/发布指针分离、发布前必填元数据、If-Match 必填、8 个 POST operation_keys 幂等、chunks 全文/向量字段、独立后台 Worker 与租约回收、约束错误映射、存储忽略；G2-D 已接真实 PostgreSQL 仓储；真实模型/语料/FAQ 联动与复核签字待闭环；测试数待主代理最终回填 |
+| 会话与消息表迁移设计 | [会话消息表迁移工程设计](会话消息表迁移工程设计.md) | `0004_chat_core`（`chat_sessions/chat_messages/message_citations`）字段/约束/触发器/列级权限/并发事务与跨表 FK 分期补建设计说明；规则 SSOT 仍为基线 B.2/B.3/8.3 |
 | 项目运行与启动说明 | [根 README.md](../README.md) | 本地依赖安装、开发预览、三个进程启动命令、质量检查命令与四套测试库配置 |
 | 历史资料归档 | [archive/main-baseline/](../archive/main-baseline/) | 01～07 Markdown（`Markdown/` 子目录，已按 v1.1 基线与 D-22～D-24 同步相关条款）；08 Word、V3.0 工作簿与课程要求 PDF **只读保留**；开发统一以基线与 CSV 为准 |
 

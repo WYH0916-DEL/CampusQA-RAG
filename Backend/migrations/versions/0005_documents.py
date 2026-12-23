@@ -2,8 +2,8 @@
 
 from alembic import op
 
-revision = "0004_documents"
-down_revision = "0003_operation_records"
+revision = "0005_documents"
+down_revision = "0004_chat_core"
 branch_labels = None
 depends_on = None
 
