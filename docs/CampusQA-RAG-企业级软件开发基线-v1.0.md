@@ -1105,7 +1105,7 @@ CampusQA-RAG/
 │  └─ package.json / pnpm-lock.yaml   # 前端依赖唯一锁定来源
 ├─ Backend/
 │  ├─ alembic.ini                     # 唯一 Alembic 配置（DATABASE_URL 可由环境变量覆盖）
-│  ├─ user-client/                    # 用户端 FastAPI（:8001，31 项契约：29 项为 501 骨架，API-025/027 已挂载路由待 G2-C 接入 DB）
+│  ├─ user-client/                    # 用户端 FastAPI（:8001，31 项契约：29 项 TODO 返回 501（2 公开+27 受保护），API-025/027 挂载待 G2-C DB）
 │  │  ├─ app/{main.py,api/,core/,schemas/,modules/,rag/,integrations/} # integrations 复用 shared，含 health_gate / route_resolver / self_check
 │  │  └─ tests/                       # 契约 501/鉴权、LLM 适配/路由/重试边界/健康门测试
 │  ├─ ctr-client/                     # 管理端 FastAPI（:8002，53 项契约：API-075..078 已实现，其余 49 项 501 TODO）

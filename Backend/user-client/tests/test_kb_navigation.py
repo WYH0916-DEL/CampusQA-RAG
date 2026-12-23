@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass, replace
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,7 +16,7 @@ from app.core.security import create_access_token
 from app.main import app
 from app.modules.knowledge.repository import DepartmentRow, DocumentRow
 from app.modules.knowledge.router import get_knowledge_service
-from app.modules.knowledge.schemas import KbDocumentPage
+from app.modules.knowledge.schemas import DepartmentItem, KbDocumentPage
 from app.modules.knowledge.service import KnowledgeService
 from app.modules.knowledge.visibility import DocumentVisibilityState, is_visible
 
@@ -600,3 +602,25 @@ def test_implemented_operation_ids_stay_compatible_with_contract() -> None:
         "api_api_025_departments"
     )
     assert spec["paths"]["/api/v1/kb/documents"]["get"]["operationId"] == "api_api_027_documents"
+
+
+MOCK_DIR = Path(__file__).resolve().parents[3] / "docs" / "mock"
+
+
+def test_mock_departments_matches_department_dto_schema() -> None:
+    raw = json.loads((MOCK_DIR / "kb-departments.json").read_text(encoding="utf-8"))
+    assert isinstance(raw, list) and raw, "部门样例应为非空裸数组"
+    models = [DepartmentItem.model_validate(item) for item in raw]
+    dumped = [m.model_dump(by_alias=True) for m in models]
+    assert dumped == raw
+    for item in raw:
+        assert set(item) == {"id", "name", "sortOrder"}
+        assert isinstance(item["id"], str) and item["id"].isdigit()
+
+
+def test_mock_documents_matches_kb_document_page_dto_schema() -> None:
+    raw = json.loads((MOCK_DIR / "kb-documents.json").read_text(encoding="utf-8"))
+    page = KbDocumentPage.model_validate(raw)
+    assert page.model_dump(by_alias=True) == raw
+    assert page.total == len(page.items)
+
