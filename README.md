@@ -5,14 +5,15 @@
 > **当前状态：可运行的界面与接口脚手架，业务能力尚未实现。**
 >
 > - 前端用户端、管理端页面和交互已可运行；数据来自仅限开发预览的示意数据，**不代表真实校园政策**。
-> - 后端已登记 84 个契约接口（用户端 31 个、管理端 53 个），全部为 **TODO**。登录接口（API-002）公开但同样未实现；其余接口未携带有效令牌时返回 401，通过鉴权后仍统一返回 `501 NOT_IMPLEMENTED`。当前请使用开发预览模式浏览前端。
-> - 当前脚手架不连接数据库、不调用大模型；PostgreSQL、向量检索、Embedding、Reranker 与 LLM 将在后续阶段按基线文档接入。
+> - 后端已登记 84 个契约接口（用户端 31 个、管理端 53 个），CSV 状态全部为 **TODO**。其中模型路由管理 4 项（API-075～078）已挂载真实实现与迁移，但因复核签字、真实备用资源验收及统一鉴权/审计幂等组件未闭环仍保留 TODO（见管理端 README 与基线 D-19）；其余 80 项未携带有效令牌时返回 401，通过鉴权后返回 `501 NOT_IMPLEMENTED`。当前请使用开发预览模式浏览前端。
+> - 除 FR-A08 模型路由管理已接入 PostgreSQL 与连通探测、共享包已实现 LLM 适配器外，业务问答、入库与认证主链路尚不调用数据库业务表或大模型；向量检索、Embedding、Reranker 与问答主链将在后续阶段按基线文档接入。
 
 ## 文档导航
 
 | 文档 | 用途 |
 |---|---|
-| [企业级软件开发基线](docs/CampusQA-RAG-企业级软件开发基线-v1.0.md) | 项目总纲：架构、模块、双端框架、RAG 方案、阶段计划、人员分工、接口与开发规范 |
+| [文档中心](docs/README.md) | docs 文档索引、按角色阅读顺序与 SSOT/状态/校验规则 |
+| [企业级软件开发基线](docs/CampusQA-RAG-企业级软件开发基线-v1.0.md) | 项目总纲（v1.1）：架构、模块、双端框架、RAG 方案、阶段计划、人员分工、接口与开发规范 |
 | [接口 TODO 清单](docs/Api/api-todo.csv) | 84 个唯一 HTTP 接口的唯一数据源（编号、方法、路径、需求、状态、负责人） |
 | [需求追踪矩阵](docs/Api/requirements-traceability.csv) | 功能需求、验收标准与测试用例的追踪关系 |
 | [交付任务计划](docs/Api/delivery-plan.csv) | 任务负责人、前置依赖、优先级与交付物 |
@@ -161,6 +162,8 @@ uv run pytest
 uv run ruff check app tests
 ```
 
+> 注意：两端 `tests/conftest.py` 均配置了会话级自动执行 Alembic 迁移的测试夹具，运行完整 `uv run pytest` 前须先启动本机 `localhost:55432` 的测试 PostgreSQL 容器（可用 `A08_USER_DATABASE_URL`、`A08_CTR_DATABASE_URL`、`A08_MIG_DATABASE_URL` 覆盖连接串）。数据库未就绪导致 setup 失败属于环境未就绪；`Backend/scripts/check_docs_consistency.py` 不依赖数据库，可随时运行。
+
 后端未提供的业务接口统一返回错误结构 `{"code":"NOT_IMPLEMENTED","message":...,"requestId":...}` 并带 HTTP 501；这是脚手架的预期行为，不是环境故障。
 
 ## 项目结构
@@ -188,6 +191,7 @@ uv run ruff check app tests
 ## 开发约定
 
 - **唯一接口数据源**：`docs/Api/api-todo.csv`。修改清单后执行 `python Backend/scripts/generate_contracts.py`（仅使用 Python 标准库），同步更新 `Backend/user-client/app/api/registry.py`、`Backend/ctr-client/app/api/registry.py` 与 `Frontend/src/api/generated/endpoints.ts`；不要手工编辑生成文件。
+- **基线与文档一致性**：接口/任务 CSV 变化后执行 `python Backend/scripts/check_docs_consistency.py --fix` 同步基线表格，再运行不带参数的 `python Backend/scripts/check_docs_consistency.py`（断链、FR/AC/TC 与表格差异会拦截提交）；原始 01～08 归档在 `archive/main-baseline/` 只读不改动。
 - **TODO 口径**：接口只有在真实实现完成、鉴权接入并通过测试/联调后，才能从 `TODO` 改为已实现；不得返回伪造成功数据。
 - **开发预览隔离**：预览数据只能通过开发环境开关进入，不能作为生产数据或绕过鉴权；正式能力接入后，页面通过 `src/api/` 中的请求封装切换到真实接口。
 - **注释与文档**：源码注释使用中文；变更接口、参数、目录或启动方式时，同时更新对应的 README 与基线文档。

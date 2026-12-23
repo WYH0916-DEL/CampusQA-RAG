@@ -4,15 +4,15 @@ API-002,认证与权限,POST,/auth/login,账号密码登录，签发 8 小时访
 API-003,认证与权限,POST,/auth/logout,立即撤销当前令牌，重复使用旧令牌 401,FR-C01,P0,G1,梁展榕,TODO,
 API-004,认证与权限,GET,/auth/me,读取当前账号、角色与可访问范围,FR-C02,P0,G1,梁展榕,TODO,
 API-005,会话与流式问答,GET,/chat/sessions,本人会话分页/搜索；置顶优先、更新时间倒序,FR-U08,P0,G3,王祎豪,TODO,
-API-006,会话与流式问答,POST,/chat/sessions,新建会话；未传标题时为“新会话”,FR-U01,P0,G3,王祎豪,TODO,
+API-006,会话与流式问答,POST,/chat/sessions,新建会话；未传标题暂用“新会话”，首问落库时默认标题自动改为脱敏前20字,FR-U01,P0,G3,王祎豪,TODO,手动标题（1～80字）不被自动改名覆盖；默认标题规则见 04:L95/L99 与基线 B.2
 API-007,会话与流式问答,PATCH,/chat/sessions/{id},重命名或置顶本人会话,FR-U08,P0,G3,王祎豪,TODO,
 API-008,会话与流式问答,DELETE,/chat/sessions/{id},软删本人会话；生成中返回 409 SESSION_BUSY,FR-U08,P0,G3,王祎豪,TODO,
 API-009,会话与流式问答,GET,/chat/sessions/{id}/messages,按时间升序取消息；可按 clientRequestId 精确查一轮,FR-U01 / FR-U08,P0,G3,王祎豪,TODO,
-API-010,会话与流式问答,POST,/chat/sessions/{id}/messages,提交问题并建立 SSE；同会话仅一轮生成中,FR-U01 / FR-U02 / FR-U14,P0,G3,王祎豪,TODO,fetch POST + Accept: text/event-stream
-API-011,会话与流式问答,POST,/chat/sessions/{id}/cancel,用 clientRequestId 取消当前轮，不覆盖已成功终态,FR-U02,P0,G3,王祎豪,TODO,
+API-010,会话与流式问答,POST,/chat/sessions/{id}/messages,提交问题并建立 SSE；同会话仅一轮生成中,FR-U01 / FR-U02 / FR-U14,P0,G3,王祎豪,TODO,fetch POST SSE；仅连接失败/429/503有限重试；流中依据失效按5.6停止；重排无佐证故障记技术error（D-12）
+API-011,会话与流式问答,POST,/chat/sessions/{id}/cancel,用 clientRequestId 取消当前轮，不覆盖已成功终态,FR-U02,P0,G3,王祎豪,TODO,取消置cancelled（error_code=NULL），关闭SSE不再发done（D-15）
 API-012,推荐、反馈与收藏,GET,/questions/hot,近 7 天审核标准问 Top10，不返回用户原话,FR-U05,P0,G3,曾谞炫,TODO,
 API-013,推荐、反馈与收藏,GET,/questions/recommended,按主题/本人历史推荐；冷启动退回热榜或预置题库,FR-U05,P0,G3,曾谞炫,TODO,
-API-014,推荐、反馈与收藏,POST,/messages/{id}/feedback,赞、踩或撤票；仅本人已完成助手消息，同票幂等,FR-U06,P0,G3,梁展榕,TODO,
+API-014,推荐、反馈与收藏,POST,/messages/{id}/feedback,赞、踩或撤票；仅本人已完成助手消息，同票幂等,FR-U06,P0,G3,梁展榕,TODO,type取up/down/null；撤票删投票行；仅本人status=done助手消息可投，否则409 MESSAGE_NOT_READY
 API-015,推荐、反馈与收藏,POST,/messages/{id}/correction,提交纠错或补充依据，进入管理员审核,FR-U07,P1,G4,廖沅恒,TODO,
 API-016,推荐、反馈与收藏,GET,/favorites,分页查看本人收藏，返回目标是否仍可用,FR-U09,P1,G4,廖沅恒,TODO,
 API-017,推荐、反馈与收藏,POST,/favorites,收藏问答或文档；已收藏返回原项 200,FR-U09,P1,G4,廖沅恒,TODO,
@@ -23,27 +23,27 @@ API-021,个人中心与通知,POST,/profile/avatar,multipart 上传 JPG/PNG/WebP
 API-022,个人中心与通知,GET,/profile/corrections,分页查看本人纠错/补充及处理结果,FR-U07 / FR-U10,P1,G4,廖沅恒,TODO,
 API-023,个人中心与通知,GET,/notifications,站内纠错处理通知；支持未读筛选,FR-U10,P1,G4,廖沅恒,TODO,
 API-024,个人中心与通知,PATCH,/notifications/{id},标记本人通知已读并保留首次已读时间,FR-U10,P1,G4,廖沅恒,TODO,
-API-025,知识库只读,GET,/kb/departments,部门选项（id、name、sortOrder）,FR-U11,P1,G4,廖沅恒,TODO,裸数组；仅启用项按 sortOrder、id 升序；未知/重复参数 422；PR #4 87bba9e；真实 DB 仓储待 G2-C，未接前 503；证据 test_kb_navigation.py
+API-025,知识库只读,GET,/kb/departments,部门选项（id、name、sortOrder）,FR-U11,P1,G4,廖沅恒,TODO,按FR-U11定P1（D-11）；G2-D仅做查询服务准备，正式接口验收归G4；裸数组，仅启用项按 sortOrder、id 升序；未知/重复参数 422；PR #5；真实 DB 仓储待 G2-C，未接前 503；证据 test_kb_navigation.py
 API-026,知识库只读,GET,/kb/topics,主题选项；首页读取，不硬编码编号,FR-U04,P0,G3,曾谞炫,TODO,
-API-027,知识库只读,GET,/kb/documents,按部门/主题分页浏览当前可见文档,FR-U11,P1,G4,廖沅恒,TODO,deptId/topicId 交集；未知/重复参数 422；按可见性规则过滤，不读 documents.status；PR #4 87bba9e；DB 仓储待 G2-C（未接前 503）；证据 test_kb_navigation.py
+API-027,知识库只读,GET,/kb/documents,按部门/主题分页浏览当前可见文档,FR-U11,P1,G4,廖沅恒,TODO,P1/G4 正式验收（D-11）；G2-D 可提前实现查询服务但不计入 G2 的 15 项接口验收；deptId/topicId 交集；未知/重复参数 422；按可见性规则过滤，不读 documents.status；PR #5；DB 仓储待 G2-C（未接前 503）；证据 test_kb_navigation.py
 API-028,知识库只读,GET,/kb/documents/{id},文档摘要、policy、版本、可预览性与章节,FR-U11 / FR-U13,P1,G4,廖沅恒,TODO,
 API-029,知识库只读,GET,/kb/documents/{id}/preview,鉴权流式返回 application/pdf；支持单段 Range,FR-U13,P1,G4,曾谞炫,TODO,
 API-030,知识库只读,GET,/kb/chunks/{id},取可用原文；带 citationId 时校验归属并降级快照,FR-U03,P0,G3,王祎豪,TODO,
 API-031,知识库只读,GET,/kb/search,全文检索；q≥2 字，可叠加部门/主题，返回高亮片段,FR-U12,P1,G4,曾谞炫,TODO,
 API-032,管理端·文档与知识块,POST,/admin/documents/upload,批量上传 1～10 份、每份≤50 MB；逐件校验、部分受理 202,FR-A01,P0,G2,梁展榕,TODO,multipart; 仅文本 PDF/DOCX/PPTX，不 OCR
 API-033,管理端·文档与知识块,GET,/admin/documents,按关键词/解析状态/发布状态/部门/主题分页筛选,FR-A01,P0,G2,梁展榕,TODO,
-API-034,管理端·文档与知识块,GET,/admin/documents/{id},读取处理稿状态、线上版本、任务进度与错误,FR-A01,P0,G2,梁展榕,TODO,
+API-034,管理端·文档与知识块,GET,/admin/documents/{id},读取处理稿状态、线上版本、任务进度与错误,FR-A01,P0,G2,梁展榕,TODO,versionNo 为当前处理/候选稿版本号，publishedVersionNo 为线上发布版本号（未发布为 null），publishStatus 为主表发布状态（D-10）
 API-035,管理端·文档与知识块,PATCH,/admin/documents/{id},局部更新元数据/policy；仅作用于候选稿,FR-A10,P0,G2,梁展榕,TODO,
 API-036,管理端·文档与知识块,DELETE,/admin/documents/{id},软删文档，退出检索与浏览，30 天后清理,FR-A10,P0,G2,梁展榕,TODO,
-API-037,管理端·文档与知识块,POST,/admin/documents/{id}/publish,校验 versionNo、ready、证据与索引后原子发布,FR-A10,P0,G2,梁展榕,TODO,
+API-037,管理端·文档与知识块,POST,/admin/documents/{id}/publish,校验 versionNo、ready、证据与索引后原子发布,FR-A10,P0,G2,梁展榕,TODO,受影响块向量在发布事务外重算齐备后才可发布；发布事务只复核完整性并原子切指针（02:L51）
 API-038,管理端·文档与知识块,POST,/admin/documents/{id}/disable,填写原因并即时停用；相关 FAQ 转复核,FR-A10,P0,G2,梁展榕,TODO,
 API-039,管理端·文档与知识块,POST,/admin/documents/{id}/reprocess,为文档重建候选稿并返回 202；占用时 409,FR-A01,P0,G2,梁展榕,TODO,
 API-040,管理端·文档与知识块,GET,/admin/documents/{id}/chunks,按 chunkIndex 升序分页查看草稿块与 revision,FR-A02,P0,G2,梁展榕,TODO,
-API-041,管理端·文档与知识块,POST,/admin/documents/{id}/chunks,按 versionNo+码点范围从原文新增知识块,FR-A02,P0,G2,梁展榕,TODO,
-API-042,管理端·文档与知识块,PATCH,/admin/chunks/{id},编辑草稿块，reason 必填，保留原始片段,FR-A02,P0,G2,梁展榕,TODO,
+API-041,管理端·文档与知识块,POST,/admin/documents/{id}/chunks,按 versionNo+码点范围从原文新增知识块,FR-A02,P0,G2,梁展榕,TODO,改动块在事务外重新向量化并核验一致后才可发布
+API-042,管理端·文档与知识块,PATCH,/admin/chunks/{id},编辑草稿块，reason 必填，保留原始片段,FR-A02,P0,G2,梁展榕,TODO,改动块在事务外重新向量化并核验一致后才可发布
 API-043,管理端·文档与知识块,DELETE,/admin/chunks/{id},软删草稿块，不破坏已发布版本或历史快照,FR-A02,P0,G2,梁展榕,TODO,
-API-044,管理端·文档与知识块,POST,/admin/chunks/merge,合并同文同版有序相邻块并重算位置,FR-A02,P0,G2,梁展榕,TODO,
-API-045,管理端·文档与知识块,POST,/admin/chunks/{id}/split,按块内码点 offset 拆为两个新块,FR-A02,P0,G2,梁展榕,TODO,
+API-044,管理端·文档与知识块,POST,/admin/chunks/merge,合并同文同版有序相邻块并重算位置,FR-A02,P0,G2,梁展榕,TODO,改动块在事务外重新向量化并核验一致后才可发布
+API-045,管理端·文档与知识块,POST,/admin/chunks/{id}/split,按块内码点 offset 拆为两个新块,FR-A02,P0,G2,梁展榕,TODO,改动块在事务外重新向量化并核验一致后才可发布
 API-046,管理端·文档与知识块,GET,/admin/documents/{id}/versions,查看历史版本降序分页、来源、摘要与可恢复性,FR-A03,P1,G4,梁展榕,TODO,
 API-047,管理端·文档与知识块,POST,/admin/documents/{id}/versions,上传替代原件，仅创建候选稿，不覆盖线上版本,FR-A01,P0,G2,梁展榕,TODO,
 API-048,管理端·文档与知识块,POST,/admin/documents/{id}/versions/{v}/rollback,从指定版本复制新候选稿；reason、If-Match、幂等,FR-A03,P1,G4,梁展榕,TODO,202 任务号，非原地覆盖
@@ -52,9 +52,9 @@ API-050,管理端·审计与治理,GET,/admin/qa-records/{messageId},查看单�
 API-051,管理端·审计与治理,POST,/admin/qa-records/{messageId}/mark,提交低质量标记（原因白名单+备注）,FR-A05,P1,G4,梁展榕,TODO,
 API-052,管理端·审计与治理,GET,/admin/qa-records/{messageId}/trace,只读检索过程：阶段耗时、双路名次、RRF、重排、引用,FR-A12,P1,G4,王祎豪,TODO,不返回内部推理/密钥/完整提示词
 API-053,管理端·审计与治理,GET,/admin/quality-marks,按状态/原因分页处理低质量标记,FR-A05,P1,G4,梁展榕,TODO,
-API-054,管理端·审计与治理,PATCH,/admin/quality-marks/{id},解决或重开质量标记，备注需写明依据,FR-A05,P1,G4,梁展榕,TODO,
-API-055,管理端·审计与治理,GET,/admin/corrections,分页查看用户纠错/补充记录,FR-A05 / FR-U07,P1,G4,梁展榕,TODO,
-API-056,管理端·审计与治理,PATCH,/admin/corrections/{id},接受或驳回纠错并填写回复、触发本人通知,FR-A05 / FR-U07,P1,G4,梁展榕,TODO,
+API-054,管理端·审计与治理,PATCH,/admin/quality-marks/{id},解决或重开质量标记，备注需写明依据,FR-A05,P1,G4,曾谞炫,TODO,后端代码实现归曾谞炫（06 交叉分工，D-11）；调用梁展榕审计写入函数；A05 业务牵头仍按交接清单
+API-055,管理端·审计与治理,GET,/admin/corrections,分页查看用户纠错/补充记录,FR-A05 / FR-U07,P1,G4,曾谞炫,TODO,后端代码实现归曾谞炫（06:L23，D-11）；梁展榕保留纠错后台规则审核与审计组件
+API-056,管理端·审计与治理,PATCH,/admin/corrections/{id},接受或驳回纠错并填写回复、触发本人通知,FR-A05 / FR-U07,P1,G4,曾谞炫,TODO,后端代码实现归曾谞炫（06:L23，D-11）；裁决触发通知按 event_key 去重并尊重 notifyEnabled，调用梁展榕审计写入函数
 API-057,管理端·审计与治理,GET,/admin/audit-logs,按操作者/动作/时间分页查看脱敏审计日志,FR-A04（审计扩展）,P1,G4,梁展榕,TODO,
 API-058,管理端·审计与治理,GET,/admin/gaps,按状态/主题/时间分页查看脱敏知识缺口，频次降序,FR-A11,P1,G4,梁展榕,TODO,
 API-059,管理端·审计与治理,POST,/admin/gaps,从消息建立或合并知识缺口,FR-A11,P1,G4,梁展榕,TODO,
@@ -73,13 +73,13 @@ API-071,管理端·配置、统计与模型,PUT,/admin/rag-configs,If-Match 整�
 API-072,管理端·配置、统计与模型,GET,/admin/stats/overview,总览：提问量、活跃用户、成功/覆盖、主题分布等,FR-A09,P1,G4,王祎豪,TODO,from/to 排除已删会话
 API-073,管理端·配置、统计与模型,GET,/admin/stats/trends,按日/周返回提问量、成功数、覆盖率趋势,FR-A09,P1,G4,王祎豪,TODO,
 API-074,管理端·配置、统计与模型,GET,/admin/stats/satisfaction,赞/踩/未评及满意度（分母为有效投票）,FR-A09,P1,G4,王祎豪,TODO,
-API-075,管理端·配置、统计与模型,GET,/admin/model-routes,按 priority 升序查看主备路由与健康状态,FR-A08,P1,G4,王祎豪,TODO,"不返回密钥原文 ； 按 (priority, id) 升序返回 items ，含 04 字段与 healthStatus/revision/baseUrl/apiKeyRef ； 仅管理员（401 AUTH_EXPIRED / 403 FORBIDDEN） ； 分支 feature/model-routes-admin 提交 c66a3a8 （未合并 / 未复核签字，按 SDD 8.4 保留 TODO） ； 证据 test_model_routes_api.py 与 test_model_routes_migration.py （真实 PG 16 ，ctr pytest 20 passed）"
-API-076,管理端·配置、统计与模型,POST,/admin/model-routes,登记路由；apiKeyRef 仅环境变量名，priority 不可重复,FR-A08,P1,G4,王祎豪,TODO,201 ，enabled 默认 false ，extra=forbid ； apiKeyRef 须为已配置非空的环境变量名否则 422 INVALID_ROUTE ； priority=1 留给环境主路由，启用 priority/名称冲突 409 ROUTE_CONFLICT （新增业务码已写入接口说明） ； enabled=true 先单次探测，失败 409 NOT_READY 整次回滚 ； 缺 operation_keys/audit_logs/users 表，统一幂等回放与库内审计待上游组件接入 ； 提交 c66a3a8 未合并保留 TODO ； 证据 test_model_routes_api.py （mock 上游，非真实资源实测）
-API-077,管理端·配置、统计与模型,PATCH,/admin/model-routes/{id},If-Match 修改路由；不得停用最后一个有效主路由,FR-A08,P1,G4,王祎豪,TODO,If-Match 缺失/非法 400 BAD_REQUEST ，版本不符 409 REVISION_CONFLICT ； 条件更新 revision 自增与表锁防 TOCTOU ； 停用最后健康启用路由 409 INVALID_TRANSITION ； 连接参数变更未通过探测时 409 保留旧值旧健康，停用时 health_status 重置 unknown ； 冲突 409 ROUTE_CONFLICT ； 提交 c66a3a8 未合并保留 TODO ； 证据 test_model_routes_api.py 并发与 TC51 原子性用例
-API-078,管理端·配置、统计与模型,POST,/admin/model-routes/{id}/test,主动连通探测，返回 healthy、latencyMs、checkedAt,FR-A08,P1,G4,王祎豪,TODO,契约口径见 D-01 ： 仅 POST （GET test 返回 405），空 body ，恒 200 回 healthy/latencyMs/checkedAt/errorCode ； max_retries=0 单次探测并更新 health_status ，失败码 LLM_UNAVAILABLE 或 INVALID_ROUTE ，不泄密钥与供应商原文 ； 两次探测恢复落在 user-client app/integrations/health_gate.py ； 提交 c66a3a8 未合并保留 TODO ； 证据 test_model_routes_api.py 与迁移权限测试
+API-075,管理端·配置、统计与模型,GET,/admin/model-routes,按 priority 升序查看主备路由与健康状态,FR-A08,P1,G4,王祎豪,TODO,"已合入 main（合并提交 587facd）；复核签字与统一 users/audit_logs/operation_keys 审计幂等未齐，按 SDD 8.4 保留 TODO；按 (priority, id) 升序返回表内 items（含 healthStatus/revision/baseUrl/apiKeyRef，不返回密钥原文）；环境变量主路由 priority=1 在运行时 route_resolver 合并、不落表（D-16）；证据 test_model_routes_api.py"
+API-076,管理端·配置、统计与模型,POST,/admin/model-routes,登记路由；apiKeyRef 仅环境变量名，启用项 priority 不重复（priority=1 保留主路由）,FR-A08,P1,G4,王祎豪,TODO,已合入 main（合并提交 587facd）；复核签字与统一 users/audit_logs/operation_keys 审计幂等未齐，按 SDD 8.4 保留 TODO；201，enabled 默认 false，extra=forbid；apiKeyRef 须匹配 ^[A-Z_][A-Z0-9_]*$ 且环境变量已配置非空（禁含 sk-）否则 422 INVALID_ROUTE；启用 priority=1 或启用 priority/名称冲突 409 ROUTE_CONFLICT，停用项可重复 priority；enabled=true 先在事务外以 max_retries=0 探测，失败 409 NOT_READY 整次回滚
+API-077,管理端·配置、统计与模型,PATCH,/admin/model-routes/{id},If-Match 修改路由；保护最后健康启用路由集合非空,FR-A08,P1,G4,王祎豪,TODO,已合入 main（合并提交 587facd）；复核签字与统一 users/audit_logs/operation_keys 审计幂等未齐，按 SDD 8.4 保留 TODO；If-Match 缺失/非法 400 BAD_REQUEST，版本不符 409 REVISION_CONFLICT；条件更新 revision 自增与表锁防 TOCTOU；使健康启用路由集合变空返回 409 INVALID_TRANSITION；启用 priority/名称冲突 409 ROUTE_CONFLICT；连接参数变更探测失败 409 保留旧值旧健康，停用重置 health_status=unknown
+API-078,管理端·配置、统计与模型,POST,/admin/model-routes/{id}/test,主动连通探测，返回 healthy、latencyMs、checkedAt、errorCode,FR-A08,P1,G4,王祎豪,TODO,已合入 main（合并提交 587facd）；复核签字与统一 users/audit_logs/operation_keys 审计幂等未齐，按 SDD 8.4 保留 TODO；D-01：仅 POST（GET 返回 405），空对象 {}，恒 200 回 healthy/latencyMs/checkedAt/errorCode（成功 errorCode=null）；max_retries=0 单次探测并更新 health_status，失败码 LLM_UNAVAILABLE 或 INVALID_ROUTE，不泄密钥/上游原文；运行时恢复准入由 user-client health_gate.py 连续 2 次探测通过判定
 API-079,管理端·版本差异与对比实验（V3.0 新增）,GET,/admin/documents/{id}/versions/diff,比较两个正整数版本：新增/删除/变化块、条件差异、关联 FAQ 数,FR-A03,P1,G4,梁展榕,TODO,V3.0 新增接口
 API-081,管理端·版本差异与对比实验（V3.0 新增）,GET,/admin/experiments,按创建人/状态分页查看实验批次，区分 sandbox 与已解封 offline,FR-A13,P1,G4,王祎豪,TODO,V3.0 新增接口
-API-082,管理端·版本差异与对比实验（V3.0 新增）,POST,/admin/experiments,提交固定条件与 B～F 至少两组；202 返回 runId 与状态,FR-A13,P1,G4,王祎豪,TODO,V3.0 新增接口
-API-083,管理端·版本差异与对比实验（V3.0 新增）,GET,/admin/experiments/{id},查看固定条件、分组输出、证据、耗时；盲测解封前屏蔽金标与组名,FR-A13,P1,G4,王祎豪,TODO,
-API-084,管理端·版本差异与对比实验（V3.0 新增）,POST,/admin/experiments/{id}/cancel,仅取消未完成项；已结束重复操作保留原状态,FR-A13,P1,G4,王祎豪,TODO,
-API-085,管理端·版本差异与对比实验（V3.0 新增）,POST,/admin/experiments/{id}/ratings,保存人工 verdict/reason；版本冲突 409，字段错 422,FR-A13,P1,G4,王祎豪,TODO,
+API-082,管理端·版本差异与对比实验（V3.0 新增）,POST,/admin/experiments,提交固定条件与 B～F 至少两组；202 返回 runId 与状态,FR-A13,P1,G4,王祎豪,TODO,V3.0 新增接口；仅接受 B～F 至少两组，在线夹带 A 组返回 422（TC56，A 组只读展示归档离线结果）；运行前提供预计调用数/模型标识/费用上限
+API-083,管理端·版本差异与对比实验（V3.0 新增）,GET,/admin/experiments/{id},查看固定条件、分组输出、证据、耗时；盲测解封前屏蔽金标与组名,FR-A13,P1,G4,王祎豪,TODO,非创建人/未授权批次访问返回 404（04:L502）；盲测解封前不返回金标与组名；人工评分匿名打乱组号判完才揭示
+API-084,管理端·版本差异与对比实验（V3.0 新增）,POST,/admin/experiments/{id}/cancel,仅取消未完成项；已结束重复操作保留原状态,FR-A13,P1,G4,王祎豪,TODO,仅取消未完成项；已完成项保留，整批状态按结果记 succeeded/partial_failed/cancelled；单列重跑另建批次并带 parentRunId
+API-085,管理端·版本差异与对比实验（V3.0 新增）,POST,/admin/experiments/{id}/ratings,保存人工 verdict/reason；同复核人同项重复提交不新增记录，版本冲突 409,FR-A13,P1,G4,王祎豪,TODO,"字段不合法 422；唯一约束 (item_id, reviewer_id)：重复相同评分幂等返回原记录（TC59），并发修改带版本校验冲突 409；支持评审甲/乙独立评分与第三人仲裁"

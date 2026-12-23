@@ -16,8 +16,8 @@ CampusQA-RAG 管理端（运营管理）FastAPI 脚手架，提供 `/api/v1/admi
 - `POST`：201 返回所建对象；`extra="forbid"`，`enabled` 默认 `false`。
   - `provider` 白名单：`openai-compatible`；`baseUrl` 复用适配器 `validate_base_url`（禁凭据/查询参数/`#` 片段，非回环强制 `https://`）。
   - `apiKeyRef` 匹配 `^[A-Z_][A-Z0-9_]*$` 且运行时 `os.environ` 已配置非空值，否则 422 `INVALID_ROUTE`（日志与响应绝不包含密钥值）。
-  - **固定启用规则**：新建或重新启用 `enabled=true`（或 `enabled=true` 且关键连接参数/健康状态变化）时，在写事务外先执行一次连通性探测（`max_retries=0`），通过才以 `health_status='healthy'` 落库；失败返回 409 `NOT_READY` 并整次回滚。也可固定先以 `enabled=false` 保存，再调 `/test` 通过后 PATCH 启用。
-  - 主环境变量路由固定 `priority=1`，启用路由占用 `priority=1` 或重复启用 `priority`、重复名称均返回 **409 `ROUTE_CONFLICT`**（在基线 8.5 之外补充的业务冲突码，已登记于 CSV 备注）；停用项之间允许相同 `priority`。
+  - **固定启用规则**：新建或重新启用 `enabled=true`（或 `enabled=true` 且关键连接参数变化）时，在写事务外先执行一次连通性探测（`max_retries=0`），通过才以 `health_status='healthy'` 落库；失败返回 409 `NOT_READY` 并整次回滚。也可固定先以 `enabled=false` 保存，再调 `/test` 通过后 PATCH 启用。
+  - 主环境变量路由固定 `priority=1`，启用路由占用 `priority=1` 或重复启用 `priority`、重复名称均返回 **409 `ROUTE_CONFLICT`**（已正式纳入基线 8.5 错误码表，D-16）；停用项之间允许相同 `priority`。
 - `PATCH /{id}`：必须携带 `If-Match`（允许 `"3"` 带引号）；缺失/非正整数 400 `BAD_REQUEST`，版本不符 409 `REVISION_CONFLICT`。空对象 422 `VALIDATION_ERROR`。条件更新 `WHERE id AND revision` 成功后 `revision` 自增。
   - 写事务先取 `LOCK TABLE model_routes IN SHARE ROW EXCLUSIVE MODE`（允许普通 SELECT 并发，序列化所有路由写事务，防 TOCTOU）。
   - 最后有效主路由保护：有效可用路由定义为 `enabled=true` 且 `health_status='healthy'`；变更导致启用集合或健康有效集合变空返回 409 `INVALID_TRANSITION`（纯函数 `campusqa_shared.model_route_rules.assert_last_effective_route`）。
