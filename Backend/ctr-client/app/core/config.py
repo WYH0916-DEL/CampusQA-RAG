@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +15,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        hide_input_in_errors=True,
     )
 
     app_name: str = "CampusQA-RAG 管理端 API"
@@ -25,11 +26,10 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
-    jwt_secret: str = "dev-only-change-me-in-production"
-    jwt_algorithm: str = "HS256"
-    access_token_expire_seconds: int = 28800
+    jwt_secret: SecretStr = SecretStr("")
+    jwt_algorithm: Literal["HS256"] = "HS256"
 
-    database_url: str = "postgresql+asyncpg://campusqa:campusqa@localhost:5432/campusqa"
+    database_url: SecretStr = SecretStr("")
     file_root: str = "../storage"
     index_worker_poll_seconds: int = 2
     max_upload_bytes: int = 52428800
@@ -58,9 +58,10 @@ class Settings(BaseSettings):
 
     @field_validator("jwt_secret")
     @classmethod
-    def check_production_secret(cls, value: str) -> str:
-        if len(value) < 16:
-            raise ValueError("JWT_SECRET 至少需要 16 个字符")
+    def check_signing_secret(cls, value: SecretStr) -> SecretStr:
+        secret = value.get_secret_value()
+        if secret and (not secret.strip() or len(secret.encode("utf-8")) < 32):
+            raise ValueError("JWT_SECRET 至少需要 32 字节")
         return value
 
 

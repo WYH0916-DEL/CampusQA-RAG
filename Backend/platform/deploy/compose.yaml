@@ -1,0 +1,38 @@
+name: campusqa-platform
+
+services:
+  database:
+    image: pgvector/pgvector:0.8.2-pg16-bookworm@sha256:00ba258a66dac104fd5171074a0084462a64a1369d8513f3d0a634e2f24d15bc
+    entrypoint: ["sh", "/usr/local/bin/campusqa-entrypoint.sh"]
+    command: ["postgres"]
+    environment:
+      POSTGRES_DB: campusqa
+      POSTGRES_USER: campusqa_bootstrap
+      POSTGRES_PASSWORD: ${CAMPUSQA_DB_BOOTSTRAP_PASSWORD:?Set the database bootstrap password}
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      CAMPUSQA_DB_MIGRATION_PASSWORD: ${CAMPUSQA_DB_MIGRATION_PASSWORD:?Set the migration password}
+      CAMPUSQA_DB_RUNTIME_PASSWORD: ${CAMPUSQA_DB_RUNTIME_PASSWORD:?Set the runtime password}
+    ports:
+      - "127.0.0.1:${CAMPUSQA_DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database-entrypoint.sh:/usr/local/bin/campusqa-entrypoint.sh:ro
+      - ./bootstrap.sql:/docker-entrypoint-initdb.d/10-campusqa.sql:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$${CAMPUSQA_DB_RUNTIME_PASSWORD}" psql -X -w
+          -h 127.0.0.1 -U campusqa_app -d "$${POSTGRES_DB}" -Atqc
+          "SELECT current_setting('server_version_num')::int / 10000 = 16
+          AND current_setting('TimeZone') = 'Asia/Shanghai' AND count(*) = 2
+          FROM pg_catalog.pg_extension WHERE extname IN ('vector', 'pg_trgm')
+          AND extnamespace = 'public'::regnamespace"
+          | grep -qx t
+      interval: 3s
+      timeout: 3s
+      start_period: 10s
+      retries: 20
+
+volumes:
+  pgdata:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from campusqa_platform.db import DatabaseUnavailable
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -64,22 +65,40 @@ def _error_payload(
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
+        if exc.status_code in {401, 403}:
+            logger.warning("Access rejected requestId=%s code=%s", _request_id(request), exc.code)
         return JSONResponse(
             status_code=exc.status_code,
             content=_error_payload(request, exc.code, exc.message, exc.details),
+        )
+
+    @app.exception_handler(DatabaseUnavailable)
+    async def handle_database_unavailable(
+        request: Request, _exc: DatabaseUnavailable
+    ) -> JSONResponse:
+        logger.warning("Database unavailable requestId=%s", _request_id(request))
+        return JSONResponse(
+            status_code=503,
+            content=_error_payload(request, "UNAVAILABLE", "数据库暂不可用"),
         )
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        errors = exc.errors()
+        if any(error.get("type") == "json_invalid" for error in errors):
+            return JSONResponse(
+                status_code=400,
+                content=_error_payload(request, "BAD_REQUEST", "请求正文不是有效的 JSON"),
+            )
         details = [
             {
                 "loc": list(error.get("loc", [])),
                 "msg": error.get("msg", ""),
                 "type": error.get("type", ""),
             }
-            for error in exc.errors()
+            for error in errors
         ]
         return JSONResponse(
             status_code=422,
@@ -89,6 +108,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def handle_http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         codes = {
+            400: "BAD_REQUEST",
             401: "AUTH_EXPIRED",
             403: "FORBIDDEN",
             404: "NOT_FOUND",
@@ -99,15 +119,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             content=_error_payload(
                 request,
                 codes.get(exc.status_code, f"HTTP_{exc.status_code}"),
-                str(exc.detail),
+                "请求正文或参数格式无效" if exc.status_code == 400 else str(exc.detail),
             ),
             headers=getattr(exc, "headers", None),
-        )
-
-    @app.exception_handler(Exception)
-    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-        logger.exception("Unhandled error requestId=%s", _request_id(request), exc_info=exc)
-        return JSONResponse(
-            status_code=500,
-            content=_error_payload(request, "INTERNAL", "服务内部错误"),
         )

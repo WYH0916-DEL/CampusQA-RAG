@@ -9,20 +9,21 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+from campusqa_platform.db import normalize_database_url
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
-USER_DB_URL = os.environ.get(
-    "A08_USER_DATABASE_URL",
-    "postgresql+asyncpg://campusqa:campusqa@localhost:55432/campusqa_user_test",
-)
 
 
-@pytest.fixture(scope="session", autouse=True)
-def migrated_user_database() -> None:
-    env = {**os.environ, "DATABASE_URL": USER_DB_URL}
+@pytest.fixture(scope="session")
+def migrated_user_database() -> str:
+    database_url = os.environ.get("A08_USER_DATABASE_URL")
+    if not database_url:
+        pytest.skip("A08_USER_DATABASE_URL requires an isolated PostgreSQL 16 test database")
+
+    env = {**os.environ, "CAMPUSQA_MIGRATION_DATABASE_URL": database_url}
     subprocess.run(
         [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), "upgrade", "head"],
         cwd=str(BACKEND_DIR),
@@ -31,11 +32,15 @@ def migrated_user_database() -> None:
         capture_output=True,
         text=True,
     )
+    return normalize_database_url(database_url)
 
 
 @pytest.fixture
-async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = create_async_engine(USER_DB_URL, pool_pre_ping=True)
+async def session_factory(
+    migrated_user_database: str,
+) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    url = f"postgresql+asyncpg://{migrated_user_database.split('://', 1)[1]}"
+    engine = create_async_engine(url, pool_pre_ping=True)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as session:
         await session.execute(text("TRUNCATE model_routes RESTART IDENTITY"))

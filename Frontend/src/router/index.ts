@@ -139,15 +139,19 @@ const router = createRouter({
   ],
 })
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   const auth = useAuthStore()
+  await auth.restoreSession()
   if (to.meta.public) {
     if (to.name === 'login' && auth.isAuthenticated) return auth.homePath
     return true
   }
 
   if (!auth.isAuthenticated) {
-    return { name: 'login', query: { next: to.fullPath } }
+    return {
+      name: 'login',
+      query: { next: to.fullPath, ...(auth.expiredUserId ? { expired: '1' } : {}) },
+    }
   }
 
   // 在渲染任何管理端页面前先校验管理端权限。
@@ -158,6 +162,8 @@ router.beforeEach((to) => {
 })
 
 router.afterEach((to) => {
+  const auth = useAuthStore()
+  if (to.name === 'chat' && auth.isAuthenticated) auth.consultationPath = to.path
   const base = 'CampusQA · 校园智能咨询'
   document.title = to.meta.title ? `${String(to.meta.title)} — ${base}` : base
 })

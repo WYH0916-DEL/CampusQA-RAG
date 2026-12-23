@@ -8,11 +8,11 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
-/** HTTP/SSE 客户端清理本地存储后会派发 401 AUTH_EXPIRED 事件。 */
+/** 保留当前账号的未发送草稿，再跳转登录。 */
 function handleUnauthorized(): void {
   if (!auth.token) return
-  auth.clearSession()
-  const current = route.fullPath
+  auth.expireSession()
+  const current = route.name === 'chat' ? route.path : route.fullPath
   if (route.name === 'login') return
   void router.replace({ name: 'login', query: { next: current, expired: '1' } })
 }
@@ -22,5 +22,5 @@ onBeforeUnmount(() => globalThis.removeEventListener('campusqa:unauthorized', ha
 </script>
 
 <template>
-  <RouterView />
+  <RouterView v-if="route.meta.public || auth.isAuthenticated" :key="auth.user?.id ?? 'public'" />
 </template>

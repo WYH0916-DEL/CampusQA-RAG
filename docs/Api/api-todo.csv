@@ -1,8 +1,8 @@
 接口ID,模块分组,方法,路径,用途,关联需求,优先级,计划阶段,负责人,实现状态,契约备注
-API-001,平台基础,GET,/health,公开探活；依赖未就绪返回 503，不暴露密钥/地址/堆栈,基础设施,P0,G1,王祎豪,TODO,
-API-002,认证与权限,POST,/auth/login,账号密码登录，签发 8 小时访问令牌,FR-C01,P0,G1,梁展榕,TODO,
-API-003,认证与权限,POST,/auth/logout,立即撤销当前令牌，重复使用旧令牌 401,FR-C01,P0,G1,梁展榕,TODO,
-API-004,认证与权限,GET,/auth/me,读取当前账号、角色与可访问范围,FR-C02,P0,G1,梁展榕,TODO,
+API-001,平台基础,GET,/health,公开探活；依赖未就绪返回 503，不暴露密钥/地址/堆栈,基础设施,P0,G1,王祎豪,已实现,核对认证签名配置与数据库迁移可读状态
+API-002,认证与权限,POST,/auth/login,账号密码登录，签发 8 小时访问令牌,FR-C01,P0,G1,梁展榕,已实现,同次网络重试可复用 X-Login-Attempt-Id UUID v4
+API-003,认证与权限,POST,/auth/logout,立即撤销当前令牌，重复使用旧令牌 401,FR-C01,P0,G1,梁展榕,已实现,
+API-004,认证与权限,GET,/auth/me,读取当前账号、角色与可访问范围,FR-C02,P0,G1,梁展榕,已实现,
 API-005,会话与流式问答,GET,/chat/sessions,本人会话分页/搜索；置顶优先、更新时间倒序,FR-U08,P0,G3,王祎豪,TODO,
 API-006,会话与流式问答,POST,/chat/sessions,新建会话；未传标题暂用“新会话”，首问落库时默认标题自动改为脱敏前20字,FR-U01,P0,G3,王祎豪,TODO,手动标题（1～80字）不被自动改名覆盖；默认标题规则见 04:L95/L99 与基线 B.2
 API-007,会话与流式问答,PATCH,/chat/sessions/{id},重命名或置顶本人会话,FR-U08,P0,G3,王祎豪,TODO,
@@ -73,10 +73,10 @@ API-071,管理端·配置、统计与模型,PUT,/admin/rag-configs,If-Match 整�
 API-072,管理端·配置、统计与模型,GET,/admin/stats/overview,总览：提问量、活跃用户、成功/覆盖、主题分布等,FR-A09,P1,G4,王祎豪,TODO,from/to 排除已删会话
 API-073,管理端·配置、统计与模型,GET,/admin/stats/trends,按日/周返回提问量、成功数、覆盖率趋势,FR-A09,P1,G4,王祎豪,TODO,
 API-074,管理端·配置、统计与模型,GET,/admin/stats/satisfaction,赞/踩/未评及满意度（分母为有效投票）,FR-A09,P1,G4,王祎豪,TODO,
-API-075,管理端·配置、统计与模型,GET,/admin/model-routes,按 priority 升序查看主备路由与健康状态,FR-A08,P1,G4,王祎豪,TODO,"已合入 main（合并提交 587facd）；复核签字与统一 users/audit_logs/operation_keys 审计幂等未齐，按 SDD 8.4 保留 TODO；按 (priority, id) 升序返回表内 items（含 healthStatus/revision/baseUrl/apiKeyRef，不返回密钥原文）；环境变量主路由 priority=1 在运行时 route_resolver 合并、不落表（D-16）；证据 test_model_routes_api.py"
-API-076,管理端·配置、统计与模型,POST,/admin/model-routes,登记路由；apiKeyRef 仅环境变量名，启用项 priority 不重复（priority=1 保留主路由）,FR-A08,P1,G4,王祎豪,TODO,已合入 main（合并提交 587facd）；复核签字与统一 users/audit_logs/operation_keys 审计幂等未齐，按 SDD 8.4 保留 TODO；201，enabled 默认 false，extra=forbid；apiKeyRef 须匹配 ^[A-Z_][A-Z0-9_]*$ 且环境变量已配置非空（禁含 sk-）否则 422 INVALID_ROUTE；启用 priority=1 或启用 priority/名称冲突 409 ROUTE_CONFLICT，停用项可重复 priority；enabled=true 先在事务外以 max_retries=0 探测，失败 409 NOT_READY 整次回滚
-API-077,管理端·配置、统计与模型,PATCH,/admin/model-routes/{id},If-Match 修改路由；保护最后健康启用路由集合非空,FR-A08,P1,G4,王祎豪,TODO,已合入 main（合并提交 587facd）；复核签字与统一 users/audit_logs/operation_keys 审计幂等未齐，按 SDD 8.4 保留 TODO；If-Match 缺失/非法 400 BAD_REQUEST，版本不符 409 REVISION_CONFLICT；条件更新 revision 自增与表锁防 TOCTOU；使健康启用路由集合变空返回 409 INVALID_TRANSITION；启用 priority/名称冲突 409 ROUTE_CONFLICT；连接参数变更探测失败 409 保留旧值旧健康，停用重置 health_status=unknown
-API-078,管理端·配置、统计与模型,POST,/admin/model-routes/{id}/test,主动连通探测，返回 healthy、latencyMs、checkedAt、errorCode,FR-A08,P1,G4,王祎豪,TODO,已合入 main（合并提交 587facd）；复核签字与统一 users/audit_logs/operation_keys 审计幂等未齐，按 SDD 8.4 保留 TODO；D-01：仅 POST（GET 返回 405），空对象 {}，恒 200 回 healthy/latencyMs/checkedAt/errorCode（成功 errorCode=null）；max_retries=0 单次探测并更新 health_status，失败码 LLM_UNAVAILABLE 或 INVALID_ROUTE，不泄密钥/上游原文；运行时恢复准入由 user-client health_gate.py 连续 2 次探测通过判定
+API-075,管理端·配置、统计与模型,GET,/admin/model-routes,按 priority 升序查看主备路由与健康状态,FR-A08,P1,G4,王祎豪,已实现,"按 (priority, id) 升序返回表内 items（含 healthStatus/revision/baseUrl/apiKeyRef，不返回密钥原文）；环境主路由 priority=1 在运行时合并、不落表（D-16）；证据：test_model_routes_api.py（隔离 PostgreSQL 受限运行角色）"
+API-076,管理端·配置、统计与模型,POST,/admin/model-routes,登记路由；apiKeyRef 仅环境变量名，启用项 priority 不重复（priority=1 保留主路由）,FR-A08,P1,G4,王祎豪,已实现,UUID Idempotency-Key；201，enabled 默认 false，extra=forbid；apiKeyRef 与 baseUrl 须按 CAMPUSQA_MODEL_ROUTE_KEYS 登记且环境变量非空，否则 422 INVALID_ROUTE；启用 priority=1 或启用 priority/名称冲突 409 ROUTE_CONFLICT；启用前事务外单次探测，失败 409 NOT_READY；写入、审计与幂等指针同事务
+API-077,管理端·配置、统计与模型,PATCH,/admin/model-routes/{id},If-Match 修改路由；保护最后健康启用路由集合非空,FR-A08,P1,G4,王祎豪,已实现,If-Match 缺失/非法 400，版本不符 409；条件更新 revision 自增；保护最后健康启用路由集；连接参数变更探测失败保留旧值旧健康；PATCH 与审计同事务
+API-078,管理端·配置、统计与模型,POST,/admin/model-routes/{id}/test,主动连通探测，返回 healthy、latencyMs、checkedAt、errorCode,FR-A08,P1,G4,王祎豪,已实现,仅 POST；空对象 {}、If-Match、UUID Idempotency-Key；单次探测并原子更新健康与修订号，版本冲突 409；同键回放原四字段；不泄密钥/上游原文
 API-079,管理端·版本差异与对比实验（V3.0 新增）,GET,/admin/documents/{id}/versions/diff,比较两个正整数版本：新增/删除/变化块、条件差异、关联 FAQ 数,FR-A03,P1,G4,梁展榕,TODO,V3.0 新增接口
 API-081,管理端·版本差异与对比实验（V3.0 新增）,GET,/admin/experiments,按创建人/状态分页查看实验批次，区分 sandbox 与已解封 offline,FR-A13,P1,G4,王祎豪,TODO,V3.0 新增接口
 API-082,管理端·版本差异与对比实验（V3.0 新增）,POST,/admin/experiments,提交固定条件与 B～F 至少两组；202 返回 runId 与状态,FR-A13,P1,G4,王祎豪,TODO,V3.0 新增接口；仅接受 B～F 至少两组，在线夹带 A 组返回 422（TC56，A 组只读展示归档离线结果）；运行前提供预计调用数/模型标识/费用上限

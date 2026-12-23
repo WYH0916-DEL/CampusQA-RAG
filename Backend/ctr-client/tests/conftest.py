@@ -10,18 +10,16 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.db.session import create_session_factory
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
-CTR_DB_URL = os.environ.get(
-    "A08_CTR_DATABASE_URL",
-    "postgresql+asyncpg://campusqa:campusqa@localhost:55432/campusqa_ctr_test",
-)
 
 
 def run_alembic(database_url: str, *args: str) -> None:
-    env = {**os.environ, "DATABASE_URL": database_url}
+    env = {**os.environ, "CAMPUSQA_MIGRATION_DATABASE_URL": database_url}
     subprocess.run(
         [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), *args],
         cwd=str(BACKEND_DIR),
@@ -32,19 +30,24 @@ def run_alembic(database_url: str, *args: str) -> None:
     )
 
 
-@pytest.fixture(scope="session", autouse=True)
-def migrated_database() -> None:
-    run_alembic(CTR_DB_URL, "upgrade", "head")
+@pytest.fixture(scope="session")
+def migrated_database() -> str:
+    database_url = os.environ.get("A08_CTR_DATABASE_URL", "")
+    if not database_url.strip():
+        pytest.skip("A08_CTR_DATABASE_URL requires a dedicated model-route test database")
+    run_alembic(database_url, "upgrade", "head")
+    return database_url
 
 
 @pytest.fixture
-async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = create_async_engine(CTR_DB_URL, pool_pre_ping=True)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    async with factory() as session:
-        await session.execute(text("TRUNCATE model_routes RESTART IDENTITY"))
-        await session.commit()
+async def session_factory(
+    migrated_database: str,
+) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    factory = create_session_factory(migrated_database)
+    engine = factory.kw["bind"]
     try:
+        async with factory.begin() as session:
+            await session.execute(text("TRUNCATE model_routes RESTART IDENTITY"))
         yield factory
     finally:
         await engine.dispose()

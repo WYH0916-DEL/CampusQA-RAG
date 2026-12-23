@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -21,7 +22,7 @@ from campusqa_shared.model_route_rules import (
     RouteHealthView,
     RouteRuleError,
     assert_last_effective_route,
-    ensure_api_key_ref_configured,
+    resolve_registered_model_key,
     validate_api_key_ref_format,
     validate_priority_value,
     validate_provider,
@@ -33,6 +34,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.db.operations import (
+    Operation,
+    append_model_route_audit,
+    fail_operation,
+    finish_operation,
+    read_probe_result,
+    reserve_operation,
+)
 from app.modules.model_routes.schemas import (
     ModelRouteCreate,
     ModelRouteOut,
@@ -53,18 +62,17 @@ _LOCK_TABLE_SQL = text("LOCK TABLE model_routes IN SHARE ROW EXCLUSIVE MODE")
 
 
 def _to_app_error(exc: RouteRuleError) -> AppError:
-    details = (
-        [{"field": exc.field, "message": exc.safe_message}] if exc.field else None
-    )
+    details = [{"field": exc.field, "message": exc.safe_message}] if exc.field else None
     return AppError(exc.status_code, exc.code, exc.safe_message, details)
 
 
 def parse_route_id(raw: str) -> int:
     value = raw.strip()
-    if not _DECIMAL_ID.fullmatch(value):
+    digits = value.lstrip("0")
+    if not _DECIMAL_ID.fullmatch(value) or not 1 <= len(digits) <= 19:
         raise AppError(404, "NOT_FOUND", "模型路由不存在")
-    parsed = int(value)
-    if parsed < 1 or parsed > _MAX_BIGINT:
+    parsed = int(digits)
+    if parsed > _MAX_BIGINT:
         raise AppError(404, "NOT_FOUND", "模型路由不存在")
     return parsed
 
@@ -75,7 +83,7 @@ def parse_if_match(value: str | None) -> int:
             400,
             "BAD_REQUEST",
             "缺少 If-Match 请求头",
-            [{"field": "If-Match", "message": "必须携带正整数 revision，如 \"3\""}],
+            [{"field": "If-Match", "message": '必须携带正整数 revision，如 "3"'}],
         )
     token = value.strip()
     if len(token) >= 2 and token.startswith('"') and token.endswith('"'):
@@ -87,16 +95,13 @@ def parse_if_match(value: str | None) -> int:
             "If-Match 必须为正整数版本号",
             [{"field": "If-Match", "message": "允许正整数字符串或带双引号的正整数"}],
         )
-    revision = int(token)
-    if revision < 1 or revision > MAX_INT32:
+    digits = token.lstrip("0")
+    if not 1 <= len(digits) <= 10:
+        raise AppError(400, "BAD_REQUEST", "If-Match 版本号超出有效范围")
+    revision = int(digits)
+    if revision > MAX_INT32:
         raise AppError(400, "BAD_REQUEST", "If-Match 版本号超出有效范围")
     return revision
-
-
-def validate_idempotency_key_header(value: str | None) -> None:
-    # operation_keys 表尚未在仓库落地：仅做格式边界校验，不伪造幂等回放结果。
-    if value is not None and (not value.strip() or len(value) > 128):
-        raise AppError(400, "BAD_REQUEST", "Idempotency-Key 格式非法")
 
 
 def route_to_out(row: ModelRoute) -> ModelRouteOut:
@@ -121,14 +126,8 @@ def _build_probe_route(
     model_name: str,
     api_key_ref: str,
     priority: int,
-    environ: dict[str, str] | None = None,
 ) -> LlmRouteConfig:
-    env = os.environ if environ is None else environ
-    key = env.get(api_key_ref, "")
-    if not key.strip():
-        raise RouteRuleError(
-            422, "INVALID_ROUTE", f"环境变量 {api_key_ref} 未配置或为空", field="apiKeyRef"
-        )
+    key = resolve_registered_model_key(api_key_ref, base_url)
     return LlmRouteConfig(
         name=name,
         base_url=base_url,
@@ -165,43 +164,37 @@ async def probe_route_once(
             transport=transport,
         )
         try:
-            await asyncio.wait_for(
+            completion = await asyncio.wait_for(
                 client.complete(
                     messages=[{"role": "user", "content": SELF_CHECK_PROMPT}],
                     temperature=0.0,
                     max_tokens=SELF_CHECK_MAX_TOKENS,
                     read_timeout=timeout_seconds,
                 ),
-                timeout=timeout_seconds + 1.0,
+                timeout=timeout_seconds,
             )
         finally:
             await client.aclose()
         elapsed = max(0, round((time.monotonic() - started) * 1000))
-        return True, elapsed, None
+        if completion.text.strip():
+            return True, elapsed, None
+        return False, elapsed, "LLM_UNAVAILABLE"
     except RouteRuleError:
         elapsed = max(0, round((time.monotonic() - started) * 1000))
         return False, elapsed, "INVALID_ROUTE"
     except LlmConfigurationError as exc:
         elapsed = max(0, round((time.monotonic() - started) * 1000))
-        logger.info(
-            "model route probe config failure route=%s category=%s", route.name, exc.category
-        )
+        logger.info("model route probe configuration code=INVALID_ROUTE category=%s", exc.category)
         return False, elapsed, "INVALID_ROUTE"
     except (LlmError, httpx.HTTPError, TimeoutError) as exc:
         elapsed = max(0, round((time.monotonic() - started) * 1000))
         code = exc.code if isinstance(exc, LlmError) else "LLM_UNAVAILABLE"
         category = exc.category if isinstance(exc, LlmError) else "transport"
-        logger.info(
-            "model route probe failed route=%s code=%s category=%s", route.name, code, category
-        )
+        logger.info("model route probe failed code=%s category=%s", code, category)
         return False, elapsed, code
     except Exception as exc:  # noqa: BLE001 - 探测契约要求任何上游异常均转为 healthy=false
         elapsed = max(0, round((time.monotonic() - started) * 1000))
-        logger.info(
-            "model route probe unexpected failure route=%s exc_type=%s",
-            route.name,
-            type(exc).__name__,
-        )
+        logger.info("model route probe failed code=LLM_UNAVAILABLE exc_type=%s", type(exc).__name__)
         return False, elapsed, "LLM_UNAVAILABLE"
 
 
@@ -222,7 +215,8 @@ def _validate_merged_fields(
             )
         clean_provider = validate_provider(provider)
         clean_base = validate_route_base_url(base_url)
-        clean_ref = ensure_api_key_ref_configured(api_key_ref)
+        clean_ref = validate_api_key_ref_format(api_key_ref)
+        resolve_registered_model_key(clean_ref, clean_base)
         clean_priority = validate_priority_value(priority, enabled=enabled)
     except RouteRuleError as exc:
         raise _to_app_error(exc) from exc
@@ -238,31 +232,113 @@ async def list_routes(session: AsyncSession) -> list[ModelRouteOut]:
     return [route_to_out(row) for row in rows]
 
 
+async def _assert_route_available(
+    session: AsyncSession,
+    *,
+    name: str,
+    priority: int,
+    enabled: bool,
+    exclude_id: int | None = None,
+) -> None:
+    matches = ModelRoute.name == name
+    if enabled:
+        matches |= (ModelRoute.priority == priority) & ModelRoute.enabled.is_(True)
+    query = select(ModelRoute.id).where(matches).limit(1)
+    if exclude_id is not None:
+        query = query.where(ModelRoute.id != exclude_id)
+    if await session.scalar(query) is not None:
+        raise AppError(409, "ROUTE_CONFLICT", "路由名称或启用路由 priority 已存在冲突")
+
+
+def _revision_conflict(current_revision: int) -> AppError:
+    return AppError(
+        409, "REVISION_CONFLICT", "路由版本已变化，请刷新后重试", {"revision": current_revision}
+    )
+
+
+def _require_revision(expected: int, current: int) -> None:
+    if expected != current:
+        raise _revision_conflict(current)
+    if current == MAX_INT32:
+        raise AppError(409, "INVALID_TRANSITION", "路由修订号已达上限")
+
+
+@asynccontextmanager
+async def _release_on_failure(
+    session: AsyncSession, operation: Operation, request_id: str
+) -> AsyncIterator[None]:
+    try:
+        yield
+    except (Exception, asyncio.CancelledError):
+        try:
+            await fail_operation(session, operation)
+        except Exception:
+            logger.warning("model route operation cleanup failed request_id=%s", request_id)
+        raise
+
+
 async def create_route(
     session: AsyncSession,
     body: ModelRouteCreate,
     *,
-    actor_id: str,
+    actor_id: int,
+    path: str,
+    idempotency_key: str,
     request_id: str,
     timeout_seconds: float,
     transport: httpx.AsyncBaseTransport | None,
 ) -> ModelRouteOut:
-    try:
-        validate_api_key_ref_format(body.api_key_ref)
-        validate_priority_value(body.priority, enabled=body.enabled)
-        clean_name, clean_provider, clean_base, clean_ref, clean_priority = _validate_merged_fields(
-            name=body.name,
-            provider=body.provider,
-            base_url=body.base_url,
-            api_key_ref=body.api_key_ref,
-            priority=body.priority,
-            enabled=body.enabled,
+    operation = await reserve_operation(
+        session,
+        actor_id=actor_id,
+        path=path,
+        key=idempotency_key,
+        payload=body.model_dump(by_alias=True),
+    )
+    if operation.status == "done":
+        async with session.begin():
+            row = await session.get(ModelRoute, operation.result_ref)
+            if row is None:
+                raise AppError(404, "NOT_FOUND", "模型路由不存在")
+            return route_to_out(row)
+
+    async with _release_on_failure(session, operation, request_id):
+        return await _create_route(
+            session,
+            body,
+            operation=operation,
+            actor_id=actor_id,
+            request_id=request_id,
+            timeout_seconds=timeout_seconds,
+            transport=transport,
         )
-    except RouteRuleError as exc:
-        raise _to_app_error(exc) from exc
+
+
+async def _create_route(
+    session: AsyncSession,
+    body: ModelRouteCreate,
+    *,
+    operation: Operation,
+    actor_id: int,
+    request_id: str,
+    timeout_seconds: float,
+    transport: httpx.AsyncBaseTransport | None,
+) -> ModelRouteOut:
+    clean_name, clean_provider, clean_base, clean_ref, clean_priority = _validate_merged_fields(
+        name=body.name,
+        provider=body.provider,
+        base_url=body.base_url,
+        api_key_ref=body.api_key_ref,
+        priority=body.priority,
+        enabled=body.enabled,
+    )
 
     health_status = "unknown"
     if body.enabled:
+        async with session.begin():
+            await _assert_route_available(
+                session, name=clean_name, priority=clean_priority, enabled=True
+            )
         # 外部模型探测在数据库写事务外执行（05 事务边界规范）；探测失败整次不落库。
         route_cfg = _build_probe_route(
             name=clean_name,
@@ -286,18 +362,9 @@ async def create_route(
     try:
         async with session.begin():
             await session.execute(_LOCK_TABLE_SQL)
-            duplicate = await session.scalar(
-                select(ModelRoute.id).where(
-                    (ModelRoute.name == clean_name)
-                    | (
-                        (ModelRoute.priority == clean_priority)
-                        & (ModelRoute.enabled.is_(True))
-                        & (body.enabled is True)
-                    )
-                )
+            await _assert_route_available(
+                session, name=clean_name, priority=clean_priority, enabled=body.enabled
             )
-            if duplicate is not None:
-                raise AppError(409, "ROUTE_CONFLICT", "路由名称或启用路由 priority 已存在冲突")
 
             row = ModelRoute(
                 name=clean_name,
@@ -312,19 +379,21 @@ async def create_route(
             session.add(row)
             await session.flush()
             await session.refresh(row)
+            await append_model_route_audit(
+                session,
+                actor_id=actor_id,
+                action="create",
+                target_id=row.id,
+                request_id=request_id,
+                detail={"before": None, "after": _audit_summary(row)},
+            )
+            await finish_operation(session, operation, result_ref=row.id)
     except IntegrityError as exc:
-        raise AppError(409, "ROUTE_CONFLICT", "路由名称或启用优先级违反唯一约束") from exc
+        if getattr(exc.orig, "sqlstate", None) == "23505":
+            raise AppError(409, "ROUTE_CONFLICT", "路由名称或启用优先级违反唯一约束") from exc
+        raise
 
-    logger.info(
-        "audit action=model_route.create actor=%s route_id=%s priority=%s enabled=%s "
-        "api_key_ref=%s request_id=%s",
-        actor_id,
-        row.id,
-        row.priority,
-        row.enabled,
-        row.api_key_ref,
-        request_id,
-    )
+    logger.info("model route create committed request_id=%s", request_id)
     return route_to_out(row)
 
 
@@ -340,6 +409,7 @@ class _RouteSnapshot:
     enabled: bool
     health_status: str
     revision: int
+    updated_at: datetime
 
 
 def _snapshot(row: ModelRoute) -> _RouteSnapshot:
@@ -354,7 +424,17 @@ def _snapshot(row: ModelRoute) -> _RouteSnapshot:
         enabled=row.enabled,
         health_status=row.health_status,
         revision=row.revision,
+        updated_at=row.updated_at,
     )
+
+
+def _audit_summary(row: ModelRoute | _RouteSnapshot) -> dict[str, bool | int | str]:
+    return {
+        "enabled": row.enabled,
+        "priority": row.priority,
+        "healthStatus": row.health_status,
+        "revision": row.revision,
+    }
 
 
 async def update_route(
@@ -363,7 +443,7 @@ async def update_route(
     body: ModelRoutePatch,
     *,
     if_match: str | None,
-    actor_id: str,
+    actor_id: int,
     request_id: str,
     timeout_seconds: float,
     transport: httpx.AsyncBaseTransport | None,
@@ -375,8 +455,7 @@ async def update_route(
         current = _snapshot(current_row) if current_row is not None else None
     if current is None:
         raise AppError(404, "NOT_FOUND", "模型路由不存在")
-    if current.revision != expected_revision:
-        raise AppError(409, "REVISION_CONFLICT", "路由版本已变化，请刷新后重试")
+    _require_revision(expected_revision, current.revision)
 
     merged = {
         "name": body.name if "name" in body.model_fields_set else current.name,
@@ -400,16 +479,19 @@ async def update_route(
         enabled=bool(merged["enabled"]),
     )
 
-    connection_fields_changed = any(
-        field in body.model_fields_set
-        and merged[field] != getattr(current, field)
-        for field in ("base_url", "model_name", "api_key_ref")
+    enabled = bool(merged["enabled"])
+    connection_fields_changed = (
+        clean_provider != current.provider
+        or clean_base != current.base_url
+        or merged["model_name"] != current.model_name
+        or clean_ref != current.api_key_ref
     )
-    needs_probe = bool(
-        merged["enabled"]
-        and (not current.enabled or connection_fields_changed or current.health_status != "healthy")
-    )
+    needs_probe = enabled and (not current.enabled or connection_fields_changed)
     if needs_probe:
+        async with session.begin():
+            await _assert_route_available(
+                session, name=clean_name, priority=clean_priority, enabled=True, exclude_id=route_id
+            )
         route_cfg = _build_probe_route(
             name=clean_name,
             base_url=clean_base,
@@ -427,12 +509,6 @@ async def update_route(
                 "启用或关键连接参数变更前的连通性探测未通过，既有配置与健康状态保持不变",
                 [{"field": "enabled", "message": "连通性验证通过后才可启用"}],
             )
-        target_health = "healthy"
-    elif connection_fields_changed:
-        # 关键连接参数改变但保持停用：旧健康状态不得继续为新地址背书。
-        target_health = "unknown"
-    else:
-        target_health = current.health_status
 
     values = {
         "name": clean_name,
@@ -441,39 +517,37 @@ async def update_route(
         "model_name": merged["model_name"],
         "api_key_ref": clean_ref,
         "priority": clean_priority,
-        "enabled": merged["enabled"],
-        "health_status": target_health,
+        "enabled": enabled,
     }
 
     try:
         async with session.begin():
             await session.execute(_LOCK_TABLE_SQL)
-            # 表锁释放后重新读取目标行与全表健康视图，避免并发竞态使用过期快照。
+            # 获得写锁后读取当前版本和健康状态。
             locked_row = await session.scalar(
-                select(ModelRoute).where(ModelRoute.id == route_id).execution_options(
-                    populate_existing=True
-                )
+                select(ModelRoute)
+                .where(ModelRoute.id == route_id)
+                .execution_options(populate_existing=True)
             )
             if locked_row is None:
                 raise AppError(404, "NOT_FOUND", "模型路由不存在")
-            if locked_row.revision != expected_revision:
-                raise AppError(409, "REVISION_CONFLICT", "路由版本已变化，请刷新后重试")
+            _require_revision(expected_revision, locked_row.revision)
+            if locked_row.updated_at != current.updated_at:
+                raise _revision_conflict(locked_row.revision)
 
-            conflict = await session.scalar(
-                select(ModelRoute.id).where(
-                    ModelRoute.id != route_id,
-                    (
-                        (ModelRoute.name == clean_name)
-                        | (
-                            (ModelRoute.priority == clean_priority)
-                            & (ModelRoute.enabled.is_(True))
-                            & (bool(merged["enabled"]))
-                        )
-                    ),
-                )
+            await _assert_route_available(
+                session,
+                name=clean_name,
+                priority=clean_priority,
+                enabled=enabled,
+                exclude_id=route_id,
             )
-            if conflict is not None:
-                raise AppError(409, "ROUTE_CONFLICT", "路由名称或启用路由 priority 已存在冲突")
+
+            target_health = locked_row.health_status
+            if connection_fields_changed:
+                target_health = "healthy" if needs_probe else "unknown"
+            elif needs_probe:
+                target_health = "healthy"
 
             all_rows = (
                 await session.scalars(select(ModelRoute).order_by(ModelRoute.id.asc()))
@@ -485,7 +559,7 @@ async def update_route(
             after = [
                 RouteHealthView(
                     id=r.id,
-                    enabled=bool(merged["enabled"]) if r.id == route_id else r.enabled,
+                    enabled=enabled if r.id == route_id else r.enabled,
                     health_status=target_health if r.id == route_id else r.health_status,
                 )
                 for r in all_rows
@@ -495,38 +569,96 @@ async def update_route(
             except RouteRuleError as exc:
                 raise _to_app_error(exc) from exc
 
-            result = await session.execute(
+            audit_before = _audit_summary(locked_row)
+            updated = await session.scalar(
                 update(ModelRoute)
                 .where(
                     ModelRoute.id == route_id,
                     ModelRoute.revision == expected_revision,
                 )
-                .values(**values, revision=ModelRoute.revision + 1, updated_at=func.now())
+                .values(
+                    **values,
+                    health_status=target_health,
+                    revision=ModelRoute.revision + 1,
+                    updated_at=func.now(),
+                )
+                .returning(ModelRoute)
+                .execution_options(populate_existing=True)
             )
-            if result.rowcount != 1:  # type: ignore[attr-defined]
-                raise AppError(409, "REVISION_CONFLICT", "路由版本已变化，请刷新后重试")
+            if updated is None:
+                raise _revision_conflict(locked_row.revision)
+            saved = route_to_out(updated)
+            await append_model_route_audit(
+                session,
+                actor_id=actor_id,
+                action="update",
+                target_id=route_id,
+                request_id=request_id,
+                detail={
+                    "before": audit_before,
+                    "after": _audit_summary(updated),
+                    "changedFields": sorted(body.model_dump(by_alias=True, exclude_unset=True)),
+                },
+            )
     except IntegrityError as exc:
-        raise AppError(409, "ROUTE_CONFLICT", "路由名称或启用优先级违反唯一约束") from exc
+        if getattr(exc.orig, "sqlstate", None) == "23505":
+            raise AppError(409, "ROUTE_CONFLICT", "路由名称或启用优先级违反唯一约束") from exc
+        raise
 
-    fresh = await session.get(ModelRoute, route_id, populate_existing=True)
-    assert fresh is not None
-    logger.info(
-        "audit action=model_route.update actor=%s route_id=%s fields=%s api_key_ref=%s "
-        "revision=%s request_id=%s",
-        actor_id,
-        fresh.id,
-        sorted(body.model_fields_set),
-        fresh.api_key_ref,
-        fresh.revision,
-        request_id,
-    )
-    return route_to_out(fresh)
+    logger.info("model route update committed request_id=%s", request_id)
+    return saved
 
 
 async def run_route_test(
     session: AsyncSession,
     route_id: int,
     *,
+    actor_id: int,
+    path: str,
+    idempotency_key: str,
+    if_match: str | None,
+    request_id: str,
+    timeout_seconds: float,
+    transport: httpx.AsyncBaseTransport | None,
+) -> ModelRouteTestOut:
+    expected_revision = parse_if_match(if_match)
+    operation = await reserve_operation(
+        session,
+        actor_id=actor_id,
+        path=path,
+        key=idempotency_key,
+        payload={"revision": expected_revision},
+    )
+    if operation.status == "done":
+        if operation.result_ref is None:
+            raise AppError(503, "UNAVAILABLE", "模型路由探测记录暂不可用")
+        async with session.begin():
+            saved = await read_probe_result(
+                session, actor_id=actor_id, audit_id=operation.result_ref, target_id=route_id
+            )
+            return ModelRouteTestOut.model_validate(saved)
+
+    async with _release_on_failure(session, operation, request_id):
+        return await _run_route_test(
+            session,
+            route_id,
+            expected_revision=expected_revision,
+            operation=operation,
+            actor_id=actor_id,
+            request_id=request_id,
+            timeout_seconds=timeout_seconds,
+            transport=transport,
+        )
+
+
+async def _run_route_test(
+    session: AsyncSession,
+    route_id: int,
+    *,
+    expected_revision: int,
+    operation: Operation,
+    actor_id: int,
+    request_id: str,
     timeout_seconds: float,
     transport: httpx.AsyncBaseTransport | None,
 ) -> ModelRouteTestOut:
@@ -535,6 +667,7 @@ async def run_route_test(
         row = _snapshot(row_obj) if row_obj is not None else None
     if row is None:
         raise AppError(404, "NOT_FOUND", "模型路由不存在")
+    _require_revision(expected_revision, row.revision)
 
     error_code: str | None = None
     try:
@@ -545,35 +678,61 @@ async def run_route_test(
             api_key_ref=row.api_key_ref,
             priority=row.priority,
         )
-    except RouteRuleError as exc:
+    except RouteRuleError:
         error_code = "INVALID_ROUTE"
-        logger.info(
-            "model route test invalid config route_id=%s field=%s", row.id, exc.field
-        )
+        logger.info("model route test invalid configuration request_id=%s", request_id)
         healthy, latency_ms = False, 0
     else:
         healthy, latency_ms, error_code = await probe_route_once(
             route_cfg, timeout_seconds=timeout_seconds, transport=transport
         )
 
-    next_health = "healthy" if healthy else "unhealthy"
-    async with session.begin():
-        await session.execute(
-            update(ModelRoute)
-            .where(ModelRoute.id == route_id)
-            .values(health_status=next_health, updated_at=func.now())
-        )
-
-    logger.info(
-        "audit action=model_route.test route_id=%s healthy=%s error_code=%s latency_ms=%s",
-        route_id,
-        healthy,
-        error_code,
-        latency_ms,
-    )
-    return ModelRouteTestOut(
+    result = ModelRouteTestOut(
         healthy=healthy,
         latency_ms=max(0, latency_ms),
         checked_at=datetime.now(UTC).isoformat(),
         error_code=error_code,
     )
+    next_health = "healthy" if healthy else "unhealthy"
+    async with session.begin():
+        updated = await session.scalar(
+            update(ModelRoute)
+            .where(
+                ModelRoute.id == route_id,
+                ModelRoute.revision == expected_revision,
+                ModelRoute.updated_at == row.updated_at,
+            )
+            .values(
+                health_status=next_health, revision=ModelRoute.revision + 1, updated_at=func.now()
+            )
+            .returning(ModelRoute)
+            .execution_options(populate_existing=True)
+        )
+        if updated is None:
+            current_revision = await session.scalar(
+                select(ModelRoute.revision).where(ModelRoute.id == route_id)
+            )
+            if current_revision is None:
+                raise AppError(404, "NOT_FOUND", "模型路由不存在")
+            raise _revision_conflict(current_revision)
+        audit_id = await append_model_route_audit(
+            session,
+            actor_id=actor_id,
+            action="test",
+            target_id=route_id,
+            request_id=request_id,
+            detail={
+                **result.model_dump(by_alias=True),
+                "before": _audit_summary(row),
+                "after": _audit_summary(updated),
+            },
+        )
+        await finish_operation(session, operation, result_ref=audit_id)
+
+    logger.info(
+        "model route test committed error_code=%s latency_ms=%s request_id=%s",
+        error_code,
+        latency_ms,
+        request_id,
+    )
+    return result

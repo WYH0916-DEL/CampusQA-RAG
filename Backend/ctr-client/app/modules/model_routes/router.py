@@ -7,6 +7,8 @@ from fastapi import APIRouter, Depends, Header, Path, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AdminPrincipal, require_admin_principal
+from app.core.errors import AppError
+from app.db.operations import parse_idempotency_key
 from app.db.session import get_db_session
 from app.modules.model_routes.schemas import (
     ModelRouteCreate,
@@ -22,7 +24,6 @@ from app.modules.model_routes.service import (
     parse_route_id,
     run_route_test,
     update_route,
-    validate_idempotency_key_header,
 )
 
 router = APIRouter(
@@ -41,6 +42,11 @@ def get_probe_timeout(request: Request) -> float:
 
     custom = getattr(request.app.state, "llm_self_check_timeout_seconds", None)
     return float(custom) if custom is not None else get_settings().llm_self_check_timeout_seconds
+
+
+def _require_single_header(request: Request, name: str) -> None:
+    if len(request.headers.getlist(name)) > 1:
+        raise AppError(400, "BAD_REQUEST", f"{name} 请求头只能提供一次")
 
 
 @router.get("", response_model=ModelRouteListOut)
@@ -65,14 +71,16 @@ async def post_model_route(
 
     启用前连通性验证：enabled=true 时在写事务外先做单次连通探测，失败返回 409 NOT_READY 并回滚。
     priority=1 保留给环境变量主路由；启用 priority 冲突或名称冲突返回 409 ROUTE_CONFLICT。
-    Idempotency-Key 仅做可选格式边界校验；统一幂等存储依赖尚未落地的 operation_keys 表。
+    须携带 UUID Idempotency-Key，成功登记可在 24 小时内回放。
     """
 
-    validate_idempotency_key_header(idempotency_key)
+    _require_single_header(request, "Idempotency-Key")
     return await create_route(
         session,
         body,
-        actor_id=principal.subject,
+        actor_id=int(principal.subject),
+        path=request.scope["route"].path,
+        idempotency_key=parse_idempotency_key(idempotency_key),
         request_id=str(request.state.request_id),
         timeout_seconds=get_probe_timeout(request),
         transport=get_probe_transport(request),
@@ -96,13 +104,14 @@ async def patch_model_route(
     不得停用最后一条有效主路由（409 INVALID_TRANSITION）。
     """
 
+    _require_single_header(request, "If-Match")
     parsed_id = parse_route_id(id)
     return await update_route(
         session,
         parsed_id,
         body,
         if_match=if_match,
-        actor_id=principal.subject,
+        actor_id=int(principal.subject),
         request_id=str(request.state.request_id),
         timeout_seconds=get_probe_timeout(request),
         transport=get_probe_transport(request),
@@ -111,19 +120,27 @@ async def patch_model_route(
 
 @router.post("/{id}/test", response_model=ModelRouteTestOut)
 async def post_model_route_test(
+    body: RouteTestRequest,
     request: Request,
     principal: AdminPrincipal,
     session: Annotated[AsyncSession, Depends(get_db_session)],
     id: str = Path(description="十进制字符串路由 ID"),
-    body: RouteTestRequest | None = None,
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
 ) -> ModelRouteTestOut:
-    "API-078：仅 POST（D-01），空对象请求体。200 返回 healthy/latencyMs/checkedAt/errorCode。"
+    "API-078：空对象，带 If-Match 与 UUID Idempotency-Key，符合版本时单次探测并记入结果。"
 
-    validate_idempotency_key_header(idempotency_key)
+    _require_single_header(request, "Idempotency-Key")
+    _require_single_header(request, "If-Match")
+    route_id = parse_route_id(id)
     return await run_route_test(
         session,
-        parse_route_id(id),
+        route_id,
+        actor_id=int(principal.subject),
+        path=request.scope["route"].path.replace("{id}", str(route_id)),
+        idempotency_key=parse_idempotency_key(idempotency_key),
+        if_match=if_match,
+        request_id=str(request.state.request_id),
         timeout_seconds=get_probe_timeout(request),
         transport=get_probe_transport(request),
     )

@@ -49,7 +49,6 @@ const auth = useAuthStore()
 const route = useRoute()
 
 const session = ref<ChatSession | null>(null)
-const draft = ref('')
 const inputEl = ref<HTMLTextAreaElement | null>(null)
 const messagesEl = ref<HTMLElement | null>(null)
 const generating = ref(false)
@@ -66,10 +65,15 @@ const currentRequestId = ref<string | null>(null)
 
 let streamController: AbortController | null = null
 let streamSequence = 0
+let sessionRequestKey: string | null = null
 
 const routeSessionId = computed(() => {
   const value = route.params.sessionId
   return typeof value === 'string' && value ? value : null
+})
+const draft = computed({
+  get: () => auth.getChatDraft(routeSessionId.value ?? ''),
+  set: (value: string) => auth.setChatDraft(routeSessionId.value ?? '', value),
 })
 
 async function loadSession(): Promise<ChatSession | null> {
@@ -109,9 +113,17 @@ watch(data, (value) => {
 watch(
   routeSessionId,
   (id) => {
+    streamSequence += 1
+    streamController?.abort()
+    streamController = null
+    generating.value = false
+    currentRequestId.value = null
+    sessionRequestKey = null
+    focusedMessageId.value = null
+    selectedCitation.value = null
+    correctionTarget.value = null
     if (!id) {
       session.value = null
-      focusedMessageId.value = null
       return
     }
     if (auth.isPreview) {
@@ -146,8 +158,7 @@ function formatNow(): string {
 }
 
 function newRequestId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  return `req-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return crypto.randomUUID()
 }
 
 function scrollToBottom(behavior: ScrollBehavior = 'smooth'): void {
@@ -281,8 +292,13 @@ async function runPreviewTurn(target: ChatSession, assistant: ChatMessage, answe
   target.updatedAt = formatNow()
 }
 
-async function createRealSession(question: string): Promise<ChatSession> {
-  const payload = await apiPost<unknown>('/chat/sessions', { title: question.slice(0, 24) })
+async function createRealSession(question: string, signal: AbortSignal): Promise<ChatSession> {
+  sessionRequestKey ??= newRequestId()
+  const payload = await apiPost<unknown>('/chat/sessions', {}, {
+    headers: { 'Idempotency-Key': sessionRequestKey },
+    signal,
+  })
+  signal.throwIfAborted()
   const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
   const nested = record.session && typeof record.session === 'object' ? (record.session as Record<string, unknown>) : {}
   const id = record.id ?? record.sessionId ?? nested.id
@@ -292,7 +308,7 @@ async function createRealSession(question: string): Promise<ChatSession> {
   const now = formatNow()
   const created: ChatSession = {
     id,
-    title: typeof record.title === 'string' ? record.title : question.slice(0, 24),
+    title: typeof record.title === 'string' ? record.title : '新会话',
     isPinned: false,
     topicId: detectTopicId(question),
     createdAt: now,
@@ -300,6 +316,7 @@ async function createRealSession(question: string): Promise<ChatSession> {
     preview: question,
     messages: [],
   }
+  sessionRequestKey = null
   session.value = created
   return session.value ?? created
 }
@@ -311,12 +328,22 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
     ElMessage.warning('问题不能超过 500 个字符')
     return
   }
-  draft.value = ''
+  const draftKey = routeSessionId.value ?? ''
+  const draftOwner = auth.user?.id
+  const clearSentDraft = () => {
+    if (!existingUserMessage && auth.user?.id === draftOwner && auth.getChatDraft(draftKey) === rawQuestion) {
+      auth.setChatDraft(draftKey, '')
+    }
+  }
+  const controller = new AbortController()
+  streamController = controller
+  const localSequence = ++streamSequence
+  generating.value = true
   let target = session.value
   const wasNewSession = !target
   try {
     if (!target) {
-      target = auth.isPreview ? await createPreviewSession(question) : await createRealSession(question)
+      target = auth.isPreview ? await createPreviewSession(question) : await createRealSession(question, controller.signal)
     }
     if (!existingUserMessage) {
       target.messages.push(buildMessage(`user-${Date.now()}`, 'user', question, formatNow()))
@@ -334,13 +361,10 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
     target.preview = question
     target.updatedAt = now
     focusedMessageId.value = assistantId
-    generating.value = true
-    const controller = new AbortController()
-    streamController = controller
-    const localSequence = ++streamSequence
     scrollToBottom()
 
     if (auth.isPreview) {
+      clearSentDraft()
       const answer = scriptedAnswer(question)
       try {
         await runPreviewTurn(target, assistant, answer, controller.signal)
@@ -368,7 +392,9 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
         path: `/chat/sessions/${target.id}/messages`,
         body: { content: question, topicId: target.topicId ?? undefined, clientRequestId: requestId },
         signal: controller.signal,
+        onOpen: clearSentDraft,
         onEvent: (event) => {
+          if (localSequence !== streamSequence || controller.signal.aborted) return
           let payload: Record<string, unknown> = {}
           try {
             const parsed: unknown = JSON.parse(event.data)
@@ -435,15 +461,18 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
     }
     scrollToBottom()
   } catch (error) {
-    generating.value = false
-    notifyApiError(error, '创建会话')
+    if (localSequence === streamSequence) {
+      generating.value = false
+      streamController = null
+    }
+    if (!isAbortError(error)) notifyApiError(error, '创建会话')
   }
 }
 
 function quickAsk(question: string): void {
   if (generating.value) return
   draft.value = question
-  void sendQuestion(question)
+  inputEl.value?.focus()
 }
 
 function fillDraft(text: string): void {
@@ -599,7 +628,7 @@ onMounted(() => {
     session.value = previewSessions.value.find((item) => item.id === routeSessionId.value) ?? null
   }
   const initial = typeof route.query.q === 'string' ? route.query.q : ''
-  if (initial) {
+  if (initial && !draft.value) {
     draft.value = initial
     inputEl.value?.focus()
   }

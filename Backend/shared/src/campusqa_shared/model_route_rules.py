@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+import httpx
 
 from campusqa_shared.llm.llm_errors import LlmConfigurationError
-from campusqa_shared.llm.openai_chat import validate_base_url
+from campusqa_shared.llm.openai_chat import chat_completions_url, validate_base_url
 
 PROVIDER_WHITELIST: frozenset[str] = frozenset({"openai-compatible"})
 HEALTH_STATUSES: frozenset[str] = frozenset({"unknown", "healthy", "unhealthy"})
 API_KEY_REF_PATTERN = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 API_KEY_REF_MAX_LENGTH = 128
 RESERVED_PRIMARY_PRIORITY = 1
+MAX_ROUTE_PRIORITY = 2**31 - 1
 SELF_CHECK_PROMPT = "请只回复两个字：正常，不要任何解释。"
 SELF_CHECK_MAX_TOKENS = 8
 
@@ -75,35 +80,73 @@ def validate_api_key_ref_format(api_key_ref: str) -> str:
     return trimmed
 
 
-def ensure_api_key_ref_configured(
-    api_key_ref: str, environ: Mapping[str, str] | None = None
+def resolve_registered_model_key(
+    api_key_ref: str, base_url: str, environ: Mapping[str, str] | None = None
 ) -> str:
+    """只从部署环境中登记的密钥引用和目标地址组合读取凭据。"""
     env = os.environ if environ is None else environ
     ref = validate_api_key_ref_format(api_key_ref)
+    try:
+        registry = json.loads(env.get("CAMPUSQA_MODEL_ROUTE_KEYS") or "{}")
+    except ValueError:
+        registry = {}
+    approved_url = registry.get(ref) if isinstance(registry, dict) else None
+    if not isinstance(approved_url, str):
+        raise RouteRuleError(422, "INVALID_ROUTE", "模型密钥引用未登记", field="apiKeyRef")
+    if model_route_endpoint(approved_url) != model_route_endpoint(base_url):
+        raise RouteRuleError(422, "INVALID_ROUTE", "模型地址与登记地址不一致", field="baseUrl")
+
     value = env.get(ref, "")
     if not value or not value.strip():
         raise RouteRuleError(
             422,
             "INVALID_ROUTE",
-            f"环境变量 {ref} 未配置或为空",
+            "模型密钥引用未配置或为空",
             field="apiKeyRef",
         )
-    return ref
+    return value
 
 
-def validate_route_base_url(base_url: str) -> str:
+def _route_address(base_url: str) -> tuple[str, httpx.URL]:
     try:
-        return validate_base_url(base_url, route_name="route", model="")
+        clean_base = validate_base_url(base_url, route_name="route", model="")
     except LlmConfigurationError as exc:
         raise RouteRuleError(
             422, "INVALID_ROUTE", exc.safe_message, field="baseUrl"
-        ) from exc
+        ) from None
+
+    try:
+        if (
+            any(char in clean_base for char in "@?#")
+            or any(ord(char) < 32 or ord(char) == 127 for char in clean_base)
+            or urlsplit(clean_base).port == 0
+        ):
+            raise ValueError
+        endpoint = httpx.URL(chat_completions_url(clean_base))
+    except (httpx.InvalidURL, ValueError):
+        raise RouteRuleError(
+            422, "INVALID_ROUTE", "模型 Base URL 格式非法", field="baseUrl"
+        ) from None
+    return clean_base, endpoint
+
+
+def validate_route_base_url(base_url: str) -> str:
+    return _route_address(base_url)[0]
+
+
+def model_route_endpoint(base_url: str) -> httpx.URL:
+    """返回适配器实际请求的地址，供部署授权和同源检查使用。"""
+    return _route_address(base_url)[1]
 
 
 def validate_priority_value(priority: int, *, enabled: bool) -> int:
-    if isinstance(priority, bool) or not isinstance(priority, int) or priority <= 0:
+    if (
+        isinstance(priority, bool)
+        or not isinstance(priority, int)
+        or not 1 <= priority <= MAX_ROUTE_PRIORITY
+    ):
         raise RouteRuleError(
-            422, "VALIDATION_ERROR", "priority 必须为正整数", field="priority"
+            422, "VALIDATION_ERROR", f"priority 须在 1～{MAX_ROUTE_PRIORITY} 内", field="priority"
         )
     if enabled and priority == RESERVED_PRIMARY_PRIORITY:
         raise RouteRuleError(

@@ -1,15 +1,50 @@
 from __future__ import annotations
 
+import secrets
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
 import pytest
+from campusqa_platform.auth import AuthStore, User
+from campusqa_platform.tokens import encode_access_token
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.api.registry import ENDPOINTS
-from app.core.security import create_access_token
-from app.main import app
+from app.core.config import get_settings
+from app.main import app, create_app
 from app.schemas.rag_config import RAG_CONFIG_KEYS, RagConfig, parse_rag_config_submission
 
 client = TestClient(app)
+
+
+@pytest.fixture
+def authenticated_client(monkeypatch) -> Iterator[tuple[TestClient, AsyncMock, str]]:
+    secret = secrets.token_hex(32)
+    monkeypatch.setenv("JWT_SECRET", secret)
+    get_settings.cache_clear()
+    test_app = create_app()
+    store = AsyncMock(spec=AuthStore)
+    test_app.state.auth_store = store
+    try:
+        with TestClient(test_app) as test_client:
+            yield test_client, store, secret
+    finally:
+        get_settings.cache_clear()
+
+
+def _session_headers(user: User, secret: str) -> dict[str, str]:
+    issued_at = datetime.now(UTC).replace(microsecond=0)
+    token = encode_access_token(
+        user=user,
+        jti=uuid4(),
+        issued_at=issued_at,
+        expires_at=issued_at + timedelta(hours=8),
+        secret=secret,
+    )
+    return {"Authorization": f"Bearer {token}"}
 
 
 def _operations() -> list[tuple[str, str, dict]]:
@@ -41,31 +76,47 @@ def test_no_token_is_401_not_501() -> None:
     assert response.json()["code"] == "AUTH_EXPIRED"
 
 
-def test_regular_user_is_forbidden_on_admin_routes() -> None:
-    token = create_access_token("user-demo", role="user")
-    response = client.get(
-        "/api/v1/admin/documents", headers={"Authorization": f"Bearer {token}"}
+def test_regular_user_is_forbidden_on_admin_routes(authenticated_client) -> None:
+    test_client, store, secret = authenticated_client
+    account = User(id=1, username="demo01", role="user", nickname="学生甲")
+    store.resolve.return_value = account
+    response = test_client.post(
+        "/api/v1/admin/documents/upload", headers=_session_headers(account, secret)
     )
     assert response.status_code == 403
     assert response.json()["code"] == "FORBIDDEN"
+    assert response.json()["requestId"] == response.headers["X-Request-Id"]
 
 
-def test_admin_token_reaches_todo_handler() -> None:
-    token = create_access_token("admin-demo", role="admin")
-    response = client.get(
+def test_admin_token_reaches_todo_handler(authenticated_client) -> None:
+    test_client, store, secret = authenticated_client
+    account = User(id=3, username="admin", role="admin", nickname="管理员")
+    store.resolve.return_value = account
+    response = test_client.get(
         "/api/v1/admin/documents",
-        headers={"Authorization": f"Bearer {token}", "X-Request-Id": "req-admin-001"},
+        headers={**_session_headers(account, secret), "X-Request-Id": "req-admin-001"},
     )
     assert response.status_code == 501
-    assert response.headers["X-Request-Id"] == "req-admin-001"
+    assert response.headers["X-Request-Id"] != "req-admin-001"
     body = response.json()
     assert body["code"] == "NOT_IMPLEMENTED"
-    assert body["requestId"] == "req-admin-001"
+    assert body["requestId"] == response.headers["X-Request-Id"]
     assert body["details"] == {
         "apiId": "API-033",
         "status": "TODO",
         "purpose": ENDPOINTS[1]["purpose"],
     }
+
+
+def test_extant_token_requires_a_current_admin_login_session(authenticated_client) -> None:
+    test_client, store, secret = authenticated_client
+    account = User(id=3, username="admin", role="admin", nickname="管理员")
+    headers = _session_headers(account, secret)
+    store.resolve.return_value = None
+    assert test_client.get("/api/v1/admin/documents", headers=headers).status_code == 401
+
+    store.resolve.return_value = User(id=3, username="admin", role="user", nickname="普通用户")
+    assert test_client.get("/api/v1/admin/documents", headers=headers).status_code == 401
 
 
 def test_rag_config_has_exactly_the_seven_a07_keys() -> None:

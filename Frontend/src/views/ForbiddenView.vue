@@ -4,9 +4,18 @@ import { useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import { useAuthStore } from '@/stores/auth'
+import { notifyApiError } from '@/utils/feedback'
 
 const router = useRouter()
 const auth = useAuthStore()
+
+async function switchAccount(): Promise<void> {
+  try {
+    if (await auth.logout()) await router.replace({ name: 'login' })
+  } catch (error) {
+    notifyApiError(error, '切换账号')
+  }
+}
 </script>
 
 <template>
@@ -27,7 +36,7 @@ const auth = useAuthStore()
           <AppIcon name="chat" :size="17" />
           返回我的咨询空间
         </button>
-        <button type="button" class="btn btn-ghost" @click="auth.clearSession(); router.replace('/login')">
+        <button type="button" class="btn btn-ghost" :disabled="auth.signingOut" @click="switchAccount">
           <AppIcon name="logout" :size="17" />
           切换账号
         </button>

@@ -13,6 +13,7 @@ export interface RequestOptions {
   body?: unknown
   headers?: Record<string, string>
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  notifyUnauthorized?: boolean
   signal?: AbortSignal
 }
 
@@ -21,6 +22,7 @@ export class ApiError extends Error {
   readonly code: string
   readonly requestId: string | null
   readonly details?: unknown
+  readonly retryAfterSeconds: number | null
 
   constructor(
     status: number,
@@ -28,6 +30,7 @@ export class ApiError extends Error {
     message: string,
     requestId: string | null = null,
     details?: unknown,
+    retryAfterSeconds: number | null = null,
   ) {
     super(message)
     this.name = 'ApiError'
@@ -35,6 +38,7 @@ export class ApiError extends Error {
     this.code = code
     this.requestId = requestId
     this.details = details
+    this.retryAfterSeconds = retryAfterSeconds
   }
 }
 
@@ -46,11 +50,27 @@ function readStorage(key: string): string | null {
   }
 }
 
+let activeToken: string | null | undefined
+let sessionRequests = new AbortController()
+
 export function getStoredToken(): string | null {
-  return readStorage(AUTH_STORAGE_KEYS.token)
+  return activeToken === undefined ? readStorage(AUTH_STORAGE_KEYS.token) : activeToken
+}
+
+export function setActiveToken(token: string | null): void {
+  if (token !== getStoredToken()) {
+    sessionRequests.abort()
+    sessionRequests = new AbortController()
+  }
+  activeToken = token
+}
+
+export function authenticatedSignal(signal?: AbortSignal): AbortSignal {
+  return signal ? AbortSignal.any([signal, sessionRequests.signal]) : sessionRequests.signal
 }
 
 export function clearStoredAuth(): void {
+  setActiveToken(null)
   try {
     globalThis.localStorage?.removeItem(AUTH_STORAGE_KEYS.token)
     globalThis.localStorage?.removeItem(AUTH_STORAGE_KEYS.user)
@@ -69,7 +89,7 @@ function looksLikeErrorPayload(value: unknown): value is ApiErrorPayload {
   return typeof value === 'object' && value !== null
 }
 
-export async function createApiError(response: Response, notifyUnauthorized = false): Promise<ApiError> {
+export async function createApiError(response: Response, requestToken?: string): Promise<ApiError> {
   const requestId = response.headers.get('X-Request-Id')
   let payload: ApiErrorPayload = {}
   try {
@@ -89,12 +109,22 @@ export async function createApiError(response: Response, notifyUnauthorized = fa
       : `请求失败（HTTP ${response.status}）`
   const bodyRequestId = typeof payload.requestId === 'string' ? payload.requestId : null
 
-  if (response.status === 401 && notifyUnauthorized) {
+  if (response.status === 401 && code === 'AUTH_EXPIRED' && requestToken && requestToken === getStoredToken()) {
     clearStoredAuth()
     globalThis.dispatchEvent(new CustomEvent('campusqa:unauthorized'))
   }
 
-  return new ApiError(response.status, code, message, bodyRequestId ?? requestId, payload.details)
+  const retryAfter = response.headers.get('Retry-After')
+  const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : 0
+  const retryAfterSeconds = Number.isSafeInteger(seconds) && seconds > 0 ? seconds : null
+  return new ApiError(
+    response.status,
+    code,
+    message,
+    bodyRequestId ?? requestId,
+    payload.details,
+    retryAfterSeconds,
+  )
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -116,21 +146,26 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     }
   }
 
-  const token = getStoredToken()
-  if (options.auth !== false && token) {
+  const token = options.auth === false ? null : getStoredToken()
+  if (token) {
     headers.set('Authorization', `Bearer ${token}`)
   }
 
   let response: Response
   try {
-    response = await fetch(apiUrl(path), { method, headers, body, signal: options.signal })
+    response = await fetch(apiUrl(path), {
+      method,
+      headers,
+      body,
+      signal: token ? authenticatedSignal(options.signal) : options.signal,
+    })
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
     throw new ApiError(0, 'NETWORK_ERROR', '无法连接后端服务，请确认服务已启动或稍后重试。')
   }
 
   if (!response.ok) {
-    throw await createApiError(response, Boolean(token) && options.auth !== false)
+    throw await createApiError(response, options.notifyUnauthorized === false ? undefined : token ?? undefined)
   }
   if (response.status === 204) return undefined as T
   return (await response.json()) as T

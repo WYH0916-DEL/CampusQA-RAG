@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+from campusqa_platform.auth import AuthStore
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -43,6 +44,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    app.state.auth_store = AuthStore(settings.database_url.get_secret_value())
     register_exception_handlers(app)
     app.add_middleware(
         CORSMiddleware,
@@ -62,7 +64,7 @@ def create_app() -> FastAPI:
             "docs": "/docs",
             "openapi": "/openapi.json",
             "liveness": "/livez",
-            "note": "模型路由 4 项接口已实现，其余管理端契约为 TODO；均依赖管理员 JWT。",
+            "note": "模型路由 4 项接口已接入，其余管理端契约为 TODO。所有接口检查管理员登录态。",
         }
 
     @app.get("/livez", include_in_schema=False)

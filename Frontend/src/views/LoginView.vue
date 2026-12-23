@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import AppIcon from '@/components/AppIcon.vue'
@@ -16,7 +16,11 @@ const errors = reactive({ username: '', password: '' })
 const submitError = ref('')
 const submitting = ref(false)
 const showPassword = ref(false)
+const usernameInput = ref<HTMLInputElement | null>(null)
 const passwordInput = ref<HTMLInputElement | null>(null)
+const retrySeconds = ref(0)
+let cooldownTimer: ReturnType<typeof setInterval> | undefined
+let retryAttempt: { username: string; id: string } | undefined
 
 const expiredNotice = computed(() => route.query.expired === '1')
 const previewNote = computed(() => (auth.isPreview ? '已进入预览会话' : ''))
@@ -24,29 +28,50 @@ const previewNote = computed(() => (auth.isPreview ? '已进入预览会话' : '
 function consumeNext(): string | null {
   const raw = route.query.next
   const value = Array.isArray(raw) ? raw[0] : raw
-  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return null
-  if (value === '/login' || value.startsWith('/login?')) return null
-  return value
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null
+  const target = router.resolve(value)
+  if (!target.meta.requiresAuth || (target.meta.role === 'admin' && !auth.isAdmin)) return null
+  return target.fullPath
 }
 
 function validate(): boolean {
   errors.username = form.username.trim() ? '' : '请输入账号'
-  errors.password = form.password.trim() ? '' : '请输入密码'
+  errors.password = form.password ? '' : '请输入密码'
   return !errors.username && !errors.password
 }
 
 async function submit(): Promise<void> {
+  if (submitting.value || retrySeconds.value > 0) return
   submitError.value = ''
-  if (!validate() || submitting.value) return
+  if (!validate()) {
+    await nextTick()
+    const firstInvalid = errors.username ? usernameInput : passwordInput
+    firstInvalid.value?.focus()
+    return
+  }
+  const username = form.username.trim()
+  const attemptId = retryAttempt?.username === username ? retryAttempt.id : globalThis.crypto?.randomUUID?.()
+  const expiredUserId = auth.expiredUserId
+  retryAttempt = undefined
   submitting.value = true
   try {
-    await auth.login(form.username.trim(), form.password)
-    await router.replace(consumeNext() || auth.homePath)
+    const account = await auth.login(username, form.password, attemptId)
+    const next = expiredUserId && expiredUserId !== account.id ? null : consumeNext()
+    await router.replace(next || auth.homePath)
   } catch (error) {
     form.password = ''
     if (error instanceof ApiError) {
-      if (error.status === 501 || error.code === 'NOT_IMPLEMENTED') {
-        submitError.value = '登录接口尚未实现（TODO · API-002）。后端脚手架目前会返回 501。'
+      if (attemptId && (error.code === 'NETWORK_ERROR' || [502, 503, 504].includes(error.status))) {
+        retryAttempt = { username, id: attemptId }
+      }
+      if (error.status === 429 && error.retryAfterSeconds) {
+        const retryAt = Date.now() + error.retryAfterSeconds * 1000
+        const updateCooldown = () => {
+          retrySeconds.value = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000))
+          if (retrySeconds.value === 0) clearInterval(cooldownTimer)
+        }
+        updateCooldown()
+        cooldownTimer = setInterval(updateCooldown, 1000)
       } else if (error.code === 'INVALID_CREDENTIALS') {
         submitError.value = '账号或密码有误，请重新输入。'
       } else {
@@ -65,6 +90,8 @@ async function submit(): Promise<void> {
   }
 }
 
+onBeforeUnmount(() => clearInterval(cooldownTimer))
+
 async function enterPreview(role: 'user' | 'admin'): Promise<void> {
   if (!auth.previewEnabled) return
   auth.enterPreview(role)
@@ -74,6 +101,7 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
 
 <template>
   <div class="login-page">
+    <a class="login-skip" href="#login-main">跳到登录表单</a>
     <section class="login-story" aria-label="CampusQA 简介">
       <div class="story-top">
         <BrandMark inverted />
@@ -115,20 +143,24 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
       </div>
     </section>
 
-    <section class="login-side">
+    <main id="login-main" class="login-side" tabindex="-1">
       <div class="login-card">
         <div class="mobile-brand">
           <BrandMark />
         </div>
         <span class="eyebrow">Welcome back</span>
         <h2>登录咨询空间</h2>
-        <p class="login-sub">使用校园账号进入。教师与管理员登录后进入运营管理空间。</p>
+        <p class="login-sub">使用项目发放的预置账号登录。</p>
 
         <div v-if="expiredNotice" class="notice notice--warn" role="status">
           <AppIcon name="clock" :size="17" />
           登录状态已失效，请重新登录。
         </div>
-        <div v-if="submitError" class="notice notice--danger" role="alert">
+        <div v-if="retrySeconds" class="notice notice--warn" role="status">
+          <AppIcon name="clock" :size="17" />
+          <span>{{ retrySeconds }} 秒后可重试登录。</span>
+        </div>
+        <div v-else-if="submitError" class="notice notice--danger" role="alert">
           <AppIcon name="alert-circle" :size="17" />
           <span>{{ submitError }}</span>
         </div>
@@ -140,13 +172,14 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
               <AppIcon name="user" :size="18" class="login-input__icon" />
               <input
                 id="login-username"
+                ref="usernameInput"
                 v-model="form.username"
                 class="input"
                 :class="{ 'is-invalid': errors.username }"
                 type="text"
                 name="username"
                 autocomplete="username"
-                placeholder="请输入学号 / 工号"
+                placeholder="请输入预置账号"
                 :aria-invalid="Boolean(errors.username)"
                 aria-describedby="login-username-error"
                 @blur="errors.username = form.username.trim() ? '' : '请输入账号'"
@@ -174,7 +207,7 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
                 placeholder="请输入密码"
                 :aria-invalid="Boolean(errors.password)"
                 aria-describedby="login-password-error"
-                @blur="errors.password = form.password.trim() ? '' : '请输入密码'"
+                @blur="errors.password = form.password ? '' : '请输入密码'"
               />
               <button
                 type="button"
@@ -189,7 +222,7 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
             <span v-if="errors.password" id="login-password-error" class="field-error">{{ errors.password }}</span>
           </label>
 
-          <button type="submit" class="btn btn-primary btn-lg login-submit" :disabled="submitting">
+          <button type="submit" class="btn btn-primary btn-lg login-submit" :disabled="submitting || retrySeconds > 0">
             <AppIcon v-if="submitting" name="refresh" :size="18" class="spin" />
             <AppIcon v-else name="arrow-right" :size="18" />
             {{ submitting ? '正在登录…' : '登录并进入' }}
@@ -198,7 +231,7 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
 
         <p class="login-help">
           <AppIcon name="info" :size="15" />
-          真实登录依赖 API-002（当前 TODO）。开发阶段可使用下方预览入口。
+          如需重置口令，请联系项目管理员。
         </p>
 
         <div v-if="auth.previewEnabled" class="preview-box">
@@ -222,7 +255,7 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
       </div>
 
       <p class="login-foot">CampusQA · 校园智能咨询系统 · 开发期基础框架</p>
-    </section>
+    </main>
   </div>
 </template>
 
@@ -231,6 +264,20 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
   min-height: 100vh;
+}
+
+.login-skip {
+  position: fixed;
+  z-index: 10;
+  inset: 1rem auto auto 1rem;
+  padding: 0.65rem 1rem;
+  transform: translateY(-200%);
+  color: #162920;
+  background: #fff;
+}
+
+.login-skip:focus {
+  transform: none;
 }
 
 .login-story {

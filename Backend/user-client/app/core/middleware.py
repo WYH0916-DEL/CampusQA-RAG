@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-import re
+import logging
 import secrets
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from starlette.datastructures import Headers, MutableHeaders
+from starlette.datastructures import MutableHeaders
+from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Scope
 
-_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+logger = logging.getLogger(__name__)
 
 
 class RequestIdMiddleware:
-    "复用安全的入站 X-Request-Id，否则分配新的不可推测标识。"
+    "为每个请求分配服务端请求号，覆盖流和异常响应。"
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -29,14 +30,26 @@ class RequestIdMiddleware:
             await self.app(scope, receive, send)
             return
 
-        inbound = Headers(scope=scope).get("x-request-id", "")
-        request_id = inbound if _REQUEST_ID.fullmatch(inbound) else secrets.token_hex(16)
+        request_id = secrets.token_hex(16)
         state: dict[str, Any] = scope.setdefault("state", {})
         state["request_id"] = request_id
+        response_started = False
 
         async def send_with_request_id(message: Message) -> None:
+            nonlocal response_started
             if message["type"] == "http.response.start":
+                response_started = True
                 MutableHeaders(scope=message)["X-Request-Id"] = request_id
             await send(message)
 
-        await self.app(scope, receive, send_with_request_id)
+        try:
+            await self.app(scope, receive, send_with_request_id)
+        except Exception:
+            if response_started:
+                raise
+            logger.error("Unexpected request failure requestId=%s code=INTERNAL", request_id)
+            response = JSONResponse(
+                {"code": "INTERNAL", "message": "服务内部错误", "requestId": request_id},
+                status_code=500,
+            )
+            await response(scope, receive, send_with_request_id)

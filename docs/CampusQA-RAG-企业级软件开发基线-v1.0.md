@@ -674,7 +674,7 @@
 |---|---|---|---|---|---|---|---|---|
 | G1-A | G1 | 王祎豪 | 曾谞炫 | 环境检查与 DeepSeek 脱敏连通样例 | 启动 | 待复核 | P0 | 2026-12-22 |
 | G1-B | G1 | 曾谞炫 | 梁展榕 | 登录、菜单与统一错误组件 | 启动 | 未开始 | P0 | 2026-12-22 |
-| G1-C | G1 | 梁展榕 | 王祎豪 | 数据库迁移、初始化账号和资源隔离 | 启动 | 未开始 | P0 | 2026-12-22 |
+| G1-C | G1 | 梁展榕 | 王祎豪 | 数据库迁移、初始化账号和资源隔离 | 启动 | 进行中 | P0 | 2026-12-22 |
 | G1-D | G1 | 廖沅恒 | 曾谞炫 | 定义个人中心与纠错请求模型，准备两账号隔离样例 | 启动 | 未开始 | P0 | 2026-12-22 |
 | G2-A | G2 | 王祎豪 | 曾谞炫 | 定义候选输入与可引用证据结构，复核政策边界 | G1 已验收 | 未开始 | P0 | 2026-12-23 |
 | G2-B | G2 | 曾谞炫 | 梁展榕 | 预览定位与审核交互公共组件（上传列表与块编辑界面由梁展榕实现） | G1 已验收 | 未开始 | P0 | 2026-12-23 |
@@ -853,15 +853,15 @@
 
 | 编号 | 方法 | 路径（相对 `/api/v1`） | 用途与关键约束 | 关联需求 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| API-001 | GET | `/health` | 公开探活；依赖未就绪返回 503，不暴露密钥/地址/堆栈 | 基础设施 | P0 | **TODO** |
+| API-001 | GET | `/health` | 公开探活；依赖未就绪返回 503，不暴露密钥/地址/堆栈 | 基础设施 | P0 | **已实现** |
 
 #### 认证与权限
 
 | 编号 | 方法 | 路径（相对 `/api/v1`） | 用途与关键约束 | 关联需求 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| API-002 | POST | `/auth/login` | 账号密码登录，签发 8 小时访问令牌 | FR-C01 | P0 | **TODO** |
-| API-003 | POST | `/auth/logout` | 立即撤销当前令牌，重复使用旧令牌 401 | FR-C01 | P0 | **TODO** |
-| API-004 | GET | `/auth/me` | 读取当前账号、角色与可访问范围 | FR-C02 | P0 | **TODO** |
+| API-002 | POST | `/auth/login` | 账号密码登录，签发 8 小时访问令牌 | FR-C01 | P0 | **已实现** |
+| API-003 | POST | `/auth/logout` | 立即撤销当前令牌，重复使用旧令牌 401 | FR-C01 | P0 | **已实现** |
+| API-004 | GET | `/auth/me` | 读取当前账号、角色与可访问范围 | FR-C02 | P0 | **已实现** |
 
 #### 会话与流式问答
 
@@ -978,10 +978,10 @@
 | API-072 | GET | `/admin/stats/overview` | 总览：提问量、活跃用户、成功/覆盖、主题分布等 | FR-A09 | P1 | **TODO** |
 | API-073 | GET | `/admin/stats/trends` | 按日/周返回提问量、成功数、覆盖率趋势 | FR-A09 | P1 | **TODO** |
 | API-074 | GET | `/admin/stats/satisfaction` | 赞/踩/未评及满意度（分母为有效投票） | FR-A09 | P1 | **TODO** |
-| API-075 | GET | `/admin/model-routes` | 按 priority 升序查看主备路由与健康状态 | FR-A08 | P1 | **TODO** |
-| API-076 | POST | `/admin/model-routes` | 登记路由；apiKeyRef 仅环境变量名，启用项 priority 不重复（priority=1 保留主路由） | FR-A08 | P1 | **TODO** |
-| API-077 | PATCH | `/admin/model-routes/{id}` | If-Match 修改路由；保护最后健康启用路由集合非空 | FR-A08 | P1 | **TODO** |
-| API-078 | POST | `/admin/model-routes/{id}/test` | 主动连通探测，返回 healthy、latencyMs、checkedAt、errorCode | FR-A08 | P1 | **TODO** |
+| API-075 | GET | `/admin/model-routes` | 按 priority 升序查看主备路由与健康状态 | FR-A08 | P1 | **已实现** |
+| API-076 | POST | `/admin/model-routes` | 登记路由；apiKeyRef 仅环境变量名，启用项 priority 不重复（priority=1 保留主路由） | FR-A08 | P1 | **已实现** |
+| API-077 | PATCH | `/admin/model-routes/{id}` | If-Match 修改路由；保护最后健康启用路由集合非空 | FR-A08 | P1 | **已实现** |
+| API-078 | POST | `/admin/model-routes/{id}/test` | 主动连通探测，返回 healthy、latencyMs、checkedAt、errorCode | FR-A08 | P1 | **已实现** |
 
 #### 管理端·版本差异与对比实验（V3.0 新增）
 
