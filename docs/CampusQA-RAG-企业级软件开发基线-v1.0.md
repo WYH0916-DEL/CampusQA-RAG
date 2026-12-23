@@ -7,19 +7,19 @@
 | 文档编号 / 版本 | CRAG-SDD-001 / v1.1（统一基线；文件名为兼容既有链接保留 v1.0） |
 | 业务基线 | CampusRAG V3.0（2026-12-22） |
 | 项目名称 | 基于大语言模型与检索增强生成（RAG）的校园智能咨询系统（CampusQA-RAG / CampusRAG） |
-| 文档状态 | 口径已统一，待组内评审签署；签署前作为开发、测试与验收的唯一工作基线 |
+| 文档状态 | 工程对齐稿，待组内评审签署；本次复核的规范依据是只读归档 CampusRAG v3.0，对齐稿中与归档冲突的未确认内容不得作为验收豁免 |
 | 基线快照日 | 2026-12-23（业务与任务原始快照 2026-12-22，统一修订日 2026-12-23） |
 | 适用对象 | 项目负责人、前端、后端、RAG、测试、答辩与验收人员 |
 | 编制依据 | 原始 01～07 号 Markdown 文档、08 号 Word 文档、V3.0 工作簿（任务、验收、场景、盲测、语料等分表） |
 
-> **使用约定**：本文件是项目唯一的规范性开发基线（SSOT）。`[基线]` 为必须遵循的约束；`[建议]` 为工程补充方案或参考区间，未经评审/决策记录定稿不得冒充原 01～07 已锁定要求；`TODO` 表示按 8.4 解除条件尚未闭环的功能、接口或配置；`待确认` 统一登记在附录 C。`archive/main-baseline/` 下的 01～08 原件与 V3.0 工作簿为**只读历史输入**，归档后不再修改、不再单独作为开发指令；本基线与历史原件不一致时，仅以本基线正文及附录 C 明确登记的取代决策（D-xx）为准。D-xx 编号只增不改、不复用。
+> **使用约定（2026-12-23 复核）**：本次工作以用户指定的 CampusRAG v3.0 归档 01～07（`archive/main-baseline/Markdown/`）为规范性依据，归档只读不改。本文件作为工程组织、契约索引与实现记录的对齐参考；其中与归档不一致的既有 D-xx 不得自行宣称取代归档，须经用户或评审明确确认后另行更正。`[基线]` 为必须遵循的约束；`[建议]` 仅为工程参考；`TODO` 表示接口、功能或配置尚待实现/联调；`待确认` 统一登记在附录 C。D-xx 编号只增不改、不复用。
 
 ### 修订记录
 
 | 版本 | 日期 | 修订内容 | 状态 |
 |---|---|---|---|
 | v1.0 | 2026-12-22 | 由 01～08 与 V3.0 工作簿重构首版开发基线 | 历史版本（存在与原文及代码的多处未登记差异） |
-| v1.1 | 2026-12-23 | 按企业级 SSOT 与可追溯决策规范统一口径：对齐仓库双 API 进程与 Python 3.13、已锁前端选型与路由、FR-A08 模型路由实现与冲突码；消除分工、A13 在线组别、重试、换版、事务内嵌向量、分块门槛、评测双评/P95 条件、状态机/保留期等冲突；修复字段名、ER、断链与失实代码快照；新增 D-09～D-19 正式裁决及自动一致性校验 | 待组内评审签署 |
+| v1.1 | 2026-12-23 | 上游统一稿；随后按归档 v3.0 复核修正运行时（Python 3.12）、接口/探针/认证/A08 接入的真实状态与阻塞边界，并纠正把未确认工程差异写成覆盖归档的表述。G1-C 认证、迁移、受限账号、就绪探针和 A08 审计幂等已实测；未完成的真实问答联调、复核签字不得写成通过 | 对齐稿，待评审签署 |
 
 ### 0.1 重构结论
 
@@ -27,8 +27,8 @@
 2. **开发主线**：G1 契约与底座 → G2 文档入库与发布 → G3 多轮问答与证据链 → G4 治理、P1 与对比实验 → G5 盲测、验收与提交。详细日期见第六章。
 3. **RAG 主线**：文件解析 → 结构化切分 → BGE-M3 向量化 → 向量 + 全文双路召回 → RRF 融合 → bge-reranker-v2-m3 重排 → 有界上下文与大模型生成 → 句级证据校验 → 引用快照。验收重点不是“页面能发消息”，而是每个结论可核验、可降级、可评估。
 4. **双端框架**：用户端 6 个页面域、管理端 10 个页面路由已全部在 `Frontend/src/router/index.ts` 冻结；模块边界与交互状态见第三、四章，接口契约见第八章与 CSV。
-5. **当前代码快照（2026-12-23 核实）**：后端为 `Backend/user-client`（端口 8001，31 项用户侧契约）与 `Backend/ctr-client`（端口 8002，53 项管理侧契约）两个 FastAPI 进程，共享 `Backend/shared`（`campusqa_shared`）包与 `Backend/migrations`（`Backend/alembic.ini`），三处 `pyproject.toml` 均为 `requires-python = ">=3.13"`。LLM 适配器、主备路由、运行时路由组装与连续两次健康门已实现；API-075～078（模型路由 4 项）已有真实代码与迁移（合并提交 `587facd`），但因统一 `users/login_sessions/audit_logs/operation_keys`、登录吊销、库内审计与幂等回放未齐、复核签字与真实备用资源验收未闭环，CSV 仍保留 **TODO**；其余 80 项为鉴权后返回 `501 NOT_IMPLEMENTED` 的 TODO 骨架。前端已有 19 个页面视图、冻结路由与开发预览模式（`VITE_SCAFFOLD_PREVIEW`），预览示意数据不代表真实业务能力。
-6. **决策收口**：D-01（仅保留 POST 模型测试入口）与 D-03（配置两表快照）按本基线定稿口径执行；D-02 运行主版本统一为 Python 3.13；D-04 核心前端库与页面路由已按代码库定稿，仅剩未安装工具选型待确认；D-09～D-19 为本次统一新增的正式裁决（附录 C）。仍需外部资源或评审签字的事项不得写成已批准。
+5. **当前代码快照（2026-12-23 复核，以 [G1-C 验收记录](G1-C-验收记录.md) 为准）**：后端为 `Backend/user-client`（端口 8001，31 项用户侧契约）与 `Backend/ctr-client`（端口 8002，53 项管理侧契约）两个 FastAPI 进程，共享 `Backend/shared`（`campusqa_shared`）与 `Backend/platform`（`campusqa_platform`），`Backend/migrations` 提供单一 Alembic 链至 `0003_operation_records`；运行与锁文件使用 Python `>=3.12`（04、05、06 归档原始口径）。已实现并接入：LLM 适配器/主备切换、运行时路由与连续两次健康门、公开就绪探针 `GET /api/v1/health`、统一 PostgreSQL 登录态/退出撤销、受限运行账号、A08 路由 CRUD/探测的事务内审计与 24 小时幂等回放。登记表已有 **8 项 `已实现`**：API-001～004、API-075～078；其余 **76 项为 `TODO`**，受保护占位接口通过鉴权后返回 501。A08 正式 U02 问答主链、真实授权备用资源、真实资源隔离（TC03）和成员复核签字仍待完成；相关任务为进行中或阻塞，不因接口级状态写成 FR 整体验收通过。
+6. **口径说明**：D-01（仅保留 POST 模型测试入口）与 D-03 等属于上游基线新增的工程裁决；与归档冲突且未经用户/评审确认的内容仅作参考，不得覆盖归档（例如运行时按归档与实际锁文件为 Python 3.12）。D-04 核心前端库与页面路由按代码库记录；G1-C/A08 未完成项按 6.1 词表如实登记。仍需外部资源、联调或评审签字的事项不得写成已批准或通过。
 
 ### 0.2 关键术语
 
@@ -70,7 +70,7 @@
 | 咨询身份 | `role` 为 `user/admin`；`identity` 为本科生、研究生、教职工、未设置，仅影响政策适用范围 | 咨询身份不能提权；管理员以本人账号可用用户端，不得代他人发问/删除/投反馈 |
 | 知识文件 | 文本 PDF、DOCX、PPTX；管理员上传、审核、发布、停用、软删 | 不 OCR 扫描件；不收图片、音视频、压缩包；不上传内部未公开或含个人信息材料；不联网抓取未审批资料 |
 | 问答范围 | 公开办事规则咨询、多轮追问、条件澄清、部分回答、拒答与不支持说明 | 不提供个人数据查询、不代替官方答复、不凭模型记忆回答；不对超出范围的问题强行作答 |
-| 技术边界 | Vue 3 前端、Python 3.13 / FastAPI（`user-client` + `ctr-client` 共享 `Backend/shared` 内核）、PostgreSQL 16 + pgvector、本地嵌入/重排模型、DeepSeek API 主模型；文件卷受控访问 | 不自动修改原文、不自动关闭缺口、不模型自评代替人工金标；不上传密钥或把原文/提示词写日志；不以在线引用率替代离线 Hit@5 |
+| 技术边界 | Vue 3 前端、Python 3.12 / FastAPI（`user-client` + `ctr-client` 共享 `Backend/shared` 与 `Backend/platform`）、PostgreSQL 16 + pgvector、本地嵌入/重排模型、DeepSeek API 主模型；文件卷受控访问 | 不自动修改原文、不自动关闭缺口、不模型自评代替人工金标；不上传密钥或把原文/提示词写日志；不以在线引用率替代离线 Hit@5 |
 | 交付边界 | GPA/成绩仅用于课程考核；全部 P0、P1 功能进入本期验收；演示视频、报告、源码、汇报材料为课程交付物 | 若没有经批准的真实备用模型资源，A08 可替身联调，但“真实切换验收”记为阻塞，不得写成已通过 |
 
 **语料双轨与 30 份目标（D-18）**：联调与功能测试可使用带“测试专用”水印的合成材料，必须在隔离测试库使用；正式知识库语料与 200 题正式评测题源只来自已登记、已核验的学校公开资料（01:L64、06:L100、07:L25/L179），目标至少登记 30 份真实公开材料。G5 验收时如实公布实际登记份数与授权核验记录；不足 30 份不得用合成材料顶替或写成达标，按 01:L419 如实记偏差/阻塞说明。
@@ -146,10 +146,10 @@
 
 | 层面 | 选型 | 用途与约束 | 性质 |
 |---|---|---|---|
-| 语言 / 运行时 | Python 3.13（`>=3.13`，镜像与 CI 锁 `3.13.x`） | `user-client`、`ctr-client`、`shared` 三个 `pyproject.toml` 均为 `>=3.13`，Ruff `target-version = "py313"`，本仓已验证 3.13.12；取代 02:L354 的 3.12（D-02） | [基线]（已定稿） |
+| 语言 / 运行时 | Python 3.12（`>=3.12`） | 与归档 02:L354 一致；`user-client`、`ctr-client`、`shared`、`platform` 四个 `pyproject.toml` 均为 `>=3.12`，Ruff `target-version = "py312"`，本仓 G1-C 在 3.12.11 验证。上游 v1.1 所写 3.13 不属于归档要求，已纠正 | [基线]（按归档及当前锁文件） |
 | Web / 校验 | FastAPI（>=0.115）、Uvicorn、Pydantic v2 + pydantic-settings | REST + SSE；业务实现时请求模型 `extra="forbid"`；`requestId` 写入 `X-Request-Id` 与日志 | [基线]（已在 pyproject 依赖） |
 | ORM / 迁移 | SQLAlchemy 2（asyncio）、asyncpg、Alembic | 统一 `Backend/alembic.ini` 与 `Backend/migrations/` 单迁移链、单实例执行；短事务，模型调用/文件转换/网络探测在事务外 | [基线]（已在 pyproject 依赖） |
-| 鉴权 | PyJWT（>=2.10，已装）；Argon2id 口令哈希目标方案（`argon2-cffi`/`pwdlib` 待 uv add 锁版本） | JWT 8 小时（强制校验 `exp/iat/sub/role/jti`）；目标每次请求按 `jti` 查 `login_sessions` 撤销及用户启用态（当前仅验签名/过期与字段格式，撤销查询为代码 TODO）；撤销表统一为 `login_sessions`；密码只存带盐哈希 | JWT 规则 [基线]；哈希库版本 G1 登录前锁定 |
+| 鉴权 | PyJWT（>=2.10）、`argon2-cffi`（>=23.1,<26，Argon2id） | JWT 8 小时（校验 `exp/iat/sub/role/jti`）；每次受保护请求按 `jti` 查 `login_sessions` 撤销且确认账号仍启用；退出写 `revoked_at` 立即生效；同一登录重试可复用有效会话，旧令牌撤销后 401。密码只存带盐 Argon2id 哈希；数据库存取在 `Backend/platform`，两端服务共享同一登录态 | 已实现并经 G1-C 隔离 PostgreSQL 实测 |
 | 模型调用 | httpx 异步客户端 + `campusqa_shared.llm` 共享适配器/路由器 | 已在 `Backend/shared` 实现超时/重试边界、首句前主备切换、`attempts` 与用量记录；业务问答链接入仍 TODO | [基线]（共享包已实现） |
 | SSE | FastAPI `StreamingResponse` | 五种契约事件、空行分帧；`done`/`error` 互斥；主动取消按 D-15 关流，不补发 `done` | [基线] |
 | 文档处理 | PyMuPDF、python-docx、python-pptx、LibreOffice headless | PDF 按页取文本/顺序/坐标；DOCX/PPTX 转统一 PDF 预览；隔离无外网进程，限时限内存；不 OCR。**当前 pyproject 尚未安装**，G2 编码前须 `uv add` 并提交锁文件 | [基线]（选型锁定，待安装） |
@@ -208,7 +208,7 @@
 ### 2.7 部署、配置与非功能约束
 
 - `[基线]` 部署配置通过环境变量注入（后端提供 `.env.example`，根 `.env` 不入库）；核心键至少包含 `DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL`、`DATABASE_URL`、`JWT_SECRET`（两后端必须一致），可选模型/重试键含 `DEEPSEEK_BASE_URL` 与 `LLM_CONNECT_TIMEOUT_SECONDS`、`LLM_READ_TIMEOUT_SECONDS`、`LLM_MAX_RETRIES`（默认 1，范围 0～3）、`LLM_RETRY_BACKOFF_SECONDS`、`LLM_MAX_TOKENS` 等（完整契约见 [G1-A 模型脱敏连通记录](G1-A-模型脱敏连通记录.md) 第 2 节），文件根目录配置名在 G1 数据迁移评审固定。密钥仅在服务端使用，前端与管理页面永不回显。
-- `[基线]` 探针分层（当前事实与目标契约分开）：进程存活探针 `GET /livez`（不在 `/api/v1` 下）已在两个后端实现，返回 200 `{"status":"alive","service":"user-client"}` 或 `{"status":"alive","service":"ctr-client"}`；契约就绪探针 `GET /api/v1/health`（API-001）目标契约为公开 200 `status=ok`、依赖未就绪 503 `status=unavailable`、不暴露密钥/地址/堆栈——**当前按测试约定返回 501 `NOT_IMPLEMENTED` TODO，禁止伪造 200**（D-19）。日志必须带 `requestId`，不得记录密码、Token、密钥、完整提示词、完整原文快照或内部推理。
+- `[基线]` 探针分层：进程存活探针 `GET /livez`（不在 `/api/v1` 下）在两个后端返回 200 `{"status":"alive","service":"user-client"}` 或 `{"status":"alive","service":"ctr-client"}`；公开契约就绪探针 `GET /api/v1/health`（API-001）已实现并实测：依赖、签名配置与受限运行角色可读迁移状态均就绪时返回 200 `status=ok`，未就绪返回 503 `status=unavailable`，不暴露密钥/数据库地址/堆栈。日志必须带服务端生成的 `requestId`，不得记录密码、Token、密钥、完整提示词、完整原文快照或内部推理。
 - `[基线]` 安全底线（目标契约，撤销表与登录限流随 G1 认证落地）：JWT 有效期 8 小时；同账号 5 分钟连续失败 5 次锁定 15 分钟；资源不存在与无权访问统一行为（私有资源 404，角色不符 403）；文件/预览/引用逐次鉴权；上传转换隔离；检索文本是数据不是指令，模型无写库、改权限、发布的能力。
 - `[建议]` 性能与容量目标按 5.8 实测；首期采用单机 Compose，模型推理与 API/Worker 独立进程并设有限队列/并发配额，不能以无限排队掩盖首响超时。数据库日志中不打印敏感原文。
 - `[待确认]` 生产域名/证书、部署资源配额、GPU/CPU 规格、真实备用模型、备份加密密钥托管方案由负责人确认并写入部署记录；不得自行选用未审批外部服务。
@@ -390,7 +390,7 @@
 
 ### 4.4 待实现接口清单（统一 TODO）
 
-- 本期共 **84 个 HTTP 接口**（用户端 31 项 + 管理端 53 项）。接口设计契约已全部定义，但在满足 8.4 的解除 TODO 条件前，登记表 `实现状态` 统一为 **TODO**。当前代码中 **80 项**为鉴权后返回 `501 NOT_IMPLEMENTED` 的骨架；**API-075～078（模型路由 4 项）已合入真实代码与迁移测试**，仍因统一上游基础设施、复核签字与真实备用资源验收未闭环而保留 `TODO`（D-19）。完整 84 行清单（方法、路径、用途、需求、优先级、后端实现负责人、阶段、契约备注）见 [API TODO 登记表](Api/api-todo.csv)；清单位次按“HTTP 方法＋完整路径”唯一计数，原 04 中与 POST 语义重复的 `GET /admin/model-routes/{id}/test` 已按 D-01 排除。
+- 本期共 **84 个 HTTP 接口**（用户端 31 项 + 管理端 53 项）。登记表按代码、实测证据逐项回填：**8 项 `已实现`**（API-001～004 就绪/认证、API-075～078 模型路由管理），其余 **76 项为 `TODO`**；受保护的占位接口在鉴权通过后返回 `501 NOT_IMPLEMENTED`，无权限仍先返回 403。接口级 `已实现` 不表示其关联 FR 整项验收通过；G1-C 与 G4-A08 仍有真实资源隔离、正式问答主链、真实备用资源及复核签字未闭环。完整 84 行清单（方法、路径、用途、需求、优先级、后端实现负责人、阶段、契约备注）见 [API TODO 登记表](Api/api-todo.csv)；清单位次按“HTTP 方法＋完整路径”唯一计数，原 04 中与 POST 语义重复的 `GET /admin/model-routes/{id}/test` 已按 D-01 排除。
 
 | 端 | 模块分组 | 接口数 | P0 | P1 | 计划阶段 |
 |---|---|---:|---:|---:|---|
@@ -725,7 +725,7 @@
 
 | 风险 | 触发信号 | 影响 | 应对 / 责任 |
 |---|---|---|---|
-| Python 版本/镜像漂移（D-02 已锁 3.13） | 仓库 pyproject 均为 >=3.13，但生产镜像 tag 或 CI 未精确锁 3.13.x | 运行环境与锁文件不一致、依赖不可复现 | 梁/王统一 python:3.13.x 基础镜像 tag 与 CI 版本并写启动自检 |
+| Python 版本/镜像漂移（归档 02:L354 为 3.12） | 仓库 `pyproject.toml` 与 Ruff 目标为 3.12，但生产 Dockerfile/CI 尚未建立 | 运行环境与锁文件不一致、依赖不可复现 | 后续补齐生产镜像与 CI 时锁定 Python 3.12.x，并在启动自检核对；不得改回未经确认的 3.13 |
 | 推理算力/模型体积未知（D-05） | CPU 嵌入/重排过慢或内存不足 | G2 索引、G3 首响超时 | G1 后段立即基准测试单块/批量/首响；设并发/队列上限、独立进程，记录资源并提前调整计划，不能静默降阈值 |
 | 真实备用模型/密钥不可用（D-05） | 无授权备选路由或环境变量 | A08 只能替身验收 | 王在 G1 确认资源；无真实资源则用替身测逻辑，并明确记录真实切换阻塞，汇报与验收不虚报 |
 | 语料不足或版本过期 | 公开官方资料不齐、可能长期有效材料少 | 无据、盲测低分 | 合成材料只进隔离测试库（D-18）；正式库与正式评测只用核验公开资料并推进 ≥30 份目标，日期不臆造，不足如实披露（D-07/D-18） |
@@ -834,7 +834,7 @@
 
 ## 八、接口设计
 
-> **交付状态口径**：本章 31 个用户端接口 + 53 个管理端接口 = **84 个 HTTP 接口**。接口在解除 TODO 三要件（代码合并、契约与权限负例实测证据、负责人及复核人签字）闭环前，`实现状态` 统一为 **TODO**；当前 80 项为 501 TODO 骨架，API-075～078 已有合入实现但仍保留 TODO（D-19）。本章 8.1/8.2 表格由 `docs/Api/api-todo.csv` 机器同步并做一致性校验（目标接口契约以本章 + CSV + 后续冻结的 OpenAPI 为准；CSV 是生成器唯一输入源）。接口计数按“方法＋完整路径”口径；路径均相对 `/api/v1`。`GET /admin/model-routes/{id}/test` 按 D-01 永久废弃（调用返回 405）；其作废编号 `API-080` 按**编号不复用**原则永久留空，后续接口不重排。
+> **交付状态口径**：本章 31 个用户端接口 + 53 个管理端接口 = **84 个 HTTP 接口**。`实现状态` 与 `docs/Api/api-todo.csv` 同步：API-001～004、API-075～078 共 **8 项 `已实现`**，其余 **76 项 `TODO`**；受保护占位接口鉴权通过后返回 501。已实现项有代码与本地隔离测试，但整项需求仍须按归档实测并由负责人、复核人签署后才能在需求追踪中标为通过；G1-C、G4-A08 保持进行中。本章 8.1/8.2 表格由机器同步并做一致性校验（接口契约以归档 04、本章、CSV 与后续冻结的 OpenAPI 为准）。接口计数按“方法＋完整路径”口径；路径均相对 `/api/v1`。`GET /admin/model-routes/{id}/test` 永久废弃（调用返回 405）；其编号 `API-080` 永久留空不复用。
 
 ### 8.1 用户端接口
 
@@ -845,9 +845,9 @@
 - 读写默认 `Content-Type: application/json`；请求体拒绝未知字段，新增响应字段客户端可忽略。HTTP 200 读取/更新、201 创建并回对象、202 仅表示异步受理、204 无正文；所有响应带服务端 `X-Request-Id`。失败结构为 `{"code","message","requestId","details"}`（脚手架 501 额外在 `details` 带 `apiId/purpose/status`）；前端按 `code` 分支，不解析中文 message 文案。
 - 分页 `page` 从 1 起，`pageSize` 默认 20、范围 1～100；返回 `{items,page,pageSize,total}`，`total` 为权限过滤后的总数，越页返回空数组；无特别说明按创建时间、ID 降序，有业务排序时用 ID 稳定消除并列。知识库搜索上限 20 条。
 - 除登录、登出、提问、取消外，所有 POST 带客户端新建 UUID 的 `Idempotency-Key`：24 小时内同账号/方法/路径/键/同内容重放返回原资源标识、不重复执行；处理中回 409 `IN_PROGRESS`；同键异内容回 409 `IDEMPOTENCY_CONFLICT`；文件按内容摘要及元数据比对；重放仍需鉴权。带 `revision` 的资源在更新、删除、状态动作时须带 `If-Match`（如 `"3"`）：缺失或格式非法 400 `BAD_REQUEST`、版本不符 409 `REVISION_CONFLICT`、成功后递增。
-- 公开契约探活 `GET /health`（API-001，目标契约）：正常 200 `status=ok`；依赖未就绪 503 `status=unavailable`，不返回密钥、地址、堆栈。**当前脚手架按契约测试约定返回 501 `NOT_IMPLEMENTED`，尚未实现依赖探测（D-19）**；现阶段进程存活检查用非契约的 `GET /livez`。登录失败统一 401 `INVALID_CREDENTIALS`，不区分账号不存在/口令错误；同账号 5 分钟内连续失败 5 次，锁定 15 分钟并回 429 `ACCOUNT_LOCKED`；无注册/找回密码接口，初始化至少 2 个普通用户和 1 个管理员，演示口令由本地安全配置提供。
+- 公开契约探活 `GET /health`（API-001，已实现）：正常 200 `{"status":"ok"}`；依赖未就绪 503 `{"status":"unavailable"}`，不返回密钥、地址、堆栈。就绪检查覆盖数据库连通、签名配置与受限运行角色的迁移列可读性；进程存活另有 `GET /livez`。登录/退出/当前身份已接入真实 PostgreSQL：登录失败统一 401 `INVALID_CREDENTIALS`，不区分账号不存在/口令错误/停用；同账号 5 分钟滚动窗口连续失败第 5 次起返回 429 `ACCOUNT_LOCKED` 并锁定 15 分钟；登录成功清理失败窗口；退出生效后旧令牌访问返回 401；无注册/找回密码接口。初始化至少 2 个普通用户和 1 个管理员，口令由本地安全配置提供。客户端可用 `X-Login-Attempt-Id` 区分同一逻辑登录重试与新的登录尝试。
 
-**接口清单（31 项，全部 TODO）**
+**接口清单（31 项：4 项已实现，27 项 TODO）**
 
 #### 平台基础
 
@@ -914,7 +914,7 @@
 
 管理端前缀 `/api/v1/admin`，继承 8.1 的鉴权、DTO、分页、幂等、错误约定；普通用户访问返回 403，未登录 401，跨用户私有资源返回 404。审计/缺口/标记/纠错记录以自身 ID 定位；问答记录路径中的 `messageId` 始终是助手消息 ID。审计与诊断只能查询必要原文，不返回密钥、令牌、请求头或模型内部思维链。
 
-**接口清单（53 项，全部 TODO）**
+**接口清单（53 项：4 项已实现，49 项 TODO）**
 
 #### 管理端·文档与知识块
 
@@ -997,7 +997,7 @@
 **模型路由（API-075～078）与对比实验（API-081～085）专项硬约束**
 
 - **模型路由（与已合入实现 `ctr-client` 对齐，D-16）**：全部仅管理员（未登录 401、普通用户 403 `FORBIDDEN`）。`GET` 按 `(priority, id)` 升序返回表内登记项 `{items}`（含 `id/name/provider/modelName/enabled/priority/healthStatus/revision/baseUrl/apiKeyRef`，不含密钥；环境变量主路由 `priority=1` 在运行时合并、不落该表，见 5.6）。`POST` 返回 **201** 对象，`enabled` 默认 `false`、`extra="forbid"`；`provider` 仅允许 `openai-compatible`；`baseUrl` 不得含凭据/`?`/`#`，非回环地址强制 `https://`；`apiKeyRef` 须匹配 `^[A-Z_][A-Z0-9_]*$`、不含 `sk-` 子串且对应环境变量已配置非空值，否则 422 `INVALID_ROUTE`（返回/日志绝不带密钥值）；`priority` 非正整数 422 `VALIDATION_ERROR`，启用项占用 `priority=1` 或与已启用项 `priority`/名称冲突返回 **409 `ROUTE_CONFLICT`**（停用项之间允许相同 `priority`）。新建或重新启用 `enabled=true`（或变更连接关键参数且保持启用）前，**在写事务外**以 `max_retries=0` 做一次连通探测，失败返回 **409 `NOT_READY`** 并整次回滚，可先存为 `enabled=false` 再 `/test` 后启用。
-- **模型路由并发与测试接口**：`PATCH /{id}` 必带 `If-Match`（缺失/非正整数 400 `BAD_REQUEST`，版本不符 409 `REVISION_CONFLICT`；空对象 422 `VALIDATION_ERROR`），通过表锁与条件 `revision` 更新防 TOCTOU；有效可用路由定义为 `enabled=true AND health_status='healthy'`，任何变更不得使该集合变空（否则 409 `INVALID_TRANSITION`），停用后 `health_status` 重置 `unknown`。`POST /{id}/test` 仅接受空对象 `{}`，恒返回 200 `{healthy, latencyMs, checkedAt, errorCode}`（成功 `errorCode=null`，失败 `LLM_UNAVAILABLE` 或 `INVALID_ROUTE`）并更新 `health_status`，`GET /test` 返回 405。当前统一 `users/audit_logs/operation_keys` 表与库内审计/24h 幂等回放尚未接入（D-19），代码已保留表锁事务原子性，基础设施迁移补齐后必须接上统一审计与幂等回放。
+- **模型路由并发与测试接口**：`PATCH /{id}` 必带 `If-Match`（缺失/非正整数 400 `BAD_REQUEST`，版本不符 409 `REVISION_CONFLICT`；空对象 422 `VALIDATION_ERROR`），通过表锁与条件 `revision` 更新防 TOCTOU；有效可用路由定义为 `enabled=true AND health_status='healthy'`，任何变更不得使该集合变空（否则 409 `INVALID_TRANSITION`），停用后 `health_status` 重置 `unknown`。`POST /{id}/test` 仅接受空对象 `{}`，返回 200 `{healthy, latencyMs, checkedAt, errorCode}`（成功 `errorCode=null`，失败 `LLM_UNAVAILABLE` 或 `INVALID_ROUTE`）并更新 `health_status`，`GET /test` 返回 405。A08 写入已接入统一登录态校验、`audit_logs` 审计、`operation_keys` 幂等键与 `operation_records` 结果同事务提交；`POST`、`PATCH`、`test` 均要求 UUID `Idempotency-Key`，同键同内容回放原结果、异内容 409 `IDEMPOTENCY_CONFLICT`、处理中 409 `IN_PROGRESS`，测试探测同样只执行一次；租约过期防旧持有者写回。正式问答主链、真实授权备用资源与复核签字仍是阻塞项，不以本地替身测试宣称 FR-A08 整项通过。
 - **对比实验（A13，对齐 01/04/07）**：`POST /experiments` 接收 `question, groups, asOf, snapshotId` 等固定条件，**仅接受 `B～F` 中至少两组**，夹带 `A` 组返回 **422**（TC56）；运行前界面展示预计调用次数、模型标识与费用上限，执行中可取消；返回 **202** `runId` 与批次状态。在线批次区分 `sandbox` 与已解封 `offline`，`GET /{id}` 在解封前不返回金标与组名；非创建人/未获授权批次的其他管理员访问返回 **404**（04:L502，满足 AC-A13-01 授权边界）。`POST /{id}/cancel` 只取消未完成项，已完成结果保留，已结束重复取消保留原状态；**单列重跑另建新批次并记录 `parentRunId` 指向父批次**（01:L368、03:L272）。`POST /{id}/ratings` 接收 `itemId, verdict, reason`，复核人取当前鉴权管理员，字段不合法 422；数据库对 `(item_id, reviewer_id)` 建唯一约束，**同一复核人对同一 item 重复提交相同 verdict/reason 幂等返回原评分不新增记录（TC59）**，并发修改版本不符返回 409。实验数据只写实验专表，绝不写 `chat_messages`、热榜、看板或正式缺口表。
 
 ### 8.3 RAG 检索与问答接口
@@ -1059,7 +1059,7 @@ data: {"messageId":"93","outcome":"answered","latencyMs":1600,"tokenCount":24}
 ### 8.4 TODO 接口清单与交付边界
 
 - **统计**：84 项 = P0 36 项 + P1 48 项；按模块：平台基础 1、认证与权限 3、会话与流式问答 7、推荐/反馈/收藏 7、个人中心与通知 6、知识库只读 7（前六组合计 31 项用户端）、管理端文档与知识块 17、审计与治理 13、标准问与 FAQ 8、配置/统计与模型 9、版本差异与对比实验 6（后五组合计 53 项管理端）。API-080 永久作废留空，不计入任何分组。
-- **统一状态**：`api-todo.csv` 中 84 项 `实现状态` 均为 `TODO`。这不代表 84 项都只有空壳：当前 80 项由脚手架统一返回 501 `NOT_IMPLEMENTED`；API-075～078 已挂载真实路由实现、数据库迁移与测试（合并提交 `587facd`），但因复核签字、真实备用资源验收及上游统一 `users/login_sessions/audit_logs/operation_keys` 基础设施未闭环，按 8.4 规则**继续保留 `TODO`**（D-19）。**解除 TODO 必须三者齐全**：① 代码合并进主干；② 契约字段、鉴权/归属与正反向用例有实测通过证据（mock 只能辅助，不得替代验收）；③ 负责人与复核人在 CSV 完成证据/评审记录中签字并注明日期/提交号。不得用页面能打开、开发预览模式或单独 HTTP 200 解除 TODO。
+- **统一状态（2026-12-23 复核）**：`api-todo.csv` 中 **8 项为 `已实现`**（API-001～004、API-075～078），其余 **76 项为 `TODO`**。认证与就绪探针已接真实数据库/迁移；A08 管理与探测已接入统一登录态、事务审计、24 小时幂等回放与结果指针。接口级实现不等于 FR 整项通过：G1-C、G4-A08 仍有真实资源隔离（TC03）、正式 U02 问答主链、真实授权备用资源及成员复核签字待完成。未实现的受保护业务接口由统一脚手架在鉴权后返回 501 `NOT_IMPLEMENTED`。**解除 TODO 必须三者齐全**：① 代码合并进主干；② 契约字段、鉴权/归属与正反向用例有实测通过证据（mock 只能辅助，不得替代验收）；③ 负责人与复核人在 CSV 完成证据/评审记录中签字并注明日期/提交号。不得用页面能打开、开发预览模式或单独 HTTP 200 解除 TODO。
 - **阶段归属与 G2-D 口径（D-11）**：按 CSV 计划阶段统计为 **G1 4 项**（健康/登录/登出/当前用户）、**G2 15 项**（文档/块/发布 P0 管理接口）、**G3 17 项**、**G4 48 项**（其余 P1，含配置/统计/版本差异/实验/模型路由/治理及 FR-U11 的部门与文档列表接口）。`G2-D` 在 G2 只交付部门/主题交叉筛选与文档列表的**查询契约与查询服务实现**，正式接口验收（含 `/kb/departments`、`/kb/documents`）按 **P1/G4** 执行；任务表“负责人在 G2 写服务”与接口表“P1/G4 验收”不矛盾，也不得计入 G2 的 15 项接口验收完成数。
 - **负责人字段语义（D-11）**：`api-todo.csv` 的 `负责人` 统一指**后端代码实现主责人**，也是 `generate_contracts.py` 写入 `registry.py` 与 `endpoints.ts` 的 `owner`。需求/FR 验收牵头人看 `requirements-traceability.csv`（对应 06 需求交接清单），页面编码实现人看 7.1.2 前端分片表。按此口径：`API-054`、`API-055`、`API-056` 负责人为 **曾谞炫**（调用梁展榕审计写入函数，A05 业务牵头仍为梁），`API-053`（`GET /quality-marks`）与审计创建/详情接口负责人为梁展榕。
 - **专项任务接口口径**：A03 的 `GET versions`、`GET versions/diff`、`POST versions/{v}/rollback` 为 P1；`POST versions`（上传替代原件建候选稿）为 P0。A08 模型路由四项与 A13 实验五项接口全为 P1，入口常驻开放并按权限校验，不得用功能开关隐藏或返回 `FEATURE_DISABLED` 规避验收（04:L377）。
@@ -1089,8 +1089,8 @@ data: {"messageId":"93","outcome":"answered","latencyMs":1600,"tokenCount":24}
 1. **D-01 路由方法已定稿**：只保留 `POST /admin/model-routes/{id}/test`（`GET .../test` 返回 405），作废编号 `API-080` 不复用。G1 评审签署本基线时对该定稿做最终确认，不再并存两个语义重复的入口。
 2. **接口计数算式核实**：04 速查代码块实际含 **78** 个唯一“方法+路径”组合；文末“版本历史与对比实验”表新增 **7** 个此前未出现在代码块的组合（`GET versions/diff` 1 个 + `/experiments` 5 个 + `GET model-routes/{id}/test` 1 个），合计 **85** 个唯一组合；剔除重复的 `GET .../test` 后恰为 **84** 个。04:L54 写的“78+1+5=84”漏算了并入的版本接口口径并忽略了 GET test 重复，本基线不采用该错误算式；经脚本比对，本基线 84 项的方法+路径集合与 04 全集的差集仅为该被废弃的 GET 行。
 3. **机器校验闭环**：修改 `docs/Api/api-todo.csv` 后必须执行 `python Backend/scripts/generate_contracts.py` 同步三份生成文件（两后端 `app/api/registry.py`、`Frontend/src/api/generated/endpoints.ts`，禁止手改生成文件），再执行 `python Backend/scripts/check_docs_consistency.py` 校验本基线 8.1/8.2 表格、6.3 任务表与 CSV 零差异、编号集合与相对链接全部有效。
-4. **实现进度如实口径**：01～07 原文**没有**“接口代码已存在”的声明（旧基线 8.6/附录 A 的该句归因已删除，属失实表述）。接口实现状态只以当前代码、CSV、生成注册表和可复跑测试证据判定；当前脚手架 501 与 API-001 返回 501 均由测试固定为预期 TODO 行为，不得伪造通过。
-5. **附录 C 分工**：D-01～D-08 保留原编号并更新最新状态；D-09～D-19 登记本次统一的正式取代裁决与依据；仍需外部资源（真实备用模型授权/配额、GPU/CPU、备份密钥托管、真实公开语料核验份数、12-29 截止时点团队确认）的事项保留关闭条件，不以本文件文字替代外部证据。
+4. **实现进度如实口径**：01～07 原文**没有**“接口代码已存在”的声明（旧基线 8.6/附录 A 的该句归因已删除，属失实表述）。接口实现状态只以当前代码、CSV、生成注册表和可复跑测试证据判定；当前 API-001～004、API-075～078 已有实现与隔离回归，登记为 `已实现`；其余 76 项 TODO 在鉴权通过后返回 501。不得把接口级实现写成 FR 整项验收通过，也不得把未做的真实联调或签字写成已完成。
+5. **附录 C 分工**：D-01～D-08 保留原编号并更新工程状态；D-09～D-19 记录上游新增的工程裁决及待确认差异，是否变更归档口径以用户或评审确认为准（D-02 已按归档纠正为 Python 3.12）。仍需外部资源（真实备用模型授权/配额、GPU/CPU、备份密钥托管、真实公开语料核验份数、12-29 截止时点团队确认）的事项保留关闭条件，不以本文件文字替代外部证据或归档规范。
 
 ## 九、开发规范
 
@@ -1105,17 +1105,18 @@ CampusQA-RAG/
 │  └─ package.json / pnpm-lock.yaml   # 前端依赖唯一锁定来源
 ├─ Backend/
 │  ├─ alembic.ini                     # 唯一 Alembic 配置（DATABASE_URL 可由环境变量覆盖）
-│  ├─ user-client/                    # 用户端 FastAPI（:8001，31 项契约：80 项 TODO 中的 31 项为 501 骨架）
+│  ├─ platform/                      # 两端共享认证存储（Argon2id、JWT 撤销）、数据库部署与初始化命令
+│  ├─ user-client/                    # 用户端 FastAPI（:8001，31 项契约：API-001..004 已实现，其余 27 项 501 TODO）
 │  │  ├─ app/{main.py,api/,core/,schemas/,modules/,rag/,integrations/} # integrations 复用 shared，含 health_gate / route_resolver / self_check
 │  │  └─ tests/                       # 契约 501/鉴权、LLM 适配/路由/重试边界/健康门测试
-│  ├─ ctr-client/                     # 管理端 FastAPI（:8002，53 项契约：API-075..078 已实现，其余 49 项 501 TODO）
+│  ├─ ctr-client/                     # 管理端 FastAPI（:8002，53 项契约：API-075..078 已实现并接入事务审计/幂等，其余 49 项 501 TODO）
 │  │  ├─ app/{main.py,api/,core/,schemas/,db/,modules/,rag/}           # modules/model_routes 已实现；其余按模块占位
-│  │  └─ tests/                       # 契约测试 + 真实 PG 迁移/并发/约束测试（需测试库 55432）
+│  │  └─ tests/                       # 契约测试 + 真实 PG 迁移/并发/约束测试（数据库用例需显式配置独立测试库）
 │  ├─ shared/                         # campusqa_shared 共享包：llm/、db/、model_route_rules.py
 │  ├─ migrations/                     # 唯一迁移目录（env.py、versions/；新迁移追加，不改已合入文件）
 │  └─ scripts/                        # generate_contracts.py、check_docs_consistency.py（均仅标准库）
 ├─ docs/
-│  ├─ CampusQA-RAG-企业级软件开发基线-v1.0.md # 本基线（SSOT 总纲）
+│  ├─ CampusQA-RAG-企业级软件开发基线-v1.0.md # 工程对齐参考（规范依据为只读归档）
 │  ├─ README.md                       # 文档中心与维护入口
 │  ├─ Api/                            # api-todo.csv、delivery-plan.csv、requirements-traceability.csv
 │  └─ G1-A-模型脱敏连通记录.md         # G1-A 实测与模型适配调用契约记录
@@ -1146,26 +1147,26 @@ CampusQA-RAG/
 
 ### 9.4 文档维护与机器校验规范
 
-- **单一事实源分层（SSOT）**：
-  1. 规范总纲与冲突裁决：本文件（含附录 C 的 D-xx 台账）；
+- **事实与规范分层（以归档为准）**：
+  1. 规范依据：只读归档 01～07；本文件与附录 C 的 D-xx 记录工程对齐与待确认差异，未经用户/评审确认不得覆盖归档条款；
   2. 接口清单与后端/前端代码生成：`docs/Api/api-todo.csv` 是 `generate_contracts.py` 的唯一输入，OpenAPI 由后端实现回填并与 CSV 自动比对（接口方法+路径必须与 CSV 全等，现有测试 `test_scaffold.py` 已强制 31/53 校验）；
   3. 任务计划与完成证据：`docs/Api/delivery-plan.csv`（前九列与基线 6.3 机器同步，最后一列填证据）；
   4. FR/AC/TC 映射与执行结论：`docs/Api/requirements-traceability.csv`（`当前结论` 仅取 `未执行/通过/失败/阻塞`，未执行或缺环境记未执行/阻塞，07:L173）；
   5. 已安装依赖、运行版本与页面路由事实：以后端 `pyproject.toml`/`uv.lock`、前端 `package.json`/`pnpm-lock.yaml`、`Frontend/src/router/index.ts` 及数据库迁移文件为准，文档不得写与之冲突的“假设选型”。
-- **只读归档与取代可追溯**：`archive/main-baseline/` 下 01～08 原件与 V3.0 工作簿保持原样不修改（保证历史审计与答辩证据可信）；若本基线条款取代其中某一条，必须在正文写明并在附录 C 登记 D-xx 指明被取代的原文件行/条款及影响的 AC/TC。**绝不在正文中留下与附录 C 相反的第二套口径。**
+- **只读归档与差异可追溯**：`archive/main-baseline/` 下 01～08 原件与 V3.0 工作簿保持原样不修改（保证历史审计与答辩证据可信）；工程实现或上游统一稿若与归档不同，必须如实登记为待确认差异并说明原文件行/条款及影响的 AC/TC，经用户或评审明确确认后才能调整验收口径。**绝不在未确认时宣称对齐稿条文已取代归档，也不留下相互矛盾的状态口径。**
 - **编号与变更纪律**：FR、AC、TC、API、D 编号一经发布不复用、不重排（作废的 `API-080` 永久留空；下一个新决策从 `D-20` 起编号）。业务规则变化顺序遵循 01:L421：先更新本基线对应 FR/AC 口径与附录 C，再同步 CSV、OpenAPI、前后端类型、数据库迁移与测试；12-27 功能冻结后只修缺陷不新增功能（缺陷修复同样留变更记录）。
 - **提交前机器检查（必跑）**：在仓库根目录依次执行：
   ```bash
   python Backend/scripts/generate_contracts.py        # 仅在改过 api-todo.csv 时必跑；其余时候执行确认无未同步生成物
   python Backend/scripts/check_docs_consistency.py    # 校验 CSV↔基线表格、84 集合、FR/AC/TC、D 编号、断链与禁用旧口径
   ```
-  后端改动另需在 `Backend/user-client`、`Backend/ctr-client` 跑 `uv run ruff check app tests` 与 `uv run pytest`（两端 `tests/conftest.py` 都有会话级自动迁移 fixture，均依赖本机 `localhost:55432` 测试 PostgreSQL 容器分别就绪 `campusqa_user_test`/`campusqa_ctr_test` 等测试库；纯单元与脚手架契约测试可用 `--noconftest` 加测试文件名运行。环境未启动导致全量 pytest 在 setup 失败时必须如实记环境阻塞，不得写通过）。
+  后端改动另需在 `Backend/user-client`、`Backend/ctr-client` 跑 `uv run ruff check app tests` 与 `uv run pytest`（数据库用例仅在显式提供独立测试库时执行：两端分别使用 `A08_USER_DATABASE_URL`、`A08_CTR_DATABASE_URL`、`A08_CTR_RUNTIME_DATABASE_URL`、`A08_MIG_DATABASE_URL`、`A08_MIG_RUNTIME_DATABASE_URL`；平台认证测试使用 `CAMPUSQA_AUTH_TEST_DATABASE_URL` 与 `CAMPUSQA_AUTH_TEST_APP_DATABASE_URL`，细见各 README 与 `Backend/platform/README.md`。未配置连接的数据库用例不得计作通过；已配置但迁移或探测失败属于真实失败）。
 - **TODO 与版本标识**：文档版本号写在本文件封面并维护“修订记录”表；任务状态按 6.1 词表流转，接口 `实现状态` 解除按 8.4 三要件；README 只提供已验证可执行的安装/启动/检查命令，预览模式必须显式标注示意数据。
 
 ### 9.5 提交前检查（开发人员执行清单）
 
-- [ ] Python 运行时、依赖锁与 CI/容器统一为 3.13.x；`.env`、密钥、`storage`、临时补丁文件未进入 Git；`generate_contracts.py` 与 `check_docs_consistency.py` 通过。
-- [ ] `/livez` 进程存活正常；API-001 `/health` 未实现前保持 501 TODO 不伪造成功，实现后按 200 `ok` / 503 `unavailable` 契约测试。
+- [ ] Python 运行时、依赖锁与当前锁文件统一为 3.12（归档 02:L354）；后续补生产 CI/容器时精确锁 3.12.x。`.env`、密钥、`storage`、临时补丁文件未进入 Git；`generate_contracts.py` 与 `check_docs_consistency.py` 通过。
+- [ ] `/livez` 进程存活正常；API-001 `/health` 已实现，按依赖就绪 200 `ok`、无数据库/配置不满足时 503 `unavailable` 实测，禁止在文档或控制台回显敏感配置。
 - [ ] 用 `user` 与 `admin` 分别验证：`/admin/**` API 普通用户 403、未登录 401、跨用户私有资源 404；浏览器 `/admin` 路由被 `meta.role` 守卫在渲染前拦到 `/forbidden`；管理员仅经审计只读看他人问答。
 - [ ] 上传→轮询 `ready`（向量在事务外预计算完整）→块校对（重嵌入在事务外完成）→发布事务只切指针→提问→点引用→停用后再问不命中旧版、历史快照保留并标失效；生成中途依据换版/停用按 02:L133 停止或重检，不跨版拼接。
 - [ ] 同键重发 `409 DUPLICATE_REQUEST` 只产生一轮且不重复扣费；取消按 D-15 返回 200 `cancelled`、关流不补 `done`、`error_code=NULL`；异常 `error` 必有 `error_code`；失联 `streaming` 由心跳超时巡检转 `error`。
@@ -1186,7 +1187,7 @@ CampusQA-RAG/
 | 原始资料（真实归档路径） | 吸收的有效内容 | 吸收到本文位置 | 取代/裁决说明（对应 D 编号） |
 |---|---|---|---|
 | [01 需求规格说明书](../archive/main-baseline/Markdown/01%20需求规格说明书.md) | 项目边界、授权矩阵、29 FR（14 P0/15 P1）、133 AC、政策冲突 `partial` 规则、30 份公开材料目标、365 天保留与 NF01～NF06 | 第一、四、五、八章与附录 B | 语料合成与正式双轨按 D-18；`publishStatus` 主表归属按 D-10；01 未说过“接口代码已存在”，旧基线该句为失实归因已删除 |
-| [02 系统详细设计说明书](../archive/main-baseline/Markdown/02%20系统详细设计说明书.md) | 模块边界与 M 编号、双状态与租约发布、解析/切分/索引、政策适用过滤、Frame/澄清继承、RRF 算例、降级规则、句级校验、流式取消竞态、365 天清理与备份恢复 | 第二、三、五章与附录 B | Python 3.12 → 3.13（D-02）；单进程单体图示 → 共享内核 + 双 API 进程（D-09）；重排超时无佐证记技术 `error`（D-12，取代 L215 字面）；决定性条件快照载体改为 `clarifyRuleVersion`（D-14） |
+| [02 系统详细设计说明书](../archive/main-baseline/Markdown/02%20系统详细设计说明书.md) | 模块边界与 M 编号、双状态与租约发布、解析/切分/索引、政策适用过滤、Frame/澄清继承、RRF 算例、降级规则、句级校验、流式取消竞态、365 天清理与备份恢复 | 第二、三、五章与附录 B | Python 3.12 与归档及锁文件一致（上游 D-02 的 3.13 未采纳）；仓库既有共享内核 + 双 API 进程按工程现状记录，不据此宣称已覆盖归档架构；重排超时无佐证记技术 `error` 与 `clarifyRuleVersion` 等工程说明需经评审确认适用范围 |
 | [03 页面功能与交互设计说明书](../archive/main-baseline/Markdown/03%20页面功能与交互设计说明书.md) | 页面编号 C01/U01～U05/A01～A08、键盘与对比度无障碍、SSE 交互状态机、证据抽屉、历史/收藏/资料、A01/A02/A06 交互与 A13 费用预览 | 第四章、8.2 专项约束 | 细分路由以已冻结 `Frontend/src/router/index.ts` 为准（D-17）；A07 表单补齐第 7 键 `rerankEnabled`（原 03 表格漏行但文字提及关闭重排，04/05 七键一致） |
 | [04 前后端接口契约](../archive/main-baseline/Markdown/04%20前后端接口契约.md) | 84 项唯一接口集合、camelCase/字符串 ID/分页/时间/If-Match/幂等规则、SSE 五事件与 DTO 映射、各接口字段/错误码 | 第三、四、八章与 `api-todo.csv` | 去重 `GET .../test` 保留 POST（D-01）；模型路由 `ROUTE_CONFLICT`/priority=1/探测规则按已实现代码定稿（D-16）；`publishStatus` 解释按 D-10；原 L340“融合取 2”按 20 执行（漏字），L367–369 断行表格按 stats 三接口识别 |
 | [05 数据库设计与数据字典](../archive/main-baseline/Markdown/05%20数据库设计与数据字典.md) | 表/列/类型/FK/CHECK/部分唯一索引、租约与行锁并发、快照外键置空、七键快照、状态与保留规则 | 2.5、3.6、5.2～5.4、附录 B | `rag_configs` 标题统一为两表（D-03）；`publish_status` 只在 `documents`（D-10）；`notifications.correction_id` 的 SET NULL 与 CHECK 矛盾按 B.2 可执行规则消解；实验表逻辑列在 B.2 补齐、物理迁移 G4 前新增（D-03） |
@@ -1262,14 +1263,14 @@ experiment_runs 1─N experiment_items 1─N experiment_ratings；experiment_run
 
 ## 附录 C　决策台账、冲突处置与关闭条件
 
-> **治理规则**：本表是全部跨文档/跨仓库差异与未决项的唯一登记处。状态分两类：**`已定稿`**（规范口径确定，开发/测试直接执行；若标注取代归档 01～07 某条，即正式取代该条字面，归档原件不改动）与**`待外部确认`**（暂用口径已写明，不阻塞已确定编码，但阻塞对应外部验收宣称）。后续新发现事项只追加新编号（下一个从 **D-20** 起），不改号、不删历史裁决记录，关闭时填写日期与证据。
+> **治理规则（2026-12-23 复核补充）**：本表登记跨文档/跨代码差异与未决项。**归档 v3.0 是本次复核的规范依据**；上游统一稿为各项标注的“已定稿/已合入”等历史状态仅表示其工程记录，不等于已获确认可取代归档。凡与归档冲突、又无用户或评审明确确认的条目，仅作工程实况/待确认差异，开发测试与验收仍以归档为准（D-02 已纠正为 Python 3.12）。`待外部确认` 项保留关闭条件。后续新发现事项只追加新编号（从 **D-20** 起），不改号、不删除历史记录，关闭时填写日期与证据。
 
 ### C.1 原 D-01～D-08 最新状态
 
 | 编号 | 事项 / 原始冲突 | 当前统一口径 | 状态与剩余关闭条件 |
 |---|---|---|---|
 | D-01 | 04 末尾 `GET /admin/model-routes/{id}/test` 与正文 `POST .../test` 重复，导致 84/85 计数差 | 仅保留 **POST**；`GET` 返回 405；`API-080` 永久作废留空；规范接口总数 84（算式见 8.6） | **已定稿**（代码 `ctr-client` 已按仅 POST 实现；随 v1.1 评审一并签署确认） |
-| D-02 | 02:L354 写 Python 3.12，仓库 `pyproject.toml` 曾写更高/当前写 `>=3.13`（v1.0 曾误记其他版本约束） | 运行主版本统一 **Python 3.13**（`>=3.13`，容器基础镜像与 CI 锁 `3.13.x`，本仓已验证 3.13.12）；02 的 3.12 被正式取代 | **已定稿**（3.13 主版本）；剩余验证项：补生产 Dockerfile/CI 时将基础镜像 tag 精确锁到 `python:3.13.x` 并在构建检查中核对 |
+| D-02 | 归档 02:L354 指定 Python 3.12，仓库四个 `pyproject.toml` 与锁文件均为 `>=3.12`（上游 v1.1 曾误改为 3.13） | 运行与测试主版本按归档使用 **Python 3.12**（Ruff `target-version = "py312"`；G1-C 在本仓 3.12.11 验证）。上游 v1.1 的 3.13 条文不属于归档要求且与实现/锁文件不符，复核后纠正 | **已纠正（遵循归档）**；后续补生产 Dockerfile/CI 时锁定 `python:3.12.x` 并在启动检查核对 |
 | D-03 | 05:L407 标题 `rag_configs` 与 L419 两表 `rag_config_versions/rag_config_values` 不一致；05 仅提 `experiment_runs` 名称而缺实验表逐列定义 | 配置采两表模型（`rag_config_versions` 快照 + `rag_config_values` 字典）；实验三表**逻辑模型已在 B.2 定稿**（含 `parent_run_id`、`(item_id,reviewer_id)` 唯一等） | **规则已定稿**；物理落地待办：G1 建 `rag_config_*` 迁移，G4-A13 开工前新建 `experiment_*` Alembic 迁移并补部分唯一/CHECK 约束，由梁展榕串接 `down_revision`、王祎豪复核字段 |
 | D-04 | UI 组件/富文本/图表/测试库、前端子路由、令牌存储与代理选择 | 已安装前端库（Element Plus、Vue Router ^5、Pinia、ECharts、markdown-it、DOMPurify、pdfjs-dist、Vitest 等）、冻结路由与 `localStorage` 键名均按代码定稿（D-17）；令牌存 localStorage 的 XSS 防线见 D-17 | **核心选型已定稿**；仍待确认子项：未安装的 Playwright/mypy、后端文档解析与哈希包的精确版本，以及外部评估辅助库（见 D-07），引入前 `uv add`/`pnpm add` 锁版本并更新依赖表 |
 | D-05 | GPU/CPU 配额、本地模型权重获取、真实备用 LLM 授权资源与费用预算、域名/HTTPS 证书 | 本地推理独立进程 + 有限队列配额；主路由 DeepSeek 环境变量，备用经 `model_routes` 登记验证；无真实授权备用时只允许替身测逻辑，真实切换验收记阻塞 | **待外部确认**（责任人：王祎豪 + 梁展榕，G4 前出资源与预算记录；G5 前出切换实测，无真实资源不宣称 AC-A08 真实容灾通过）。注：G1-A 记录中已有 DeepSeek 与 Agnes 自检/首句前切换单次实测，但正式 A08 全项验收仍需按 07 完成回归与签字 |
@@ -1288,18 +1289,18 @@ experiment_runs 1─N experiment_items 1─N experiment_ratings；experiment_run
 | D-13 | 旧基线把 `100～2000 / 0～500` 误标为强制基线标签并设禁发界（01～07 无此值），且写“发布事务内重嵌入” | `chunkSize≈500 / chunkOverlap≤80` 仅为初始软目标；`100～2000 / 0～500` 降为 `[建议]` 离线调优参考区间，**取消字数禁发硬门槛**；发布硬约束为 B.2 的非空块、token 预算、定位与向量完整。受影响向量在**事务外**重算齐备后才发布，发布事务只复核切指针 | **已定稿**；5.2 与 8.4 已同步，后续在 `check_docs_consistency.py` 加禁用字样检查防回潮 |
 | D-14 | 02:L172 决定性条件集合“纳入参数快照” vs 04/05 A07 `config_snapshot` 七键白名单严格拒绝额外键 | `config_snapshot` **严格只存七键**；澄清决定性条件集合 `{对象身份, 咨询时点, 政策类型/事项}` 与规则由代码版本化规则包管理，以独立字段 **`clarifyRuleVersion`** 记录进 `chat_messages.frame_effective`/`trace` 与实验 `frozen_spec`。正式裁定 02:L172 的“参数快照”指包含算法规则版本的运行冻结快照集，而非塞进 A07 JSON | **已定稿**；G3 语义帧与 trace 实现落 `clarifyRuleVersion`，G5 冻结清单核对一致 |
 | D-15 | SSE 只有五种事件，`done`/`error` 互斥，但用户主动取消如何关流未写死；旧基线误写 `cancelled` 也必填 `error_code` | `done`（五种成功 outcome）与 `error` 互斥分别收尾；用户取消走 `POST /cancel` 返回 200 `{messageId,status:"cancelled"}`、助手行 `status=cancelled,error_code=NULL,outcome=NULL,citations=[]`，落库后**直接关闭 SSE 不补发 `done` 或业务 `error`**。`error_code` **仅 `status=error` 必填**（同 05:L273，纠正旧基线 B.3） | **已定稿**；G3 前后端按 8.3.1 写取消竞态与关流契约测试（对应 TC20） |
-| D-16 | 主路由环境变量 vs `model_routes` 表双轨、`priority` 唯一范围（05 部分唯一 vs 代码 priority=1 保留）、`ROUTE_CONFLICT` 未进旧基线 8.5、健康门与独立容灾规则缺失 | 环境主路由固定 `priority=1` 运行时由 `route_resolver` 构造注入、**不落表**；表内启用路由 `priority>=2` 且部分唯一（停用项可重复 priority），`GET /model-routes` 返回表内登记项；冲突（启用 priority/名称/保留 1）返回 **409 `ROUTE_CONFLICT`**（正式纳入 8.5）；启用前事务外探测失败 409 `NOT_READY`；最后 `enabled && healthy` 集合非空保护（409 `INVALID_TRANSITION`）；`/test` 恒 200 带 `errorCode`；运行时 `ConsecutiveHealthGate` 连续 2 次成功准入/恢复新请求；同一上游不同显示名不算独立容灾 | **已定稿**（与已合入 `ctr-client`/`shared`/`route_resolver` 实现完全一致）；剩余统一库内审计与幂等回放接入见 D-19 |
+| D-16 | 主路由环境变量 vs `model_routes` 表双轨、`priority` 唯一范围（05 部分唯一 vs 代码 priority=1 保留）、`ROUTE_CONFLICT` 未进旧基线 8.5、健康门与独立容灾规则缺失 | 环境主路由固定 `priority=1` 运行时由 `route_resolver` 构造注入、**不落表**；表内启用路由 `priority>=2` 且部分唯一（停用项可重复 priority），`GET /model-routes` 返回表内登记项；冲突（启用 priority/名称/保留 1）返回 **409 `ROUTE_CONFLICT`**（正式纳入 8.5）；启用前事务外探测失败 409 `NOT_READY`；最后 `enabled && healthy` 集合非空保护（409 `INVALID_TRANSITION`）；`/test` 恒 200 带 `errorCode`；运行时 `ConsecutiveHealthGate` 连续 2 次成功准入/恢复新请求；同一上游不同显示名不算独立容灾 | **工程核对**（与 `ctr-client`/`shared`/`route_resolver` 现状一致）；G1-C 复核已接入统一登录态、库内审计、`operation_keys` 幂等回放与结果指针同事务。正式 U02 问答主链、真实授权备用资源及复核签字仍待完成，不据此宣称 FR-A08 整项通过 |
 | D-17 | 旧基线标 Vue Router 4、旧版自造守卫字段名、组件/子路由 `[建议]`/D-04 未决 vs 前端代码已锁依赖与路由 | 前端选型与页面路由**以 `package.json` 和 `router/index.ts` 为定稿**：Vue Router ^5、Element Plus、Pinia、ECharts、markdown-it、DOMPurify、pdfjs-dist；路由 `/chat/:sessionId?`、`/kb/:documentId`、`/admin/docs/:id`（内嵌版本/块区块）、`/admin/review/corrections`、`/admin/review/gaps` 等全部冻结；守卫 `meta.public/requiresAuth/role` 跳 `/forbidden`（与后端 API HTTP 403/404 分层）。令牌当前存 `localStorage`（`campusqa.accessToken`、`campusqa.user`），强制配套 DOMPurify 白名单消毒、禁止内联 HTML 脚本、退出/401 清存储与私有内存；若未来改 HttpOnly Cookie 须另立 D-xx 改认证契约 | **已定稿**（代码现状）；G1 安全评审复核 XSS/CSP 加固项，Playwright 等未装工具仍按 D-04 子项待评审 |
 | D-18 | 旧基线允许“公开或合成材料建库”且无 30 份目标 vs 01:L64、06:L100（≥30 份公开真实来源）与 07:L25/L179（合成不进正式语料/评测） | 严格双轨：带“测试专用”水印的合成材料只用于隔离测试库与联调；**正式知识库语料与 200 题正式评测只使用核验公开资料**，目标 ≥30 份真实材料（01 用“计划至少登记”，本基线将其作为正式语料门禁目标）。若 G5 实际核验份数 <30，必须如实披露份数并将未满足项记阻塞/偏差，**禁止用合成材料顶替或伪造达标** | **规则已定稿**；外部执行（30 份公开材料收集与授权登记）由 D-07 跟踪，G2 起分批核验、G5 签收核对 |
-| D-19 | 仓库代码已大幅推进（双服务脚手架、19 页面、LLM 适配器/健康门、A08 四项真实代码与迁移）vs 旧基线“Backend 空壳、84 项均未写代码”；登录撤销表统一命名；`/livez` vs `/health` 探针混用 | 基线代码快照与接口状态按 0.1/4.4/8.4 写实：CSV `实现状态` 统一为 TODO 直到 8.4 三要件闭环（A08 四项不提前解除，其余 80 项确为 501）；登录吊销校验统一查 `login_sessions`（代码 3 处旧表名注释已同步更正）；探针分 `GET /livez`（已实现进程存活）与 API-001 `GET /api/v1/health`（目标依赖就绪契约，当前 501 属测试固定的预期 TODO） | **事实口径已定稿**；基础设施补齐（`users/login_sessions/audit_logs/operation_keys` 迁移、登录与 jti 撤销、统一库内审计与幂等回放）归入 G1-C/G1 认证/G4-A08 收尾工作按 8.4 验收 |
+| D-19 | 上游 v1.1 曾把仓库写成“80 项 501 骨架、认证/迁移/探针未做、全部 CSV TODO”，与当前代码和归档实测不符 | 以 2026-12-23 [G1-C 验收记录](G1-C-验收记录.md) 为准：`api-todo.csv` 中 API-001～004、API-075～078 共 8 项为 `已实现`，其余 76 项为 `TODO`（鉴权后 501）；`GET /health` 已实现 200 `ok` / 503 `unavailable` 并与 `/livez` 分工；登录/退出/当前身份已接 PostgreSQL、Argon2id、JWT `jti` 撤销与受限运行账号；A08 CRUD/探测已接入事务审计、`operation_keys` 24 小时幂等回放；单链迁移至 `0003_operation_records`；前端登录/退出、路由守卫与模型路由页面已按契约实现并通过组件回归（真实浏览器端到端验收未完成） | **现状口径已按归档修正**；G1-C、G4-A08 仍为进行中，TC03 真实资源隔离、正式 U02 问答/RAG 主链、真实授权备用资源及成员签字未完成，不得以接口级 `已实现` 写成整项通过 |
 
-**未关闭项处理规则**：`已定稿` 项立即约束所有代码与测试编写，成员不得自行改回被取代的原文字面；如确需推翻已定稿决策，必须新增 D-xx 写明理由与影响范围并同步修改本基线、CSV、代码与测试。`待外部确认` 项只阻塞其对应的外部验收宣称或资源接入，不阻塞无依赖的 P0 编码；任何阻塞超过当天站会仍未解，升级项目负责人并写入任务证据栏，严禁静默假设或伪造完成。
+**未关闭项处理规则（2026-12-23 复核）**：归档规范项直接约束所有代码与测试；本表内与归档冲突的工程差异仅在用户或评审明确确认后方可变更对应归档口径，未确认时按归档执行并继续登记为差异，不得以“已定稿”历史标签静默覆盖。`待外部确认` 项只阻塞其对应的外部验收宣称或资源接入，不阻塞无依赖的 P0 编码；任何阻塞超过当天站会仍未解，升级项目负责人并写入任务证据栏，严禁静默假设或伪造完成。
 
 ## 参考资料与交付物
 
 **本基线配套交付物（均真实存在）**
 
-- [CampusQA-RAG 企业级软件开发基线 v1.1（本文件）](CampusQA-RAG-企业级软件开发基线-v1.0.md) — 第一至九章及附录 A～C，唯一规范性开发总纲。
+- [CampusQA-RAG 企业级软件开发基线 v1.1 对齐稿（本文件）](CampusQA-RAG-企业级软件开发基线-v1.0.md) — 第一至九章及附录 A～C，工程组织与实现索引；规范依据为只读归档 01～07。
 - [文档中心](README.md) — `docs/` 文档索引、按角色阅读顺序与维护/校验命令。
 - [API TODO 登记表](Api/api-todo.csv) — 84 个接口（方法、路径、用途、需求、优先级、阶段、后端实现负责人、TODO 状态、契约备注）唯一 CSV 源。
 - [需求追踪矩阵](Api/requirements-traceability.csv) — 29 项 FR、133 条 AC 与 TC01～TC62（共 62 个回归场景）映射及执行结论。

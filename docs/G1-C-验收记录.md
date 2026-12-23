@@ -25,3 +25,7 @@
 - 两个 API 目录用 `uv run --locked pytest`，平台目录用 `uv run --locked --extra migrations pytest`，前端目录用 `pnpm test` 和 `pnpm build`。真实数据库用例依各服务说明提供独立测试库和对应的迁移、运行账号连接。[用户端](../Backend/user-client/README.md) · [管理端](../Backend/ctr-client/README.md)
 
 G1-C 仍为进行中。完成 TC03 后需用两名普通用户和一名管理员复核真实资源的读取、更新、删除和审计，再由对应成员签收。[交付任务表](Api/delivery-plan.csv) · [需求追踪](Api/requirements-traceability.csv) · [第七册](<../archive/main-baseline/Markdown/07 系统测试与 RAG 评测方案.md>)
+
+## 最终复核结果
+
+在并入上游文档基线提交 `575206f` 后，使用上述隔离 PostgreSQL 16.16 测试库重新执行全套校验：用户端 Ruff 通过、pytest **91 passed**；管理端 Ruff 通过、pytest **33 passed**；平台认证与政策规则 **39 passed、17 subtests passed**；前端 **11 passed**（3 个测试文件），生产构建与类型检查通过，oxlint 0 warnings/0 errors、eslint 通过；`check_docs_consistency.py` 通过。两套 API 测试各有一条 Starlette 测试客户端弃用提示，非失败。以上仅覆盖已实现和可隔离验证的范围，不解除 TC03、正式 U02 问答主链、真实授权备用资源或复核签字的阻塞。
