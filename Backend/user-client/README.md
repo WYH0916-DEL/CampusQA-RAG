@@ -1,27 +1,28 @@
 # 用户端 API（user-client）
 
-CampusQA-RAG 用户端 FastAPI 脚手架，提供 `/api/v1` 前缀下的用户端接口与 OpenAPI 文档。
+CampusQA-RAG 用户端 FastAPI 服务，提供 `/api/v1` 前缀下的用户端接口与 OpenAPI 文档。
 
 ## 当前状态
 
-- 已登记 31 个用户端契约接口：API-025 `GET /api/v1/kb/departments`、API-027 `GET /api/v1/kb/documents` 的契约、参数校验与可见性规则已就绪（G2-D，PR #7）；真实 PostgreSQL 仓储待 G2-C 接入，接入前带鉴权请求明确返回 `503 UNAVAILABLE`（不返回伪造数据）。其余 29 项接口为 **TODO**：其中公开接口 API-001 `GET /api/v1/health` 与 API-002 `POST /api/v1/auth/login` 未带令牌直接返回 `501 NOT_IMPLEMENTED`，其余 27 项未带令牌返回 401、鉴权通过后返回 `501 NOT_IMPLEMENTED`；登录、JWT 吊销校验与其余业务模块待后续开发。
-- `/livez` 为进程存活探针；契约中的 `/api/v1/health`（API-001）也是 TODO 接口。
-- 当前不连接数据库、不调用 Embedding / Reranker；业务问答接口仍为 TODO 不发起模型调用。
-- LLM 适配器与主备路由核心实现位于共享包 `Backend/shared`（`campusqa_shared.llm`），`app/integrations/` 下原模块为薄 re-export，原 import 路径与 53 项模型测试保持不变。
-- `app/integrations/route_resolver.py` 提供 FR-A08 运行时路由组装：`DEEPSEEK_MODEL`/`DEEPSEEK_BASE_URL`/`DEEPSEEK_API_KEY` 环境变量主路由固定 `priority=1`，合并 DB 中 `enabled=true` 的备用路由（`api_key_ref` 从环境变量读密钥，读不到或优先级冲突则跳过并记录脱敏原因）；主模型未配置或主备均失败抛 `LlmConfigurationError` / `LlmError`（统一 `code=LLM_UNAVAILABLE`）。`build_runtime_router` 直接复用 `LlmRouter`。
-- `serialize_model_attempts` / `build_model_attempts_trace` 将 `LlmAttemptRecord` 映射为 `chat_messages.trace["modelAttempts"]` 的 JSON 白名单结构（用量未知为 `null`），供 U02 主链终态提交调用；U02 `API-010` 流式问答接口本身仍为 501 TODO，本次未越界解除。
-- **连续两次健康探测位置**：按 02:336 落在运行时选路前置探测（`app/integrations/health_gate.py` 的 `ConsecutiveHealthGate` + `probe_routes_for_admission`）。路由首次探测成功仅累计 `streak=1` 尚不接纳，连续第 2 次成功才接纳/恢复；任意失败立即清零并撤出。管理端 `POST /admin/model-routes/{id}/test` 是单次手动探测，只负责更新 DB `health_status`。
+- 已登记 31 个用户端契约接口，**全部保持 `TODO`**。PR #6（当前工作分支，**未合并、未复核签字**）已实现 API-001～004：`GET /health` 就绪探针、`POST /auth/login`、`POST /auth/logout`、`GET /auth/me`，并附隔离测试记录（最新隔离实测（合并 main 7e48b42..22a6f9c，含 PR #7 G2-D、PR #8 G1-A 复核修正）：用户端 173 passed/0 skipped（ruff 通过）、管理端 79 passed/0 skipped（ruff 通过）、平台 96 passed/17 subtests/0 skipped（ruff 通过）、前端 12 passed（3 test files；type-check 与 build 通过），详见 [G1-C 验收记录](../../docs/G1-C-验收记录.md)）；未合并入主干、未签字前不解除 TODO。已合入最新 main 的 PR #7 G2-D 已为 API-025 `GET /api/v1/kb/departments`、API-027 `GET /api/v1/kb/documents` 挂载契约、参数校验与可见性规则（契约样例 `docs/mock/kb-*.json`，证据 `tests/test_kb_navigation.py`），但真实 PostgreSQL 仓储待 G2-C 接入，接入前带鉴权请求返回 `503 UNAVAILABLE`（不返回伪造数据），同样保持 TODO；其余 25 项为脚手架 TODO（鉴权通过后返回 `501 NOT_IMPLEMENTED`）。
+- `/livez` 仅检查进程存活；`GET /api/v1/health`（API-001）在 PR #6 已实现真实就绪探测：校验 `JWT_SECRET` 非空并读取认证相关表，就绪返回 200 `{"status":"ok"}`，依赖未就绪返回 503 `{"status":"unavailable"}`，不泄露密钥、地址或堆栈。当前 main 旧脚手架仍为 501 TODO，勿将 `/livez` 当作就绪探针。
+- 认证接口已接入 PostgreSQL：密码校验使用共享包 `campusqa_platform.passwords`（Argon2id 带盐哈希与等时占位校验），登录态/锁定/撤销使用 `campusqa_platform.auth` 与 `login_sessions`；用户端 `app/core/security.py` 只做令牌校验与错误映射，不承载密码散列实现。
+- 环境变量与模型密钥边界（D-22）：`Settings` 继承 `ModelRouteKeySettings`，统一声明并严格校验 `CAMPUSQA_MODEL_ROUTE_KEYS`；`apiKeyRef` 仅允许 `LLM_*` 或显式允许的 `DEEPSEEK_API_KEY`/`AGNES_API_KEY`，`JWT_SECRET`/`DATABASE_URL`/`CAMPUSQA_*`/`A08_*` 等硬黑名单绝不读取。密钥读取源由 `Settings` 统一合并 `.env` 与进程环境并以 `SecretStr` 保存，保存、启用探测、`/test` 与运行时共用同一逻辑，探测接收已解析密钥、不二次读 env。
+- `app/integrations/route_resolver.py` 提供 FR-A08 运行时路由组装：`DEEPSEEK_MODEL`/`DEEPSEEK_BASE_URL`/`DEEPSEEK_API_KEY` 定义主路由并固定 `priority=1`（不落表）；合并 DB 中 `enabled=true` 的备用路由（通过 Settings 提供的 `approved_map` 与 `secret_source` 校验配对并读取密钥，未登记/未配置或优先级冲突则跳过并记录脱敏原因码）；主模型未配置或主备均失败抛 `LlmConfigurationError` / `LlmError`（统一 `code=LLM_UNAVAILABLE`）。所有模型 HTTP 客户端设置 `follow_redirects=False`，3xx 直接失败、不跟随重定向。
+- LLM 适配器与主备路由核心实现位于共享包 `Backend/shared`（`campusqa_shared.llm`），`app/integrations/` 下原模块为薄 re-export，原 import 路径与既有模型测试保持兼容。
+- `serialize_model_attempts` / `build_model_attempts_trace` 将 `LlmAttemptRecord` 映射为 `chat_messages.trace["modelAttempts"]` 的白名单 JSON 结构（用量未知为 `null`），供 U02 主链终态提交调用；U02 `API-010` 流式问答接口本身仍为 501 TODO，尚未接入端到端问答。
+- **连续两次健康探测位置**：按 02:336 落在运行时选路前置探测（`app/integrations/health_gate.py` 的 `ConsecutiveHealthGate` + `probe_routes_for_admission`）。路由首次探测成功仅累计 `streak=1` 尚不接纳，连续第 2 次成功才接纳/恢复；任意失败立即清零并撤出。管理端 `POST /admin/model-routes/{id}/test` 是单次手动探测，只更新 DB `health_status`，不替代该准入计数，并按 D-23 不要求 `If-Match`、不递增 `revision`。
 
 ## 环境与安装
 
-要求 Python 3.13+ 与 uv；在仓库根目录执行：
+要求 **Python 3.13+** 与 uv；在仓库根目录执行：
 
 ```pwsh
 cd Backend/user-client
 uv sync --locked
 ```
 
-可选环境配置：`Copy-Item .env.example .env` 后修改。`JWT_SECRET` 至少 16 个字符，且必须与管理端 `ctr-client` 保持一致；`.env` 不提交。不创建 `.env` 时使用开发默认值。
+可选环境配置：`Copy-Item .env.example .env` 后修改；`.env` 不提交。`JWT_SECRET` 必须与 `ctr-client` 一致且至少 32 字节 UTF-8：非生产环境允许空值用于无认证预览，但任何非空值不足 32 字节或仅空白会被拒绝；`ENVIRONMENT=production` 时强制非空、至少 32 字节且不得含 `dev-only`/`change-me`/`password`/`secret` 等弱占位词，违规在 `Settings` 构造期直接抛 `ValidationError`（D-24）。真实认证需配置 `DATABASE_URL`（运行账号 `campusqa_app`）、执行迁移与种子（见 [平台说明](../platform/README.md)）；不创建 `.env` 使用开发默认值。
 
 ## 启动
 
@@ -32,15 +33,28 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8001 --reload
 - Swagger UI：<http://127.0.0.1:8001/docs>
 - OpenAPI：<http://127.0.0.1:8001/openapi.json>
 - 存活探针：<http://127.0.0.1:8001/livez>（`{"status":"alive","service":"user-client"}`）
+- 就绪探针：<http://127.0.0.1:8001/api/v1/health>（PR #6 实现，CSV 状态仍为 TODO）
 
-前端开发服务器将 `/api/v1/*`（除 `/api/v1/admin/*`）代理到本服务。
+前端开发服务器将 `/api/v1/*`（`/api/v1/admin/*` 除外）代理到本服务。
 
 ## 测试
 
+真实数据库测试按 D-24 配置隔离测试库与本套 DSN：
+
+| 用途 | 环境变量 |
+|---|---|
+| 迁移/清理连接（非 `campusqa_app`） | `A08_USER_DATABASE_URL` |
+| 运行连接（必须 `campusqa_app`） | `A08_USER_RUNTIME_DATABASE_URL` |
+
 ```pwsh
-uv run pytest
-uv run ruff check app tests
+uv run --locked ruff check app tests
+uv run --locked pytest
+# 严格模式：缺配置或集成用例 skip 直接失败
+$env:CAMPUSQA_REQUIRE_DB_TESTS = "1"
+uv run --locked pytest
 ```
+
+测试库名须匹配 `test_*` 或 `*_test`，仅本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`），不得与生产目标或其它套件复用同一测试库；连接后核对 `current_database()`/`current_user`。`campusqa_app` 无 `TRUNCATE`/`DELETE`、审计仅 `INSERT`，清理使用迁移账号独立 engine。最新隔离实测（合并 main 7e48b42..22a6f9c，含 PR #7 G2-D、PR #8 G1-A 复核修正）：用户端 173 passed/0 skipped（ruff 通过）、管理端 79 passed/0 skipped（ruff 通过）、平台 96 passed/17 subtests/0 skipped（ruff 通过）、前端 12 passed（3 test files；type-check 与 build 通过）；详见 [G1-C 验收记录](../../docs/G1-C-验收记录.md)，不得把 skip 写成全量通过。
 
 ## G1-A 模型脱敏连通自检
 
@@ -51,23 +65,24 @@ uv run python -m app.integrations.self_check --route all
 uv run python -m app.integrations.self_check --route all --json
 ```
 
-自检使用固定短文本各跑一次非流式与流式调用，输出实际模型标识、耗时与用量，不输出密钥；
-通过返回退出码 0，失败返回 1。
+自检使用固定短文本各跑一次非流式与流式调用，输出实际模型标识、耗时与用量，不输出密钥；通过返回退出码 0，失败返回 1。
 
 ## 代码地图
 
 | 路径 | 内容 |
 |---|---|
-| `app/main.py` | 应用入口、CORS、请求标识中间件、存活探针 |
+| `app/main.py` | 应用入口、CORS、请求标识中间件、`/livez` 与 `/api/v1/health` 就绪探针 |
 | `app/api/registry.py` | 自动生成的 31 项用户端契约登记表（请勿手工编辑） |
-| `app/api/routes.py` | 将登记表挂载为带鉴权的 TODO 路由 |
-| `app/api/deps.py` | JWT 鉴权依赖 |
-| `app/core/` | 配置、统一错误、请求标识、JWT 签发与校验基础函数（密码散列待 G1-C 认证实现） |
-| `app/modules/` | 认证、问答、知识库、推荐、用户等模块占位 |
+| `app/api/routes.py` | 登记表挂载（已实现接口跳过占位，其余 TODO 路由鉴权后 501） |
+| `app/api/deps.py` | 当前登录态与管理端角色依赖 |
+| `app/core/` | 配置（含 D-24 JWT 校验与 D-22 Settings 密钥源）、统一错误、请求标识、`security.py` 令牌校验辅助；密码散列在 `campusqa_platform.passwords` |
+| `app/modules/auth/` | API-002～004 登录、退出、当前用户真实实现 |
+| `app/modules/knowledge/` | G2-D（PR #7）API-025/027 `kb/departments`、`kb/documents` 契约、参数校验、可见性规则与查询路由；真实 DB 仓储待 G2-C（接入前 503） |
+| `app/modules/` | 问答、推荐、用户等其余业务模块占位（知识库只读其余接口仍为 TODO） |
 | `app/rag/` | RAG 各阶段入口与类型边界（均为 TODO） |
 | `app/integrations/` | LLM OpenAI 兼容适配器与主备路由（已实现）、自检工具，Embedding/Reranker 端口（TODO） |
 | `app/schemas/` | 公共模式与 A07 RAG 七键配置模式 |
-| `tests/` | 接口清单、路由 501/鉴权、配置与 RAG 配置模式测试 |
+| `tests/` | 契约与鉴权、认证、路由与健康门等隔离测试 |
 
 ## 接口清单维护
 
@@ -75,6 +90,7 @@ uv run python -m app.integrations.self_check --route all --json
 
 ```pwsh
 python Backend/scripts/generate_contracts.py
+python Backend/scripts/generate_contracts.py --check
 ```
 
-该脚本会同步生成用户端与管理端的 `app/api/registry.py`，以及 `Frontend/src/api/generated/endpoints.ts`。接口实现完成前，所有条目的状态保持 `TODO`。
+该脚本会同步生成用户端与管理端的 `app/api/registry.py`，以及 `Frontend/src/api/generated/endpoints.ts`。接口实现完成但未满足合并、实测证据与双方签字三要件前，所有条目状态保持 `TODO`。

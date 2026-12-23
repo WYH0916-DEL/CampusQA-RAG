@@ -1,20 +1,43 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
-import { apiGet, apiPatch, apiPost } from '@/api/http'
+import { ApiError, apiGet, apiPatch, apiPost } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
-import { PREVIEW_MODEL_ROUTES, type ModelRoute } from '@/data/adminFixtures'
+import { PREVIEW_MODEL_ROUTES } from '@/data/adminFixtures'
 import { useAuthStore } from '@/stores/auth'
 import { notifyApiError } from '@/utils/feedback'
 
-interface RouteRow extends ModelRoute {
+type RouteHealthStatus = 'unknown' | 'healthy' | 'unhealthy'
+
+interface RouteRow {
+  id: string
+  name: string
+  provider: string
+  model: string
+  apiKeyRef: string
+  baseUrl: string
+  priority: number
+  enabled: boolean
+  healthStatus: RouteHealthStatus
   revision: string
+}
+
+interface RouteHealthDisplay {
+  label: string
+  tone: 'ok' | 'danger' | 'neutral'
+  hint: string
+}
+
+const HEALTH_DISPLAY: Record<RouteHealthStatus, RouteHealthDisplay> = {
+  healthy: { label: '健康', tone: 'ok', hint: '服务端最近一次探测通过' },
+  unhealthy: { label: '探测未通过', tone: 'danger', hint: '服务端最近一次探测失败' },
+  unknown: { label: '未探测', tone: 'neutral', hint: '尚无有效探测结果' },
 }
 
 interface RouteForm {
@@ -29,36 +52,94 @@ interface RouteForm {
 
 const auth = useAuthStore()
 const modalOpen = ref(false)
+const modal = ref<HTMLElement | null>(null)
 const editingId = ref('')
+const editingRevision = ref('')
 const saving = ref(false)
 const busyId = ref('')
 const testingId = ref('')
 const form = reactive<RouteForm>(emptyForm())
+let createAttempt: { key: string; signature: string } | undefined
+const probeKeys = new Map<string, string>()
+let modalTrigger: HTMLElement | null = null
+
+watch(modalOpen, async (open) => {
+  if (open) {
+    modalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    await nextTick()
+    modal.value?.querySelector<HTMLInputElement>('input')?.focus()
+  } else {
+    await nextTick()
+    if (!modalOpen.value) modalTrigger?.focus()
+  }
+})
+
+function closeModal(): void {
+  if (!saving.value) modalOpen.value = false
+}
+
+function keepModalFocus(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeModal()
+  }
+  if (event.key !== 'Tab') return
+  const elements = modal.value?.querySelectorAll<HTMLElement>(
+    'button:not([disabled]), input:not([disabled]), select:not([disabled])',
+  )
+  if (!elements?.length) return
+  const first = elements[0]
+  const last = elements[elements.length - 1]
+  if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+    event.preventDefault()
+    const target = event.shiftKey ? last : first
+    target?.focus()
+  }
+}
 
 function emptyForm(): RouteForm {
-  return { name: '', provider: 'OpenAI 兼容网关', modelName: '', baseUrl: '', apiKeyRef: 'LLM_PRIMARY_API_KEY', priority: 10, enabled: true }
+  return { name: '', provider: 'openai-compatible', modelName: '', baseUrl: '', apiKeyRef: '', priority: 10, enabled: false }
+}
+
+function normalizeHealthStatus(value: unknown): RouteHealthStatus {
+  return value === 'healthy' || value === 'unhealthy' ? value : 'unknown'
+}
+
+function textOrDash(value: unknown): string {
+  return typeof value === 'string' && value.trim() ? value : '—'
 }
 
 function normalize(item: Record<string, unknown>, index: number): RouteRow {
+  const priority = Number(item.priority)
+  const revision = item.revision
   return {
     id: String(item.id ?? `route-${index + 1}`),
-    name: String(item.name ?? '未命名路由'),
-    provider: String(item.provider ?? '—'),
-    model: String(item.modelName ?? item.model ?? '—'),
-    apiKeyRef: String(item.apiKeyRef ?? '—'),
-    priority: Number(item.priority ?? index + 1),
-    baseUrl: String(item.baseUrl ?? '—'),
-    enabled: Boolean(item.enabled),
-    healthy: Boolean(item.healthy),
-    latencyMs: Number(item.latencyMs ?? 0),
-    checkedAt: String(item.checkedAt ?? ''),
-    revision: String(item.revision ?? item.version ?? ''),
+    name: typeof item.name === 'string' && item.name.trim() ? item.name : '未命名路由',
+    provider: textOrDash(item.provider),
+    model: textOrDash(item.modelName),
+    apiKeyRef: textOrDash(item.apiKeyRef),
+    baseUrl: textOrDash(item.baseUrl),
+    priority: Number.isFinite(priority) && priority > 0 ? priority : index + 1,
+    enabled: item.enabled === true,
+    healthStatus: normalizeHealthStatus(item.healthStatus),
+    revision: revision === null || revision === undefined || revision === '' ? '' : String(revision),
   }
 }
 
 const result = useApiData<RouteRow[]>(async () => {
   if (auth.isPreview) {
-    return PREVIEW_MODEL_ROUTES.map((item, index) => ({ ...item, revision: String(index + 1) }))
+    return PREVIEW_MODEL_ROUTES.map((item, index): RouteRow => ({
+      id: item.id,
+      name: item.name,
+      provider: item.provider,
+      model: item.model,
+      apiKeyRef: item.apiKeyRef,
+      baseUrl: item.baseUrl,
+      priority: item.priority,
+      enabled: item.enabled,
+      healthStatus: item.healthy ? 'healthy' : 'unknown',
+      revision: String(index + 1),
+    }))
   }
   const payload = await apiGet<unknown>('/admin/model-routes')
   return extractItems<Record<string, unknown>>(payload).map(normalize)
@@ -66,20 +147,21 @@ const result = useApiData<RouteRow[]>(async () => {
 
 const routes = computed(() => [...(result.data.value ?? [])].sort((a, b) => a.priority - b.priority))
 const enabledCount = computed(() => routes.value.filter((item) => item.enabled).length)
-const healthyCount = computed(() => routes.value.filter((item) => item.enabled && item.healthy).length)
-const primaryRoute = computed(() => routes.value.find((item) => item.enabled))
+const healthyCount = computed(() => routes.value.filter((item) => item.enabled && item.healthStatus === 'healthy').length)
 
 function openCreate(): void {
   editingId.value = ''
+  editingRevision.value = ''
   Object.assign(form, emptyForm(), { priority: Math.max(10, ...routes.value.map((item) => item.priority + 10)) })
   modalOpen.value = true
 }
 
 function openEdit(item: RouteRow): void {
   editingId.value = item.id
+  editingRevision.value = item.revision
   Object.assign(form, {
     name: item.name,
-    provider: item.provider,
+    provider: 'openai-compatible',
     modelName: item.model,
     baseUrl: item.baseUrl === '—' ? '' : item.baseUrl,
     apiKeyRef: item.apiKeyRef === '—' ? '' : item.apiKeyRef,
@@ -91,10 +173,11 @@ function openEdit(item: RouteRow): void {
 
 function validate(): string | null {
   if (!form.name.trim() || !form.provider.trim() || !form.modelName.trim()) return '请填写路由名称、服务商与模型名称'
-  if (!/^[A-Z][A-Z0-9_]*$/.test(form.apiKeyRef.trim())) return 'apiKeyRef 只能是环境变量名（大写字母、数字、下划线），不能填写明文密钥'
+  if (!/^[A-Z_][A-Z0-9_]*$/.test(form.apiKeyRef.trim())) return '密钥引用必须是已登记的环境变量名'
   if (!form.baseUrl.trim()) return '请填写模型服务地址'
-  if (!Number.isInteger(form.priority) || form.priority < 1) return '优先级必须为正整数'
-  if (routes.value.some((item) => item.id !== editingId.value && item.priority === form.priority)) return '优先级不可重复，请更换一个整数'
+  if (!Number.isInteger(form.priority) || form.priority < 1 || form.priority > 2147483647) return '优先级必须是范围内的正整数'
+  if (form.enabled && form.priority === 1) return '优先级 1 用于部署配置中的主路由'
+  if (form.enabled && routes.value.some((item) => item.enabled && item.id !== editingId.value && item.priority === form.priority)) return '已启用路由的优先级不可重复'
   return null
 }
 
@@ -104,6 +187,12 @@ function payloadFromForm(): Record<string, unknown> {
 
 function headersFor(item: RouteRow): Record<string, string> {
   return item.revision ? { 'If-Match': item.revision } : {}
+}
+
+function operationMayHaveStarted(error: unknown): boolean {
+  return error instanceof ApiError && (
+    error.status === 0 || error.status >= 500 || error.code === 'IN_PROGRESS'
+  )
 }
 
 async function save(): Promise<void> {
@@ -128,13 +217,11 @@ async function save(): Promise<void> {
         name: String(payload.name),
         provider: String(payload.provider),
         model: String(payload.modelName),
-        baseUrl: String(payload.baseUrl),
         apiKeyRef: String(payload.apiKeyRef),
+        baseUrl: String(payload.baseUrl),
         priority: Number(payload.priority),
         enabled: Boolean(payload.enabled),
-        healthy: false,
-        latencyMs: 0,
-        checkedAt: '尚未检测',
+        healthStatus: 'unknown',
         revision: '1',
       }
       result.data.value = [...(result.data.value ?? []), created]
@@ -146,15 +233,22 @@ async function save(): Promise<void> {
   saving.value = true
   try {
     if (editingId.value) {
-      const target = routes.value.find((item) => item.id === editingId.value)
-      await apiPatch(`/admin/model-routes/${encodeURIComponent(editingId.value)}`, payload, { headers: target ? headersFor(target) : {} })
+      await apiPatch(`/admin/model-routes/${encodeURIComponent(editingId.value)}`, payload, {
+        headers: { 'If-Match': editingRevision.value },
+      })
     } else {
-      await apiPost('/admin/model-routes', payload)
+      const signature = JSON.stringify(payload)
+      if (createAttempt?.signature !== signature) createAttempt = { signature, key: crypto.randomUUID() }
+      await apiPost('/admin/model-routes', payload, {
+        headers: { 'Idempotency-Key': createAttempt.key },
+      })
+      createAttempt = undefined
     }
     modalOpen.value = false
     await result.reload()
     ElMessage.success(editingId.value ? '路由已更新' : '路由已登记')
   } catch (error) {
+    if (!editingId.value && !operationMayHaveStarted(error)) createAttempt = undefined
     notifyApiError(error, '保存模型路由')
   } finally {
     saving.value = false
@@ -164,13 +258,9 @@ async function save(): Promise<void> {
 async function toggleRoute(item: RouteRow): Promise<void> {
   if (busyId.value) return
   const next = !item.enabled
-  if (!next && routes.value.filter((row) => row.enabled).length === 1) {
-    ElMessage.warning('必须至少保留一个已启用路由')
-    return
-  }
   if (auth.isPreview) {
     item.enabled = next
-    if (!next) item.healthy = false
+    if (!next) item.healthStatus = 'unknown'
     ElMessage.success(next ? '本地预览：路由已启用' : '本地预览：路由已停用')
     return
   }
@@ -191,18 +281,24 @@ async function testRoute(item: RouteRow): Promise<void> {
   testingId.value = item.id
   try {
     if (auth.isPreview) {
-      item.healthy = item.enabled
-      item.latencyMs = item.enabled ? 640 : 0
-      item.checkedAt = new Date().toLocaleString('zh-CN', { hour12: false })
-      ElMessage.success(item.healthy ? '本地预览：连通性测试通过' : '本地预览：停用路由不发起探测')
+      item.healthStatus = item.enabled ? 'healthy' : 'unknown'
+      ElMessage.success(item.enabled ? '本地预览：连通性测试通过' : '本地预览：停用路由不发起探测')
       return
     }
-    const probe = await apiPost<Record<string, unknown>>(`/admin/model-routes/${encodeURIComponent(item.id)}/test`, {})
-    item.healthy = Boolean(probe.healthy)
-    item.latencyMs = Number(probe.latencyMs ?? 0)
-    item.checkedAt = String(probe.checkedAt ?? '')
-    ElMessage[item.healthy ? 'success' : 'warning'](item.healthy ? '路由连通正常' : '探测未通过，请查看服务端健康状态')
+    const key = probeKeys.get(item.id) ?? crypto.randomUUID()
+    probeKeys.set(item.id, key)
+    const probe = await apiPost<{ healthy: boolean; latencyMs: number; checkedAt: string; errorCode?: string | null }>(
+      `/admin/model-routes/${encodeURIComponent(item.id)}/test`,
+      {},
+      { headers: { 'Idempotency-Key': key } },
+    )
+    probeKeys.delete(item.id)
+    await result.reload()
+    ElMessage[probe.healthy ? 'success' : 'warning'](
+      probe.healthy ? `路由连通正常（${probe.latencyMs} ms）` : '探测未通过，请查看服务端健康状态',
+    )
   } catch (error) {
+    if (!operationMayHaveStarted(error)) probeKeys.delete(item.id)
     notifyApiError(error, '连通性测试')
   } finally {
     testingId.value = ''
@@ -230,17 +326,17 @@ async function testRoute(item: RouteRow): Promise<void> {
     </PageHeader>
 
     <div class="mr-summary">
-      <div class="ap-panel mr-stat"><span>路由总数</span><strong>{{ routes.length }}</strong><small>按优先级升序排列</small></div>
-      <div class="ap-panel mr-stat"><span>已启用</span><strong>{{ enabledCount }}</strong><small>参与主备选择</small></div>
-      <div class="ap-panel mr-stat"><span>健康路由</span><strong>{{ healthyCount }}</strong><small>最近一次主动探测</small></div>
-      <div class="ap-panel mr-stat"><span>当前主路由</span><strong class="mr-primary">{{ primaryRoute?.name || '—' }}</strong><small>{{ primaryRoute ? `优先级 ${primaryRoute.priority}` : '等待登记路由' }}</small></div>
+      <div class="ap-panel mr-stat" data-testid="stat-total"><span>路由总数</span><strong>{{ routes.length }}</strong><small>按优先级升序排列</small></div>
+      <div class="ap-panel mr-stat" data-testid="stat-enabled"><span>已启用</span><strong>{{ enabledCount }}</strong><small>参与主备选择</small></div>
+      <div class="ap-panel mr-stat" data-testid="stat-healthy"><span>健康路由</span><strong>{{ healthyCount }}</strong><small>已启用且最近探测健康</small></div>
+      <div class="ap-panel mr-stat" data-testid="primary-route"><span>主路由</span><strong class="mr-primary">环境变量配置</strong><small>主路由不在表内，由部署环境变量注入</small></div>
     </div>
 
     <section class="ap-panel">
       <div class="ap-head">
         <div>
           <h2>路由列表</h2>
-          <p>优先级不可重复，也不得停用最后一个有效主路由。健康状态以主动探测结果为准，不等同于「已启用」。</p>
+          <p>已启用路由的优先级不可重复。健康状态以服务端探测结果为准。</p>
         </div>
         <span class="ap-count">{{ routes.length }} 条</span>
       </div>
@@ -268,8 +364,8 @@ async function testRoute(item: RouteRow): Promise<void> {
                 </td>
                 <td><StatusChip :label="item.enabled ? '已启用' : '已停用'" :tone="item.enabled ? 'ok' : 'neutral'" /></td>
                 <td>
-                  <StatusChip :label="item.healthy ? '健康' : item.checkedAt ? '待确认' : '未探测'" :tone="item.healthy ? 'ok' : 'warn'" />
-                  <small>{{ item.checkedAt || '尚无探测记录' }}{{ item.healthy ? ` · ${item.latencyMs} ms` : '' }}</small>
+                  <StatusChip :label="HEALTH_DISPLAY[item.healthStatus].label" :tone="HEALTH_DISPLAY[item.healthStatus].tone" />
+                  <small>{{ HEALTH_DISPLAY[item.healthStatus].hint }}</small>
                 </td>
                 <td>
                   <div class="mr-actions">
@@ -293,7 +389,7 @@ async function testRoute(item: RouteRow): Promise<void> {
         <div v-else class="empty-block">
           <AppIcon name="route" :size="32" class="empty-block__icon" />
           <h3>尚未登记模型路由</h3>
-          <p>登记主路由与备用路由，并为它们设置不重复的优先级。</p>
+          <p>登记已批准的备用路由，并设置启用时的优先顺序。</p>
         </div>
       </ApiState>
       <p class="ap-note">
@@ -302,18 +398,18 @@ async function testRoute(item: RouteRow): Promise<void> {
       </p>
     </section>
 
-    <div v-if="modalOpen" class="ap-layer" @click.self="modalOpen = false">
-      <section class="ap-modal" role="dialog" aria-modal="true" aria-label="模型路由编辑窗口">
+    <div v-if="modalOpen" class="ap-layer" @click.self="closeModal">
+      <section ref="modal" class="ap-modal" role="dialog" aria-modal="true" aria-label="模型路由编辑窗口" @keydown="keepModalFocus">
         <header>
           <h2>{{ editingId ? '编辑模型路由' : '登记模型路由' }}</h2>
-          <button type="button" class="ap-icon-button" aria-label="关闭窗口" @click="modalOpen = false">
+          <button type="button" class="ap-icon-button" aria-label="关闭窗口" :disabled="saving" @click="closeModal">
             <AppIcon name="x" :size="17" />
           </button>
         </header>
         <div class="mr-form-grid">
           <label class="field">
             <span>路由名称 <em class="ap-required">*</em></span>
-            <input v-model="form.name" class="input" type="text" maxlength="60" placeholder="例如：主力问答模型" />
+            <input v-model="form.name" class="input" type="text" maxlength="80" placeholder="例如：备用问答模型" />
           </label>
           <label class="field">
             <span>优先级 <em class="ap-required">*</em></span>
@@ -321,7 +417,9 @@ async function testRoute(item: RouteRow): Promise<void> {
           </label>
           <label class="field">
             <span>服务商 <em class="ap-required">*</em></span>
-            <input v-model="form.provider" class="input" type="text" maxlength="60" placeholder="OpenAI 兼容网关" />
+            <select v-model="form.provider" class="input">
+              <option value="openai-compatible">OpenAI 兼容网关</option>
+            </select>
           </label>
           <label class="field">
             <span>模型名称 <em class="ap-required">*</em></span>
@@ -334,15 +432,15 @@ async function testRoute(item: RouteRow): Promise<void> {
         </label>
         <label class="field">
           <span>密钥环境变量名 <em class="ap-required">*</em></span>
-          <input v-model="form.apiKeyRef" class="input mr-mono" type="text" maxlength="80" placeholder="LLM_PRIMARY_API_KEY" />
-          <small class="ap-muted">只填写环境变量名，不得粘贴 API Key 明文。</small>
+          <input v-model="form.apiKeyRef" class="input mr-mono" type="text" maxlength="128" placeholder="已登记的模型密钥引用名" />
+          <small class="ap-muted">引用名及服务地址须由部署环境配对登记。</small>
         </label>
         <label class="mr-check">
           <input v-model="form.enabled" type="checkbox" />
           <span>登记后立即启用，参与主备路由选择</span>
         </label>
         <footer>
-          <button type="button" class="btn btn-ghost btn-sm" @click="modalOpen = false">取消</button>
+          <button type="button" class="btn btn-ghost btn-sm" :disabled="saving" @click="closeModal">取消</button>
           <button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存路由' }}</button>
         </footer>
       </section>

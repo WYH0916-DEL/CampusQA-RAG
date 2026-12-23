@@ -1,4 +1,4 @@
-import { apiUrl, createApiError, getStoredToken, ApiError } from './http'
+import { apiUrl, authenticatedSignal, createApiError, getStoredToken, ApiError } from './http'
 
 export interface SseMessage {
   data: string
@@ -94,6 +94,7 @@ export interface StreamSseOptions {
   body?: unknown
   headers?: Record<string, string>
   onEvent: (message: SseMessage) => void
+  onOpen?: () => void
   path: string
   signal?: AbortSignal
 }
@@ -112,10 +113,11 @@ export async function streamSse(options: StreamSseOptions): Promise<void> {
     method: 'POST',
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    signal: options.signal,
+    signal: authenticatedSignal(options.signal),
   })
-  if (!response.ok) throw await createApiError(response, true)
+  if (!response.ok) throw await createApiError(response, token)
   if (!response.body) throw new ApiError(502, 'STREAM_UNAVAILABLE', '服务端未返回可读流')
+  options.onOpen?.()
 
   const parser = new SseParser(options.onEvent)
   const reader = response.body.getReader()

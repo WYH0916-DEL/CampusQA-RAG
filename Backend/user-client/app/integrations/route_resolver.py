@@ -3,22 +3,28 @@
 from __future__ import annotations
 
 import logging
-import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
 from campusqa_shared.db.model_route import ModelRoute
 from campusqa_shared.llm.llm_errors import LlmConfigurationError
 from campusqa_shared.llm.llm_router import LlmRouter
 from campusqa_shared.llm.llm_types import LlmAttemptRecord, LlmRouteConfig
-from campusqa_shared.llm.openai_chat import validate_base_url
-from campusqa_shared.model_route_rules import RESERVED_PRIMARY_PRIORITY
+from campusqa_shared.model_route_rules import (
+    RESERVED_PRIMARY_PRIORITY,
+    RouteRuleError,
+    model_route_endpoint,
+    resolve_registered_model_key,
+    validate_route_base_url,
+)
 from pydantic import SecretStr
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
+from app.integrations.health_gate import ConsecutiveHealthGate, probe_routes_for_admission
 
 logger = logging.getLogger(__name__)
 
@@ -32,13 +38,13 @@ class RuntimeRouteResolution:
 
     routes: list[LlmRouteConfig]
     skipped: list[dict[str, str]]
+    revisions: dict[str, int]
 
 
 def build_primary_route_config(settings: Settings) -> LlmRouteConfig:
     "从环境变量配置构造主路由；未配置模型或密钥时抛 LLM_UNAVAILABLE 配置错误。"
 
     model = (settings.deepseek_model or "").strip()
-    base_url = (settings.deepseek_base_url or "").strip()
     api_key = settings.deepseek_api_key.get_secret_value()
     if not model or not api_key.strip():
         raise LlmConfigurationError(
@@ -47,13 +53,11 @@ def build_primary_route_config(settings: Settings) -> LlmRouteConfig:
             model=model,
         )
     try:
-        clean_base = validate_base_url(
-            base_url, route_name=PRIMARY_ROUTE_NAME, model=model
-        )
-    except LlmConfigurationError as exc:
+        clean_base = validate_route_base_url(settings.deepseek_base_url)
+    except RouteRuleError as exc:
         raise LlmConfigurationError(
             exc.safe_message, route_name=PRIMARY_ROUTE_NAME, model=model
-        ) from exc
+        ) from None
     return LlmRouteConfig(
         name=PRIMARY_ROUTE_NAME,
         base_url=clean_base,
@@ -68,13 +72,14 @@ async def resolve_runtime_routes(
     session: AsyncSession,
     *,
     settings: Settings | None = None,
-    environ: Mapping[str, str] | None = None,
 ) -> RuntimeRouteResolution:
-    "读取环境变量主路由与 DB enabled=true 备用路由（按 priority 升序）。"
+    "读取 Settings 解析的主路由与已启用、健康且经登记的备用路由。"
 
     cfg = settings or Settings()
-    env = os.environ if environ is None else environ
+    approved_map = cfg.campusqa_model_route_keys
+    secret_source = cfg.model_api_key_values()
     primary = build_primary_route_config(cfg)
+    primary_endpoint = model_route_endpoint(primary.base_url)
 
     rows = (
         await session.scalars(
@@ -86,29 +91,41 @@ async def resolve_runtime_routes(
 
     backups: list[LlmRouteConfig] = []
     skipped: list[dict[str, str]] = []
+    revisions: dict[str, int] = {}
     used_priorities: set[int] = {primary.priority}
 
     for row in rows:
         ref = row.api_key_ref
-        reason: str | None = None
-        if row.priority in used_priorities or row.priority < RESERVED_PRIMARY_PRIORITY:
+        if row.health_status != "healthy":
+            reason = "ROUTE_NOT_HEALTHY"
+        elif row.priority in used_priorities or row.priority < RESERVED_PRIMARY_PRIORITY:
             reason = "PRIORITY_CONFLICT_OR_RESERVED"
+        elif row.name == PRIMARY_ROUTE_NAME:
+            reason = "RESERVED_PRIMARY_NAME"
         else:
-            key = env.get(ref, "")
-            if not key or not key.strip():
-                reason = "API_KEY_REF_UNCONFIGURED"
+            try:
+                endpoint = model_route_endpoint(row.base_url)
+                key = resolve_registered_model_key(
+                    ref,
+                    row.base_url,
+                    approved_map=approved_map,
+                    secret_source=secret_source,
+                )
+            except RouteRuleError as exc:
+                reason = (
+                    "INVALID_BASE_URL" if exc.field == "baseUrl" else "API_KEY_REF_UNCONFIGURED"
+                )
             else:
-                try:
-                    clean_base = validate_base_url(
-                        row.base_url, route_name=row.name, model=row.model_name
-                    )
-                except LlmConfigurationError:
-                    reason = "INVALID_BASE_URL"
+                if (
+                    endpoint.scheme == primary_endpoint.scheme
+                    and endpoint.netloc == primary_endpoint.netloc
+                ):
+                    reason = "SHARED_PRIMARY_ORIGIN"
                 else:
                     backups.append(
                         LlmRouteConfig(
                             name=row.name,
-                            base_url=clean_base,
+                            base_url=row.base_url,
                             model=row.model_name,
                             api_key_env=ref,
                             api_key=SecretStr(key),
@@ -116,45 +133,68 @@ async def resolve_runtime_routes(
                         )
                     )
                     used_priorities.add(row.priority)
+                    revisions[row.name] = row.revision
                     continue
 
-        assert reason is not None
-        skipped.append(
-            {"routeName": row.name, "apiKeyRef": ref, "reason": reason}
-        )
-        logger.warning(
-            "runtime model route skipped route=%s api_key_ref=%s reason=%s",
-            row.name,
-            ref,
-            reason,
-        )
+        skipped.append({"routeName": row.name, "apiKeyRef": ref, "reason": reason})
+        logger.info("runtime model route skipped reason=%s", reason)
 
     backups.sort(key=lambda r: r.priority)
-    return RuntimeRouteResolution(routes=[primary, *backups], skipped=skipped)
+    return RuntimeRouteResolution(routes=[primary, *backups], skipped=skipped, revisions=revisions)
+
+
+async def refresh_runtime_route_health(
+    session_factory: async_sessionmaker[AsyncSession],
+    health_gate: ConsecutiveHealthGate,
+    *,
+    settings: Settings | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> list[LlmRouteConfig]:
+    "读取一份路由快照，释放数据库连接后进行一轮固定文本探测。"
+    cfg = settings or Settings()
+    async with session_factory() as session:
+        resolution = await resolve_runtime_routes(session, settings=cfg)
+    return await probe_routes_for_admission(
+        resolution.routes,
+        health_gate,
+        revisions=resolution.revisions,
+        timeout_seconds=cfg.llm_self_check_timeout_seconds,
+        connect_timeout_seconds=cfg.llm_connect_timeout_seconds,
+        transport=transport,
+    )
 
 
 async def build_runtime_router(
     session: AsyncSession,
     *,
+    health_gate: ConsecutiveHealthGate,
     settings: Settings | None = None,
-    environ: Mapping[str, str] | None = None,
-    transport: Any = None,
+    transport: httpx.AsyncBaseTransport | None = None,
     require_backup: bool = False,
 ) -> LlmRouter:
-    "组装复用 LlmRouter 实例（不改动其选路、重试边界与防拼接语义）。"
+    "从已通过连续探测的当前路由组装新请求使用的路由器。"
 
     cfg = settings or Settings()
-    resolution = await resolve_runtime_routes(
-        session, settings=cfg, environ=environ
-    )
-    if require_backup and len(resolution.routes) < 2:
+    resolution = await resolve_runtime_routes(session, settings=cfg)
+    admitted = [
+        route
+        for route in resolution.routes
+        if health_gate.admits_route(route, resolution.revisions.get(route.name))
+    ]
+    if require_backup and not any(route.priority > RESERVED_PRIMARY_PRIORITY for route in admitted):
         raise LlmConfigurationError(
-            "未配置已启用且密钥可用的备用模型路由",
+            "暂无通过连续健康探测的备用模型路由",
+            route_name=PRIMARY_ROUTE_NAME,
+            model=cfg.deepseek_model,
+        )
+    if not admitted:
+        raise LlmConfigurationError(
+            "暂无通过连续健康探测的模型路由",
             route_name=PRIMARY_ROUTE_NAME,
             model=cfg.deepseek_model,
         )
     return LlmRouter(
-        resolution.routes,
+        admitted,
         connect_timeout=cfg.llm_connect_timeout_seconds,
         read_timeout=cfg.llm_read_timeout_seconds,
         max_retries=cfg.llm_max_retries,
@@ -193,9 +233,7 @@ def serialize_model_attempts(
                 "status": item.upstream_status,
                 "latencyMs": max(0, int(item.latency_ms)),
                 "promptTokens": usage.prompt_tokens if usage is not None else None,
-                "completionTokens": (
-                    usage.completion_tokens if usage is not None else None
-                ),
+                "completionTokens": (usage.completion_tokens if usage is not None else None),
                 "totalTokens": usage.total_tokens if usage is not None else None,
                 "selected": idx == selected_index,
             }
@@ -211,7 +249,5 @@ def build_model_attempts_trace(
     "生成可合并进 chat_messages.trace 的字段片段。"
 
     return {
-        "modelAttempts": serialize_model_attempts(
-            attempts, selected_route_name=selected_route_name
-        )
+        "modelAttempts": serialize_model_attempts(attempts, selected_route_name=selected_route_name)
     }

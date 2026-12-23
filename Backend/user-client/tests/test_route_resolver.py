@@ -11,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
+from app.integrations.health_gate import ConsecutiveHealthGate
 from app.integrations.llm_errors import (
     LlmConfigurationError,
     LlmError,
@@ -21,6 +22,7 @@ from app.integrations.route_resolver import (
     PRIMARY_ROUTE_NAME,
     build_model_attempts_trace,
     build_runtime_router,
+    refresh_runtime_route_health,
     resolve_runtime_routes,
     serialize_model_attempts,
 )
@@ -29,6 +31,7 @@ PRIMARY_KEY = "sk-deepseek-PRIMARY-SECRET-1111"
 BACKUP_KEY = "sk-agnes-BACKUP-SECRET-2222"
 PRIMARY_BASE = "https://primary.example.com/v1"
 BACKUP_BASE = "https://backup.example.com/v1"
+SHARED_PRIMARY_ORIGIN = "https://primary.example.com/other/v1"
 MESSAGES = [{"role": "user", "content": "校园卡如何补办？"}]
 
 
@@ -36,7 +39,17 @@ def _settings(monkeypatch: pytest.MonkeyPatch, *, max_retries: int = 0) -> Setti
     monkeypatch.setenv("DEEPSEEK_API_KEY", PRIMARY_KEY)
     monkeypatch.setenv("DEEPSEEK_BASE_URL", PRIMARY_BASE)
     monkeypatch.setenv("DEEPSEEK_MODEL", "deepseek-chat")
-    monkeypatch.setenv("BACKUP_LLM_KEY_REF", BACKUP_KEY)
+    monkeypatch.setenv("LLM_BACKUP_KEY_REF", BACKUP_KEY)
+    monkeypatch.setenv(
+        "CAMPUSQA_MODEL_ROUTE_KEYS",
+        json.dumps(
+            {
+                "LLM_BACKUP_KEY_REF": BACKUP_BASE,
+                "LLM_NO_SUCH_ENV_KEY": BACKUP_BASE,
+                "LLM_SHARED_ORIGIN_KEY": SHARED_PRIMARY_ORIGIN,
+            }
+        ),
+    )
     return Settings(llm_max_retries=max_retries, llm_retry_backoff_seconds=0)
 
 
@@ -46,7 +59,7 @@ async def _insert_route(
     name: str,
     priority: int,
     enabled: bool = True,
-    api_key_ref: str = "BACKUP_LLM_KEY_REF",
+    api_key_ref: str = "LLM_BACKUP_KEY_REF",
     base_url: str = BACKUP_BASE,
     model_name: str = "backup-model",
     health_status: str = "healthy",
@@ -88,6 +101,18 @@ def _non_stream_ok(text: str, model: str = "backup-model") -> httpx.Response:
     )
 
 
+async def _admitted_gate(
+    session_factory: async_sessionmaker[AsyncSession], settings: Settings
+) -> ConsecutiveHealthGate:
+    gate = ConsecutiveHealthGate()
+    probe_transport = httpx.MockTransport(lambda _: _non_stream_ok("正常"))
+    for _ in range(2):
+        await refresh_runtime_route_health(
+            session_factory, gate, settings=settings, transport=probe_transport
+        )
+    return gate
+
+
 def _sse_chunk(delta: dict, finish_reason: str | None = None) -> bytes:
     choice: dict = {"index": 0, "delta": delta, "finish_reason": finish_reason}
     payload = {"model": "backup-model", "choices": [choice]}
@@ -112,15 +137,36 @@ async def test_resolver_reads_db_enabled_only_and_handles_missing_key_and_primar
     session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("LLM_UNRELATED_CREDENTIAL", "test fixture value")
+    monkeypatch.setenv("LLM_SHARED_ORIGIN_KEY", "synthetic shared origin credential")
+    # Settings 是统一密钥读取源的快照：先配置进程环境，再构造本次运行时 Settings。
     settings = _settings(monkeypatch)
     async with session_factory() as session:
         await _insert_route(session, name="db-prio-5", priority=5)
         await _insert_route(session, name="db-prio-3", priority=3)
         await _insert_route(
-            session, name="db-disabled", priority=4, enabled=False, api_key_ref="DISABLED_KEY"
+            session, name="db-disabled", priority=4, enabled=False, api_key_ref="LLM_DISABLED_KEY"
         )
         await _insert_route(
-            session, name="db-missing-key", priority=6, api_key_ref="NO_SUCH_ENV_KEY"
+            session, name="db-missing-key", priority=6, api_key_ref="LLM_NO_SUCH_ENV_KEY"
+        )
+        await _insert_route(
+            session,
+            name="db-unregistered-key",
+            priority=7,
+            api_key_ref="LLM_UNRELATED_CREDENTIAL",
+        )
+        await _insert_route(
+            session, name="db-unregistered-address", priority=8, base_url="https://other.example/v1"
+        )
+        await _insert_route(session, name="db-unhealthy", priority=9, health_status="unhealthy")
+        await _insert_route(session, name="db-unchecked", priority=10, health_status="unknown")
+        await _insert_route(
+            session,
+            name="db-same-origin",
+            priority=11,
+            api_key_ref="LLM_SHARED_ORIGIN_KEY",
+            base_url=SHARED_PRIMARY_ORIGIN,
         )
         await session.commit()
 
@@ -134,6 +180,11 @@ async def test_resolver_reads_db_enabled_only_and_handles_missing_key_and_primar
 
     skipped_by_name = {s["routeName"]: s["reason"] for s in resolution.skipped}
     assert skipped_by_name["db-missing-key"] == "API_KEY_REF_UNCONFIGURED"
+    assert skipped_by_name["db-unregistered-key"] == "API_KEY_REF_UNCONFIGURED"
+    assert skipped_by_name["db-unregistered-address"] == "INVALID_BASE_URL"
+    assert skipped_by_name["db-unhealthy"] == "ROUTE_NOT_HEALTHY"
+    assert skipped_by_name["db-unchecked"] == "ROUTE_NOT_HEALTHY"
+    assert skipped_by_name["db-same-origin"] == "SHARED_PRIMARY_ORIGIN"
     assert "db-disabled" not in skipped_by_name
 
     # repr 与日志不含明文 key
@@ -163,9 +214,10 @@ async def test_ac_a08_01_missing_primary_or_backup_explicit_error_and_no_infinit
         calls["backup"] += 1
         return _non_stream_ok("backup")
 
+    gate = await _admitted_gate(session_factory, settings)
     async with session_factory() as session:
         router = await build_runtime_router(
-            session, settings=settings, transport=httpx.MockTransport(handler)
+            session, health_gate=gate, settings=settings, transport=httpx.MockTransport(handler)
         )
         async with router:
             assert router.enabled_route_names == [PRIMARY_ROUTE_NAME]
@@ -176,7 +228,9 @@ async def test_ac_a08_01_missing_primary_or_backup_explicit_error_and_no_infinit
 
         # require_backup=True 且未配置启用备用 -> 明确报未配置备用
         with pytest.raises(LlmConfigurationError) as backup_exc:
-            await build_runtime_router(session, settings=settings, require_backup=True)
+            await build_runtime_router(
+                session, health_gate=gate, settings=settings, require_backup=True
+            )
         assert backup_exc.value.code == "LLM_UNAVAILABLE"
 
 
@@ -207,9 +261,10 @@ async def test_tc52_pre_body_failover_to_db_backup_with_attempt_trace(
         )
 
     caplog.set_level(logging.DEBUG)
+    gate = await _admitted_gate(session_factory, settings)
     async with session_factory() as session:
         router = await build_runtime_router(
-            session, settings=settings, transport=httpx.MockTransport(handler)
+            session, health_gate=gate, settings=settings, transport=httpx.MockTransport(handler)
         )
         async with router:
             chunks: list[str] = []
@@ -302,9 +357,10 @@ async def test_tc53_post_body_stream_abort_no_failover_no_splice_and_trace_safe(
     received: list[str] = []
     got_finished = False
     caught: LlmError | None = None
+    gate = await _admitted_gate(session_factory, settings)
     async with session_factory() as session:
         router = await build_runtime_router(
-            session, settings=settings, transport=httpx.MockTransport(handler)
+            session, health_gate=gate, settings=settings, transport=httpx.MockTransport(handler)
         )
         async with router:
             try:
@@ -354,9 +410,10 @@ async def test_non_stream_attempts_serialization_unknown_usage_is_null(
             },
         )
 
+    gate = await _admitted_gate(session_factory, settings)
     async with session_factory() as session:
         router = await build_runtime_router(
-            session, settings=settings, transport=httpx.MockTransport(handler)
+            session, health_gate=gate, settings=settings, transport=httpx.MockTransport(handler)
         )
         async with router:
             completion = await router.complete(messages=MESSAGES)
@@ -368,3 +425,50 @@ async def test_non_stream_attempts_serialization_unknown_usage_is_null(
     assert serialized[1]["promptTokens"] is None
     assert serialized[1]["completionTokens"] is None
     assert serialized[1]["totalTokens"] is None
+
+
+async def test_two_probes_gate_new_routes_after_failure_or_revision_change(
+    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(monkeypatch)
+    gate = ConsecutiveHealthGate()
+    async with session_factory.begin() as session:
+        await _insert_route(session, name="approved-backup", priority=2)
+
+    primary_healthy = True
+
+    def probe_response(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "primary.example.com" and not primary_healthy:
+            return httpx.Response(503)
+        return _non_stream_ok("正常")
+
+    async def sample() -> list[str]:
+        admitted = await refresh_runtime_route_health(
+            session_factory, gate, settings=settings, transport=httpx.MockTransport(probe_response)
+        )
+        return [route.name for route in admitted]
+
+    async def build() -> list[str]:
+        async with session_factory() as session:
+            router = await build_runtime_router(session, settings=settings, health_gate=gate)
+            async with router:
+                return router.enabled_route_names
+
+    assert await sample() == []
+    with pytest.raises(LlmConfigurationError):
+        await build()
+    assert await sample() == [PRIMARY_ROUTE_NAME, "approved-backup"]
+    assert await build() == [PRIMARY_ROUTE_NAME, "approved-backup"]
+
+    primary_healthy = False
+    assert await sample() == ["approved-backup"]
+    assert await build() == ["approved-backup"]
+    primary_healthy = True
+    assert await sample() == ["approved-backup"]
+    assert await sample() == [PRIMARY_ROUTE_NAME, "approved-backup"]
+
+    async with session_factory.begin() as session:
+        await session.execute(text("UPDATE model_routes SET revision = revision + 1"))
+    assert await build() == [PRIMARY_ROUTE_NAME]
+    assert await sample() == [PRIMARY_ROUTE_NAME]
+    assert await sample() == [PRIMARY_ROUTE_NAME, "approved-backup"]

@@ -2,9 +2,19 @@
 
 from typing import Self
 
+from campusqa_shared.model_route_rules import MAX_ROUTE_PRIORITY
 from pydantic import Field, StrictBool, StrictInt, field_validator, model_validator
 
 from app.schemas.common import Schema
+
+
+def _strip_text(value: object) -> object:
+    if not isinstance(value, str):
+        return value
+    value = value.strip()
+    if "\x00" in value or any("\ud800" <= char <= "\udfff" for char in value):
+        raise ValueError("字段须为可保存的 UTF-8 文本")
+    return value
 
 
 class ModelRouteCreate(Schema):
@@ -13,13 +23,13 @@ class ModelRouteCreate(Schema):
     model_name: str = Field(min_length=1, max_length=120, alias="modelName")
     base_url: str = Field(min_length=1, alias="baseUrl")
     api_key_ref: str = Field(min_length=1, max_length=128, alias="apiKeyRef")
-    priority: StrictInt = Field(ge=1)
+    priority: StrictInt = Field(ge=1, le=MAX_ROUTE_PRIORITY)
     enabled: StrictBool = False
 
     @field_validator("name", "model_name", "base_url", "api_key_ref", mode="before")
     @classmethod
     def strip_text_fields(cls, value: object) -> object:
-        return value.strip() if isinstance(value, str) else value
+        return _strip_text(value)
 
 
 class ModelRoutePatch(Schema):
@@ -28,13 +38,13 @@ class ModelRoutePatch(Schema):
     model_name: str | None = Field(default=None, min_length=1, max_length=120, alias="modelName")
     base_url: str | None = Field(default=None, min_length=1, alias="baseUrl")
     api_key_ref: str | None = Field(default=None, min_length=1, max_length=128, alias="apiKeyRef")
-    priority: StrictInt | None = Field(default=None, ge=1)
+    priority: StrictInt | None = Field(default=None, ge=1, le=MAX_ROUTE_PRIORITY)
     enabled: StrictBool | None = None
 
     @field_validator("name", "model_name", "base_url", "api_key_ref", mode="before")
     @classmethod
     def strip_text_fields(cls, value: object) -> object:
-        return value.strip() if isinstance(value, str) else value
+        return _strip_text(value)
 
     @model_validator(mode="after")
     def check_non_empty_patch(self) -> Self:

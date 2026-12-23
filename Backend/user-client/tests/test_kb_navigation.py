@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
+from campusqa_platform.auth import AuthStore, User
+from campusqa_platform.tokens import encode_access_token
 from fastapi.testclient import TestClient
 
-from app.core.security import create_access_token
+from app.core.config import get_settings
 from app.main import app
 from app.modules.knowledge.repository import DepartmentRow, DocumentRow
 from app.modules.knowledge.router import get_knowledge_service
@@ -21,13 +26,38 @@ from app.modules.knowledge.service import KnowledgeService
 from app.modules.knowledge.visibility import DocumentVisibilityState, is_visible
 
 TODAY = date(2026, 12, 23)
+_TEST_SECRET = secrets.token_hex(32)
+_TEST_USER = User(id=1, username="kb-demo", role="user", nickname="知识库测试用户")
+_TEST_JTI = uuid4()
 
 client = TestClient(app)
 
 
 def _auth_headers() -> dict[str, str]:
-    token = create_access_token("user-demo", role="user")
+    issued_at = datetime.now(UTC).replace(microsecond=0)
+    token = encode_access_token(
+        user=_TEST_USER,
+        jti=_TEST_JTI,
+        issued_at=issued_at,
+        expires_at=issued_at + timedelta(hours=1),
+        secret=_TEST_SECRET,
+    )
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture(autouse=True)
+def kb_auth_store(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """按 G1-C 真实认证依赖隔离登录态存储，测试令牌仍走 JWT 与 AuthStore.resolve 校验。"""
+
+    monkeypatch.setenv("JWT_SECRET", _TEST_SECRET)
+    get_settings.cache_clear()
+    store = AsyncMock(spec=AuthStore)
+    store.resolve.return_value = _TEST_USER
+    app.state.auth_store = store
+    try:
+        yield store
+    finally:
+        get_settings.cache_clear()
 
 
 @dataclass(frozen=True)
@@ -623,4 +653,3 @@ def test_mock_documents_matches_kb_document_page_dto_schema() -> None:
     page = KbDocumentPage.model_validate(raw)
     assert page.model_dump(by_alias=True) == raw
     assert page.total == len(page.items)
-

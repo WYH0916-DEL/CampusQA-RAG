@@ -32,7 +32,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G1',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'PR #6 已有真实就绪探测实现（校验 JWT 签名配置并检查认证相关表可读；依赖未就绪 503），隔离测试见 docs/G1-C-验收记录.md（最新隔离实测（合并 main '
+           '7e48b42..22a6f9c，含 PR #7/PR #8 与 G1-A 复核）：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 '
+           'passed/17 subtests/0 skipped、前端 12 passed（3 test files）；详见 docs/G1-C-验收记录.md）；未合并、未复核签字，保持 TODO'},
  {'id': 'API-002',
   'group': '认证与权限',
   'method': 'POST',
@@ -43,7 +45,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G1',
   'owner': '梁展榕',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'PR #6 已实现账号密码登录（Argon2id 校验、8 小时访问令牌），同次网络重试可复用 X-Login-Attempt-Id UUID v4；隔离测试见 '
+           'docs/G1-C-验收记录.md（最新隔离实测（合并 main 7e48b42..22a6f9c，含 PR #7/PR #8 与 G1-A 复核）：用户端 173 passed/0 '
+           'skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files）；详见 '
+           'docs/G1-C-验收记录.md）；未合并、未复核签字，保持 TODO'},
  {'id': 'API-003',
   'group': '认证与权限',
   'method': 'POST',
@@ -54,7 +59,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G1',
   'owner': '梁展榕',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'PR #6 已实现当前令牌撤销，重复使用旧令牌返回 401；隔离测试见 docs/G1-C-验收记录.md（最新隔离实测（合并 main 7e48b42..22a6f9c，含 PR #7/PR '
+           '#8 与 G1-A 复核）：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 '
+           'skipped、前端 12 passed（3 test files）；详见 docs/G1-C-验收记录.md）；未合并、未复核签字，保持 TODO'},
  {'id': 'API-004',
   'group': '认证与权限',
   'method': 'GET',
@@ -65,7 +72,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G1',
   'owner': '梁展榕',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'PR #6 已实现读取当前账号、角色与可访问范围；隔离测试见 docs/G1-C-验收记录.md（最新隔离实测（合并 main 7e48b42..22a6f9c，含 PR #7/PR #8 与 '
+           'G1-A 复核）：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 '
+           '12 passed（3 test files）；详见 docs/G1-C-验收记录.md）；未合并、未复核签字，保持 TODO'},
  {'id': 'API-005',
   'group': '会话与流式问答',
   'method': 'GET',

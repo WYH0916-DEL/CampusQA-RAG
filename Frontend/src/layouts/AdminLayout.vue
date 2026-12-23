@@ -4,7 +4,6 @@ import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 
 import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
-import { apiPost } from '@/api/http'
 import { PREVIEW_BANNER } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
 import { notifyApiError } from '@/utils/feedback'
@@ -46,15 +45,11 @@ function closeDrawer(): void {
 }
 
 async function logout(): Promise<void> {
-  if (!auth.isPreview) {
-    try {
-      await apiPost('/auth/logout')
-    } catch (error) {
-      notifyApiError(error, '退出登录')
-    }
+  try {
+    if (await auth.logout()) await router.replace({ name: 'login' })
+  } catch (error) {
+    notifyApiError(error, '退出登录')
   }
-  auth.clearSession()
-  await router.replace({ name: 'login' })
 }
 
 function handleKeydown(event: KeyboardEvent): void {
@@ -105,7 +100,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
       </nav>
 
       <div class="admin-sidebar__foot">
-        <RouterLink to="/chat" class="space-switch">
+        <RouterLink :to="auth.consultationPath" class="space-switch">
           <AppIcon name="chat" :size="17" />
           进入用户咨询空间
           <AppIcon name="arrow-right" :size="14" />
@@ -116,7 +111,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
             <strong>{{ auth.user?.nickname || '管理员' }}</strong>
             <small>运营管理员</small>
           </span>
-          <button type="button" class="btn-icon" aria-label="退出当前账号" title="退出当前账号" @click="logout">
+          <button type="button" class="btn-icon" aria-label="退出当前账号" title="退出当前账号" :disabled="auth.signingOut" @click="logout">
             <AppIcon name="logout" :size="18" />
           </button>
         </div>
@@ -143,7 +138,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
               <AppIcon name="flask" :size="13" />
               开发预览
             </span>
-            <RouterLink to="/chat" class="btn btn-ghost btn-sm">
+            <RouterLink :to="auth.consultationPath" class="btn btn-ghost btn-sm">
               <AppIcon name="chat" :size="15" />
               <span class="hide-narrow">用户端</span>
             </RouterLink>

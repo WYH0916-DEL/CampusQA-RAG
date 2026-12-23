@@ -23,7 +23,7 @@ def make_route(
         name=name,
         base_url=base_url,
         model=model,
-        api_key_env="KEY_REF",
+        api_key_env="LLM_KEY_REF",
         api_key=SecretStr(key),
         priority=priority,
     )

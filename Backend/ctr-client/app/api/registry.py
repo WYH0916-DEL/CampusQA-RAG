@@ -505,23 +505,24 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': '已合入 main（合并提交 587facd）；复核签字与统一 users/audit_logs/operation_keys 审计幂等未齐，按 SDD 8.4 保留 TODO；按 '
-           '(priority, id) 升序返回表内 items（含 healthStatus/revision/baseUrl/apiKeyRef，不返回密钥原文）；环境变量主路由 '
-           'priority=1 在运行时 route_resolver 合并、不落表（D-16）；证据 test_model_routes_api.py'},
+  'notes': '按 (priority, id) 升序返回表内 items（含 healthStatus/revision/baseUrl/apiKeyRef，不返回密钥原文）；环境主路由 '
+           'priority=1 在运行时合并、不落表（D-16）；证据：test_model_routes_api.py（隔离 PostgreSQL 受限运行角色）；PR #6 '
+           '已有实现但未合并、未复核签字，真实备用资源与正式验收未闭环，保持 TODO'},
  {'id': 'API-076',
   'group': '管理端·配置、统计与模型',
   'method': 'POST',
   'path': '/admin/model-routes',
-  'purpose': '登记路由；apiKeyRef 仅环境变量名，启用项 priority 不重复（priority=1 保留主路由）',
+  'purpose': '登记路由；apiKeyRef 仅允许 LLM_* 或显式 DEEPSEEK_API_KEY/AGNES_API_KEY，启用项 priority 不重复（priority=1 保留主路由）',
   'requirements': 'FR-A08',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': '已合入 main（合并提交 587facd）；复核签字与统一 users/audit_logs/operation_keys 审计幂等未齐，按 SDD 8.4 保留 '
-           'TODO；201，enabled 默认 false，extra=forbid；apiKeyRef 须匹配 ^[A-Z_][A-Z0-9_]*$ 且环境变量已配置非空（禁含 sk-）否则 422 '
-           'INVALID_ROUTE；启用 priority=1 或启用 priority/名称冲突 409 ROUTE_CONFLICT，停用项可重复 priority；enabled=true '
-           '先在事务外以 max_retries=0 探测，失败 409 NOT_READY 整次回滚'},
+  'notes': 'UUID Idempotency-Key；201，enabled 默认 false，extra=forbid；apiKeyRef 仅允许 LLM_* 或显式 '
+           'DEEPSEEK_API_KEY/AGNES_API_KEY，硬黑名单 JWT_SECRET/DATABASE_URL/CAMPUSQA_*/A08_* 等绝不读取；须与 Settings '
+           '严格校验的 CAMPUSQA_MODEL_ROUTE_KEYS 登记地址配对且密钥非空，否则 422 INVALID_ROUTE；启用 priority=1 或启用 priority/名称冲突 '
+           '409 ROUTE_CONFLICT；启用前事务外单次探测，失败 409 NOT_READY；保存、启用探测、/test 与运行时共用 Settings '
+           '解析的密钥源（D-22）；写入、审计与幂等指针同事务；PR #6 已有实现但未合并、未复核签字，保持 TODO'},
  {'id': 'API-077',
   'group': '管理端·配置、统计与模型',
   'method': 'PATCH',
@@ -532,10 +533,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': '已合入 main（合并提交 587facd）；复核签字与统一 users/audit_logs/operation_keys 审计幂等未齐，按 SDD 8.4 保留 TODO；If-Match '
-           '缺失/非法 400 BAD_REQUEST，版本不符 409 REVISION_CONFLICT；条件更新 revision 自增与表锁防 TOCTOU；使健康启用路由集合变空返回 409 '
-           'INVALID_TRANSITION；启用 priority/名称冲突 409 ROUTE_CONFLICT；连接参数变更探测失败 409 保留旧值旧健康，停用重置 '
-           'health_status=unknown'},
+  'notes': 'If-Match 缺失/非法 400，版本不符 409；条件更新 revision 自增；保护最后健康启用路由集；连接参数变更探测失败保留旧值旧健康；停用后 health_status 重置 '
+           'unknown；apiKeyRef 读取遵循 D-22；PATCH 与审计同事务；PR #6 已有实现但未合并、未复核签字，保持 TODO'},
  {'id': 'API-078',
   'group': '管理端·配置、统计与模型',
   'method': 'POST',
@@ -546,10 +545,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': '已合入 main（合并提交 587facd）；复核签字与统一 users/audit_logs/operation_keys 审计幂等未齐，按 SDD 8.4 保留 TODO；D-01：仅 '
-           'POST（GET 返回 405），空对象 {}，恒 200 回 healthy/latencyMs/checkedAt/errorCode（成功 '
-           'errorCode=null）；max_retries=0 单次探测并更新 health_status，失败码 LLM_UNAVAILABLE 或 '
-           'INVALID_ROUTE，不泄密钥/上游原文；运行时恢复准入由 user-client health_gate.py 连续 2 次探测通过判定'},
+  'notes': '仅 POST；空对象 {} + UUID Idempotency-Key，24h 幂等回放；不要求 If-Match，探测不递增 revision；开始记录 revision，健康写回条件 '
+           'id+revision，不匹配则丢弃并返回 409 REVISION_CONFLICT，同时释放幂等预留；停用重置 health_status=unknown；前置鉴权/参数失败按真实 '
+           'HTTP 401/403/400/404/422，探测执行完成返回 200 四字段（healthy、latencyMs、checkedAt、errorCode）；探测接收 Settings '
+           '已解析密钥，不二次读 env；不泄密钥/上游原文；PR #6 已有实现但未合并、未复核签字，保持 TODO'},
  {'id': 'API-079',
   'group': '管理端·版本差异与对比实验（V3.0 新增）',
   'method': 'GET',

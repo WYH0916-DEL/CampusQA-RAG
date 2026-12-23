@@ -19,7 +19,7 @@ def _route(name: str = "db-backup") -> LlmRouteConfig:
         name=name,
         base_url="https://backup-health.example.com/v1",
         model="backup-model",
-        api_key_env="BACKUP_KEY",
+        api_key_env="LLM_BACKUP_KEY",
         api_key=SecretStr(SECRET),
         priority=2,
     )

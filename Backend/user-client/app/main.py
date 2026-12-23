@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
-from fastapi import FastAPI
+from campusqa_platform.auth import AuthStore
+from campusqa_platform.db import Database, DatabaseUnavailable
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.deps import get_current_principal
@@ -13,8 +16,18 @@ from app.api.routes import PUBLIC_USER_ENDPOINT_IDS, register_contract_routes
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.middleware import RequestIdMiddleware
+from app.modules.auth.router import AUTH_ENDPOINT_IDS
+from app.modules.auth.router import router as auth_router
 from app.modules.knowledge.router import IMPLEMENTED_USER_ENDPOINT_IDS
 from app.modules.knowledge.router import router as knowledge_router
+
+_AUTH_READINESS = """
+    SELECT u.recent_failed_at, s.login_request_digest, b.recent_failed_at
+    FROM public.users AS u
+    CROSS JOIN public.login_sessions AS s
+    CROSS JOIN public.login_attempt_buckets AS b
+WHERE false
+"""
 
 
 def create_app() -> FastAPI:
@@ -23,8 +36,9 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         version="0.1.0",
         description=(
-            "CampusQA-RAG 用户端 API。已登记 31 项契约；API-025、API-027 的契约、参数校验与"
-            "可见性规则已就绪，真实 PostgreSQL 仓储待 G2-C 接入（接入前返回 503 UNAVAILABLE）；"
+            "CampusQA-RAG 用户端 API。已登记 31 项契约；登录、退出、当前账号与就绪探测已接入"
+            "统一认证基础设施；API-025、API-027 的契约、参数校验与可见性规则已就绪，"
+            "真实 PostgreSQL 仓储待 G2-C 接入（接入前返回 503 UNAVAILABLE）；"
             "其余业务接口为 TODO，调用返回 501 NOT_IMPLEMENTED，不返回伪造的业务数据。"
         ),
         docs_url="/docs",
@@ -32,6 +46,9 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json",
     )
 
+    database_url = settings.database_url.get_secret_value()
+    app.state.auth_store = AuthStore(database_url)
+    auth_database = Database(database_url)
     register_exception_handlers(app)
     app.add_middleware(
         CORSMiddleware,
@@ -39,7 +56,7 @@ def create_app() -> FastAPI:
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-Request-Id"],
+        expose_headers=["X-Request-Id", "Retry-After"],
     )
     app.add_middleware(RequestIdMiddleware)
 
@@ -52,8 +69,8 @@ def create_app() -> FastAPI:
             "openapi": "/openapi.json",
             "liveness": "/livez",
             "note": (
-                "API-025、API-027 契约与校验就绪，DB 仓储待 G2-C 接入；"
-                "其余业务接口与 /api/v1/health 为 TODO。"
+                "认证、就绪接口与模型路由管理已接入；API-025、API-027 契约与校验就绪，"
+                "DB 仓储待 G2-C 接入；其余业务接口为 TODO。"
             ),
         }
 
@@ -63,13 +80,36 @@ def create_app() -> FastAPI:
 
         return {"status": "alive", "service": settings.service_name}
 
+    prefix = settings.api_v1_prefix.rstrip("/")
+
+    @app.get(
+        f"{prefix}/health",
+        operation_id="api_api_001_health",
+        tags=["平台基础"],
+        responses={503: {"description": "身份认证依赖尚未就绪。"}},
+    )
+    async def readiness(response: Response) -> dict[str, str]:
+        response.headers["Cache-Control"] = "no-store"
+        if settings.jwt_secret.get_secret_value():
+            try:
+                async with asyncio.timeout(5):
+                    async with auth_database.connection() as connection:
+                        await connection.execute(_AUTH_READINESS)
+            except (DatabaseUnavailable, TimeoutError):
+                pass
+            else:
+                return {"status": "ok"}
+        response.status_code = 503
+        return {"status": "unavailable"}
+
+    app.include_router(auth_router, prefix=prefix)
     app.include_router(knowledge_router, prefix=settings.api_v1_prefix)
     register_contract_routes(
         app,
         ENDPOINTS,
         get_current_principal,
         public_ids=PUBLIC_USER_ENDPOINT_IDS,
-        skip_ids=IMPLEMENTED_USER_ENDPOINT_IDS,
+        skip_ids=AUTH_ENDPOINT_IDS | IMPLEMENTED_USER_ENDPOINT_IDS | {"API-001"},
     )
     return app
 

@@ -4,7 +4,6 @@ import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 
 import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
-import { apiPost } from '@/api/http'
 import { PREVIEW_BANNER } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
 import { notifyApiError } from '@/utils/feedback'
@@ -35,15 +34,11 @@ function startNewChat(): void {
 }
 
 async function logout(): Promise<void> {
-  if (!auth.isPreview) {
-    try {
-      await apiPost('/auth/logout')
-    } catch (error) {
-      notifyApiError(error, '退出登录')
-    }
+  try {
+    if (await auth.logout()) await router.replace({ name: 'login' })
+  } catch (error) {
+    notifyApiError(error, '退出登录')
   }
-  auth.clearSession()
-  await router.replace({ name: 'login' })
 }
 
 function handleKeydown(event: KeyboardEvent): void {
@@ -110,7 +105,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
               <small>{{ auth.isAdmin ? '管理员' : '学生用户' }}</small>
             </span>
           </RouterLink>
-          <button type="button" class="btn-icon profile-card__logout" aria-label="退出当前账号" title="退出当前账号" @click="logout">
+          <button type="button" class="btn-icon profile-card__logout" aria-label="退出当前账号" title="退出当前账号" :disabled="auth.signingOut" @click="logout">
             <AppIcon name="logout" :size="18" />
           </button>
         </div>
