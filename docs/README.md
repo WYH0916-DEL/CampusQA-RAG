@@ -6,50 +6,75 @@
 
 | 层级 | 文档 / 目录 | 作用与维护规则 |
 |---|---|---|
-| 规范总纲（唯一开发入口） | [企业级软件开发基线 v1.1](CampusQA-RAG-企业级软件开发基线-v1.0.md) | 架构、模块、RAG 方案、阶段与分工、接口通则与开发规范；与历史资料冲突时按附录 C 的 D-xx 台账执行 |
+| 规范总纲（唯一开发入口） | [企业级软件开发基线 v1.1](CampusQA-RAG-企业级软件开发基线-v1.0.md) | 架构、模块、RAG 方案、阶段与分工、接口通则与开发规范；与历史资料冲突时按附录 C 的 D-xx 台账执行（已顺序追加至 D-24） |
 | 接口契约清单（生成器输入源） | [api-todo.csv](Api/api-todo.csv) | 84 个唯一“方法+路径”接口的唯一 CSV 源；修改后须运行代码生成器同步后端注册表与前端契约 |
 | 任务计划与证据 | [delivery-plan.csv](Api/delivery-plan.csv) | 25 项任务牵头人/复核人、交付边界、优先级、窗口与状态（前九列与基线 6.3 机器同步） |
 | 需求追踪矩阵 | [requirements-traceability.csv](Api/requirements-traceability.csv) | 29 项 FR（14 P0/15 P1）、133 条 AC、TC01～TC62（62 个回归场景）映射与整项验收结论 |
 | 模型连通与适配契约记录 | [G1-A 模型脱敏连通记录](G1-A-模型脱敏连通记录.md) | G1-A 脱敏自检与首句前主备切换实测证据；模型环境变量、重试边界与 `attempts` 口径说明 |
-| 项目运行与启动说明 | [根 README.md](../README.md) | 本地依赖安装、开发预览、三个进程启动命令与质量检查命令 |
-| 历史资料归档 | [archive/main-baseline/](../archive/main-baseline/) | 01～07 Markdown（`Markdown/` 子目录，已按 v1.1 基线清理过时冲突条款）；08 Word、V3.0 工作簿与课程要求 PDF **只读保留**；开发统一以基线与 CSV 为准 |
+| G1-C 认证与工程基础复核记录 | [G1-C 验收记录](G1-C-验收记录.md) | PR #6（待批准合并）的认证/健康探针、模型路由修正、测试库护栏、隔离测试记录与 TC03/U02/真实备用资源/签字阻塞；最终实测：用户端 134 passed、管理端 79 passed、平台 96 passed/17 subtests、前端 12 passed，均 0 skipped |
+| 项目运行与启动说明 | [根 README.md](../README.md) | 本地依赖安装、开发预览、三个进程启动命令、质量检查命令与四套测试库配置 |
+| 历史资料归档 | [archive/main-baseline/](../archive/main-baseline/) | 01～07 Markdown（`Markdown/` 子目录，已按 v1.1 基线与 D-22～D-24 同步相关条款）；08 Word、V3.0 工作簿与课程要求 PDF **只读保留**；开发统一以基线与 CSV 为准 |
 
 ## 2. 按角色的阅读顺序
 
 - **全体新成员**：根 README（跑通脚手架与开发预览） → 本基线第 0～2 章（范围、术语、架构） → 第六章与第七章（计划与本人任务/代码分片） → 附录 C（哪些历史口径已被正式取代）。
 - **前端开发**：`Frontend/src/router/index.ts`（已冻结路由）与本基线 2.2、3.2～3.3、4.1～4.3、8.1、8.3（SSE 与幂等/取消协议）。
-- **后端开发**：本基线 2.3、2.5～2.7、3.5～3.6、第五章（RAG 规则）、8.1～8.6 与附录 B（字段/约束/状态机/保留期），以及 `Backend/shared` 已实现的 LLM 适配与模型路由规则。
-- **测试与评测**：本基线 5.8～5.9、8.4～8.5、9.5、附录 B/C，加上 `requirements-traceability.csv` 与 07 的测试夹具、TC01～TC62 步骤（FT01 已按 D-12 同步为技术 error 断言，未决项查附录 C）。
+- **后端开发**：本基线 2.3、2.5～2.7、3.5～3.6、第五章（RAG 规则）、8.1～8.6 与附录 B（字段/约束/状态机/保留期），以及 `Backend/shared` 已实现的 LLM 适配与模型路由规则（D-22/D-23）。
+- **测试与评测**：本基线 5.8～5.9、8.4～8.5、9.5、附录 B/C，加上 `requirements-traceability.csv`、07 的测试夹具与 TC01～TC62 步骤（FT01 已按 D-12 同步为技术 error 断言，未决项查附录 C），以及 D-24 测试库隔离护栏。
 
 ## 3. 状态与完成口径（防虚报）
 
-- **接口 `实现状态`**：在“代码合并 + 契约/权限正反向实测证据 + 负责人和复核人签字”三者闭环前统一为 `TODO`。当前 80 项是脚手架 501 TODO（其中 API-001/002 公开直接返回 501，其余 78 项鉴权后返回 501）；API-075～078（模型路由）虽已合入真实实现，仍因统一鉴权撤销、库内审计幂等、复核与真实备用资源验收未闭环而保留 `TODO`。
-- **进程探针 vs 契约探针**：`GET /livez` 是已实现的进程存活探针；`GET /api/v1/health`（API-001）是目标就绪契约，当前按测试约定返回 501 TODO，不得伪造成功。
-- **任务状态**：`未开始 / 进行中 / 待复核 / 已完成 / 阻塞`（定义见基线 6.1）。FR 的 `当前结论` 只允许 `未执行 / 通过 / 失败 / 阻塞`，外部资源缺失或未执行记未执行/阻塞，不计入通过。
+- **接口 `实现状态`**：在“代码合并 + 契约/权限正反向实测证据 + 负责人和复核人签字”三者闭环前统一为 `TODO`。当前 [api-todo.csv](Api/api-todo.csv) **84 项全部为 `TODO`**：PR #6（当前工作分支，**未合并、未复核签字**）已在工作区实现 API-001～004（`/health` 就绪探针、登录、退出、当前用户）与 API-075～078（模型路由 A08，含 D-22/D-23 修正）共 8 项并附隔离测试记录，仍不解除 TODO；其余 76 项为脚手架 501 TODO。测试数与最终 `PASSED/SKIPPED` 记录见 [G1-C 验收记录](G1-C-验收记录.md)：用户端 134 passed、管理端 79 passed、平台 96 passed/17 subtests、前端 12 passed，均 0 skipped；隔离测试通过不等于正式验收或签字。
+- **进程探针 vs 契约探针**：`GET /livez` 是已实现的进程存活探针；`GET /api/v1/health`（API-001）是目标就绪契约，最新 main 旧脚手架仍按测试约定返回 501 TODO，PR #6 工作区已实现真实就绪探测（校验 JWT 配置并检查认证表可读；200 `status=ok` / 503 `status=unavailable`），但未合并、未复核签字，CSV 保持 TODO，不得把 `/livez` 或工作区实现冒充已准入的契约能力。
+- **任务与需求状态**：任务状态词表为 `未开始 / 进行中 / 待复核 / 已完成 / 阻塞`（定义见基线 6.1）。当前交付计划中 G1-A `待复核`，G1-B、G1-C、G4-A08 `进行中`，其余 `未开始`。FR 的 `当前结论` 只允许 `未执行 / 通过 / 失败 / 阻塞`；当前为 27 项 `未执行`（含已改回 `未执行` 的 FR-C01）、FR-C02 与 FR-A08 `阻塞`，无 FR 记通过。外部资源缺失或未执行记未执行/阻塞，不计入通过。
 
 ## 4. 修改与校验流程（提交前必做）
 
-在仓库根目录执行（脚本仅用 Python 标准库；推荐 Python 3.13）：
+在仓库根目录执行（脚本仅用 Python 标准库；运行项目推荐 Python 3.13，文档脚本可由系统 Python 3.14 执行）：
 
 ```bash
-# 1. 若修改了 docs/Api/api-todo.csv：同步生成两份后端 registry.py 与前端 endpoints.ts
+# 1. 若修改了 docs/Api/api-todo.csv：同步生成两份后端 registry.py 与前端 endpoints.ts，并只读确认
 python Backend/scripts/generate_contracts.py
+python Backend/scripts/generate_contracts.py --check
 
-# 2. 若接口/任务表字段变化：将 CSV 同步进基线 6.3 与 8.1/8.2 表格，再做只读一致性检查
+# 2. 若接口/任务表字段变化：将 CSV 同步进基线 6.3 与 8.1/8.2 表格，再只读一致性检查（全部检查通过才落盘）
 python Backend/scripts/check_docs_consistency.py --fix
 python Backend/scripts/check_docs_consistency.py
 
-# 3. 后端代码/生成物变更后运行对应测试与静态检查
-cd Backend/user-client && uv run ruff check app tests
-cd ../ctr-client && uv run ruff check app tests
-# 全量 pytest：两端 conftest 均依赖 localhost:55432 的测试 PostgreSQL 容器（先启动容器并建测试库再执行 uv run pytest）
-# 未启动数据库时只跑纯单测与脚手架契约（显式加 --noconftest 跳过自动迁移 fixture，不得把结果写成全量通过）：
-# user-client: uv run pytest --noconftest tests/test_scaffold.py tests/test_rag_scaffold.py tests/test_health_gate.py tests/test_llm_adapter.py tests/test_llm_self_check.py tests/test_llm_spec_alignment.py
-# ctr-client:  uv run pytest --noconftest tests/test_scaffold.py
+# 3. 后端代码/生成物变更后运行静态检查与隔离测试（须按 D-24 配置四套测试库；测试数/证据见 G1-C 验收记录最终回填）
+cd Backend/user-client && uv run --locked ruff check app tests && uv run --locked pytest
+cd ../ctr-client && uv run --locked ruff check app tests && uv run --locked pytest
+cd ../platform && uv run --locked ruff check src tests && uv run --locked --extra migrations pytest
+
+# 4. 前端检查
+cd ../../Frontend && pnpm test && pnpm type-check && pnpm build && pnpm lint
 ```
+
+严格测试模式（缺库配置或集成用例 `skip` 直接失败）：
+
+```powershell
+# PowerShell（在对应服务目录执行）
+$env:CAMPUSQA_REQUIRE_DB_TESTS = "1"
+uv run --locked pytest
+```
+
+```bash
+# bash
+CAMPUSQA_REQUIRE_DB_TESTS=1 uv run --locked pytest
+```
+
+四套隔离测试库 DSN 配对（迁移/清理连接 + 运行连接，详见基线 D-24 与各服务 README）：
+
+| 套件 | 迁移/清理连接 | 运行连接 |
+|---|---|---|
+| user | `A08_USER_DATABASE_URL` | `A08_USER_RUNTIME_DATABASE_URL` |
+| ctr | `A08_CTR_DATABASE_URL` | `A08_CTR_RUNTIME_DATABASE_URL` |
+| migration | `A08_MIG_DATABASE_URL` | `A08_MIG_RUNTIME_DATABASE_URL` |
+| auth | `CAMPUSQA_AUTH_TEST_DATABASE_URL` | `CAMPUSQA_AUTH_TEST_APP_DATABASE_URL` |
 
 规则提醒：
 
+- **测试库护栏（D-24）**：同套两连接须指向同一测试库且账号不同，运行账号必须为 `campusqa_app`；四套测试库目标两两互斥；库名须匹配 `test_*` 或 `*_test`；主机限本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`）；不得与生产目标 `DATABASE_URL`/`CAMPUSQA_MIGRATION_DATABASE_URL` 同 host/port/db。执行破坏性 SQL/downgrade 前校验目标，连接后核对 `current_database()`/`current_user`；`campusqa_app` 无 `TRUNCATE`/`DELETE`、审计仅 `INSERT`；测试清理使用迁移账号独立 engine。不得把缺少数据库时的 `SKIPPED` 写成全量通过；真实 `PASSED/SKIPPED` 与已完成范围见 [G1-C 验收记录](G1-C-验收记录.md)。
 - 生成文件（两份 `app/api/registry.py`、`Frontend/src/api/generated/endpoints.ts`）**禁止手工编辑**。
-- `archive/main-baseline/` 的 08 Word、V3.0 工作簿与课程 PDF **禁止修改**；01～07 Markdown 中已废止的冲突字面已按基线清理，后续需要改变规则时直接在本基线正文修改并在附录 C 新增下一个顺序 `D-xx`（当前已用到 D-21，下一个为 D-22），写明原条款与影响的 AC/TC，并同步清理分册中的旧字面。编号 `API-080` 永久作废不复用。
-- 不得提交 `.env`、密钥、个人数据、盲题金标、文件卷产物或临时脚本。
+- `archive/main-baseline/` 的 08 Word、V3.0 工作簿与课程 PDF **禁止修改**；01～07 Markdown 已按 D-22～D-24 同步密钥命名空间、`/test` 语义与测试库/安全条款。后续改变规则时在本基线正文修改并在附录 C 顺序追加下一个 `D-xx`（当前已用到 D-24，下一个为 D-25），写明原条款与影响的 AC/TC，并同步清理分册旧字面。编号 `API-080` 永久作废不复用。
+- 不得提交 `.env`、密钥、个人数据、盲题金标、文件卷产物或临时脚本；`CAMPUSQA_MODEL_ROUTE_KEYS` 与模型密钥只经 Settings 严格校验读取，`apiKeyRef` 仅允许 `LLM_*` 或显式 `DEEPSEEK_API_KEY`/`AGNES_API_KEY`，硬黑名单 `JWT_SECRET`/`DATABASE_URL`/`CAMPUSQA_*`/`A08_*` 绝不读取，所有模型 HTTP 客户端 `follow_redirects=False`。

@@ -2,11 +2,11 @@
 
 基于大语言模型与检索增强生成（RAG）的校园智能咨询系统。仓库包含 Vue 3 双端前端、FastAPI 用户端/管理端 API 脚手架，以及企业级软件开发基线文档。
 
-> **当前状态：可运行的界面与接口脚手架，业务能力尚未实现。**
+> **当前状态：可运行的界面、认证/健康探针与模型路由工作分支；业务问答主链尚未实现。**
 >
 > - 前端用户端、管理端页面和交互已可运行；数据来自仅限开发预览的示意数据，**不代表真实校园政策**。
-> - 后端已登记 84 个契约接口（用户端 31 个、管理端 53 个），CSV 状态全部为 **TODO**。其中模型路由管理 4 项（API-075～078）已挂载真实实现与迁移，但因复核签字、真实备用资源验收及统一鉴权/审计幂等组件未闭环仍保留 TODO（见管理端 README 与基线 D-19）；其余 80 项为脚手架 501 TODO（其中 API-001 `/health` 与 API-002 `/auth/login` 公开、未带令牌也直接返回 501，其余 78 项未携带有效令牌返回 401、鉴权通过后返回 `501 NOT_IMPLEMENTED`）。当前请使用开发预览模式浏览前端。
-> - 除 FR-A08 模型路由管理已接入 PostgreSQL 与连通探测、共享包已实现 LLM 适配器外，业务问答、入库与认证主链路尚不调用数据库业务表或大模型；向量检索、Embedding、Reranker 与问答主链将在后续阶段按基线文档接入。
+> - 后端已登记 84 个契约接口（用户端 31 个、管理端 53 个），**CSV 全部为 `TODO`**。PR #6（当前工作分支，**尚未合并、未复核签字**）已在工作区实现用户端认证/健康探针 API-001～004（`/health`、`/auth/login`、`/auth/logout`、`/auth/me`）与 A08 模型路由 API-075～078（含 D-22/D-23 修正），共 8 项并附隔离测试记录；但未合并入主干、未经负责人与复核人签字，按 8.4 规范仍全部保留 TODO，其余 76 项为脚手架 501 TODO。最终实测见 [G1-C 验收记录](docs/G1-C-验收记录.md)：用户端 134 passed、管理端 79 passed、平台 96 passed/17 subtests、前端 12 passed，均 0 skipped。
+> - 当前工作区除上述认证、健康探针与 FR-A08 模型路由已接入 PostgreSQL 与连通探测、共享包已实现 LLM 适配器与主备路由边界外，业务问答、文档入库、向量检索、Embedding、Reranker 等主链仍为 TODO；正式主链将在后续阶段按基线文档接入。
 
 ## 文档导航
 
@@ -91,7 +91,7 @@ VITE_API_BASE_URL=/api/v1
 VITE_SCAFFOLD_PREVIEW=true
 ```
 
-`VITE_SCAFFOLD_PREVIEW=true` 仅在 Vite 开发模式下生效；生产构建永远不显示预览入口，也不能用它绕过鉴权。该开关为 `false` 时，登录会调用尚未实现的 API-002 并得到 501 提示，此时无法进入业务页面。
+`VITE_SCAFFOLD_PREVIEW=true` 仅在 Vite 开发模式下生效；生产构建永远不显示预览入口，也不能用它绕过鉴权。该开关为 `false` 时，登录会调用真实 API-002：最新 main 旧脚手架仍返回 501，PR #6 工作区已实现登录（未合并、未签字，CSV 仍 TODO），需按 [平台说明](Backend/platform/README.md) 与 [用户端说明](Backend/user-client/README.md) 配置数据库、执行迁移和种子后才能使用预置账号登录。
 
 ### 5. 启动服务
 
@@ -123,7 +123,7 @@ Vite 开发代理会将 `/api/v1/admin/*` 转发到管理端 `8002`，其余 `/a
 | <http://127.0.0.1:8001/livez> | 用户端进程存活探针，返回 `{"status":"alive","service":"user-client"}` |
 | <http://127.0.0.1:8002/livez> | 管理端进程存活探针，返回 `{"status":"alive","service":"ctr-client"}` |
 
-> `/livez` 只检查进程存活；契约中的 `/api/v1/health` 仍是 TODO 接口，与前者不同。
+> `/livez` 只检查进程存活；契约中的 `/api/v1/health`（API-001）在最新 main 旧脚手架仍为 TODO 501，PR #6 工作区已实现真实就绪探测（校验 JWT 配置并检查认证表可读；200 `ok` / 503 `unavailable`）但未合并、未复核签字，CSV 保持 TODO，与前者不同。
 
 可用 HTTP 客户端快速确认服务已启动：
 
@@ -142,29 +142,51 @@ curl.exe http://127.0.0.1:8002/livez
 
 ## 质量检查
 
-安装依赖后可按以下命令验证（均在对应子目录执行）：
+安装依赖后可按以下命令验证（均在对应子目录执行；最终测试数与真实 `PASSED/SKIPPED` 记录已回填至 [G1-C 验收记录](docs/G1-C-验收记录.md)，不能把跳过集成测试写成全量通过）：
 
 ```pwsh
-# 前端：代码检查、类型检查与生产构建
+# 前端：测试、代码检查、类型检查与生产构建
 cd Frontend
+pnpm test
 pnpm lint
 pnpm type-check
 pnpm build
 
-# 用户端 API：单元测试与 lint
+# 用户端 API：lint 与测试
 cd ../Backend/user-client
-uv run pytest
-uv run ruff check app tests
+uv run --locked ruff check app tests
+uv run --locked pytest
 
-# 管理端 API：单元测试与 lint
+# 管理端 API：lint 与测试
 cd ../ctr-client
-uv run pytest
-uv run ruff check app tests
+uv run --locked ruff check app tests
+uv run --locked pytest
+
+# 平台包：lint 与测试
+cd ../Backend/platform
+uv run --locked ruff check src tests
+uv run --locked --extra migrations pytest
 ```
 
-> 注意：两端 `tests/conftest.py` 均配置了会话级自动执行 Alembic 迁移的测试夹具，运行完整 `uv run pytest` 前须先启动本机 `localhost:55432` 的测试 PostgreSQL 容器（可用 `A08_USER_DATABASE_URL`、`A08_CTR_DATABASE_URL`、`A08_MIG_DATABASE_URL` 覆盖连接串）。数据库未就绪导致 setup 失败属于环境未就绪；`Backend/scripts/check_docs_consistency.py` 不依赖数据库，可随时运行。
+**测试库护栏与四套隔离 DSN（基线 D-24）**：真实数据库测试使用独立 PostgreSQL 16（含 `pgvector` 与 `pg_trgm`）。四套测试库两两互斥，每套由迁移/清理连接与运行连接配对，且两连接必须指向同一测试库、使用不同账号（运行账号必须是 `campusqa_app`，迁移/清理账号不得为 `campusqa_app`）：
 
-后端未提供的业务接口统一返回错误结构 `{"code":"NOT_IMPLEMENTED","message":...,"requestId":...}` 并带 HTTP 501；这是脚手架的预期行为，不是环境故障。
+| 套件 | 迁移/清理连接 | 运行连接 |
+|---|---|---|
+| user | `A08_USER_DATABASE_URL` | `A08_USER_RUNTIME_DATABASE_URL` |
+| ctr | `A08_CTR_DATABASE_URL` | `A08_CTR_RUNTIME_DATABASE_URL` |
+| migration | `A08_MIG_DATABASE_URL` | `A08_MIG_RUNTIME_DATABASE_URL` |
+| auth | `CAMPUSQA_AUTH_TEST_DATABASE_URL` | `CAMPUSQA_AUTH_TEST_APP_DATABASE_URL` |
+
+- 库名须匹配 `test_*` 或 `*_test`；数据库主机只能是本机回环地址，或逐项列入 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 的精确白名单（禁止 `*` 通配）；测试库不得与生产目标 `DATABASE_URL`/`CAMPUSQA_MIGRATION_DATABASE_URL` 同 host/port/db。
+- 执行破坏性 SQL 或 `alembic downgrade` 前必须通过上述校验；连接后核对 `current_database()`/`current_user` 与目标一致。运行角色 `campusqa_app` 无 `TRUNCATE`/`DELETE` 权限、审计表仅允许 `INSERT`；测试清理使用迁移账号的独立 engine。
+- 设置 `CAMPUSQA_REQUIRE_DB_TESTS=1` 时，缺少测试库配置或任何集成用例 `skip` 直接失败。PowerShell：
+
+```pwsh
+$env:CAMPUSQA_REQUIRE_DB_TESTS = "1"
+uv run --locked pytest
+```
+
+`Backend/scripts/check_docs_consistency.py`、`generate_contracts.py` 不依赖数据库，可随时运行。数据库未配置时只允许运行明确标注的纯单元/契约测试，并在 [G1-C 验收记录](docs/G1-C-验收记录.md) 如实记录 `PASSED/SKIPPED` 与未执行范围，不得写成全量通过。后端尚未实现的业务接口返回错误结构 `{"code":"NOT_IMPLEMENTED","message":...,"requestId":...}` 并带 HTTP 501；这是脚手架的预期行为，不是环境故障。数据库与角色准备见 [平台说明](Backend/platform/README.md)。
 
 ## 项目结构
 
@@ -178,8 +200,8 @@ uv run ruff check app tests
 │  ├─ src/stores/                   鉴权与预览会话状态
 │  └─ .env.example                  前端环境变量模板
 ├─ Backend/
-│  ├─ user-client/                  用户端 FastAPI 应用（端口 8001，31 个 TODO 接口）
-│  ├─ ctr-client/                   管理端 FastAPI 应用（端口 8002，53 个 TODO 接口）
+│  ├─ user-client/                  用户端 FastAPI 应用（端口 8001，31 项契约；PR #6 认证/健康 4 项待合并，其余 TODO）
+│  ├─ ctr-client/                   管理端 FastAPI 应用（端口 8002，53 项契约；PR #6 A08 4 项待合并，其余 49 项 501 TODO）
 │  └─ scripts/generate_contracts.py 从 CSV 生成契约登记表与前端接口清单
 ├─ docs/                            企业级开发基线、接口/需求/任务登记表
 ├─ README.md
@@ -190,9 +212,9 @@ uv run ruff check app tests
 
 ## 开发约定
 
-- **唯一接口数据源**：`docs/Api/api-todo.csv`。修改清单后执行 `python Backend/scripts/generate_contracts.py`（仅使用 Python 标准库），同步更新 `Backend/user-client/app/api/registry.py`、`Backend/ctr-client/app/api/registry.py` 与 `Frontend/src/api/generated/endpoints.ts`；不要手工编辑生成文件。
-- **基线与文档一致性**：接口/任务 CSV 变化后执行 `python Backend/scripts/check_docs_consistency.py --fix` 同步基线表格，再运行不带参数的 `python Backend/scripts/check_docs_consistency.py`（断链、FR/AC/TC 与表格差异会拦截提交）；01～07 Markdown 中已废止的冲突条款已按 v1.1 基线清理，08 Word、V3.0 工作簿与课程 PDF 在 `archive/main-baseline/` 保持只读。
-- **TODO 口径**：接口只有在真实实现完成、鉴权接入并通过测试/联调后，才能从 `TODO` 改为已实现；不得返回伪造成功数据。
+- **唯一接口数据源**：`docs/Api/api-todo.csv`。修改清单后执行 `python Backend/scripts/generate_contracts.py` 并以 `python Backend/scripts/generate_contracts.py --check` 复核（仅使用 Python 标准库），同步更新 `Backend/user-client/app/api/registry.py`、`Backend/ctr-client/app/api/registry.py` 与 `Frontend/src/api/generated/endpoints.ts`；不要手工编辑生成文件。
+- **基线与文档一致性**：接口/任务 CSV 变化后执行 `python Backend/scripts/check_docs_consistency.py --fix` 同步基线表格，再运行 `python Backend/scripts/generate_contracts.py --check` 与不带参数的 `python Backend/scripts/check_docs_consistency.py`（断链、FR/AC/TC、D 台账与表格差异会拦截提交）；01～07 Markdown 已按 v1.1 基线与 D-22～D-24 同步，08 Word、V3.0 工作簿与课程 PDF 在 `archive/main-baseline/` 保持只读。
+- **TODO 口径**：接口只有在真实实现完成、鉴权接入、具备隔离测试/联调证据、代码合并入主干并通过负责人与复核人签字后，才能从 `TODO` 改为已实现；当前全部 84 项仍为 `TODO`，不得返回伪造成功数据。
 - **开发预览隔离**：预览数据只能通过开发环境开关进入，不能作为生产数据或绕过鉴权；正式能力接入后，页面通过 `src/api/` 中的请求封装切换到真实接口。
 - **注释与文档**：源码注释使用中文；变更接口、参数、目录或启动方式时，同时更新对应的 README 与基线文档。
 - **待确认事项**：原始基线中的待确认问题（D-xx）仍需在对应阶段开工前关闭或签署暂用结论，详见企业级软件开发基线附录 C。
@@ -200,7 +222,7 @@ uv run ruff check app tests
 ## 常见问题
 
 **点击登录后提示“登录接口尚未实现（TODO · API-002）”？**
-这是当前脚手架的预期行为。请确认 `Frontend/.env.local` 中 `VITE_SCAFFOLD_PREVIEW=true`，重启 `pnpm dev` 后从登录页的预览入口进入。
+最新 main 旧脚手架仍为 501 TODO，这是其预期行为；PR #6 工作区已实现真实登录（未合并、未签字，CSV 仍 TODO），需启动用户端 API、准备数据库并执行迁移与种子。仅做界面预览时请确认 `Frontend/.env.local` 中 `VITE_SCAFFOLD_PREVIEW=true`，重启 `pnpm dev` 后从登录页的预览入口进入。
 
 **登录页没有出现预览按钮？**
 确认修改的是 `Frontend/.env.local`（不是 `.env.example`），开关值为 `true`，并且通过 `pnpm dev` 启动。生产构建不会启用预览。
@@ -209,7 +231,7 @@ uv run ruff check app tests
 预览会话与页面操作只保存在内存或当前页面，属于有意设计，不会写入真实服务。
 
 **Swagger 中的业务接口返回 401 或 501？**
-需要登录的接口在未携带有效令牌时返回 401；即使通过鉴权，只要仍标记为 TODO 就返回 501。这是当前阶段的状态。
+需要登录的接口在未携带有效令牌时返回 401；其余 76 项脚手架业务接口即使通过鉴权，只要仍标记为 TODO 就返回 501。PR #6 已实现的认证/健康与 A08 模型路由在未合并、未签字前 CSV 仍为 TODO，实际行为以代码与 [G1-C 验收记录](docs/G1-C-验收记录.md) 为准。
 
 **端口被占用或页面访问异常？**
 确保 5173、8001、8002 未被占用，并按“启动服务”一节同时启动三个进程；前端开发代理依赖两个后端分别运行在 8001 与 8002。

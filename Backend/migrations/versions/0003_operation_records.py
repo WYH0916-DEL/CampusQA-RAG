@@ -1,4 +1,4 @@
-"""Add append-only audit records and scoped operation keys."""
+"""新增只追加审计记录与按范围隔离的幂等操作键。"""
 
 from alembic import op
 

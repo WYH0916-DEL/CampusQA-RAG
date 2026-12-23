@@ -1,4 +1,4 @@
-"""Insert the G1 demo accounts and lookup entries by business key."""
+"""按业务键幂等写入 G1 演示账号与分类字典。"""
 
 import argparse
 import asyncio
@@ -23,7 +23,7 @@ TOPICS = ("教务", "学工", "后勤", "图书", "就业", "其他")
 async def _seed(database_url: str, passwords: tuple[str, ...]) -> None:
     dsn = normalize_database_url(database_url)
     if not dsn.startswith(("postgresql://", "postgres://")):
-        raise ValueError("Expected a PostgreSQL connection URL")
+        raise ValueError("需要 PostgreSQL 连接地址")
     accounts = [
         (username, hash_password(password), role, identity, nickname)
         for (username, role, identity, nickname, _), password in zip(
@@ -36,7 +36,7 @@ async def _seed(database_url: str, passwords: tuple[str, ...]) -> None:
             if await connection.fetchval(
                 "SELECT current_user = 'campusqa_app' OR session_user = 'campusqa_app'"
             ):
-                raise PermissionError("The runtime account cannot initialize the database")
+                raise PermissionError("运行角色不能初始化数据库")
             await connection.execute(
                 "SELECT pg_catalog.pg_advisory_xact_lock("
                 "pg_catalog.hashtext('campusqa'), pg_catalog.hashtext('alembic'))"
@@ -81,21 +81,21 @@ def main() -> int:
     required_env = (MIGRATION_URL_ENV, *password_env)
     missing = [name for name in required_env if not os.getenv(name, "").strip()]
     if missing:
-        parser.error(f"Set these environment variables: {', '.join(missing)}")
+        parser.error(f"请设置以下环境变量：{', '.join(missing)}")
 
     passwords = tuple(os.environ[name] for name in password_env)
     if len(set(passwords)) != len(ACCOUNTS):
-        parser.error("Set a distinct password for each demo account.")
+        parser.error("请为每个演示账号设置互不相同的密码。")
 
     try:
         asyncio.run(_seed(os.environ[MIGRATION_URL_ENV].strip(), passwords))
     except asyncpg.UndefinedTableError:
-        print("Apply the Alembic migrations before running campusqa-seed.", file=sys.stderr)
+        print("请先执行 Alembic 迁移，再运行 campusqa-seed。", file=sys.stderr)
         return 1
     except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, ValueError) as error:
-        print(f"CampusQA database initialization failed ({type(error).__name__}).", file=sys.stderr)
+        print(f"CampusQA 数据库初始化失败（{type(error).__name__}）。", file=sys.stderr)
         return 1
-    print("CampusQA demo accounts and lookup entries are initialized.")
+    print("CampusQA 演示账号与分类字典已初始化。")
     return 0
 
 

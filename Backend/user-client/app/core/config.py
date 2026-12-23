@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from campusqa_platform.config_rules import validate_jwt_secret
+from campusqa_shared.model_route_config import ModelRouteKeySettings
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import SettingsConfigDict
 
 
-class Settings(BaseSettings):
+class Settings(ModelRouteKeySettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -64,6 +66,11 @@ class Settings(BaseSettings):
         if secret and (not secret.strip() or len(secret.encode("utf-8")) < 32):
             raise ValueError("JWT_SECRET 至少需要 32 字节")
         return value
+
+    @model_validator(mode="after")
+    def check_production_signing_secret(self) -> Self:
+        validate_jwt_secret(self.jwt_secret.get_secret_value(), environment=self.environment)
+        return self
 
 
 @lru_cache(maxsize=1)

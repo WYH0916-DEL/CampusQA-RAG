@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from datetime import timedelta
 from uuid import uuid4
 
 import asyncpg
 import pytest
-from campusqa_platform.db import normalize_database_url
+from campusqa_platform.db import (
+    connect_test_database,
+    is_db_tests_required,
+    load_test_database_suite,
+    missing_test_database_environments,
+)
 from conftest import run_alembic
 
 _A08_REVISION = "20261223_a08_routes"
@@ -22,7 +26,8 @@ _ROUTE_TABLE = "model_routes"
 _INSERT_ROUTE = (
     "INSERT INTO public.model_routes "
     "(name, provider, base_url, model_name, api_key_ref, priority, enabled) "
-    "VALUES ($1, 'openai-compatible', 'https://api.example.com/v1', 'm', 'GOOD_KEY', $2, false) "
+    "VALUES ($1, 'openai-compatible', 'https://api.example.com/v1', 'm', "
+    "'LLM_GOOD_KEY', $2, false) "
     "RETURNING id"
 )
 
@@ -71,19 +76,42 @@ async def _assert_a08_objects(connection: asyncpg.Connection) -> None:
     )
 
 
+async def _assert_legacy_route_grants_present_at_a08(connection: asyncpg.Connection) -> None:
+    """已合入的 A08 迁移保留历史授权；仅当隔离测试库存在旧角色时核对其原授权。"""
+
+    role = await connection.fetchval(
+        "SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'campusqa_runtime'"
+    )
+    if role is None:
+        return
+    assert await connection.fetchval(
+        "SELECT bool_and(has_table_privilege($1::oid, 'public.model_routes', privilege)) "
+        "FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS access(privilege)",
+        role,
+    )
+    assert await connection.fetchval(
+        "SELECT has_sequence_privilege($1::oid, 'public.model_routes_id_seq', 'USAGE')",
+        role,
+    )
+
+
 async def _assert_legacy_route_grants(connection: asyncpg.Connection) -> None:
     role = await connection.fetchval(
         "SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'campusqa_runtime'"
     )
-    if role is not None:
-        assert await connection.fetchval(
-            "SELECT bool_and(has_table_privilege($1::oid, 'public.model_routes', privilege)) "
-            "FROM (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE')) AS access(privilege)",
-            role,
-        )
-        assert await connection.fetchval(
-            "SELECT has_sequence_privilege($1::oid, 'public.model_routes_id_seq', 'USAGE')", role
-        )
+    if role is None:
+        return
+    assert not await connection.fetchval(
+        "SELECT bool_or(has_table_privilege($1::oid, 'public.model_routes', privilege)) "
+        "FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', "
+        "'REFERENCES', 'TRIGGER']) AS access(privilege)",
+        role,
+    )
+    assert not await connection.fetchval(
+        "SELECT bool_or(has_sequence_privilege($1::oid, 'public.model_routes_id_seq', privilege)) "
+        "FROM unnest(ARRAY['USAGE', 'SELECT', 'UPDATE']) AS access(privilege)",
+        role,
+    )
 
 
 async def _assert_runtime_route_grants(connection: asyncpg.Connection) -> None:
@@ -250,17 +278,19 @@ async def _assert_operation_record_grants(
 
 
 async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> None:
-    migration_url = os.environ.get("A08_MIG_DATABASE_URL", "")
-    runtime_url = os.environ.get("A08_MIG_RUNTIME_DATABASE_URL", "")
-    if not migration_url or not runtime_url:
-        pytest.skip(
-            "Set A08_MIG_DATABASE_URL and A08_MIG_RUNTIME_DATABASE_URL to a dedicated test DB"
-        )
+    missing = missing_test_database_environments("migration")
+    if missing:
+        message = f"缺少 {', '.join(missing)}，需要隔离的 migration 测试库"
+        if is_db_tests_required():
+            pytest.fail(message, pytrace=False)
+        pytest.skip(message)
+    suite = load_test_database_suite("migration")
+    migration_url = suite.migration_url
 
-    owner = await asyncpg.connect(normalize_database_url(migration_url))
+    owner, _ = await connect_test_database("migration", role="migration")
     runtime = None
     try:
-        runtime = await asyncpg.connect(normalize_database_url(runtime_url))
+        runtime, _ = await connect_test_database("migration", role="runtime")
         assert await runtime.fetchval("SELECT current_user") == "campusqa_app"
         assert await owner.fetchval("SELECT current_database()") == await runtime.fetchval(
             "SELECT current_database()"
@@ -271,7 +301,7 @@ async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> N
         await asyncio.to_thread(run_alembic, migration_url, "upgrade", _A08_REVISION)
         await _assert_schema(owner, _A08_REVISION, [_ROUTE_TABLE])
         await _assert_a08_objects(owner)
-        await _assert_legacy_route_grants(owner)
+        await _assert_legacy_route_grants_present_at_a08(owner)
 
         existing_id = await owner.fetchval(_INSERT_ROUTE, "preexisting-a08-route", 4)
         await owner.execute(

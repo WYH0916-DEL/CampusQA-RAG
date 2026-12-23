@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import logging
-import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -73,12 +72,12 @@ async def resolve_runtime_routes(
     session: AsyncSession,
     *,
     settings: Settings | None = None,
-    environ: Mapping[str, str] | None = None,
 ) -> RuntimeRouteResolution:
-    "读取环境变量主路由与已启用、健康且经登记的备用路由。"
+    "读取 Settings 解析的主路由与已启用、健康且经登记的备用路由。"
 
     cfg = settings or Settings()
-    env = os.environ if environ is None else environ
+    approved_map = cfg.campusqa_model_route_keys
+    secret_source = cfg.model_api_key_values()
     primary = build_primary_route_config(cfg)
     primary_endpoint = model_route_endpoint(primary.base_url)
 
@@ -106,7 +105,12 @@ async def resolve_runtime_routes(
         else:
             try:
                 endpoint = model_route_endpoint(row.base_url)
-                key = resolve_registered_model_key(ref, row.base_url, env)
+                key = resolve_registered_model_key(
+                    ref,
+                    row.base_url,
+                    approved_map=approved_map,
+                    secret_source=secret_source,
+                )
             except RouteRuleError as exc:
                 reason = (
                     "INVALID_BASE_URL" if exc.field == "baseUrl" else "API_KEY_REF_UNCONFIGURED"
@@ -144,13 +148,12 @@ async def refresh_runtime_route_health(
     health_gate: ConsecutiveHealthGate,
     *,
     settings: Settings | None = None,
-    environ: Mapping[str, str] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> list[LlmRouteConfig]:
     "读取一份路由快照，释放数据库连接后进行一轮固定文本探测。"
     cfg = settings or Settings()
     async with session_factory() as session:
-        resolution = await resolve_runtime_routes(session, settings=cfg, environ=environ)
+        resolution = await resolve_runtime_routes(session, settings=cfg)
     return await probe_routes_for_admission(
         resolution.routes,
         health_gate,
@@ -166,14 +169,13 @@ async def build_runtime_router(
     *,
     health_gate: ConsecutiveHealthGate,
     settings: Settings | None = None,
-    environ: Mapping[str, str] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     require_backup: bool = False,
 ) -> LlmRouter:
     "从已通过连续探测的当前路由组装新请求使用的路由器。"
 
     cfg = settings or Settings()
-    resolution = await resolve_runtime_routes(session, settings=cfg, environ=environ)
+    resolution = await resolve_runtime_routes(session, settings=cfg)
     admitted = [
         route
         for route in resolution.routes

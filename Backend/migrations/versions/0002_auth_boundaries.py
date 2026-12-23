@@ -1,4 +1,4 @@
-"""Persist the rolling login window and make session revocation chronological."""
+"""持久化滚动登录失败窗口，并让登录态撤销时间保持单调递增。"""
 
 from alembic import op
 
@@ -55,7 +55,7 @@ def upgrade() -> None:
             """
         )
 
-    # The old aggregate retains only the start of its window.
+    # 旧聚合字段只保留窗口起点。
     op.execute("ALTER TABLE public.users DISABLE TRIGGER maintain_timestamps")
     for table in ("users", "login_attempt_buckets"):
         op.execute(

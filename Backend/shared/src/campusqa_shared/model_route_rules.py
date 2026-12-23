@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import json
-import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import httpx
+from pydantic import SecretStr
 
 from campusqa_shared.llm.llm_errors import LlmConfigurationError
 from campusqa_shared.llm.openai_chat import chat_completions_url, validate_base_url
@@ -18,6 +17,29 @@ PROVIDER_WHITELIST: frozenset[str] = frozenset({"openai-compatible"})
 HEALTH_STATUSES: frozenset[str] = frozenset({"unknown", "healthy", "unhealthy"})
 API_KEY_REF_PATTERN = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 API_KEY_REF_MAX_LENGTH = 128
+MODEL_KEY_NAMESPACE_PREFIX = "LLM_"
+ALLOWED_MODEL_KEY_REFS: frozenset[str] = frozenset({"DEEPSEEK_API_KEY", "AGNES_API_KEY"})
+# 部署密钥即使被误写进 CAMPUSQA_MODEL_ROUTE_KEYS，也绝不能作为模型密钥外送。
+FORBIDDEN_MODEL_KEY_REFS: frozenset[str] = frozenset(
+    {
+        "JWT_SECRET",
+        "JWT_ALGORITHM",
+        "DATABASE_URL",
+        "CAMPUSQA_MIGRATION_DATABASE_URL",
+        "CAMPUSQA_MODEL_ROUTE_KEYS",
+        "CAMPUSQA_DB_BOOTSTRAP_PASSWORD",
+        "CAMPUSQA_DB_MIGRATION_PASSWORD",
+        "CAMPUSQA_DB_RUNTIME_PASSWORD",
+        "CAMPUSQA_AUTH_TEST_DATABASE_URL",
+        "CAMPUSQA_AUTH_TEST_APP_DATABASE_URL",
+        "A08_USER_DATABASE_URL",
+        "A08_CTR_DATABASE_URL",
+        "A08_MIG_DATABASE_URL",
+        "A08_CTR_RUNTIME_DATABASE_URL",
+        "A08_MIG_RUNTIME_DATABASE_URL",
+    }
+)
+FORBIDDEN_MODEL_KEY_PREFIXES: tuple[str, ...] = ("JWT_", "DATABASE_", "CAMPUSQA_", "A08_")
 RESERVED_PRIMARY_PRIORITY = 1
 MAX_ROUTE_PRIORITY = 2**31 - 1
 SELF_CHECK_PROMPT = "请只回复两个字：正常，不要任何解释。"
@@ -70,33 +92,61 @@ def validate_api_key_ref_format(api_key_ref: str) -> str:
         or len(trimmed) > API_KEY_REF_MAX_LENGTH
         or not API_KEY_REF_PATTERN.fullmatch(trimmed)
         or "sk-" in trimmed.lower()
+        or not is_allowed_model_key_ref(trimmed)
     ):
         raise RouteRuleError(
             422,
             "INVALID_ROUTE",
-            "apiKeyRef 必须是合法环境变量名（^[A-Z_][A-Z0-9_]*$），禁止明文密钥",
+            "apiKeyRef 仅允许模型密钥命名空间 LLM_* 或显式允许的模型密钥变量名，"
+            "禁止引用通用部署密钥或明文密钥",
             field="apiKeyRef",
         )
     return trimmed
 
 
+def is_allowed_model_key_ref(name: str) -> bool:
+    """判断变量名是否属于允许读取的模型密钥命名空间。"""
+
+    if not isinstance(name, str) or not name or not API_KEY_REF_PATTERN.fullmatch(name):
+        return False
+    if name in FORBIDDEN_MODEL_KEY_REFS:
+        return False
+    if name.startswith(FORBIDDEN_MODEL_KEY_PREFIXES):
+        return False
+    return name in ALLOWED_MODEL_KEY_REFS or name.startswith(MODEL_KEY_NAMESPACE_PREFIX)
+
+
 def resolve_registered_model_key(
-    api_key_ref: str, base_url: str, environ: Mapping[str, str] | None = None
+    api_key_ref: str,
+    base_url: str,
+    *,
+    approved_map: Mapping[str, str],
+    secret_source: Mapping[str, str | SecretStr],
 ) -> str:
-    """只从部署环境中登记的密钥引用和目标地址组合读取凭据。"""
-    env = os.environ if environ is None else environ
+    """使用 Settings 解析出的登记表和密钥读取源校验配对绑定并返回密钥。
+
+    本函数不读取进程环境或文件；部署配置统一经 Settings 校验后显式传入，
+    避免 .env 与 os.environ 双轨以及探测阶段二次读取环境变量。
+    """
+
     ref = validate_api_key_ref_format(api_key_ref)
-    try:
-        registry = json.loads(env.get("CAMPUSQA_MODEL_ROUTE_KEYS") or "{}")
-    except ValueError:
-        registry = {}
-    approved_url = registry.get(ref) if isinstance(registry, dict) else None
+    if not isinstance(approved_map, Mapping):
+        raise RouteRuleError(
+            422, "INVALID_ROUTE", "模型路由密钥登记配置格式非法", field="CAMPUSQA_MODEL_ROUTE_KEYS"
+        )
+    approved_url = approved_map.get(ref)
     if not isinstance(approved_url, str):
         raise RouteRuleError(422, "INVALID_ROUTE", "模型密钥引用未登记", field="apiKeyRef")
     if model_route_endpoint(approved_url) != model_route_endpoint(base_url):
         raise RouteRuleError(422, "INVALID_ROUTE", "模型地址与登记地址不一致", field="baseUrl")
 
-    value = env.get(ref, "")
+    raw_value = secret_source.get(ref, "")
+    if isinstance(raw_value, SecretStr):
+        value = raw_value.get_secret_value()
+    elif isinstance(raw_value, str):
+        value = raw_value
+    else:
+        value = ""
     if not value or not value.strip():
         raise RouteRuleError(
             422,
@@ -105,6 +155,24 @@ def resolve_registered_model_key(
             field="apiKeyRef",
         )
     return value
+
+
+def validate_model_route_keys_registry(value: object) -> dict[str, str]:
+    """校验 Settings 中的 CAMPUSQA_MODEL_ROUTE_KEYS 登记表，异常时不静默降级。"""
+
+    if not isinstance(value, Mapping):
+        raise ValueError("模型路由密钥登记必须是 keyRef 到 baseUrl 的 JSON 对象")
+    normalized: dict[str, str] = {}
+    for raw_ref, raw_url in value.items():
+        if not isinstance(raw_ref, str) or not isinstance(raw_url, str) or not raw_url.strip():
+            raise ValueError("模型路由密钥登记每项必须为非空字符串")
+        try:
+            ref = validate_api_key_ref_format(raw_ref)
+            clean_url = validate_route_base_url(raw_url)
+        except RouteRuleError as exc:
+            raise ValueError(exc.safe_message) from None
+        normalized[ref] = clean_url
+    return normalized
 
 
 def _route_address(base_url: str) -> tuple[str, httpx.URL]:

@@ -58,7 +58,7 @@ def _check_password(password: str, password_hash: str | None) -> bool:
     except VerifyMismatchError:
         pass
     except (InvalidHashError, VerificationError):
-        raise PasswordCheckUnavailable("Password verification unavailable") from None
+        raise PasswordCheckUnavailable("密码校验暂时不可用") from None
     return False
 
 
@@ -69,12 +69,12 @@ def _consume_exception(future: asyncio.Future[bool]) -> None:
 
 async def verify_password(password: str, password_hash: str | None) -> bool:
     if not _CHECK_CAPACITY.acquire(blocking=False):
-        raise PasswordCheckUnavailable("Password verification capacity reached")
+        raise PasswordCheckUnavailable("密码校验的并发额度已用尽")
     try:
         job = _CHECK_EXECUTOR.submit(_check_password, password, password_hash)
     except RuntimeError:
         _CHECK_CAPACITY.release()
-        raise PasswordCheckUnavailable("Password verification unavailable") from None
+        raise PasswordCheckUnavailable("密码校验暂时不可用") from None
 
     job.add_done_callback(lambda _: _CHECK_CAPACITY.release())
     result = asyncio.wrap_future(job)

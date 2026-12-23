@@ -8,10 +8,10 @@ services:
     environment:
       POSTGRES_DB: campusqa
       POSTGRES_USER: campusqa_bootstrap
-      POSTGRES_PASSWORD: ${CAMPUSQA_DB_BOOTSTRAP_PASSWORD:?Set the database bootstrap password}
+      POSTGRES_PASSWORD: ${CAMPUSQA_DB_BOOTSTRAP_PASSWORD:?请设置数据库引导密码}
       POSTGRES_HOST_AUTH_METHOD: scram-sha-256
-      CAMPUSQA_DB_MIGRATION_PASSWORD: ${CAMPUSQA_DB_MIGRATION_PASSWORD:?Set the migration password}
-      CAMPUSQA_DB_RUNTIME_PASSWORD: ${CAMPUSQA_DB_RUNTIME_PASSWORD:?Set the runtime password}
+      CAMPUSQA_DB_MIGRATION_PASSWORD: ${CAMPUSQA_DB_MIGRATION_PASSWORD:?请设置数据库迁移密码}
+      CAMPUSQA_DB_RUNTIME_PASSWORD: ${CAMPUSQA_DB_RUNTIME_PASSWORD:?请设置数据库运行密码}
     ports:
       - "127.0.0.1:${CAMPUSQA_DB_PORT:-5432}:5432"
     volumes:

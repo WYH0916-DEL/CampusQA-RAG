@@ -1,1 +1,1 @@
-"""Shared CampusQA backend infrastructure."""
+"""CampusQA 后端共享基础设施。"""

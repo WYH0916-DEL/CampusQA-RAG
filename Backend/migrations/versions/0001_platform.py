@@ -1,4 +1,4 @@
-"""Create the G1 authentication and classification tables."""
+"""创建 G1 认证与分类基础表。"""
 
 from alembic import op
 
@@ -14,17 +14,17 @@ def upgrade() -> None:
         DO $$
         BEGIN
             IF current_setting('server_version_num')::integer / 10000 <> 16 THEN
-                RAISE EXCEPTION 'CampusQA requires PostgreSQL 16';
+                RAISE EXCEPTION 'CampusQA 要求 PostgreSQL 16';
             END IF;
             IF (
                 SELECT count(*) FROM pg_catalog.pg_extension
                 WHERE extname IN ('vector', 'pg_trgm')
                     AND extnamespace = 'public'::regnamespace
             ) <> 2 THEN
-                RAISE EXCEPTION 'Install vector and pg_trgm in public before migrating';
+                RAISE EXCEPTION '迁移前请先在 public 模式安装 vector 与 pg_trgm 扩展';
             END IF;
             IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'campusqa_app') THEN
-                RAISE EXCEPTION 'Create the campusqa_app runtime role before migrating';
+                RAISE EXCEPTION '迁移前请先创建 campusqa_app 运行角色';
             END IF;
         END;
         $$
@@ -222,7 +222,25 @@ def upgrade() -> None:
                     'campusqa_app', 'public.model_routes', privilege
                 )
             ) THEN
-                RAISE EXCEPTION 'The migration role must be able to grant access to model_routes';
+                RAISE EXCEPTION '迁移角色必须能够为 campusqa_app 授予 model_routes 访问权限';
+            END IF;
+        END;
+        $$
+        """
+    )
+    _revoke_legacy_runtime_role()
+
+
+def _revoke_legacy_runtime_role() -> None:
+    """若旧运行角色仍存在，撤销其对模型路由表与序列的全部授权，不恢复双轨。"""
+
+    op.execute(
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'campusqa_runtime') THEN
+                REVOKE ALL PRIVILEGES ON TABLE public.model_routes FROM campusqa_runtime;
+                REVOKE ALL PRIVILEGES ON SEQUENCE public.model_routes_id_seq FROM campusqa_runtime;
             END IF;
         END;
         $$
@@ -231,7 +249,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # The A08 table remains usable by both runtime roles when only G1 is rolled back.
+    # 仅回退 G1 时，A08 的 model_routes 表保持不变，由 campusqa_app 按既有授权继续访问；
+    # 不恢复旧运行角色的双轨授权。
     op.execute("DROP TABLE public.login_attempt_buckets")
     op.execute("DROP TABLE public.login_sessions")
     op.execute("DROP TABLE public.topics")

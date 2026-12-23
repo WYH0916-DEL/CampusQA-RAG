@@ -16,7 +16,11 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from campusqa_platform.auth import ACCESS_TOKEN_TTL_SECONDS, AuthStore, User
-from campusqa_platform.db import DatabaseUnavailable
+from campusqa_platform.db import (
+    DatabaseUnavailable,
+    ensure_current_database_matches,
+    validate_test_database_url,
+)
 from campusqa_platform.tokens import encode_access_token
 from campusqa_shared.model_route_rules import (
     SELF_CHECK_MAX_TOKENS,
@@ -85,15 +89,20 @@ def _write_headers(
     return {**(headers or ADMIN_HEADERS), "Idempotency-Key": key or str(uuid4())}
 
 
+def _setenv(monkeypatch: pytest.MonkeyPatch, name: str, value: str) -> None:
+    monkeypatch.setenv(name, value)
+    get_settings.cache_clear()
+
+
 @pytest.fixture(scope="module", autouse=True)
 def registered_model_route_keys() -> Iterator[None]:
     registered = {
-        "TEST_BACKUP_KEY_A": BASE_URL,
-        "TEST_BACKUP_KEY_B": BASE_URL,
-        "EMPTY_KEY_VAR": BASE_URL,
-        "TEST_FAIL_ROUTE_KEY": FAIL_ROUTE_URL,
-        "TEST_DISABLED_ROUTE_KEY": DISABLED_ROUTE_URL,
-        "TEST_NEW_ENDPOINT_KEY": NEW_ENDPOINT_URL,
+        "LLM_BACKUP_KEY_A": BASE_URL,
+        "LLM_BACKUP_KEY_B": BASE_URL,
+        "LLM_EMPTY_KEY_VAR": BASE_URL,
+        "LLM_FAIL_ROUTE_KEY": FAIL_ROUTE_URL,
+        "LLM_DISABLED_ROUTE_KEY": DISABLED_ROUTE_URL,
+        "LLM_NEW_ENDPOINT_KEY": NEW_ENDPOINT_URL,
     }
     with pytest.MonkeyPatch.context() as monkeypatch:
         monkeypatch.setenv("CAMPUSQA_MODEL_ROUTE_KEYS", json.dumps(registered))
@@ -158,14 +167,23 @@ async def api_client(
     app.state.llm_self_check_timeout_seconds = timeout
     try:
         if session_factory is not None:
-            if runtime_url := os.getenv("A08_CTR_RUNTIME_DATABASE_URL"):
-                runtime_factory = create_session_factory(runtime_url)
-                async with session_factory() as owner, runtime_factory() as runtime:
-                    assert await runtime.scalar(text("SELECT current_user")) == "campusqa_app"
-                    assert await owner.scalar(text("SELECT current_database()")) == (
-                        await runtime.scalar(text("SELECT current_database()"))
-                    )
-            app.state.model_route_session_factory = runtime_factory or session_factory
+            runtime_url = os.environ.get("A08_CTR_RUNTIME_DATABASE_URL", "").strip()
+            if not runtime_url:
+                pytest.fail(
+                    "A08_CTR_RUNTIME_DATABASE_URL is required for API contract tests",
+                    pytrace=False,
+                )
+            runtime_target = validate_test_database_url(
+                runtime_url, environment_name="A08_CTR_RUNTIME_DATABASE_URL"
+            )
+            runtime_factory = create_session_factory(runtime_url)
+            async with session_factory() as owner, runtime_factory() as runtime:
+                assert await runtime.scalar(text("SELECT current_user")) == "campusqa_app"
+                owner_database = await owner.scalar(text("SELECT current_database()"))
+                runtime_database = await runtime.scalar(text("SELECT current_database()"))
+                ensure_current_database_matches(runtime_database, runtime_target)
+                assert owner_database == runtime_database
+            app.state.model_route_session_factory = runtime_factory
         async with (
             app.router.lifespan_context(app),
             httpx.AsyncClient(
@@ -200,7 +218,7 @@ def _create_payload(**overrides: object) -> dict:
         "provider": "openai-compatible",
         "modelName": "backup-model",
         "baseUrl": BASE_URL,
-        "apiKeyRef": "TEST_BACKUP_KEY_A",
+        "apiKeyRef": "LLM_BACKUP_KEY_A",
         "priority": 2,
     }
     base.update(overrides)
@@ -223,15 +241,14 @@ async def _test_route(
     client: httpx.AsyncClient,
     route_id: str,
     *,
-    revision: int = 1,
     key: str | None = None,
     headers: dict[str, str] | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> httpx.Response:
-    return await client.post(
-        f"{ROUTES_URL}/{route_id}/test",
-        json={},
-        headers={**_write_headers(headers, key=key), "If-Match": f'"{revision}"'},
-    )
+    request_headers = _write_headers(headers, key=key)
+    if extra_headers:
+        request_headers.update(extra_headers)
+    return await client.post(f"{ROUTES_URL}/{route_id}/test", json={}, headers=request_headers)
 
 
 async def test_duplicate_write_headers_are_rejected_before_use(route_app: FastAPI) -> None:
@@ -247,7 +264,6 @@ async def test_duplicate_write_headers_are_rejected_before_use(route_app: FastAP
         for method, url, body, duplicate_headers in (
             ("POST", ROUTES_URL, _create_payload(), duplicate_keys),
             ("POST", f"{ROUTES_URL}/1/test", {}, duplicate_keys),
-            ("POST", f"{ROUTES_URL}/1/test", {}, duplicate_versions),
             ("PATCH", f"{ROUTES_URL}/1", {"priority": 3}, duplicate_versions),
         ):
             response = await client.request(
@@ -306,18 +322,18 @@ async def test_create_list_contract_and_input_validation_atomicity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     secret_value = "sk-live-SUPERSECRET-123456"
-    monkeypatch.setenv("TEST_BACKUP_KEY_A", secret_value)
-    monkeypatch.setenv("TEST_BACKUP_KEY_B", secret_value)
-    monkeypatch.setenv("EMPTY_KEY_VAR", "")
+    _setenv(monkeypatch, "LLM_BACKUP_KEY_A", secret_value)
+    _setenv(monkeypatch, "LLM_BACKUP_KEY_B", secret_value)
+    _setenv(monkeypatch, "LLM_EMPTY_KEY_VAR", "")
 
     async with api_client(route_app, session_factory) as client:
-        second = await _create(client, name="later", priority=5, apiKeyRef="TEST_BACKUP_KEY_B")
+        second = await _create(client, name="later", priority=5, apiKeyRef="LLM_BACKUP_KEY_B")
         first = await _create(client, name="earlier", priority=2)
         disabled_dup = await _create(client, name="disabled-same-prio", priority=2, enabled=False)
 
         assert second["id"].isdigit() and isinstance(second["id"], str)
         assert first["revision"] == 1 and first["healthStatus"] == "unknown"
-        assert first["enabled"] is False and first["apiKeyRef"] == "TEST_BACKUP_KEY_A"
+        assert first["enabled"] is False and first["apiKeyRef"] == "LLM_BACKUP_KEY_A"
         assert first["baseUrl"] == BASE_URL and first["modelName"] == "backup-model"
 
         listed_resp = await client.get(ROUTES_URL, headers=ADMIN_HEADERS)
@@ -331,8 +347,16 @@ async def test_create_list_contract_and_input_validation_atomicity(
         # TC51 / AC-A08-05：各类非法保存整次失败，既有配置一行不变
         before = await _list(client)
         bad_cases: list[tuple[dict, int, str]] = [
-            (_create_payload(name="x", apiKeyRef="MISSING_ENV_REF"), 422, "INVALID_ROUTE"),
-            (_create_payload(name="x", apiKeyRef="EMPTY_KEY_VAR"), 422, "INVALID_ROUTE"),
+            (_create_payload(name="x", apiKeyRef="LLM_MISSING_ENV_REF"), 422, "INVALID_ROUTE"),
+            (_create_payload(name="x", apiKeyRef="LLM_EMPTY_KEY_VAR"), 422, "INVALID_ROUTE"),
+            (_create_payload(name="x", apiKeyRef="JWT_SECRET"), 422, "INVALID_ROUTE"),
+            (_create_payload(name="x", apiKeyRef="DATABASE_URL"), 422, "INVALID_ROUTE"),
+            (
+                _create_payload(name="x", apiKeyRef="CAMPUSQA_MODEL_ROUTE_KEYS"),
+                422,
+                "INVALID_ROUTE",
+            ),
+            (_create_payload(name="x", apiKeyRef="LEGACY_REF"), 422, "INVALID_ROUTE"),
             (
                 _create_payload(name="x", apiKeyRef="sk-abc123plaintext"),
                 422,
@@ -361,6 +385,11 @@ async def test_create_list_contract_and_input_validation_atomicity(
             ),
             (
                 _create_payload(name="x", baseUrl="https://external.example.com:65536/v1"),
+                422,
+                "INVALID_ROUTE",
+            ),
+            (
+                _create_payload(name="x", baseUrl="https://external.example.com/v1"),
                 422,
                 "INVALID_ROUTE",
             ),
@@ -394,9 +423,9 @@ async def test_enable_probe_rule_and_priority_conflict_tc51(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     secret_value = "sk-upstream-secret-777"
-    monkeypatch.setenv("TEST_BACKUP_KEY_A", secret_value)
-    monkeypatch.setenv("TEST_BACKUP_KEY_B", secret_value)
-    monkeypatch.setenv("TEST_FAIL_ROUTE_KEY", secret_value)
+    _setenv(monkeypatch, "LLM_BACKUP_KEY_A", secret_value)
+    _setenv(monkeypatch, "LLM_BACKUP_KEY_B", secret_value)
+    _setenv(monkeypatch, "LLM_FAIL_ROUTE_KEY", secret_value)
 
     requests: list[httpx.URL] = []
 
@@ -436,7 +465,7 @@ async def test_enable_probe_rule_and_priority_conflict_tc51(
         post_conflict = await client.post(
             ROUTES_URL,
             json=_create_payload(
-                name="three", priority=2, apiKeyRef="TEST_BACKUP_KEY_B", enabled=True
+                name="three", priority=2, apiKeyRef="LLM_BACKUP_KEY_B", enabled=True
             ),
             headers=_write_headers(),
         )
@@ -449,7 +478,7 @@ async def test_enable_probe_rule_and_priority_conflict_tc51(
             json=_create_payload(
                 name="fail-route",
                 baseUrl=FAIL_ROUTE_URL,
-                apiKeyRef="TEST_FAIL_ROUTE_KEY",
+                apiKeyRef="LLM_FAIL_ROUTE_KEY",
                 priority=4,
                 enabled=True,
             ),
@@ -464,7 +493,7 @@ async def test_patch_if_match_validation_and_concurrency(
     session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("TEST_BACKUP_KEY_A", "sk-key-value")
+    _setenv(monkeypatch, "LLM_BACKUP_KEY_A", "sk-key-value")
     async with api_client(route_app, session_factory) as client:
         row = await _create(client)
         url = f"{ROUTES_URL}/{row['id']}"
@@ -522,10 +551,10 @@ async def test_patch_atomic_failure_preserves_old_values_and_health(
     session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("TEST_BACKUP_KEY_A", "sk-key-aaa")
-    monkeypatch.setenv("TEST_BACKUP_KEY_B", "sk-key-bbb")
-    monkeypatch.setenv("TEST_DISABLED_ROUTE_KEY", token_urlsafe(24))
-    monkeypatch.setenv("TEST_NEW_ENDPOINT_KEY", token_urlsafe(24))
+    _setenv(monkeypatch, "LLM_BACKUP_KEY_A", "sk-key-aaa")
+    _setenv(monkeypatch, "LLM_BACKUP_KEY_B", "sk-key-bbb")
+    _setenv(monkeypatch, "LLM_DISABLED_ROUTE_KEY", token_urlsafe(24))
+    _setenv(monkeypatch, "LLM_NEW_ENDPOINT_KEY", token_urlsafe(24))
     ok_transport = httpx.MockTransport(lambda req: httpx.Response(200, json=_ok_body()))
 
     async with api_client(route_app, session_factory, transport=ok_transport) as client:
@@ -543,7 +572,7 @@ async def test_patch_atomic_failure_preserves_old_values_and_health(
 
         resp_env = await client.patch(
             f"{ROUTES_URL}/{r2['id']}",
-            json={"apiKeyRef": "ENV_NOT_SET_AT_ALL"},
+            json={"apiKeyRef": "LLM_ENV_NOT_SET_AT_ALL"},
             headers={**ADMIN_HEADERS, "If-Match": f'"{r2["revision"]}"'},
         )
         assert resp_env.status_code == 422 and resp_env.json()["code"] == "INVALID_ROUTE"
@@ -554,7 +583,7 @@ async def test_patch_atomic_failure_preserves_old_values_and_health(
             json={
                 "enabled": False,
                 "baseUrl": DISABLED_ROUTE_URL,
-                "apiKeyRef": "TEST_DISABLED_ROUTE_KEY",
+                "apiKeyRef": "LLM_DISABLED_ROUTE_KEY",
             },
             headers={**ADMIN_HEADERS, "If-Match": f'"{r2["revision"]}"'},
         )
@@ -567,7 +596,7 @@ async def test_patch_atomic_failure_preserves_old_values_and_health(
         r1_fresh = next(item for item in items if item["id"] == r1["id"])
         resp_bad_base = await client.patch(
             f"{ROUTES_URL}/{r1_fresh['id']}",
-            json={"baseUrl": NEW_ENDPOINT_URL, "apiKeyRef": "TEST_NEW_ENDPOINT_KEY"},
+            json={"baseUrl": NEW_ENDPOINT_URL, "apiKeyRef": "LLM_NEW_ENDPOINT_KEY"},
             headers={**ADMIN_HEADERS, "If-Match": f'"{r1_fresh["revision"]}"'},
         )
         assert resp_bad_base.status_code == 409
@@ -600,8 +629,8 @@ async def test_last_effective_primary_protection_pure_and_concurrent(
         is None
     )
 
-    monkeypatch.setenv("TEST_BACKUP_KEY_A", "sk-key-aaa")
-    monkeypatch.setenv("TEST_BACKUP_KEY_B", "sk-key-bbb")
+    _setenv(monkeypatch, "LLM_BACKUP_KEY_A", "sk-key-aaa")
+    _setenv(monkeypatch, "LLM_BACKUP_KEY_B", "sk-key-bbb")
     ok_transport = httpx.MockTransport(lambda req: httpx.Response(200, json=_ok_body()))
 
     async with api_client(route_app, session_factory, transport=ok_transport) as client:
@@ -633,6 +662,11 @@ async def test_last_effective_primary_protection_pure_and_concurrent(
         assert sorted([ra.status_code, rb.status_code]) == [200, 409]
         remaining = (await _list(client))["items"]
         assert len([item for item in remaining if item["enabled"]]) == 1
+        disabled_items = [item for item in remaining if not item["enabled"]]
+        assert len(disabled_items) == 1
+        assert disabled_items[0]["healthStatus"] == "unknown"
+        enabled_items = [item for item in remaining if item["enabled"]]
+        assert len(enabled_items) == 1 and enabled_items[0]["healthStatus"] == "healthy"
 
 
 async def test_probe_endpoint_contract_health_persistence_and_leak_safety(
@@ -643,7 +677,7 @@ async def test_probe_endpoint_contract_health_persistence_and_leak_safety(
 ) -> None:
     secret_value = "sk-live-LEAK-CHECK-ABCDEF987654"
     vendor_marker = "VENDOR_RAW_BODY_SHOULD_NEVER_LEAK"
-    monkeypatch.setenv("TEST_BACKUP_KEY_A", secret_value)
+    _setenv(monkeypatch, "LLM_BACKUP_KEY_A", secret_value)
 
     mode = {"status": 200}
     calls = 0
@@ -659,8 +693,8 @@ async def test_probe_endpoint_contract_health_persistence_and_leak_safety(
             return httpx.Response(200, json=_ok_body())
         if mode["status"] == 204:
             return httpx.Response(200, json=_ok_body("  "))
-        if mode["status"] == 307:
-            return httpx.Response(307, headers={"Location": NEW_ENDPOINT_URL})
+        if mode["status"] in (302, 307):
+            return httpx.Response(mode["status"], headers={"Location": NEW_ENDPOINT_URL})
         if mode["status"] == 599:
             raise httpx.ReadTimeout(f"timeout with {secret_value} {vendor_marker}", request=request)
         return httpx.Response(
@@ -709,14 +743,16 @@ async def test_probe_endpoint_contract_health_persistence_and_leak_safety(
             "checkedAt",
             "errorCode",
         }
-        assert (await _list(client))["items"][0]["healthStatus"] == "healthy"
+        listed_after_ok = (await _list(client))["items"][0]
+        assert listed_after_ok["healthStatus"] == "healthy"
+        assert listed_after_ok["revision"] == 1
         assert f"request_id={ok_resp.headers['X-Request-Id']}" in caplog.text
 
-        bad_statuses = (204, 307, 401, 500, 503, 599)
+        bad_statuses = (204, 302, 307, 401, 500, 503, 599)
         for expected_calls, bad_status in enumerate(bad_statuses, start=2):
             mode["status"] = bad_status
             caplog.clear()
-            fail_resp = await _test_route(client, row["id"], revision=expected_calls)
+            fail_resp = await _test_route(client, row["id"])
             assert fail_resp.status_code == 200
             fail_data = fail_resp.json()
             assert fail_data["healthy"] is False
@@ -729,25 +765,26 @@ async def test_probe_endpoint_contract_health_persistence_and_leak_safety(
             assert vendor_marker not in caplog.text
             assert (await _list(client))["items"][0]["healthStatus"] == "unhealthy"
 
-        monkeypatch.setenv("TEST_BACKUP_KEY_A", "")
+        _setenv(monkeypatch, "LLM_BACKUP_KEY_A", "")
         caplog.clear()
-        missing_env_resp = await _test_route(client, row["id"], revision=2 + len(bad_statuses))
+        missing_env_resp = await _test_route(client, row["id"])
         assert missing_env_resp.status_code == 200
         assert missing_env_resp.json()["healthy"] is False
         assert missing_env_resp.json()["errorCode"] == "INVALID_ROUTE"
         assert secret_value not in missing_env_resp.text and secret_value not in caplog.text
         assert calls == 1 + len(bad_statuses)
+        final_item = (await _list(client))["items"][0]
+        assert final_item["revision"] == 1
+        assert final_item["healthStatus"] == "unhealthy"
 
 
-@pytest.mark.parametrize("later_action", ["change-configuration", "check-health"])
-async def test_earlier_probe_cannot_overwrite_newer_route_state(
+async def test_stale_probe_during_config_patch_returns_conflict_and_releases_reservation(
     route_app: FastAPI,
     session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
-    later_action: str,
 ) -> None:
-    monkeypatch.setenv("TEST_BACKUP_KEY_A", token_urlsafe(24))
-    monkeypatch.setenv("TEST_NEW_ENDPOINT_KEY", token_urlsafe(24))
+    _setenv(monkeypatch, "LLM_BACKUP_KEY_A", token_urlsafe(24))
+    _setenv(monkeypatch, "LLM_NEW_ENDPOINT_KEY", token_urlsafe(24))
     first_probe_started = asyncio.Event()
     release_first_probe = asyncio.Event()
     calls = 0
@@ -765,23 +802,17 @@ async def test_earlier_probe_cannot_overwrite_newer_route_state(
         route_app, session_factory, transport=httpx.MockTransport(handler)
     ) as client:
         row = await _create(client)
-        pending = asyncio.create_task(_test_route(client, row["id"]))
+        test_key = str(uuid4())
+        pending = asyncio.create_task(_test_route(client, row["id"], key=test_key))
         try:
             await asyncio.wait_for(first_probe_started.wait(), timeout=5)
-            if later_action == "change-configuration":
-                response = await client.patch(
-                    f"{ROUTES_URL}/{row['id']}",
-                    json={"baseUrl": NEW_ENDPOINT_URL, "apiKeyRef": "TEST_NEW_ENDPOINT_KEY"},
-                    headers={**ADMIN_HEADERS, "If-Match": '"1"'},
-                )
-                assert response.status_code == 200
-                assert response.json()["revision"] == 2
-                expected_health = "unknown"
-            else:
-                response = await _test_route(client, row["id"])
-                assert response.status_code == 200
-                assert response.json()["healthy"] is False
-                expected_health = "unhealthy"
+            response = await client.patch(
+                f"{ROUTES_URL}/{row['id']}",
+                json={"baseUrl": NEW_ENDPOINT_URL, "apiKeyRef": "LLM_NEW_ENDPOINT_KEY"},
+                headers={**ADMIN_HEADERS, "If-Match": '"1"'},
+            )
+            assert response.status_code == 200
+            assert response.json()["revision"] == 2
         finally:
             release_first_probe.set()
             earlier_response = await pending
@@ -790,8 +821,61 @@ async def test_earlier_probe_cannot_overwrite_newer_route_state(
         assert earlier_response.json()["code"] == "REVISION_CONFLICT"
         assert earlier_response.json()["details"] == {"revision": 2}
         current = (await _list(client))["items"][0]
-        assert current["healthStatus"] == expected_health
+        assert current["healthStatus"] == "unknown"
         assert current["revision"] == 2
+        assert calls == 1
+
+        # 失败/冲突会释放幂等预留：同 key 可重试并按新配置探测，仍不递增 revision。
+        retried = await _test_route(client, row["id"], key=test_key)
+        assert retried.status_code == 200
+        assert retried.json()["healthy"] is False
+        assert retried.json()["errorCode"] == "LLM_UNAVAILABLE"
+        assert calls == 2
+        current = (await _list(client))["items"][0]
+        assert current["healthStatus"] == "unhealthy"
+        assert current["revision"] == 2
+
+
+async def test_route_deleted_mid_probe_returns_404_and_releases_reservation(
+    route_app: FastAPI,
+    session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _setenv(monkeypatch, "LLM_BACKUP_KEY_A", token_urlsafe(24))
+    probe_started = asyncio.Event()
+    release_probe = asyncio.Event()
+    calls = 0
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        probe_started.set()
+        await release_probe.wait()
+        return httpx.Response(200, json=_ok_body())
+
+    async with api_client(
+        route_app, session_factory, transport=httpx.MockTransport(handler)
+    ) as client:
+        row = await _create(client)
+        test_key = str(uuid4())
+        pending = asyncio.create_task(_test_route(client, row["id"], key=test_key))
+        try:
+            await asyncio.wait_for(probe_started.wait(), timeout=5)
+            async with session_factory.begin() as session:
+                await session.execute(
+                    text("DELETE FROM public.model_routes WHERE id = :id"),
+                    {"id": int(row["id"])},
+                )
+        finally:
+            release_probe.set()
+            deleted_response = await pending
+
+        assert deleted_response.status_code == 404
+        assert deleted_response.json()["code"] == "NOT_FOUND"
+        assert calls == 1
+        retried = await _test_route(client, row["id"], key=test_key)
+        assert retried.status_code == 404
+        assert calls == 1
 
 
 async def test_create_idempotency_is_scoped_to_actor_and_payload(
@@ -799,7 +883,7 @@ async def test_create_idempotency_is_scoped_to_actor_and_payload(
     session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("TEST_BACKUP_KEY_A", token_urlsafe(24))
+    _setenv(monkeypatch, "LLM_BACKUP_KEY_A", token_urlsafe(24))
     probe_started = asyncio.Event()
     release_probe = asyncio.Event()
     calls = 0
@@ -860,7 +944,7 @@ async def test_probe_replay_and_mutations_share_a_transaction_with_safe_audit(
 ) -> None:
     secret = token_urlsafe(24)
     raw_upstream_marker = "synthetic upstream diagnostic"
-    monkeypatch.setenv("TEST_BACKUP_KEY_A", secret)
+    _setenv(monkeypatch, "LLM_BACKUP_KEY_A", secret)
     calls = 0
 
     def handler(_request: httpx.Request) -> httpx.Response:
@@ -884,40 +968,68 @@ async def test_probe_replay_and_mutations_share_a_transaction_with_safe_audit(
         monkeypatch.setattr(service, "append_model_route_audit", append_audit)
         created = await client.post(ROUTES_URL, headers=headers, json=payload)
         assert created.status_code == 201
+        assert calls == 0
 
         route_id = created.json()["id"]
         test_url = f"{ROUTES_URL}/{route_id}/test"
-        missing_match = await client.post(test_url, headers=_write_headers(), json={})
-        missing_key = await client.post(
-            test_url, headers={**ADMIN_HEADERS, "If-Match": '"1"'}, json={}
-        )
-        assert all(
-            response.status_code == 400 and response.json()["code"] == "BAD_REQUEST"
-            for response in (missing_match, missing_key)
-        )
+        missing_key = await client.post(test_url, headers=ADMIN_HEADERS, json={})
+        assert missing_key.status_code == 400
+        assert missing_key.json()["code"] == "BAD_REQUEST"
         assert calls == 0
 
         test_key = str(uuid4())
-        checked = await _test_route(client, route_id, key=test_key)
+        checked = await client.post(test_url, headers=_write_headers(key=test_key), json={})
         assert checked.status_code == 200
         assert checked.json()["errorCode"] == "LLM_UNAVAILABLE"
+        assert calls == 1
+        assert set(checked.json().keys()) == {
+            "healthy",
+            "latencyMs",
+            "checkedAt",
+            "errorCode",
+        }
+        after_probe = (await _list(client))["items"][0]
+        assert after_probe["revision"] == 1 and after_probe["healthStatus"] == "unhealthy"
 
         patched = await client.patch(
             f"{ROUTES_URL}/{route_id}",
-            headers={**ADMIN_HEADERS, "If-Match": '"2"'},
+            headers={**ADMIN_HEADERS, "If-Match": '"1"'},
             json={"modelName": "updated-test-model"},
         )
-        assert patched.status_code == 200 and patched.json()["revision"] == 3
-        replay = await client.post(
-            test_url, headers={**_write_headers(key=test_key), "If-Match": "1"}, json={}
-        )
-        assert replay.status_code == 200 and replay.json() == checked.json()
-        stale = await _test_route(client, route_id)
-        assert stale.status_code == 409 and stale.json()["code"] == "REVISION_CONFLICT"
-        assert stale.json()["details"] == {"revision": 3}
-        conflict = await _test_route(client, route_id, revision=3, key=test_key)
-        assert conflict.status_code == 409 and conflict.json()["code"] == "IDEMPOTENCY_CONFLICT"
+        assert patched.status_code == 200 and patched.json()["revision"] == 2
+        assert patched.json()["healthStatus"] == "unknown"
         assert calls == 1
+
+        # 同键重放：带/不带 If-Match 都返回原四字段，不重复探测，也不随配置更新失效。
+        replay_without_match = await _test_route(client, route_id, key=test_key)
+        assert replay_without_match.status_code == 200
+        assert replay_without_match.json() == checked.json()
+        replay_with_stale_match = await _test_route(
+            client,
+            route_id,
+            key=test_key,
+            extra_headers={"If-Match": '"999"'},
+        )
+        assert replay_with_stale_match.status_code == 200
+        assert replay_with_stale_match.json() == checked.json()
+        assert calls == 1
+        after_replay = (await _list(client))["items"][0]
+        assert after_replay["revision"] == 2 and after_replay["healthStatus"] == "unknown"
+
+        # 新键重新探测：成功落健康状态但不递增 revision。
+        new_key = str(uuid4())
+        checked_again = await _test_route(
+            client,
+            route_id,
+            key=new_key,
+            extra_headers={"If-Match": '"999"'},
+        )
+        assert checked_again.status_code == 200
+        assert checked_again.json()["errorCode"] == "LLM_UNAVAILABLE"
+        assert calls == 2
+        after_second = (await _list(client))["items"][0]
+        assert after_second["revision"] == 2
+        assert after_second["healthStatus"] == "unhealthy"
 
         async with session_factory() as session:
             audit_rows = (
@@ -933,14 +1045,27 @@ async def test_probe_replay_and_mutations_share_a_transaction_with_safe_audit(
             "model_route.create",
             "model_route.test",
             "model_route.update",
+            "model_route.test",
         ]
-        create_audit, probe_audit, patch_audit = (row.detail for row in audit_rows)
+        create_audit, probe_audit, patch_audit, probe2_audit = (
+            row.detail for row in audit_rows
+        )
         assert create_audit["before"] is None and create_audit["after"]["revision"] == 1
-        assert probe_audit["before"]["revision"] == 1 and probe_audit["after"]["revision"] == 2
-        assert patch_audit["before"]["revision"] == 2 and patch_audit["after"]["revision"] == 3
+        assert probe_audit["before"]["revision"] == 1 and probe_audit["after"]["revision"] == 1
+        assert probe_audit["before"]["healthStatus"] == "unknown"
+        assert probe_audit["after"]["healthStatus"] == "unhealthy"
+        assert patch_audit["before"]["revision"] == 1 and patch_audit["after"]["revision"] == 2
+        assert patch_audit["before"]["healthStatus"] == "unhealthy"
+        assert patch_audit["after"]["healthStatus"] == "unknown"
         assert patch_audit["changedFields"] == ["modelName"]
+        assert probe2_audit["before"]["revision"] == 2
+        assert probe2_audit["after"]["revision"] == 2
+        assert probe2_audit["before"]["healthStatus"] == "unknown"
+        assert probe2_audit["after"]["healthStatus"] == "unhealthy"
         for audit, response in zip(
-            (create_audit, probe_audit, patch_audit), (created, checked, patched), strict=True
+            (create_audit, probe_audit, patch_audit, probe2_audit),
+            (created, checked, patched, checked_again),
+            strict=True,
         ):
             assert audit["requestId"] == response.headers["X-Request-Id"]
             recorded = json.dumps(audit)
@@ -958,7 +1083,7 @@ async def test_database_check_constraints_enforced_directly(
     base_args = {
         "provider": "openai-compatible",
         "base_url": "https://a.example.com",
-        "ref": "GOOD_KEY",
+        "ref": "LLM_GOOD_KEY",
         "prio": 2,
         "health": "unknown",
     }
@@ -978,7 +1103,7 @@ async def test_database_check_constraints_enforced_directly(
     partial_sql = text(
         "INSERT INTO model_routes "
         "(name, provider, base_url, model_name, api_key_ref, priority, enabled) "
-        "VALUES (:n, 'openai-compatible', 'https://a.example.com', 'm', 'GOOD_KEY', 9, :e)"
+        "VALUES (:n, 'openai-compatible', 'https://a.example.com', 'm', 'LLM_GOOD_KEY', 9, :e)"
     )
     async with session_factory() as session:
         async with session.begin():
@@ -1000,15 +1125,15 @@ async def test_unregistered_model_credential_never_reaches_the_upstream(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     secret = token_urlsafe(24)
-    monkeypatch.setenv("TEST_UNREGISTERED_PROCESS_CREDENTIAL", secret)
-    monkeypatch.setenv("TEST_BACKUP_KEY_A", secret)
+    _setenv(monkeypatch, "LLM_UNREGISTERED_PROCESS_CREDENTIAL", secret)
+    _setenv(monkeypatch, "LLM_BACKUP_KEY_A", secret)
     transport = Mock(return_value=httpx.Response(200, json=_ok_body()))
 
     async with api_client(
         route_app, session_factory, transport=httpx.MockTransport(transport)
     ) as client:
         for payload in (
-            _create_payload(enabled=True, apiKeyRef="TEST_UNREGISTERED_PROCESS_CREDENTIAL"),
+            _create_payload(enabled=True, apiKeyRef="LLM_UNREGISTERED_PROCESS_CREDENTIAL"),
             _create_payload(enabled=True, baseUrl=NEW_ENDPOINT_URL),
         ):
             response = await client.post(ROUTES_URL, headers=_write_headers(), json=payload)

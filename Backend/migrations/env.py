@@ -1,4 +1,4 @@
-"""Run the shared PostgreSQL migration chain with a dedicated deployment DSN."""
+"""使用专用部署 DSN 运行共享的 PostgreSQL 迁移链。"""
 
 import asyncio
 import os
@@ -8,11 +8,10 @@ from logging.config import fileConfig
 
 import asyncpg
 from alembic import context
+from campusqa_platform.db import normalize_database_url
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
-
-from campusqa_platform.db import normalize_database_url
 
 config = context.config
 if config.config_file_name is not None:
@@ -29,7 +28,7 @@ def migrate(connection: Connection) -> None:
     if connection.exec_driver_sql(
         "SELECT current_user = 'campusqa_app' OR session_user = 'campusqa_app'"
     ).scalar():
-        raise RuntimeError("Use the deployment role for Alembic instead of campusqa_app.")
+        raise RuntimeError("Alembic 迁移须使用部署角色，不能使用 campusqa_app。")
     connection.exec_driver_sql(_SEARCH_PATH_SQL)
     connection.exec_driver_sql(_MIGRATION_LOCK_SQL)
     context.configure(connection=connection, version_table_schema="public")
@@ -40,9 +39,7 @@ async def connect(database_url: str) -> asyncpg.Connection:
     try:
         return await asyncpg.connect(database_url)
     except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, ValueError) as error:
-        raise RuntimeError(
-            f"Cannot connect to the migration database ({type(error).__name__})."
-        ) from None
+        raise RuntimeError(f"无法连接迁移数据库（{type(error).__name__}）。") from None
 
 
 async def run_online() -> None:
@@ -55,11 +52,11 @@ async def run_online() -> None:
             database_url = config.get_main_option("sqlalchemy.url", "")
         except InterpolationError:
             raise RuntimeError(
-                "Set the migration URL through CAMPUSQA_MIGRATION_DATABASE_URL."
+                "请通过 CAMPUSQA_MIGRATION_DATABASE_URL 设置迁移数据库连接地址。"
             ) from None
     dsn = normalize_database_url(database_url)
     if not dsn.startswith(("postgresql://", "postgres://")):
-        raise RuntimeError("Set CAMPUSQA_MIGRATION_DATABASE_URL to a PostgreSQL connection URL.")
+        raise RuntimeError("请将 CAMPUSQA_MIGRATION_DATABASE_URL 设置为 PostgreSQL 连接地址。")
 
     engine = create_async_engine(
         "postgresql+asyncpg://",

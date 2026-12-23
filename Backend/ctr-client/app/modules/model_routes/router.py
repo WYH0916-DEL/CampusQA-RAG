@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Header, Path, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AdminPrincipal, require_admin_principal
+from app.core.config import get_settings
 from app.core.errors import AppError
 from app.db.operations import parse_idempotency_key
 from app.db.session import get_db_session
@@ -38,8 +39,6 @@ def get_probe_transport(request: Request) -> httpx.AsyncBaseTransport | None:
 
 
 def get_probe_timeout(request: Request) -> float:
-    from app.core.config import get_settings
-
     custom = getattr(request.app.state, "llm_self_check_timeout_seconds", None)
     return float(custom) if custom is not None else get_settings().llm_self_check_timeout_seconds
 
@@ -75,6 +74,7 @@ async def post_model_route(
     """
 
     _require_single_header(request, "Idempotency-Key")
+    settings = get_settings()
     return await create_route(
         session,
         body,
@@ -84,6 +84,8 @@ async def post_model_route(
         request_id=str(request.state.request_id),
         timeout_seconds=get_probe_timeout(request),
         transport=get_probe_transport(request),
+        approved_map=settings.campusqa_model_route_keys,
+        secret_source=settings.model_api_key_values(),
     )
 
 
@@ -106,6 +108,7 @@ async def patch_model_route(
 
     _require_single_header(request, "If-Match")
     parsed_id = parse_route_id(id)
+    settings = get_settings()
     return await update_route(
         session,
         parsed_id,
@@ -115,6 +118,8 @@ async def patch_model_route(
         request_id=str(request.state.request_id),
         timeout_seconds=get_probe_timeout(request),
         transport=get_probe_transport(request),
+        approved_map=settings.campusqa_model_route_keys,
+        secret_source=settings.model_api_key_values(),
     )
 
 
@@ -126,21 +131,21 @@ async def post_model_route_test(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     id: str = Path(description="十进制字符串路由 ID"),
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
-    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
 ) -> ModelRouteTestOut:
-    "API-078：空对象，带 If-Match 与 UUID Idempotency-Key，符合版本时单次探测并记入结果。"
+    """API-078：空对象 + UUID Idempotency-Key 单次探测；不要求 If-Match，不递增 revision。"""
 
     _require_single_header(request, "Idempotency-Key")
-    _require_single_header(request, "If-Match")
     route_id = parse_route_id(id)
+    settings = get_settings()
     return await run_route_test(
         session,
         route_id,
         actor_id=int(principal.subject),
         path=request.scope["route"].path.replace("{id}", str(route_id)),
         idempotency_key=parse_idempotency_key(idempotency_key),
-        if_match=if_match,
         request_id=str(request.state.request_id),
         timeout_seconds=get_probe_timeout(request),
         transport=get_probe_transport(request),
+        approved_map=settings.campusqa_model_route_keys,
+        secret_source=settings.model_api_key_values(),
     )

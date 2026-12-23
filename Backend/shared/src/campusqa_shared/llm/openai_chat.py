@@ -156,13 +156,18 @@ class OpenAICompatibleChatClient:
         self.retry_backoff = retry_backoff
         self.default_max_tokens = default_max_tokens
         self._client = client
+        if self._client is not None:
+            # 显式禁止跟随 3xx，绝不把模型密钥转发到第二个地址。
+            self._client.follow_redirects = False
         self._owns_client = client is None
         self._transport = transport
         self._sleeper = sleeper
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
-            self._client = httpx.AsyncClient(transport=self._transport)
+            self._client = httpx.AsyncClient(
+                transport=self._transport, follow_redirects=False
+            )
         return self._client
 
     async def aclose(self) -> None:

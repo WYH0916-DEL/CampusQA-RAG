@@ -16,7 +16,7 @@ if ! has_password "$bootstrap_password" || ! has_password "$migration_password" 
    ! has_password "$runtime_password" || [ "$bootstrap_password" = "$migration_password" ] ||
    [ "$bootstrap_password" = "$runtime_password" ] ||
    [ "$migration_password" = "$runtime_password" ]; then
-    printf '%s\n' 'Set three distinct database passwords for bootstrap, migrations and runtime.' >&2
+    printf '%s\n' '请为引导角色、迁移角色和运行角色设置三个互不相同的数据库密码。' >&2
     exit 1
 fi
 

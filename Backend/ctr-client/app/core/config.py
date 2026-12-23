@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from campusqa_platform.config_rules import validate_jwt_secret
+from campusqa_shared.model_route_config import ModelRouteKeySettings
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import SettingsConfigDict
 
 
-class Settings(BaseSettings):
+class Settings(ModelRouteKeySettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -38,9 +40,12 @@ class Settings(BaseSettings):
     embedding_model: str = "BAAI/bge-m3"
     embedding_dimension: int = 1024
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
-    deepseek_api_key: str = ""
+    deepseek_api_key: SecretStr = SecretStr("")
     deepseek_model: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
+    agnes_api_key: SecretStr = SecretStr("")
+    agnes_model: str = "agnes-3.0-flash"
+    agnes_base_url: str = "https://api.agnes-ai.cn/v1"
     llm_self_check_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
 
     # 固定算法初值，不是 A07 的七项可编辑配置键。
@@ -63,6 +68,11 @@ class Settings(BaseSettings):
         if secret and (not secret.strip() or len(secret.encode("utf-8")) < 32):
             raise ValueError("JWT_SECRET 至少需要 32 字节")
         return value
+
+    @model_validator(mode="after")
+    def check_production_signing_secret(self) -> Self:
+        validate_jwt_secret(self.jwt_secret.get_secret_value(), environment=self.environment)
+        return self
 
 
 @lru_cache(maxsize=1)

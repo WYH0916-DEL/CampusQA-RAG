@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from hashlib import sha256
 from secrets import token_urlsafe
@@ -22,7 +21,14 @@ from campusqa_platform.auth import (
     InvalidCredentials,
     LoginAttemptExpired,
 )
-from campusqa_platform.db import DatabaseUnavailable, normalize_database_url
+from campusqa_platform.db import (
+    DatabaseUnavailable,
+    TestDatabaseSuite,
+    connect_test_database,
+    is_db_tests_required,
+    load_test_database_suite,
+    missing_test_database_environments,
+)
 from campusqa_platform.passwords import PasswordCheckUnavailable, hash_password, verify_password
 
 
@@ -30,24 +36,34 @@ from campusqa_platform.passwords import PasswordCheckUnavailable, hash_password,
 class AuthFixture:
     store: AuthStore
     database: asyncpg.Connection
+    runtime_url: str = field(repr=False)
     identity: int
     username: str
     password: str
     unknown_names: tuple[str, ...]
 
 
+def _load_auth_suite() -> TestDatabaseSuite:
+    missing = missing_test_database_environments("auth")
+    if missing:
+        message = f"缺少 {', '.join(missing)}，需要隔离的认证测试库"
+        if is_db_tests_required():
+            pytest.fail(message, pytrace=False)
+        pytest.skip(message)
+    return load_test_database_suite("auth")
+
+
 @asynccontextmanager
 async def _auth_fixture() -> AsyncIterator[AuthFixture]:
-    database_url = os.environ.get("CAMPUSQA_AUTH_TEST_DATABASE_URL")
-    app_database_url = os.environ.get("CAMPUSQA_AUTH_TEST_APP_DATABASE_URL")
-    if not database_url or not app_database_url:
-        pytest.skip("Configure migration and runtime DSNs for the isolated authentication database")
+    suite = _load_auth_suite()
 
     username = f"auth_test_{uuid4().hex}"
     unknown_names = (f"{username}_missing", username * 2, f"{username}\x00")
     password = token_urlsafe(24)
-    database = await asyncpg.connect(normalize_database_url(database_url))
+    database, _ = await connect_test_database("auth", role="migration")
     try:
+        runtime_probe, _ = await connect_test_database("auth", role="runtime")
+        await runtime_probe.close()
         identity = await database.fetchval(
             """
             INSERT INTO public.users (username, password_hash, role, nickname)
@@ -58,7 +74,13 @@ async def _auth_fixture() -> AsyncIterator[AuthFixture]:
         )
         try:
             yield AuthFixture(
-                AuthStore(app_database_url), database, identity, username, password, unknown_names
+                AuthStore(suite.runtime_url),
+                database,
+                suite.runtime_url,
+                identity,
+                username,
+                password,
+                unknown_names,
             )
         finally:
             async with database.transaction():
@@ -244,7 +266,7 @@ def test_lockout_uses_the_last_five_minutes_across_window_boundary(known_account
 def test_concurrent_login_retry_reuses_session_and_logout_prevents_reactivation() -> None:
     async def exercise() -> None:
         async with _auth_fixture() as fixture:
-            shared_store = AuthStore(os.environ["CAMPUSQA_AUTH_TEST_APP_DATABASE_URL"])
+            shared_store = AuthStore(fixture.runtime_url)
             attempt_id = uuid4()
             first, second = await asyncio.gather(
                 fixture.store.login(fixture.username, fixture.password, attempt_id=attempt_id),

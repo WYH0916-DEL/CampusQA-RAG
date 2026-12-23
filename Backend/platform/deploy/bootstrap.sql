@@ -25,7 +25,7 @@ SELECT pg_catalog.current_database() AS database_name,
 \if :passwords_valid
 \else
 DO $$ BEGIN
-    RAISE EXCEPTION 'Set three distinct database passwords for bootstrap, migrations and runtime';
+    RAISE EXCEPTION '请为引导角色、迁移角色和运行角色设置三个互不相同的数据库密码';
 END; $$;
 \endif
 

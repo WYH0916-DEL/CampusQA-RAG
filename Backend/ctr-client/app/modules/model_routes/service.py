@@ -6,7 +6,7 @@ import asyncio
 import logging
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -126,8 +126,15 @@ def _build_probe_route(
     model_name: str,
     api_key_ref: str,
     priority: int,
+    approved_map: Mapping[str, str],
+    secret_source: Mapping[str, str | SecretStr],
 ) -> LlmRouteConfig:
-    key = resolve_registered_model_key(api_key_ref, base_url)
+    key = resolve_registered_model_key(
+        api_key_ref,
+        base_url,
+        approved_map=approved_map,
+        secret_source=secret_source,
+    )
     return LlmRouteConfig(
         name=name,
         base_url=base_url,
@@ -206,6 +213,8 @@ def _validate_merged_fields(
     api_key_ref: str,
     priority: int,
     enabled: bool,
+    approved_map: Mapping[str, str],
+    secret_source: Mapping[str, str | SecretStr],
 ) -> tuple[str, str, str, str, int]:
     try:
         clean_name = name.strip()
@@ -216,7 +225,12 @@ def _validate_merged_fields(
         clean_provider = validate_provider(provider)
         clean_base = validate_route_base_url(base_url)
         clean_ref = validate_api_key_ref_format(api_key_ref)
-        resolve_registered_model_key(clean_ref, clean_base)
+        resolve_registered_model_key(
+            clean_ref,
+            clean_base,
+            approved_map=approved_map,
+            secret_source=secret_source,
+        )
         clean_priority = validate_priority_value(priority, enabled=enabled)
     except RouteRuleError as exc:
         raise _to_app_error(exc) from exc
@@ -287,6 +301,8 @@ async def create_route(
     request_id: str,
     timeout_seconds: float,
     transport: httpx.AsyncBaseTransport | None,
+    approved_map: Mapping[str, str],
+    secret_source: Mapping[str, str | SecretStr],
 ) -> ModelRouteOut:
     operation = await reserve_operation(
         session,
@@ -311,6 +327,8 @@ async def create_route(
             request_id=request_id,
             timeout_seconds=timeout_seconds,
             transport=transport,
+            approved_map=approved_map,
+            secret_source=secret_source,
         )
 
 
@@ -323,6 +341,8 @@ async def _create_route(
     request_id: str,
     timeout_seconds: float,
     transport: httpx.AsyncBaseTransport | None,
+    approved_map: Mapping[str, str],
+    secret_source: Mapping[str, str | SecretStr],
 ) -> ModelRouteOut:
     clean_name, clean_provider, clean_base, clean_ref, clean_priority = _validate_merged_fields(
         name=body.name,
@@ -331,6 +351,8 @@ async def _create_route(
         api_key_ref=body.api_key_ref,
         priority=body.priority,
         enabled=body.enabled,
+        approved_map=approved_map,
+        secret_source=secret_source,
     )
 
     health_status = "unknown"
@@ -346,6 +368,8 @@ async def _create_route(
             model_name=body.model_name,
             api_key_ref=clean_ref,
             priority=clean_priority,
+            approved_map=approved_map,
+            secret_source=secret_source,
         )
         ok, _latency, _code = await probe_route_once(
             route_cfg, timeout_seconds=timeout_seconds, transport=transport
@@ -447,6 +471,8 @@ async def update_route(
     request_id: str,
     timeout_seconds: float,
     transport: httpx.AsyncBaseTransport | None,
+    approved_map: Mapping[str, str],
+    secret_source: Mapping[str, str | SecretStr],
 ) -> ModelRouteOut:
     expected_revision = parse_if_match(if_match)
 
@@ -477,6 +503,8 @@ async def update_route(
         api_key_ref=str(merged["api_key_ref"]),
         priority=int(merged["priority"]),
         enabled=bool(merged["enabled"]),
+        approved_map=approved_map,
+        secret_source=secret_source,
     )
 
     enabled = bool(merged["enabled"])
@@ -498,6 +526,8 @@ async def update_route(
             model_name=merged["model_name"],  # type: ignore[arg-type]
             api_key_ref=clean_ref,
             priority=clean_priority,
+            approved_map=approved_map,
+            secret_source=secret_source,
         )
         ok, _latency, _code = await probe_route_once(
             route_cfg, timeout_seconds=timeout_seconds, transport=transport
@@ -543,11 +573,12 @@ async def update_route(
                 exclude_id=route_id,
             )
 
-            target_health = locked_row.health_status
-            if connection_fields_changed:
-                target_health = "healthy" if needs_probe else "unknown"
-            elif needs_probe:
+            if not enabled:
+                target_health = "unknown"
+            elif needs_probe or connection_fields_changed:
                 target_health = "healthy"
+            else:
+                target_health = locked_row.health_status
 
             all_rows = (
                 await session.scalars(select(ModelRoute).order_by(ModelRoute.id.asc()))
@@ -616,18 +647,18 @@ async def run_route_test(
     actor_id: int,
     path: str,
     idempotency_key: str,
-    if_match: str | None,
     request_id: str,
     timeout_seconds: float,
     transport: httpx.AsyncBaseTransport | None,
+    approved_map: Mapping[str, str],
+    secret_source: Mapping[str, str | SecretStr],
 ) -> ModelRouteTestOut:
-    expected_revision = parse_if_match(if_match)
     operation = await reserve_operation(
         session,
         actor_id=actor_id,
         path=path,
         key=idempotency_key,
-        payload={"revision": expected_revision},
+        payload={},
     )
     if operation.status == "done":
         if operation.result_ref is None:
@@ -642,12 +673,13 @@ async def run_route_test(
         return await _run_route_test(
             session,
             route_id,
-            expected_revision=expected_revision,
             operation=operation,
             actor_id=actor_id,
             request_id=request_id,
             timeout_seconds=timeout_seconds,
             transport=transport,
+            approved_map=approved_map,
+            secret_source=secret_source,
         )
 
 
@@ -655,19 +687,19 @@ async def _run_route_test(
     session: AsyncSession,
     route_id: int,
     *,
-    expected_revision: int,
     operation: Operation,
     actor_id: int,
     request_id: str,
     timeout_seconds: float,
     transport: httpx.AsyncBaseTransport | None,
+    approved_map: Mapping[str, str],
+    secret_source: Mapping[str, str | SecretStr],
 ) -> ModelRouteTestOut:
     async with session.begin():
         row_obj = await session.get(ModelRoute, route_id)
         row = _snapshot(row_obj) if row_obj is not None else None
     if row is None:
         raise AppError(404, "NOT_FOUND", "模型路由不存在")
-    _require_revision(expected_revision, row.revision)
 
     error_code: str | None = None
     try:
@@ -677,6 +709,8 @@ async def _run_route_test(
             model_name=row.model_name,
             api_key_ref=row.api_key_ref,
             priority=row.priority,
+            approved_map=approved_map,
+            secret_source=secret_source,
         )
     except RouteRuleError:
         error_code = "INVALID_ROUTE"
@@ -699,12 +733,9 @@ async def _run_route_test(
             update(ModelRoute)
             .where(
                 ModelRoute.id == route_id,
-                ModelRoute.revision == expected_revision,
-                ModelRoute.updated_at == row.updated_at,
+                ModelRoute.revision == row.revision,
             )
-            .values(
-                health_status=next_health, revision=ModelRoute.revision + 1, updated_at=func.now()
-            )
+            .values(health_status=next_health)
             .returning(ModelRoute)
             .execution_options(populate_existing=True)
         )

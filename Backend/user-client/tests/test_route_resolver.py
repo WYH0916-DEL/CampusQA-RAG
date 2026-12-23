@@ -39,14 +39,14 @@ def _settings(monkeypatch: pytest.MonkeyPatch, *, max_retries: int = 0) -> Setti
     monkeypatch.setenv("DEEPSEEK_API_KEY", PRIMARY_KEY)
     monkeypatch.setenv("DEEPSEEK_BASE_URL", PRIMARY_BASE)
     monkeypatch.setenv("DEEPSEEK_MODEL", "deepseek-chat")
-    monkeypatch.setenv("BACKUP_LLM_KEY_REF", BACKUP_KEY)
+    monkeypatch.setenv("LLM_BACKUP_KEY_REF", BACKUP_KEY)
     monkeypatch.setenv(
         "CAMPUSQA_MODEL_ROUTE_KEYS",
         json.dumps(
             {
-                "BACKUP_LLM_KEY_REF": BACKUP_BASE,
-                "NO_SUCH_ENV_KEY": BACKUP_BASE,
-                "SHARED_ORIGIN_KEY": SHARED_PRIMARY_ORIGIN,
+                "LLM_BACKUP_KEY_REF": BACKUP_BASE,
+                "LLM_NO_SUCH_ENV_KEY": BACKUP_BASE,
+                "LLM_SHARED_ORIGIN_KEY": SHARED_PRIMARY_ORIGIN,
             }
         ),
     )
@@ -59,7 +59,7 @@ async def _insert_route(
     name: str,
     priority: int,
     enabled: bool = True,
-    api_key_ref: str = "BACKUP_LLM_KEY_REF",
+    api_key_ref: str = "LLM_BACKUP_KEY_REF",
     base_url: str = BACKUP_BASE,
     model_name: str = "backup-model",
     health_status: str = "healthy",
@@ -137,20 +137,24 @@ async def test_resolver_reads_db_enabled_only_and_handles_missing_key_and_primar
     session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("LLM_UNRELATED_CREDENTIAL", "test fixture value")
+    monkeypatch.setenv("LLM_SHARED_ORIGIN_KEY", "synthetic shared origin credential")
+    # Settings 是统一密钥读取源的快照：先配置进程环境，再构造本次运行时 Settings。
     settings = _settings(monkeypatch)
-    monkeypatch.setenv("TEST_UNRELATED_CREDENTIAL", "test fixture value")
-    monkeypatch.setenv("SHARED_ORIGIN_KEY", "synthetic shared origin credential")
     async with session_factory() as session:
         await _insert_route(session, name="db-prio-5", priority=5)
         await _insert_route(session, name="db-prio-3", priority=3)
         await _insert_route(
-            session, name="db-disabled", priority=4, enabled=False, api_key_ref="DISABLED_KEY"
+            session, name="db-disabled", priority=4, enabled=False, api_key_ref="LLM_DISABLED_KEY"
         )
         await _insert_route(
-            session, name="db-missing-key", priority=6, api_key_ref="NO_SUCH_ENV_KEY"
+            session, name="db-missing-key", priority=6, api_key_ref="LLM_NO_SUCH_ENV_KEY"
         )
         await _insert_route(
-            session, name="db-unregistered-key", priority=7, api_key_ref="TEST_UNRELATED_CREDENTIAL"
+            session,
+            name="db-unregistered-key",
+            priority=7,
+            api_key_ref="LLM_UNRELATED_CREDENTIAL",
         )
         await _insert_route(
             session, name="db-unregistered-address", priority=8, base_url="https://other.example/v1"
@@ -161,7 +165,7 @@ async def test_resolver_reads_db_enabled_only_and_handles_missing_key_and_primar
             session,
             name="db-same-origin",
             priority=11,
-            api_key_ref="SHARED_ORIGIN_KEY",
+            api_key_ref="LLM_SHARED_ORIGIN_KEY",
             base_url=SHARED_PRIMARY_ORIGIN,
         )
         await session.commit()
