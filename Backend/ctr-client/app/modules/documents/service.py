@@ -8,7 +8,7 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -39,6 +39,7 @@ from app.modules.documents.schemas import (
     Policy,
     PublishOut,
     PublishRequest,
+    RollbackRequest,
     SplitChunkRequest,
     VersionOut,
 )
@@ -1734,4 +1735,231 @@ async def list_versions(*, document_id: str, page: int, page_size: int) -> dict[
         "page": page,
         "pageSize": page_size,
         "total": total,
+    }
+
+
+async def rollback_document(
+    *,
+    document_id: str,
+    version_no: int,
+    body: RollbackRequest,
+    actor_id: int,
+    request_id: str,
+    if_match: str | None = None,
+    idempotency_key: str = "",
+) -> dict[str, Any]:
+    """API-048：复制指定 ready 历史修订为新候选；不改写旧修订/旧引用，发布仍需另行确认。"""
+
+    doc_id = _bigint(document_id)
+    expected_revision = parse_if_match(if_match)
+    async with _db() as conn:
+        async with conn.transaction():
+            doc = await conn.fetchrow(
+                "SELECT * FROM public.documents WHERE id=$1 FOR UPDATE", doc_id
+            )
+            if doc is None or doc["publish_status"] == "deleted":
+                raise AppError(404, "NOT_FOUND", "文档不存在")
+            _require_revision(int(doc["revision"]), expected_revision)
+            if doc["status"] in {"pending", "processing"}:
+                raise AppError(409, "PROCESSING", "文档当前任务占用中")
+            source = await conn.fetchrow(
+                "SELECT * FROM public.document_versions WHERE document_id=$1 AND version_no=$2",
+                doc_id,
+                version_no,
+            )
+            if source is None:
+                raise AppError(404, "NOT_FOUND", "目标修订版本不存在")
+            if source["status"] != "ready" or source["chunk_count"] <= 0:
+                raise AppError(409, "NOT_READY", "仅 ready 且已建立索引的历史修订可恢复")
+            storage = (_storage_root() / str(source["storage_path"])).resolve()
+            if _storage_root().resolve() not in storage.parents or not storage.is_file():
+                raise AppError(409, "NOT_READY", "目标修订原件不可用，无法恢复")
+            data = storage.read_bytes()
+            version_id, new_version_no, _ = await _create_version_row(
+                conn,
+                document_id=doc_id,
+                dept_id=int(source["dept_id"]),
+                topic_id=int(source["topic_id"]),
+                actor_id=actor_id,
+                title=str(source["title"]),
+                file_name=str(source["file_name"]),
+                file_type=str(source["file_type"]),
+                data=data,
+                change_type="rollback",
+                summary=body.reason,
+                source=source,
+                reuse_storage=True,
+                task_key=(f"{idempotency_key}:rollback:{version_no}" if idempotency_key else None),
+            )
+            revision = int(
+                await conn.fetchval(
+                    "UPDATE public.documents SET candidate_version=$2, status='pending', "
+                    "error_msg=NULL, revision=revision+1, updated_at=now() "
+                    "WHERE id=$1 RETURNING revision",
+                    doc_id,
+                    new_version_no,
+                )
+            )
+            await _audit(
+                conn,
+                actor_id=actor_id,
+                action="document.rollback",
+                target_type="document",
+                target_id=doc_id,
+                request_id=request_id,
+                detail={
+                    "sourceVersionNo": version_no,
+                    "versionNo": new_version_no,
+                    "taskId": str(version_id),
+                    "reason": body.reason,
+                    "revision": revision,
+                },
+            )
+    return {
+        "taskId": str(version_id),
+        "documentId": str(doc_id),
+        "versionNo": new_version_no,
+        "sourceVersionNo": version_no,
+        "status": "pending",
+    }
+
+
+def _chunk_diff_item(row: asyncpg.Record) -> dict[str, Any]:
+    return {
+        "id": str(row["id"]),
+        "chunkIndex": row["chunk_index"],
+        "sectionTitle": row["section_title"],
+        "pageStart": row["page_no"],
+        "pageEnd": row["page_end"],
+        "charStart": row["char_start"],
+        "charEnd": row["char_end"],
+        "content": row["content"],
+        "revision": row["revision"],
+    }
+
+
+async def diff_document_versions(
+    *,
+    document_id: str,
+    from_version: int,
+    to_version: int,
+    actor_id: int,
+    request_id: str,
+) -> dict[str, Any]:
+    """API-079：版本块按 chunkIndex/正文差异及政策元数据差异；FAQ 表未建时诚实返回未知。"""
+
+    doc_id = _bigint(document_id)
+    async with _db() as conn:
+        async with conn.transaction():
+            doc = await conn.fetchrow(
+                "SELECT id,title,publish_status FROM public.documents WHERE id=$1", doc_id
+            )
+            if doc is None or doc["publish_status"] == "deleted":
+                raise AppError(404, "NOT_FOUND", "文档不存在")
+            versions = await conn.fetch(
+                "SELECT * FROM public.document_versions "
+                "WHERE document_id=$1 AND version_no = ANY($2::integer[])",
+                doc_id,
+                [from_version, to_version],
+            )
+            by_no = {int(row["version_no"]): row for row in versions}
+            if from_version not in by_no or to_version not in by_no:
+                raise AppError(404, "NOT_FOUND", "待比较的版本不存在")
+            source = by_no[from_version]
+            target = by_no[to_version]
+            source_chunks = {
+                int(row["chunk_index"]): row
+                for row in await conn.fetch(
+                    "SELECT * FROM public.chunks WHERE document_id=$1 AND version_no=$2 "
+                    "AND NOT is_deleted ORDER BY chunk_index ASC,id ASC",
+                    doc_id,
+                    from_version,
+                )
+            }
+            target_chunks = {
+                int(row["chunk_index"]): row
+                for row in await conn.fetch(
+                    "SELECT * FROM public.chunks WHERE document_id=$1 AND version_no=$2 "
+                    "AND NOT is_deleted ORDER BY chunk_index ASC,id ASC",
+                    doc_id,
+                    to_version,
+                )
+            }
+            added = [
+                _chunk_diff_item(target_chunks[index])
+                for index in sorted(target_chunks.keys() - source_chunks.keys())
+            ]
+            removed = [
+                _chunk_diff_item(source_chunks[index])
+                for index in sorted(source_chunks.keys() - target_chunks.keys())
+            ]
+            changed: list[dict[str, Any]] = []
+            for index in sorted(source_chunks.keys() & target_chunks.keys()):
+                before, after = source_chunks[index], target_chunks[index]
+                before_value = (before["content"], before["section_title"], before["page_no"])
+                after_value = (after["content"], after["section_title"], after["page_no"])
+                if before_value != after_value:
+                    changed.append(
+                        {
+                            "chunkIndex": index,
+                            "from": _chunk_diff_item(before),
+                            "to": _chunk_diff_item(after),
+                        }
+                    )
+            fields = (
+                ("title", "title"),
+                ("deptId", "dept_id"),
+                ("topicId", "topic_id"),
+                ("policyNo", "policy_no"),
+                ("sourceUrl", "source_url"),
+                ("issuedOn", "issued_on"),
+                ("validFrom", "valid_from"),
+                ("validTo", "valid_to"),
+                ("audiences", "audiences"),
+                ("grades", "grades"),
+                ("campuses", "campuses"),
+                ("supersedesId", "supersedes_id"),
+            )
+
+            def normalized(value: Any, alias: str) -> Any:
+                if isinstance(value, date):
+                    return value.isoformat()
+                if isinstance(value, list):
+                    return list(value)
+                if (
+                    isinstance(value, int)
+                    and not isinstance(value, bool)
+                    and alias in {"deptId", "topicId", "supersedesId"}
+                ):
+                    return str(value)
+                return value
+
+            policy_diff: dict[str, dict[str, Any]] = {}
+            for alias, column in fields:
+                before_value, after_value = source[column], target[column]
+                if before_value != after_value:
+                    policy_diff[alias] = {
+                        "from": normalized(before_value, alias),
+                        "to": normalized(after_value, alias),
+                    }
+            await _audit(
+                conn,
+                actor_id=actor_id,
+                action="document.version_diff",
+                target_type="document",
+                target_id=doc_id,
+                request_id=request_id,
+                detail={"from": from_version, "to": to_version},
+            )
+    return {
+        "documentId": str(doc_id),
+        "fromVersionNo": from_version,
+        "toVersionNo": to_version,
+        "added": added,
+        "removed": removed,
+        "changed": changed,
+        "policyDiff": policy_diff,
+        "relatedFaqCount": None,
+        "faqComparisonAvailable": False,
+        "faqUnavailableReason": "UPSTREAM_FAQS_NOT_AVAILABLE",
     }

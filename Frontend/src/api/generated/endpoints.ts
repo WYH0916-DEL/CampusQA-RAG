@@ -638,7 +638,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "202 任务号，非原地覆盖"
+    "notes": "工作树已实现 POST：reason非空、If-Match与UUID Idempotency-Key必填；仅ready历史修订可复制为更大版本号新候选，change_type=rollback，202 taskId；同键回放同一任务、旧修订/引用不改写、不直接发布；真实库自动化通过，仍 TODO 待复核签字"
   },
   {
     "id": "API-049",
@@ -1041,7 +1041,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "V3.0 新增接口"
+    "notes": "工作树已实现 GET：from/to正整数422/404边界，按chunkIndex比较added/removed/changed并输出政策字段差异，写document.version_diff审计；FAQ关联数因上游无faqs表诚实为null并标faqComparisonAvailable=false；真实库自动化通过，仍 TODO 待复核签字"
   },
   {
     "id": "API-081",

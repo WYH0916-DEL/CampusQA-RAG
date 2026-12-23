@@ -36,6 +36,7 @@ from app.modules.documents.schemas import (
     PublishOut,
     PublishRequest,
     ReprocessRequest,
+    RollbackRequest,
     SplitChunkRequest,
 )
 
@@ -474,3 +475,58 @@ async def upload_alternative_version(
         operation=operation,
     )
     return JSONResponse(status_code=status, content=result)
+
+
+@router.post("/documents/{id}/versions/{v}/rollback", status_code=202)
+async def rollback_document(
+    id: str,
+    v: Annotated[int, Path(ge=1)],
+    body: RollbackRequest,
+    request: Request,
+    principal: AdminPrincipal,
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> Response:
+    """API-048：If-Match + Idempotency-Key，从历史 ready 修订生成更大版本号的新候选稿。"""
+
+    key = _idempotency_key(request, idempotency_key)
+    expected = _if_match(request, if_match)
+
+    async def operation() -> tuple[int, Any]:
+        return 202, await service.rollback_document(
+            document_id=id,
+            version_no=v,
+            body=body,
+            actor_id=_actor(principal),
+            request_id=_rid(request),
+            if_match=expected,
+            idempotency_key=key,
+        )
+
+    status_code, result = await run_idempotent(
+        actor_id=_actor(principal),
+        path=request.url.path,
+        key=key,
+        payload={"versionNo": v, "reason": body.reason},
+        operation=operation,
+    )
+    return JSONResponse(status_code=status_code, content=result)
+
+
+@router.get("/documents/{id}/versions/diff")
+async def diff_document_versions(
+    request: Request,
+    principal: AdminPrincipal,
+    id: str = Path(description="文档 ID"),
+    from_version: Annotated[int, Query(alias="from", ge=1)] = 1,
+    to_version: Annotated[int, Query(alias="to", ge=1)] = 1,
+) -> Any:
+    """API-079：比较两版本活动知识块与政策条件差异；FAQ 关联数在表未就绪时为空。"""
+
+    return await service.diff_document_versions(
+        document_id=id,
+        from_version=from_version,
+        to_version=to_version,
+        actor_id=_actor(principal),
+        request_id=_rid(request),
+    )
