@@ -291,6 +291,13 @@ def test_g2c_state_pointer_lock_idempotency_and_candidate_isolation(
     candidate = _ready_detail(client, document_id, auth)
     assert candidate["versionNo"] == 2 and candidate["status"] == "ready"
     assert candidate["publishedVersionNo"] == 1 and candidate["publishStatus"] == "published"
+    assert candidate["issuedOn"] == "2026-01-01"
+    assert candidate["sourceUrl"] == "https://www.dgut.edu.cn/policy/1"
+    assert candidate["policy"]["audiences"] == ["undergraduate"]
+    assert candidate["policy"]["grades"] == [2026]
+    assert candidate["policy"]["campuses"] == ["松山湖"]
+    assert candidate["policy"]["validFrom"] == "2026-01-01"
+    assert candidate["policy"]["validTo"] == "2027-12-31"
     assert _published_title(document_id) == "缓考办法（候选标题）"
 
     candidate_meta = client.patch(

@@ -335,6 +335,16 @@ async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> N
         ]
         await _assert_schema(owner, _DOCUMENT_REVISION, all_tables)
         await _assert_operation_record_grants(owner, runtime)
+        citation_fk = await owner.fetchrow(
+            """
+            SELECT c.confdeltype
+            FROM pg_constraint AS c
+            WHERE c.conname = 'fk_message_citations_chunk_id'
+              AND c.conrelid = 'public.message_citations'::regclass
+              AND c.confrelid = 'public.chunks'::regclass
+            """
+        )
+        assert citation_fk is not None and citation_fk["confdeltype"] == b"n"
         for table in _DOCUMENT_TABLES:
             assert (
                 await runtime.fetchval(

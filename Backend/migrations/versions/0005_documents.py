@@ -68,7 +68,7 @@ def upgrade() -> None:
             valid_from date,
             valid_to date,
             audiences text[] NOT NULL DEFAULT '{}',
-            grades integer[] NOT NULL DEFAULT '{}',
+            grades smallint[] NOT NULL DEFAULT '{}',
             campuses text[] NOT NULL DEFAULT '{}',
             supersedes_id bigint REFERENCES public.documents(id) ON DELETE SET NULL,
             status text NOT NULL DEFAULT 'pending',
@@ -183,6 +183,29 @@ def upgrade() -> None:
         "(document_id, version_no, chunk_index) WHERE NOT is_deleted"
     )
     op.execute(
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1
+                FROM public.message_citations AS mc
+                WHERE mc.chunk_id IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM public.chunks AS c WHERE c.id = mc.chunk_id)
+            ) THEN
+                RAISE EXCEPTION 'message_citations 含无法关联 chunks 的孤儿 chunk_id，拒绝建外键';
+            END IF;
+        END
+        $$
+        """
+    )
+    op.execute(
+        """
+        ALTER TABLE public.message_citations
+            ADD CONSTRAINT fk_message_citations_chunk_id
+            FOREIGN KEY (chunk_id) REFERENCES public.chunks(id) ON DELETE SET NULL
+        """
+    )
+    op.execute(
         "CREATE INDEX ix_chunks_document_version ON public.chunks (document_id, version_no, chunk_index)"
     )
     op.execute(
@@ -243,6 +266,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute(
+        "ALTER TABLE public.message_citations "
+        "DROP CONSTRAINT IF EXISTS fk_message_citations_chunk_id"
+    )
     op.execute("DROP TABLE public.chunks")
     op.execute(
         "ALTER TABLE public.documents DROP CONSTRAINT IF EXISTS fk_documents_current_version"

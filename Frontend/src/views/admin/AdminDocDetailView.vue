@@ -81,6 +81,11 @@ interface VersionRow {
 
 const DECIMAL_ID = /^[1-9][0-9]{0,18}$/
 const MAX_BIGINT_TEXT = '9223372036854775807'
+const AUDIENCE_OPTIONS = [
+  { value: 'undergraduate', label: '本科生' },
+  { value: 'graduate', label: '研究生' },
+  { value: 'staff', label: '教职工' },
+] as const
 const PREVIEW_DEPARTMENTS: DepartmentOption[] = Array.from(
   new Set(PREVIEW_DOCUMENTS.map((item) => item.department.trim()).filter(Boolean)),
 ).map((name) => ({ id: name, name }))
@@ -301,8 +306,72 @@ const form = reactive({
   issuedOn: '',
   validFrom: '',
   validTo: '',
+  grades: '',
+  campuses: '',
+  audiences: [] as string[],
   sourceUrl: '',
 })
+const policyValues = reactive<AdminPolicy>({
+  validFrom: null,
+  validTo: null,
+  audiences: [],
+  grades: [],
+  campuses: [],
+  supersedesId: null,
+})
+
+function parseGrades(raw: string): { values: number[]; error: string | null } {
+  const tokens = raw.split(/[\s,，]+/).map((token) => token.trim()).filter(Boolean)
+  const values: number[] = []
+  const seen = new Set<number>()
+  for (const token of tokens) {
+    if (!/^\d{4}$/.test(token)) {
+      return { values: [], error: `适用年级“${token}”必须为四位年份（如 2024）` }
+    }
+    const value = Number(token)
+    if (value < 1000 || value > 9999) {
+      return { values: [], error: `适用年级 ${token} 超出范围，须在 1000–9999 之间` }
+    }
+    if (!seen.has(value)) {
+      seen.add(value)
+      values.push(value)
+    }
+  }
+  return { values, error: null }
+}
+
+function parseCampuses(raw: string): { values: string[]; error: string | null } {
+  const values: string[] = []
+  const seen = new Set<string>()
+  for (const part of raw.split(/[,，\n]+/)) {
+    const value = part.trim()
+    if (!value) continue
+    if (value.length > 80) {
+      return { values: [], error: `适用校区“${value.slice(0, 12)}…”不能超过 80 个字符` }
+    }
+    if (!seen.has(value)) {
+      seen.add(value)
+      values.push(value)
+    }
+  }
+  return { values, error: null }
+}
+
+function syncPolicyForm(policy: AdminPolicy): void {
+  Object.assign(policyValues, {
+    validFrom: policy.validFrom,
+    validTo: policy.validTo,
+    audiences: [...policy.audiences],
+    grades: [...policy.grades],
+    campuses: [...policy.campuses],
+    supersedesId: policy.supersedesId,
+  })
+  form.validFrom = policy.validFrom ?? ''
+  form.validTo = policy.validTo ?? ''
+  form.grades = policy.grades.join(', ')
+  form.campuses = policy.campuses.join(', ')
+  form.audiences = [...policy.audiences]
+}
 
 function buildPreviewChunks(document: KbDocument): AdminChunk[] {
   const chapters = document.chapters.length ? document.chapters : [{ title: '正文', page: 1 }]
@@ -395,8 +464,7 @@ watch(
     form.deptId = value.deptId
     form.topicId = value.topicId
     form.issuedOn = value.issuedOn ?? ''
-    form.validFrom = value.policy.validFrom ?? ''
-    form.validTo = value.policy.validTo ?? ''
+    syncPolicyForm(value.policy)
     form.sourceUrl = value.sourceUrl ?? ''
     parseProgress.value =
       value.progress == null ? null : Math.max(0, Math.min(100, value.progress))
@@ -426,6 +494,19 @@ function checkRequired(): string | null {
   }
   if (form.validFrom && form.validTo && form.validTo < form.validFrom) return '有效期结束日不能早于开始日'
   if (!auth.isPreview && !/^https?:\/\//i.test(form.sourceUrl.trim())) return '原文来源须为 http(s) 地址'
+  const gradesResult = parseGrades(form.grades)
+  if (gradesResult.error) return gradesResult.error
+  const campusesResult = parseCampuses(form.campuses)
+  if (campusesResult.error) return campusesResult.error
+  if (!auth.isPreview && !gradesResult.values.length) {
+    return '真实模式适用年级（grades）至少填写 1 个四位年份（如 2024）'
+  }
+  if (!auth.isPreview && !campusesResult.values.length) {
+    return '真实模式适用校区（campuses）至少填写 1 个规范校区名称'
+  }
+  if (form.audiences.some((item) => !AUDIENCE_OPTIONS.some((option) => option.value === item))) {
+    return '适用对象仅支持本科生（undergraduate）、研究生（graduate）或教职工（staff）'
+  }
   return null
 }
 
@@ -437,13 +518,16 @@ async function saveMetadata(): Promise<void> {
     ElMessage.warning(problem)
     return
   }
+  const gradesResult = parseGrades(form.grades)
+  const campusesResult = parseCampuses(form.campuses)
   const policy: AdminPolicy = {
     ...current.policy,
     validFrom: form.validFrom || null,
     validTo: form.validTo || null,
-    audiences: [...current.policy.audiences],
-    grades: [...current.policy.grades],
-    campuses: [...current.policy.campuses],
+    audiences: Array.from(new Set(form.audiences)),
+    grades: gradesResult.values,
+    campuses: campusesResult.values,
+    supersedesId: policyValues.supersedesId,
   }
   const payload = {
     title: form.title.trim(),
@@ -491,15 +575,19 @@ async function publishDocument(): Promise<void> {
     ElMessage.warning('解析未完成或失败，不能发布当前候选稿')
     return
   }
-  if (current.publishStatus === 'published') {
-    ElMessage.info('当前版本已经是发布状态')
-    return
-  }
   if (auth.isPreview) {
+    if (current.publishStatus === 'published') {
+      ElMessage.info('当前版本已经是发布状态')
+      return
+    }
     if (current.status === 'ready') {
       documentResult.data.value = { ...current, publishStatus: 'published', updatedAt: '2026-12-22' }
       ElMessage.success('本地预览：已模拟发布当前候选稿')
     }
+    return
+  }
+  if (current.publishedVersionNo != null && current.publishedVersionNo === current.versionNo) {
+    ElMessage.info('当前候选版本已是线上版本，无需重复发布')
     return
   }
   try {
@@ -820,6 +908,42 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                   <input v-model="form.validTo" class="input" type="date" />
                   <small>留空表示长期有效；是否适用仍以政策原文与咨询日期为准。</small>
                 </label>
+                <label class="field">
+                  <span>适用年级（grades）</span>
+                  <input
+                    v-model="form.grades"
+                    class="input"
+                    type="text"
+                    aria-label="适用年级"
+                    placeholder="四位年份，逗号或空格分隔，如 2024, 2025"
+                  />
+                  <small>每项须为 1000–9999 的四位年份，逗号或空格分隔并自动去重；真实模式至少填写 1 项，预览模式可留空。</small>
+                </label>
+                <label class="field">
+                  <span>适用校区（campuses）</span>
+                  <input
+                    v-model="form.campuses"
+                    class="input"
+                    type="text"
+                    aria-label="适用校区"
+                    placeholder="逗号分隔规范校区名，如 松山湖,莞城"
+                  />
+                  <small>逗号分隔，自动去除首尾空白与重复项；真实模式至少填写 1 项。</small>
+                </label>
+              </div>
+              <div class="field field--full policy-audiences">
+                <span>适用对象（audiences）</span>
+                <div class="policy-audience-options" role="group" aria-label="适用对象">
+                  <label
+                    v-for="option in AUDIENCE_OPTIONS"
+                    :key="option.value"
+                    class="policy-audience-option"
+                  >
+                    <input v-model="form.audiences" type="checkbox" :value="option.value" />
+                    <span>{{ option.label }}（{{ option.value }}）</span>
+                  </label>
+                </div>
+                <small>可不选（表示不限适用对象）；可选本科生（undergraduate）、研究生（graduate）、教职工（staff）。</small>
               </div>
               <p class="field field--full detail-version-summary">
                 <span>版本信息</span>
@@ -1119,6 +1243,33 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
   color: var(--ink-soft);
   font-size: 0.72rem;
   font-weight: 600;
+}
+
+.policy-audiences {
+  margin-bottom: 0.8rem;
+}
+
+.policy-audience-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1rem;
+  margin-top: 0.35rem;
+}
+
+.policy-audience-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--ink-soft);
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.policy-audiences small,
+.form-grid--pair .field small {
+  color: var(--muted);
+  font-size: 0.63rem;
+  line-height: 1.5;
 }
 
 .form-grid--pair {

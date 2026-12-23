@@ -322,6 +322,7 @@ async def _create_version_row(
     change_type: str,
     summary: str | None = None,
     source: asyncpg.Record | None = None,
+    reuse_storage: bool | None = None,
     task_key: str | None = None,
 ) -> tuple[int, int, str]:
     version_no = int(
@@ -333,10 +334,11 @@ async def _create_version_row(
     )
     rel_path = f"documents/{document_id}/{version_no}/{uuid4().hex}_{_safe_filename(file_name)}"
     digest = hashlib.sha256(data).hexdigest()
-    if source is None:
-        _write_original(rel_path, data)
-    else:
+    reuse = source is not None if reuse_storage is None else reuse_storage
+    if reuse and source is not None:
         rel_path = str(source["storage_path"])
+    else:
+        _write_original(rel_path, data)
     try:
         version_id = await conn.fetchval(
             """
@@ -376,7 +378,7 @@ async def _create_version_row(
             task_key or str(uuid4()),
         )
     except Exception:
-        if source is None:
+        if not reuse:
             (_storage_root() / rel_path).unlink(missing_ok=True)
         raise
     return version_id, version_no, rel_path
@@ -514,18 +516,25 @@ async def create_alternative_version(
             _require_revision(int(doc["revision"]), expected_revision)
             if doc["status"] in {"pending", "processing"}:
                 raise AppError(409, "PROCESSING", "文档当前任务尚未结束")
+            source = await conn.fetchrow(
+                "SELECT * FROM public.document_versions WHERE document_id = $1 AND version_no = $2",
+                doc_id,
+                doc["candidate_version"] or doc["current_version"],
+            )
             version_id, version_no, _ = await _create_version_row(
                 conn,
                 document_id=doc_id,
-                dept_id=int(doc["dept_id"]),
-                topic_id=int(doc["topic_id"]),
+                dept_id=int(source["dept_id"] if source is not None else doc["dept_id"]),
+                topic_id=int(source["topic_id"] if source is not None else doc["topic_id"]),
                 actor_id=actor_id,
-                title=doc["title"],
+                title=source["title"] if source is not None else doc["title"],
                 file_name=Path(filename).name[:255],
                 file_type=file_type,
                 data=data,
                 change_type="upload",
                 summary=summary,
+                source=source,
+                reuse_storage=False,
                 task_key=f"{idempotency_key}:version" if idempotency_key else None,
             )
             await conn.execute(

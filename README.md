@@ -143,7 +143,7 @@ curl.exe http://127.0.0.1:8002/livez
 
 ## 质量检查
 
-安装依赖后可按以下命令验证（均在对应子目录执行；PR #6 历史合并前树 `e00cb12` 隔离实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过，历史见 [G1-C 验收记录](docs/G1-C-验收记录.md)；G2-C 本轮整改新增管理端文档 API 自动化 2 项、用户端 PostgreSQL 仓储 2 项与前端组件 4 项，合并 PR #11 前置后的隔离实测：管理端 96 passed/0 skipped、用户端 179 passed/0 skipped、平台 96 passed/17 subtests/0 skipped，详见 [G2-C 实施记录](docs/G2-C-入库与发布实施记录.md)，前端 type-check、Vitest 4 files/16 passed、oxlint、eslint、build-only 实测通过，`pnpm lint`/`pnpm build` 聚合脚本受沙箱 spawn EPERM 限制不写成全量通过；不能把跳过集成测试写成全量通过）：
+安装依赖后可按以下命令验证（均在对应子目录执行；PR #6 历史合并前树 `e00cb12` 隔离实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过，历史见 [G1-C 验收记录](docs/G1-C-验收记录.md)；G2-C 本轮整改新增管理端文档 API 自动化 2 项、用户端 PostgreSQL 仓储 2 项与前端组件 6 项，合并 PR #11 前置后的隔离实测：管理端 96 passed/0 skipped、用户端 179 passed/0 skipped、平台 96 passed/17 subtests/0 skipped，详见 [G2-C 实施记录](docs/G2-C-入库与发布实施记录.md)，前端 type-check、Vitest 4 files/18 passed、oxlint、eslint、build-only 实测通过，`pnpm lint`/`pnpm build` 聚合脚本受沙箱 spawn EPERM 限制不写成全量通过；不能把跳过集成测试写成全量通过）：
 
 ```pwsh
 # 前端：测试、代码检查、类型检查与生产构建

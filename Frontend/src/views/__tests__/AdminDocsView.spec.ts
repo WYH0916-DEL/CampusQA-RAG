@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { ElMessageBox } from 'element-plus'
 import { createPinia } from 'pinia'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -286,6 +287,192 @@ test('保存元数据保留真实 policy 数组并发送真实 deptId/topicId', 
         audiences: ['undergraduate', 'graduate'], grades: [2023, 2024],
         campuses: ['松山湖校区', '莞城校区'], supersedesId: '88',
       },
+    })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('已发布文档存在未上线新候选版本时允许调用发布接口并提交候选 versionNo', async () => {
+  let detail: Record<string, unknown> = {
+    id: '101', title: '已发布政策文档', deptId: '7', topicId: '3', uploadedBy: '2', status: 'ready',
+    publishStatus: 'published', versionNo: 2, publishedVersionNo: 1, revision: 7,
+    createdAt: '2026-12-20T10:00:00+08:00', updatedAt: '2026-12-22T11:00:00+08:00',
+    fileName: 'policy.pdf', fileType: 'pdf', fileSize: 2048, progress: 100, step: 'done',
+    errorCode: null, errorMsg: null,
+    policy: {
+      validFrom: '2026-09-01', validTo: '2027-08-31',
+      audiences: ['undergraduate'], grades: [2024], campuses: ['松山湖校区'], supersedesId: null,
+    },
+    policyNo: 'DGUT-2026-01', sourceUrl: 'https://www.dgut.edu.cn/policy.pdf',
+    issuedOn: '2026-08-20', chunkCount: 5,
+  }
+  const publishBodies: Record<string, unknown>[] = []
+  const publishHeaders: Array<{ ifMatch: string | null; key: string | null }> = []
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/admin/documents/101/chunks') return Response.json({ items: [] })
+    if (url.pathname === '/api/v1/admin/documents/101/versions') return Response.json({ items: [] })
+    if (url.pathname === '/api/v1/admin/documents/101' && method === 'GET') return Response.json(detail)
+    if (url.pathname === '/api/v1/admin/documents/101/publish' && method === 'POST') {
+      publishBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      const headers = new Headers(init?.headers)
+      publishHeaders.push({
+        ifMatch: headers.get('If-Match'),
+        key: headers.get('Idempotency-Key'),
+      })
+      detail = { ...detail, publishStatus: 'published', publishedVersionNo: 2, revision: 8 }
+      return Response.json({ id: '101', versionNo: 2, publishStatus: 'published', revision: 8 })
+    }
+    throw new Error(`unexpected request ${method} ${url.pathname}`)
+  })
+  const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue(
+    { value: '', action: 'confirm' } as never,
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  const router = makeRouter()
+  await router.push('/admin/docs/101')
+  const wrapper = mount(AdminDocDetailView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    expect(wrapper.text()).toContain('线上版本 v1')
+    const publishButton = () => {
+      const button = wrapper.findAll('button').find((item) => item.text().includes('发布当前稿'))
+      if (!button) throw new Error('找不到发布当前稿按钮')
+      return button
+    }
+    await publishButton().trigger('click')
+    await flushPromises()
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(publishBodies).toEqual([{ versionNo: 2 }])
+    expect(publishHeaders[0]?.ifMatch).toBe('7')
+    expect(publishHeaders[0]?.key).toMatch(/^[0-9a-f-]{36}$/)
+    expect(wrapper.text()).toContain('线上版本 v2')
+    expect(document.body.textContent).toContain('发布成功')
+
+    await publishButton().trigger('click')
+    await flushPromises()
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(publishBodies).toHaveLength(1)
+    expect(document.body.textContent).toContain('当前候选版本已是线上版本，无需重复发布')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('表单编辑 grades/campuses/audiences 校验后提交真实数组并在保存后回填', async () => {
+  let detail: Record<string, unknown> = {
+    id: '101', title: '政策文档', deptId: '7', topicId: '3', uploadedBy: '2', status: 'ready',
+    publishStatus: 'draft', versionNo: 2, publishedVersionNo: null, revision: 5,
+    createdAt: '2026-12-20T10:00:00+08:00', updatedAt: '2026-12-22T11:00:00+08:00',
+    fileName: 'policy.pdf', fileType: 'pdf', fileSize: 2048, progress: 100, step: 'done',
+    errorCode: null, errorMsg: null,
+    policy: {
+      validFrom: '2026-09-01', validTo: '2027-08-31',
+      audiences: ['undergraduate'], grades: [2023], campuses: ['松山湖校区'], supersedesId: '88',
+    },
+    policyNo: 'DGUT-2026-01', sourceUrl: 'https://www.dgut.edu.cn/policy.pdf',
+    issuedOn: '2026-08-20', chunkCount: 5,
+  }
+  const patchBodies: Record<string, unknown>[] = []
+  let patchIfMatch: string | null = null
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/admin/documents/101/chunks') return Response.json({ items: [] })
+    if (url.pathname === '/api/v1/admin/documents/101/versions') return Response.json({ items: [] })
+    if (url.pathname === '/api/v1/admin/documents/101' && method === 'GET') return Response.json(detail)
+    if (url.pathname === '/api/v1/admin/documents/101' && method === 'PATCH') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      patchBodies.push(body)
+      patchIfMatch = new Headers(init?.headers).get('If-Match')
+      detail = { ...detail, ...body, revision: Number(detail.revision) + 1 }
+      return Response.json(detail)
+    }
+    throw new Error(`unexpected request ${method} ${url.pathname}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const router = makeRouter()
+  await router.push('/admin/docs/101')
+  const wrapper = mount(AdminDocDetailView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    const gradesInput = () => wrapper.get('form input[aria-label="适用年级"]')
+    const campusesInput = () => wrapper.get('form input[aria-label="适用校区"]')
+    const checkbox = (value: string) =>
+      wrapper.get(`form input[type="checkbox"][value="${value}"]`)
+    const inputValue = (input: { element: Element }) => (input.element as HTMLInputElement).value
+    const isChecked = (input: { element: Element }) => (input.element as HTMLInputElement).checked
+    const dateInputs = () => wrapper.findAll('form input[type="date"]')
+
+    expect(inputValue(gradesInput())).toBe('2023')
+    expect(inputValue(campusesInput())).toBe('松山湖校区')
+    expect(isChecked(checkbox('undergraduate'))).toBe(true)
+    expect(isChecked(checkbox('graduate'))).toBe(false)
+    expect(isChecked(checkbox('staff'))).toBe(false)
+    expect(inputValue(dateInputs()[1])).toBe('2026-09-01')
+    expect(inputValue(dateInputs()[2])).toBe('2027-08-31')
+
+    await gradesInput().setValue('2024, 20x5')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(patchBodies).toHaveLength(0)
+    expect(document.body.textContent).toContain('必须为四位年份')
+
+    await gradesInput().setValue('2024, 0999')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(patchBodies).toHaveLength(0)
+    expect(document.body.textContent).toContain('超出范围')
+
+    await gradesInput().setValue('2024')
+    await campusesInput().setValue(' , ')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(patchBodies).toHaveLength(0)
+    expect(document.body.textContent).toContain('至少填写 1 个规范校区名称')
+
+    await campusesInput().setValue(' 松山湖 , 莞城 , 松山湖 ')
+    await checkbox('undergraduate').setValue(false)
+    await checkbox('graduate').setValue(true)
+    await checkbox('staff').setValue(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(patchBodies).toHaveLength(1)
+    expect(patchIfMatch).toBe('5')
+    expect(patchBodies[0]).toEqual({
+      title: '政策文档',
+      deptId: '7',
+      topicId: '3',
+      issuedOn: '2026-08-20',
+      sourceUrl: 'https://www.dgut.edu.cn/policy.pdf',
+      policy: {
+        validFrom: '2026-09-01', validTo: '2027-08-31',
+        audiences: ['graduate', 'staff'], grades: [2024], campuses: ['松山湖', '莞城'],
+        supersedesId: '88',
+      },
+    })
+
+    expect(inputValue(gradesInput())).toBe('2024')
+    expect(inputValue(campusesInput())).toBe('松山湖, 莞城')
+    expect(isChecked(checkbox('undergraduate'))).toBe(false)
+    expect(isChecked(checkbox('graduate'))).toBe(true)
+    expect(isChecked(checkbox('staff'))).toBe(true)
+    expect(inputValue(dateInputs()[1])).toBe('2026-09-01')
+    expect(inputValue(dateInputs()[2])).toBe('2027-08-31')
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(patchBodies).toHaveLength(2)
+    expect(patchBodies[1]?.policy).toEqual({
+      validFrom: '2026-09-01', validTo: '2027-08-31',
+      audiences: ['graduate', 'staff'], grades: [2024], campuses: ['松山湖', '莞城'],
+      supersedesId: '88',
     })
   } finally {
     wrapper.unmount()
