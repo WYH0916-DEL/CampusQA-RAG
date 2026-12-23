@@ -19,11 +19,15 @@ from app.core.errors import register_exception_handlers
 from app.core.middleware import RequestIdMiddleware
 from app.modules.documents.router import router as documents_router
 from app.modules.model_routes.router import router as model_routes_router
+from app.modules.qa_records.router import QA_RECORD_ENDPOINT_IDS
+from app.modules.qa_records.router import router as qa_records_router
 from app.workers.document_worker import document_worker_loop
 
 MODEL_ROUTE_IMPLEMENTED_IDS = frozenset({"API-075", "API-076", "API-077", "API-078"})
 DOCUMENT_IMPLEMENTED_IDS = frozenset(f"API-{number:03d}" for number in range(32, 48))
-IMPLEMENTED_ADMIN_ENDPOINT_IDS = MODEL_ROUTE_IMPLEMENTED_IDS | DOCUMENT_IMPLEMENTED_IDS
+IMPLEMENTED_ADMIN_ENDPOINT_IDS = (
+    MODEL_ROUTE_IMPLEMENTED_IDS | DOCUMENT_IMPLEMENTED_IDS | QA_RECORD_ENDPOINT_IDS
+)
 
 
 @asynccontextmanager
@@ -50,7 +54,7 @@ def create_app() -> FastAPI:
         version="0.1.0",
         description=(
             "CampusQA-RAG 管理端 API。已登记 53 项管理员契约；"
-            "API-075～API-078 模型路由与 API-032～API-047 文档治理已接入，"
+            "API-075～API-078 模型路由、API-032～API-047 文档治理与 API-049/050 问答审计已接入，"
             "其余 TODO 接口返回 501 NOT_IMPLEMENTED。"
         ),
         docs_url="/docs",
@@ -96,6 +100,7 @@ def create_app() -> FastAPI:
     )
     app.include_router(model_routes_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
     app.include_router(documents_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
+    app.include_router(qa_records_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
     return app
 
 
