@@ -2,11 +2,11 @@
 
 基于大语言模型与检索增强生成（RAG）的校园智能咨询系统。仓库包含 Vue 3 双端前端、FastAPI 用户端/管理端 API 脚手架，以及企业级软件开发基线文档。
 
-> **当前状态：可运行的界面、认证/健康探针与模型路由工作分支；业务问答主链尚未实现。**
+> **当前状态：界面、认证/健康探针与模型路由代码已合入主干；业务问答主链尚未实现。**
 >
 > - 前端用户端、管理端页面和交互已可运行；数据来自仅限开发预览的示意数据，**不代表真实校园政策**。
-> - 后端已登记 84 个契约接口（用户端 31 个、管理端 53 个），**CSV 全部为 `TODO`**。PR #6（当前工作分支，**尚未合并、未复核签字**）已在工作区实现用户端认证/健康探针 API-001～004（`/health`、`/auth/login`、`/auth/logout`、`/auth/me`）与 A08 模型路由 API-075～078（含 D-22/D-23 修正），共 8 项并附隔离测试记录，仍保留 TODO；已合入最新 main 的 PR #7 G2-D 已为 API-025、API-027（知识库部门/文档查询）挂载契约与查询路由，真实 PostgreSQL 仓储待 G2-C 接入（接入前带鉴权请求返回 `503 UNAVAILABLE`），同样保留 TODO；其余 74 项为脚手架 501 TODO。最新隔离实测（合并 main 7e48b42..22a6f9c，含 PR #7 G2-D、PR #8 G1-A 复核修正）：用户端 173 passed/0 skipped（ruff 通过）、管理端 79 passed/0 skipped（ruff 通过）、平台 96 passed/17 subtests/0 skipped（ruff 通过）、前端 12 passed（3 test files；type-check 与 build 通过），详见 [G1-C 验收记录](docs/G1-C-验收记录.md)。
-> - 当前工作区除上述认证、健康探针、PR #7 G2-D 知识库查询契约与 FR-A08 模型路由已接入代码、共享包已实现 LLM 适配器与主备路由边界外，真实 DB 业务仓储、业务问答、文档入库、向量检索、Embedding、Reranker 等主链仍为 TODO；正式主链将在后续阶段按基线文档接入。
+> - 后端已登记 84 个契约接口（用户端 31 个、管理端 53 个），**CSV 全部为 `TODO`**。已合入 `main`（合并提交 `d30b3c4`）的用户端认证/健康探针 API-001～004（`/health`、`/auth/login`、`/auth/logout`、`/auth/me`）与 A08 模型路由 API-075～078（含 D-22/D-23 修正），共 8 项并附隔离测试记录，仍保留 TODO；PR #7 G2-D 已为 API-025、API-027（知识库部门/文档查询）挂载契约与查询路由，真实 PostgreSQL 仓储待 G2-C 接入（接入前带鉴权请求返回 `503 UNAVAILABLE`），同样保留 TODO；其余 74 项为鉴权后 501 的脚手架 TODO（公开直接 501 已清零）。PR #6 合并前树 `e00cb12`（含 PR #7/PR #8）隔离实测：用户端 173 passed/0 skipped（ruff 通过）、管理端 79 passed/0 skipped（ruff 通过）、平台 96 passed/17 subtests/0 skipped（ruff 通过）、前端 12 passed（3 test files；type-check 与 build 通过），详见 [G1-C 验收记录](docs/G1-C-验收记录.md)。
+> - 当前仓库除上述认证、健康探针、PR #7 G2-D 知识库查询契约与 FR-A08 模型路由已接入代码、共享包已实现 LLM 适配器与主备路由边界外，真实 DB 业务仓储、业务问答、文档入库、向量检索、Embedding、Reranker 等主链仍为 TODO；正式主链将在后续阶段按基线文档接入。
 
 ## 文档导航
 
@@ -91,7 +91,7 @@ VITE_API_BASE_URL=/api/v1
 VITE_SCAFFOLD_PREVIEW=true
 ```
 
-`VITE_SCAFFOLD_PREVIEW=true` 仅在 Vite 开发模式下生效；生产构建永远不显示预览入口，也不能用它绕过鉴权。该开关为 `false` 时，登录会调用真实 API-002：最新 main 旧脚手架仍返回 501，PR #6 工作区已实现登录（未合并、未签字，CSV 仍 TODO），需按 [平台说明](Backend/platform/README.md) 与 [用户端说明](Backend/user-client/README.md) 配置数据库、执行迁移和种子后才能使用预置账号登录。
+`VITE_SCAFFOLD_PREVIEW=true` 仅在 Vite 开发模式下生效；生产构建永远不显示预览入口，也不能用它绕过鉴权。该开关为 `false` 时，登录调用已挂载的真实 API-002（CSV 按 8.4 待复核签署回填）：需先按 [平台说明](Backend/platform/README.md) 与 [用户端说明](Backend/user-client/README.md) 配置数据库、执行迁移和种子后才能使用预置账号登录。
 
 ### 5. 启动服务
 
@@ -123,7 +123,7 @@ Vite 开发代理会将 `/api/v1/admin/*` 转发到管理端 `8002`，其余 `/a
 | <http://127.0.0.1:8001/livez> | 用户端进程存活探针，返回 `{"status":"alive","service":"user-client"}` |
 | <http://127.0.0.1:8002/livez> | 管理端进程存活探针，返回 `{"status":"alive","service":"ctr-client"}` |
 
-> `/livez` 只检查进程存活；契约中的 `/api/v1/health`（API-001）在最新 main 旧脚手架仍为 TODO 501，PR #6 工作区已实现真实就绪探测（校验 JWT 配置并检查认证表可读；200 `ok` / 503 `unavailable`）但未合并、未复核签字，CSV 保持 TODO，与前者不同。
+> `/livez` 只检查进程存活；契约中的 `/api/v1/health`（API-001）代码已挂载真实就绪探测（校验 JWT 配置并检查认证表可读；200 `ok` / 503 `unavailable`），CSV 按 8.4 在复核签署前保持 `TODO`，与前者不同。
 
 可用 HTTP 客户端快速确认服务已启动：
 
@@ -142,7 +142,7 @@ curl.exe http://127.0.0.1:8002/livez
 
 ## 质量检查
 
-安装依赖后可按以下命令验证（均在对应子目录执行；最新隔离实测（合并 main 7e48b42..22a6f9c，含 PR #7 G2-D、PR #8 G1-A 复核修正）：用户端 173 passed/0 skipped（ruff 通过）、管理端 79 passed/0 skipped（ruff 通过）、平台 96 passed/17 subtests/0 skipped（ruff 通过）、前端 12 passed（3 test files；type-check 与 build 通过）；详见 [G1-C 验收记录](docs/G1-C-验收记录.md)，不能把跳过集成测试写成全量通过）：
+安装依赖后可按以下命令验证（均在对应子目录执行；PR #6 合并前树 `e00cb12`（含 PR #7/PR #8）隔离实测：用户端 173 passed/0 skipped（ruff 通过）、管理端 79 passed/0 skipped（ruff 通过）、平台 96 passed/17 subtests/0 skipped（ruff 通过）、前端 12 passed（3 test files；type-check 与 build 通过）；详见 [G1-C 验收记录](docs/G1-C-验收记录.md)，不能把跳过集成测试写成全量通过）：
 
 ```pwsh
 # 前端：测试、代码检查、类型检查与生产构建
@@ -200,9 +200,12 @@ uv run --locked pytest
 │  ├─ src/stores/                   鉴权与预览会话状态
 │  └─ .env.example                  前端环境变量模板
 ├─ Backend/
-│  ├─ user-client/                  用户端 FastAPI 应用（端口 8001，31 项契约；PR #7 G2-D 的 API-025/027 已挂载待 G2-C DB、PR #6 认证/健康 4 项待合并，其余 TODO）
-│  ├─ ctr-client/                   管理端 FastAPI 应用（端口 8002，53 项契约；PR #6 A08 4 项待合并，其余 49 项 501 TODO）
-│  └─ scripts/generate_contracts.py 从 CSV 生成契约登记表与前端接口清单
+│  ├─ user-client/                  用户端 FastAPI 应用（端口 8001，31 项契约）
+│  ├─ ctr-client/                   管理端 FastAPI 应用（端口 8002，53 项契约）
+│  ├─ platform/                     共享认证存储、Argon2id/JWT、测试库护栏与配置安全包
+│  ├─ shared/                       共享模型适配与模型路由规则包
+│  ├─ migrations/                   Alembic 迁移
+│  └─ scripts/                        generate_contracts.py（契约生成）、check_docs_consistency.py（一致性校验）
 ├─ docs/                            企业级开发基线、接口/需求/任务登记表
 ├─ README.md
 └─ .gitignore
@@ -222,7 +225,7 @@ uv run --locked pytest
 ## 常见问题
 
 **点击登录后提示“登录接口尚未实现（TODO · API-002）”？**
-最新 main 旧脚手架仍为 501 TODO，这是其预期行为；PR #6 工作区已实现真实登录（未合并、未签字，CSV 仍 TODO），需启动用户端 API、准备数据库并执行迁移与种子。仅做界面预览时请确认 `Frontend/.env.local` 中 `VITE_SCAFFOLD_PREVIEW=true`，重启 `pnpm dev` 后从登录页的预览入口进入。
+代码已挂载真实登录（CSV 按 8.4 待复核签署回填）：需启动用户端 API、准备数据库并执行迁移与种子；未就绪返回 503，凭据错误返回 401。仅做界面预览时请确认 `Frontend/.env.local` 中 `VITE_SCAFFOLD_PREVIEW=true`，重启 `pnpm dev` 后从登录页的预览入口进入。
 
 **登录页没有出现预览按钮？**
 确认修改的是 `Frontend/.env.local`（不是 `.env.example`），开关值为 `true`，并且通过 `pnpm dev` 启动。生产构建不会启用预览。
@@ -231,7 +234,7 @@ uv run --locked pytest
 预览会话与页面操作只保存在内存或当前页面，属于有意设计，不会写入真实服务。
 
 **Swagger 中的业务接口返回 401 或 501？**
-需要登录的接口在未携带有效令牌时返回 401；其余脚手架业务接口即使通过鉴权，只要仍标记为 TODO 就返回 501。PR #7 G2-D 的 API-025/027 已挂载查询契约但真实 DB 仓储待 G2-C（接入前 503）；PR #6 已实现的认证/健康与 A08 模型路由在未合并、未签字前 CSV 仍为 TODO，实际行为以代码与 [G1-C 验收记录](docs/G1-C-验收记录.md) 为准。
+需要登录的接口在未携带有效令牌时返回 401；其余脚手架业务接口即使通过鉴权，只要仍标记为 TODO 就返回 501。API-025/027 已挂载查询路由但真实 DB 仓储待 G2-C（接入前返回 503）；8 项已挂载代码实现按 8.4 在复核签署前 CSV 仍为 `TODO`，实际行为以代码与 [G1-C 验收记录](docs/G1-C-验收记录.md) 为准。
 
 **端口被占用或页面访问异常？**
 确保 5173、8001、8002 未被占用，并按“启动服务”一节同时启动三个进程；前端开发代理依赖两个后端分别运行在 8001 与 8002。

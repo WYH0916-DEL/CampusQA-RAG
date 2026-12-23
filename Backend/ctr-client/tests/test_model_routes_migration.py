@@ -1,4 +1,4 @@
-"""Exercise upgrades and permissions on a dedicated PostgreSQL 16 database."""
+"""在独立的 PostgreSQL 16 测试库上验证迁移升级与角色权限。"""
 
 from __future__ import annotations
 
@@ -296,7 +296,7 @@ async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> N
             "SELECT current_database()"
         )
 
-        # Repeatable on the dedicated fixture. The previous test run may have left it at head.
+        # 在专用测试库夹具上保证可重复执行：上一次测试运行可能已将库升级到 head。
         await asyncio.to_thread(run_alembic, migration_url, "downgrade", "base")
         await asyncio.to_thread(run_alembic, migration_url, "upgrade", _A08_REVISION)
         await _assert_schema(owner, _A08_REVISION, [_ROUTE_TABLE])
