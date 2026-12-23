@@ -27,7 +27,7 @@
 2. **开发主线**：G1 契约与底座 → G2 文档入库与发布 → G3 多轮问答与证据链 → G4 治理、P1 与对比实验 → G5 盲测、验收与提交。详细日期见第六章。
 3. **RAG 主线**：文件解析 → 结构化切分 → BGE-M3 向量化 → 向量 + 全文双路召回 → RRF 融合 → bge-reranker-v2-m3 重排 → 有界上下文与大模型生成 → 句级证据校验 → 引用快照。验收重点不是“页面能发消息”，而是每个结论可核验、可降级、可评估。
 4. **双端框架**：用户端 6 个页面域、管理端 10 个页面路由已全部在 `Frontend/src/router/index.ts` 冻结；模块边界与交互状态见第三、四章，接口契约见第八章与 CSV。
-5. **当前代码快照（2026-12-23 核实，已合并 PR #6～#8，主干 `d30b3c4`）**：后端为 `Backend/user-client`（端口 8001，31 项用户侧契约）与 `Backend/ctr-client`（端口 8002，53 项管理侧契约）两个 FastAPI 进程，共享 `Backend/shared`（`campusqa_shared`）包与 `Backend/migrations`（`Backend/alembic.ini`），三处 `pyproject.toml` 均为 `requires-python = ">=3.13"`。LLM 适配器、主备路由、运行时路由组装与连续两次健康门已在共享包/用户端实现；API-075～078（模型路由 4 项）已有真实代码与迁移（合并提交 `587facd`），代码已进一步实施 D-22/D-23 修正（Settings 统一密钥命名空间与来源、`follow_redirects=False`、`/test` 不要求 If-Match 且不递增 revision）及统一登录态/审计/幂等，并实现用户端 API-001～004（`/health` 就绪探针、登录、退出、`/auth/me`）、G1-C 认证基础设施（Argon2id 密码散列、JWT 撤销与登录节流）和 D-24 生产 JWT fail-fast/测试库隔离护栏；上述 8 项代码已合入主干，按 8.4 待复核签署回填状态，CSV 保持 **TODO**。PR #7 G2-D 已为 API-025、API-027（知识库部门/文档查询）挂载契约与路由实现，真实 PostgreSQL 仓储待 G2-C 接入（接入前带鉴权请求返回 `503 UNAVAILABLE`），同样保留 **TODO**；其余 74 项为脚手架 501 TODO。PR #6 合并前树 `e00cb12` 隔离实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过，详见 `docs/G1-C-验收记录.md`。前端已有 19 个页面视图、冻结路由与开发预览模式（`VITE_SCAFFOLD_PREVIEW`），预览示意数据不代表真实业务能力。
+5. **当前代码快照（2026-12-23 核实，已合并 PR #6～#8，主干 `d30b3c4`）**：后端为 `Backend/user-client`（端口 8001，31 项用户侧契约）与 `Backend/ctr-client`（端口 8002，53 项管理侧契约）两个 FastAPI 进程，共享 `Backend/shared`（`campusqa_shared`）包与 `Backend/migrations`（`Backend/alembic.ini`），三处 `pyproject.toml` 均为 `requires-python = ">=3.13"`。LLM 适配器、主备路由、运行时路由组装与连续两次健康门已在共享包/用户端实现；API-075～078（模型路由 4 项）已有真实代码与迁移（合并提交 `587facd`），代码已进一步实施 D-22/D-23 修正（Settings 统一密钥命名空间与来源、`follow_redirects=False`、`/test` 不要求 If-Match 且不递增 revision）及统一登录态/审计/幂等，并实现用户端 API-001～004（`/health` 就绪探针、登录、退出、`/auth/me`）、G1-C 认证基础设施（Argon2id 密码散列、JWT 撤销与登录节流）和 D-24 生产 JWT fail-fast/测试库隔离护栏；上述 8 项代码已合入主干，按 8.4 待复核签署回填状态，CSV 保持 **TODO**。PR #7 G2-D 已为 API-025、API-027（知识库部门/文档查询）挂载契约与路由实现，真实 PostgreSQL 仓储待 G2-C 接入（接入前带鉴权请求返回 `503 UNAVAILABLE`），同样保留 **TODO**；其余 74 项为鉴权后 501 的脚手架 TODO（用户端 25 项 + 管理端 49 项，公开直接 501 已清零）。PR #6 合并前树 `e00cb12` 隔离实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过，详见 `docs/G1-C-验收记录.md`。前端已有 19 个页面视图、冻结路由与开发预览模式（`VITE_SCAFFOLD_PREVIEW`），预览示意数据不代表真实业务能力。
 6. **决策收口**：D-01（仅保留 POST 模型测试入口）与 D-03（配置两表快照）按本基线定稿口径执行；D-02 运行主版本统一为 Python 3.13；D-04 核心前端库与页面路由已按代码库定稿，仅剩未安装工具选型待确认；D-09～D-19 为统一新增的正式裁决（附录 C）；D-20～D-24 为后续顺序追加裁决，其中 D-22/D-23 取代 D-16 中“任意环境变量作 apiKeyRef”与 `/test` 恒 200 的旧表达。PR #8 已于 2026-12-23 复核签署 G1-A 代码与替身测试记录（任务正式关闭待 G1 阶段门禁及当前提交真实模型自检重放闭环）；仍需外部资源或评审签字的事项不得写成已批准。
 
 ### 0.2 关键术语
@@ -390,7 +390,7 @@
 
 ### 4.4 待实现接口清单（统一 TODO）
 
-- 本期共 **84 个 HTTP 接口**（用户端 31 项 + 管理端 53 项）。接口设计契约已全部定义，但在满足 8.4 的解除 TODO 条件前，登记表 `实现状态` 统一为 **TODO**。当前 CSV 84 项全部 TODO：代码已挂载实现 API-001～004（健康就绪、登录、退出、当前用户）与 API-075～078（模型路由 A08，含 D-22/D-23 修正）共 8 项并附隔离测试记录（PR #6 合并树 `e00cb12` 实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），详见 `docs/G1-C-验收记录.md`），仍保留 TODO；已合入最新 main 的 PR #7 G2-D 为 API-025、API-027 挂载知识库部门/文档查询契约与路由实现（真实 PostgreSQL 仓储待 G2-C 接入，接入前带鉴权请求返回 `503 UNAVAILABLE`），同样保留 TODO；其余 74 项为脚手架 501 TODO。完整 84 行清单（方法、路径、用途、需求、优先级、后端实现负责人、阶段、契约备注）见 [API TODO 登记表](Api/api-todo.csv)；清单位次按“HTTP 方法＋完整路径”唯一计数，原 04 中与 POST 语义重复的 `GET /admin/model-routes/{id}/test` 已按 D-01 排除。
+- 本期共 **84 个 HTTP 接口**（用户端 31 项 + 管理端 53 项）。接口设计契约已全部定义，但在满足 8.4 的解除 TODO 条件前，登记表 `实现状态` 统一为 **TODO**。当前 CSV 84 项全部 TODO：代码已挂载实现 API-001～004（健康就绪、登录、退出、当前用户）与 API-075～078（模型路由 A08，含 D-22/D-23 修正）共 8 项并附隔离测试记录（PR #6 合并前测试树 `e00cb12` 实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），详见 `docs/G1-C-验收记录.md`），仍保留 TODO；已合入最新 main 的 PR #7 G2-D 为 API-025、API-027 挂载知识库部门/文档查询契约与路由实现（真实 PostgreSQL 仓储待 G2-C 接入，接入前带鉴权请求返回 `503 UNAVAILABLE`），同样保留 TODO；其余 74 项为鉴权后 501 的脚手架 TODO（用户端 25 项 + 管理端 49 项，公开直接 501 已清零）。完整 84 行清单（方法、路径、用途、需求、优先级、后端实现负责人、阶段、契约备注）见 [API TODO 登记表](Api/api-todo.csv)；清单位次按“HTTP 方法＋完整路径”唯一计数，原 04 中与 POST 语义重复的 `GET /admin/model-routes/{id}/test` 已按 D-01 排除。
 
 | 端 | 模块分组 | 接口数 | P0 | P1 | 计划阶段 |
 |---|---|---:|---:|---:|---|
@@ -834,7 +834,7 @@
 
 ## 八、接口设计
 
-> **交付状态口径**：本章 31 个用户端接口 + 53 个管理端接口 = **84 个 HTTP 接口**。接口在解除 TODO 三要件（代码合并、契约与权限负例实测证据、负责人及复核人签字）闭环前，`实现状态` 统一为 **TODO**；当前 CSV 84 项全部 TODO：代码已挂载实现 API-001～004（认证/健康）与 API-075～078（模型路由 A08，含 D-22/D-23 修正）共 8 项并有隔离测试记录（PR #6 合并树 `e00cb12` 实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files）），仍保留 TODO；PR #7 G2-D 已为 API-025、API-027 挂载知识库查询契约与路由实现（真实 PostgreSQL 仓储待 G2-C 接入，接入前 503 UNAVAILABLE），同样保留 TODO；其余 74 项为脚手架 501 TODO。本章 8.1/8.2 表格由 `docs/Api/api-todo.csv` 机器同步并做一致性校验（目标接口契约以本章 + CSV + 后续冻结的 OpenAPI 为准；CSV 是生成器唯一输入源）。接口计数按“方法＋完整路径”口径；路径均相对 `/api/v1`。`GET /admin/model-routes/{id}/test` 按 D-01 永久废弃（调用返回 405）；其作废编号 `API-080` 按**编号不复用**原则永久留空，后续接口不重排。
+> **交付状态口径**：本章 31 个用户端接口 + 53 个管理端接口 = **84 个 HTTP 接口**。接口在解除 TODO 三要件（代码合并、契约与权限负例实测证据、负责人及复核人签字）闭环前，`实现状态` 统一为 **TODO**；当前 CSV 84 项全部 TODO：代码已挂载实现 API-001～004（认证/健康）与 API-075～078（模型路由 A08，含 D-22/D-23 修正）共 8 项并有隔离测试记录（PR #6 合并前测试树 `e00cb12` 实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files）），仍保留 TODO；PR #7 G2-D 已为 API-025、API-027 挂载知识库查询契约与路由实现（真实 PostgreSQL 仓储待 G2-C 接入，接入前 503 UNAVAILABLE），同样保留 TODO；其余 74 项为鉴权后 501 的脚手架 TODO（用户端 25 项 + 管理端 49 项，公开直接 501 已清零）。本章 8.1/8.2 表格由 `docs/Api/api-todo.csv` 机器同步并做一致性校验（目标接口契约以本章 + CSV + 后续冻结的 OpenAPI 为准；CSV 是生成器唯一输入源）。接口计数按“方法＋完整路径”口径；路径均相对 `/api/v1`。`GET /admin/model-routes/{id}/test` 按 D-01 永久废弃（调用返回 405）；其作废编号 `API-080` 按**编号不复用**原则永久留空，后续接口不重排。
 
 ### 8.1 用户端接口
 
@@ -1059,7 +1059,7 @@ data: {"messageId":"93","outcome":"answered","latencyMs":1600,"tokenCount":24}
 ### 8.4 TODO 接口清单与交付边界
 
 - **统计**：84 项 = P0 36 项 + P1 48 项；按模块：平台基础 1、认证与权限 3、会话与流式问答 7、推荐/反馈/收藏 7、个人中心与通知 6、知识库只读 7（前六组合计 31 项用户端）、管理端文档与知识块 17、审计与治理 13、标准问与 FAQ 8、配置/统计与模型 9、版本差异与对比实验 6（后五组合计 53 项管理端）。API-080 永久作废留空，不计入任何分组。
-- **统一状态**：`api-todo.csv` 中 84 项 `实现状态` 均为 `TODO`。这不代表 84 项都只有空壳：代码已挂载实现 API-001～004（`/health` 就绪探测与登录/退出/当前用户）及 API-075～078（A08 模型路由，含 D-22/D-23 修正），共 8 项已有隔离实现与测试记录（PR #6 合并树 `e00cb12` 实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），详见 `docs/G1-C-验收记录.md`），代码已合入主干（`d30b3c4`），尚待负责人与复核人签署，按 8.4 规则**继续全部保留 `TODO`**；PR #7 G2-D 已为 API-025、API-027 挂载知识库部门/文档查询契约与路由实现，真实 PostgreSQL 仓储待 G2-C 接入（接入前带鉴权请求返回 `503 UNAVAILABLE`），同样按 8.4 规则**保留 `TODO`**；其余 74 项为脚手架 501 TODO。**解除 TODO 必须三者齐全**：① 代码合并进主干；② 契约字段、鉴权/归属与正反向用例有实测通过证据（mock 只能辅助，不得替代验收）；③ 负责人与复核人在 CSV 完成证据/评审记录中签字并注明日期/提交号。不得用页面能打开、开发预览模式或单独 HTTP 200 解除 TODO。
+- **统一状态**：`api-todo.csv` 中 84 项 `实现状态` 均为 `TODO`。这不代表 84 项都只有空壳：代码已挂载实现 API-001～004（`/health` 就绪探测与登录/退出/当前用户）及 API-075～078（A08 模型路由，含 D-22/D-23 修正），共 8 项已有隔离实现与测试记录（PR #6 合并前测试树 `e00cb12` 实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），详见 `docs/G1-C-验收记录.md`），代码已合入主干（`d30b3c4`），尚待负责人与复核人签署，按 8.4 规则**继续全部保留 `TODO`**；PR #7 G2-D 已为 API-025、API-027 挂载知识库部门/文档查询契约与路由实现，真实 PostgreSQL 仓储待 G2-C 接入（接入前带鉴权请求返回 `503 UNAVAILABLE`），同样按 8.4 规则**保留 `TODO`**；其余 74 项为鉴权后 501 的脚手架 TODO（用户端 25 项 + 管理端 49 项，公开直接 501 已清零）。**解除 TODO 必须三者齐全**：① 代码合并进主干；② 契约字段、鉴权/归属与正反向用例有实测通过证据（mock 只能辅助，不得替代验收）；③ 负责人与复核人在 CSV 完成证据/评审记录中签字并注明日期/提交号。不得用页面能打开、开发预览模式或单独 HTTP 200 解除 TODO。
 - **阶段归属与 G2-D 口径（D-11）**：按 CSV 计划阶段统计为 **G1 4 项**（健康/登录/登出/当前用户）、**G2 15 项**（文档/块/发布 P0 管理接口）、**G3 17 项**、**G4 48 项**（其余 P1，含配置/统计/版本差异/实验/模型路由/治理及 FR-U11 的部门与文档列表接口）。`G2-D` 在 G2 只交付部门/主题交叉筛选与文档列表的**查询契约与查询服务实现**，正式接口验收（含 `/kb/departments`、`/kb/documents`）按 **P1/G4** 执行；任务表“负责人在 G2 写服务”与接口表“P1/G4 验收”不矛盾，也不得计入 G2 的 15 项接口验收完成数。
 - **负责人字段语义（D-11）**：`api-todo.csv` 的 `负责人` 统一指**后端代码实现主责人**，也是 `generate_contracts.py` 写入 `registry.py` 与 `endpoints.ts` 的 `owner`。需求/FR 验收牵头人看 `requirements-traceability.csv`（对应 06 需求交接清单），页面编码实现人看 7.1.2 前端分片表。按此口径：`API-054`、`API-055`、`API-056` 负责人为 **曾谞炫**（调用梁展榕审计写入函数，A05 业务牵头仍为梁），`API-053`（`GET /quality-marks`）与审计创建/详情接口负责人为梁展榕。
 - **专项任务接口口径**：A03 的 `GET versions`、`GET versions/diff`、`POST versions/{v}/rollback` 为 P1；`POST versions`（上传替代原件建候选稿）为 P0。A08 模型路由四项与 A13 实验五项接口全为 P1，入口常驻开放并按权限校验，不得用功能开关隐藏或返回 `FEATURE_DISABLED` 规避验收（04:L378）。
@@ -1089,7 +1089,7 @@ data: {"messageId":"93","outcome":"answered","latencyMs":1600,"tokenCount":24}
 1. **D-01 路由方法已定稿**：只保留 `POST /admin/model-routes/{id}/test`（`GET .../test` 返回 405），作废编号 `API-080` 不复用。G1 评审签署本基线时对该定稿做最终确认，不再并存两个语义重复的入口。
 2. **接口计数与唯一数据源**：接口唯一标识为“方法+完整路径”，总数 **84** 项（用户端 31、管理端 53），唯一数据源为 `docs/Api/api-todo.csv`。04 文末重复的 `GET /admin/model-routes/{id}/test` 行已删除，仅保留 `POST .../test`，04 与本基线/CSV 的接口集合一致；作废编号 `API-080` 永久不复用。
 3. **机器校验闭环**：修改 `docs/Api/api-todo.csv` 后必须执行 `python Backend/scripts/generate_contracts.py` 同步三份生成文件（两后端 `app/api/registry.py`、`Frontend/src/api/generated/endpoints.ts`，禁止手改生成文件），再执行 `python Backend/scripts/check_docs_consistency.py` 校验本基线 8.1/8.2 表格、6.3 任务表与 CSV 零差异、编号集合与相对链接全部有效。
-4. **实现进度如实口径**：接口实现状态只以当前代码、CSV、生成注册表和可复跑测试证据判定；当前 CSV 84 项均为 TODO：PR #6 已在工作区实现 API-001～004 与 API-075～078（共 8 项）并附隔离测试记录（PR #6 合并树 `e00cb12` 实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过，详见 `docs/G1-C-验收记录.md`），按 8.4 待复核签署前不解除 TODO；PR #7 G2-D 已为 API-025、API-027 挂载知识库部门/文档查询契约与路由实现（真实 PostgreSQL 仓储待 G2-C 接入，接入前 503 UNAVAILABLE），同样保留 TODO；其余 74 项为脚手架 501 TODO，不得伪造通过。
+4. **实现进度如实口径**：接口实现状态只以当前代码、CSV、生成注册表和可复跑测试证据判定；当前 CSV 84 项均为 TODO：API-001～004 与 API-075～078（共 8 项）已实现并随 PR #6 合入主干（合并提交 `d30b3c4`），并附隔离测试记录（PR #6 合并前测试树 `e00cb12` 实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过，详见 `docs/G1-C-验收记录.md`），按 8.4 待复核签署前不解除 TODO；PR #7 G2-D 已为 API-025、API-027 挂载知识库部门/文档查询契约与路由实现（真实 PostgreSQL 仓储待 G2-C 接入，接入前 503 UNAVAILABLE），同样保留 TODO；其余 74 项为鉴权后 501 的脚手架 TODO（用户端 25 项 + 管理端 49 项，公开直接 501 已清零），不得伪造通过。
 5. **附录 C 分工**：D-01～D-08 保留原编号并更新最新状态；D-09～D-19 登记统一新增的正式裁决与依据；D-20～D-24 为后续顺序追加（文档校验硬约束、`/test` 语义、密钥命名空间与测试库护栏）；仍需外部资源（真实备用模型授权/配额、GPU/CPU、备份密钥托管、真实公开语料核验份数、12-29 内部预冻结时点确认）的事项保留关闭条件，不以本文件文字替代外部证据。
 
 ## 九、开发规范
@@ -1109,17 +1109,22 @@ CampusQA-RAG/
 │  │  ├─ app/{main.py,api/,core/,schemas/,modules/,rag/,integrations/} # integrations 复用 shared，含 health_gate / route_resolver / self_check
 │  │  └─ tests/                       # 契约 501/鉴权、LLM 适配/路由/重试边界/健康门测试
 │  ├─ ctr-client/                     # 管理端 FastAPI（:8002，53 项契约：API-075～078 已挂载实现（CSV 均 TODO），其余 49 项 501 TODO）
-│  ├─ platform/                       # campusqa_platform 共享包：认证存储、Argon2id/JWT、测试库护栏与配置安全
 │  │  ├─ app/{main.py,api/,core/,schemas/,db/,modules/,rag/}           # modules/model_routes 已实现；其余按模块占位
 │  │  └─ tests/                       # 契约测试 + 真实 PG 迁移/并发/约束测试（需测试库 55432）
-│  ├─ shared/                         # campusqa_shared 共享包：llm/、db/、model_route_rules.py
+│  ├─ platform/                       # campusqa_platform 共享包：认证存储、Argon2id/JWT、测试库护栏与配置安全
+│  │  ├─ src/campusqa_platform/       # 平台 Python 包源码（auth/db/policy/tokens/passwords 等）
+│  │  ├─ tests/                       # 认证存储、策略与测试库护栏测试
+│  │  └─ deploy/                      # bootstrap.sql、角色/权限脚本与本地 PostgreSQL Compose
+│  ├─ shared/                         # campusqa_shared 共享包：llm/、db/、model_route_rules.py、model_route_config.py
 │  ├─ migrations/                     # 唯一迁移目录（env.py、versions/；新迁移追加，不改已合入文件）
 │  └─ scripts/                        # generate_contracts.py、check_docs_consistency.py（均仅标准库）
 ├─ docs/
 │  ├─ CampusQA-RAG-企业级软件开发基线-v1.0.md # 本基线（SSOT 总纲）
 │  ├─ README.md                       # 文档中心与维护入口
 │  ├─ Api/                            # api-todo.csv、delivery-plan.csv、requirements-traceability.csv
-│  └─ G1-A-模型脱敏连通记录.md         # G1-A 实测与模型适配调用契约记录
+│  ├─ mock/                           # G2-D 契约样例（kb-departments.json、kb-documents.json，含 Schema 测试）
+│  ├─ G1-A-模型脱敏连通记录.md         # G1-A 实测与模型适配调用契约记录
+│  └─ G1-C-验收记录.md                 # G1-C/PR #6 复核、隔离测试记录与签收阻塞项
 ├─ archive/main-baseline/             # 历史资料归档：Markdown/（01～07 已同步清理旧冲突）、08 docx、V3.0 xlsx（后三类只读）、课程 PDF
 ├─ README.md / .gitignore             # 根说明与忽略规则（.env、storage、密钥均不入库）
 └─ [规划新增，尚不存在] deploy/（Nginx 与生产 Compose 配置）、Backend/worker/（独立任务进程入口）、evals/（评测脚本与题集索引；盲题金标不进仓库）、受控文件卷目录（运行期挂载，不入 Git）
