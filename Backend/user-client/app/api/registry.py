@@ -306,8 +306,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G4',
   'owner': '廖沅恒',
   'status': 'TODO',
-  'notes': '按FR-U11定P1（D-11）；G2-D仅做查询服务准备，正式接口验收归G4；裸数组，仅启用项按 sortOrder、id 升序；不接受任何查询参数，未知/重复参数 422；PR #7；真实 '
-           'DB 仓储待 G2-C，未接前 503；证据 test_kb_navigation.py'},
+  'notes': '按FR-U11定P1（D-11）；G2-D仅做查询服务准备，正式接口验收归G4；裸数组，仅启用项按 sortOrder、id 升序；不接受任何查询参数，未知/重复参数 422；PR '
+           '#7；G2-C 已接真实 PostgreSQL 仓储，仅数据库未配置或连接失败返回 503；证据 '
+           'tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py'},
  {'id': 'API-026',
   'group': '知识库只读',
   'method': 'GET',
@@ -323,14 +324,15 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'group': '知识库只读',
   'method': 'GET',
   'path': '/kb/documents',
-  'purpose': '按部门/主题分页浏览当前可见文档',
+  'purpose': '按部门/主题分页浏览当前可见文档（按发布指针 current_version）',
   'requirements': 'FR-U11',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '廖沅恒',
   'status': 'TODO',
-  'notes': 'P1/G4 正式验收（D-11）；G2-D 可提前实现查询服务但不计入 G2 的 15 项接口验收；deptId/topicId 交集；未知/重复参数 422；按可见性规则过滤，不读 '
-           'documents.status；PR #7；DB 仓储待 G2-C（未接前 503）；证据 test_kb_navigation.py'},
+  'notes': 'P1/G4 正式验收（D-11）；G2-D 可提前实现查询服务但不计入 G2 的 15 项接口验收；deptId/topicId 交集；未知/重复参数 422；按可见性规则读取当前发布且 '
+           'ready、有块、有效期覆盖的文档（不读 documents.status）；PR #7；G2-C 已接真实 PostgreSQL 仓储，仅未配置或连接失败返回 503；证据 '
+           'tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py'},
  {'id': 'API-028',
   'group': '知识库只读',
   'method': 'GET',
