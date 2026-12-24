@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -242,6 +244,55 @@ async def _audit_counts(actor_id: int) -> tuple[int, int]:
             actor_id,
         )
         return int(row["lists"]), int(row["reads"])
+    finally:
+        await connection.close()
+
+
+async def _insert_done_message(
+    user_id: int,
+    *,
+    outcome: str,
+    topic_id: int,
+    question_text: str = "补考需要什么材料？",
+) -> int:
+    connection = await asyncpg.connect(_OWNER_DSN, timeout=10)
+    try:
+        ts = datetime.now(UTC)
+        async with connection.transaction():
+            sid = await connection.fetchval(
+                "INSERT INTO public.chat_sessions(user_id,title) "
+                "VALUES ($1,'测试来源会话') RETURNING id",
+                user_id,
+            )
+            qid = await connection.fetchval(
+                "INSERT INTO public.chat_messages "
+                "(session_id,role,seq_no,client_request_id,content,status,topic_id) "
+                "VALUES ($1,'user',1,$2,$3,'done',$4) RETURNING id",
+                sid,
+                str(uuid4()),
+                question_text,
+                topic_id,
+            )
+            answer_id = await connection.fetchval(
+                "INSERT INTO public.chat_messages "
+                "(session_id,role,seq_no,reply_to,status,outcome,content,finished_at,"
+                "created_at,updated_at) VALUES ($1,'assistant',2,$2,'done',$3,$4,$5,$5,$5) "
+                "RETURNING id",
+                sid,
+                qid,
+                outcome,
+                "根据校园政策办理。" if outcome == "answered" else "请补充具体条件后重试。",
+                ts,
+            )
+            if outcome in ("answered", "partial"):
+                await connection.execute(
+                    "INSERT INTO public.message_citations "
+                    "(message_id,chunk_id,document_id,version_no,doc_title,excerpt,rank) "
+                    "VALUES ($1,NULL,$2,1,'测试政策快照','凭校园卡与身份证办理',1)",
+                    answer_id,
+                    _DOC_ID,
+                )
+            return int(answer_id)
     finally:
         await connection.close()
 
@@ -648,6 +699,42 @@ def test_audit_log_filters_pagination_and_redaction(
     ):
         assert client.get(path, headers=admin, params=params).status_code == 422
 
+    # 字符串内容级脱敏（NF04：手机号、学号、JWT/Bearer、sk- 密钥串）
+    jwt_token = "eyJ" + "hbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxIn0" + ".signaturePart99"
+    api_key = "sk-" + "abcdefghijklmnop"
+    phone = "138" + "12345678"
+    student_no = "2026" + "012345"
+
+    async def _seed_sensitive_text() -> None:
+        connection = await asyncpg.connect(_OWNER_DSN, timeout=10)
+        try:
+            await connection.execute(
+                "INSERT INTO public.audit_logs (actor_id,action,target_type,target_id,detail) "
+                "VALUES ($1,'correction.list','correction_query',$1,$2::jsonb)",
+                ids["user_a"],
+                json.dumps(
+                    {
+                        "note": (
+                            f"学生电话{phone}，学号{student_no}，"
+                            f"Authorization: Bearer {jwt_token} 密钥 {api_key}"
+                        )
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+        finally:
+            await connection.close()
+
+    asyncio.run(_seed_sensitive_text())
+    sensitive_resp = client.get(
+        path, headers=admin, params={"actorId": ids["user_a"], "action": "correction.list"}
+    )
+    assert sensitive_resp.status_code == 200 and sensitive_resp.json()["total"] == 1
+    sensitive_text = sensitive_resp.text
+    for leaked in (phone, student_no, jwt_token, api_key):
+        assert leaked not in sensitive_text, leaked
+    assert "[REDACTED_PHONE]" in sensitive_text and "[REDACTED]" in sensitive_text
+
 
 def test_gap_aggregation_state_machine_verification_and_reopen_history(
     qa_env: tuple[TestClient, dict[str, str], dict[str, str], dict[str, int]],
@@ -721,6 +808,27 @@ def test_gap_aggregation_state_machine_verification_and_reopen_history(
             ).status_code
             == expected
         )
+
+    # 单纯澄清与 unsupported 明确 422 且不落库；无信号普通回答也拒绝。
+    clarify_id = asyncio.run(
+        _insert_done_message(ids["user_a"], outcome="clarify", topic_id=_TOPIC_B)
+    )
+    unsupported_id = asyncio.run(
+        _insert_done_message(ids["user_b"], outcome="unsupported", topic_id=_TOPIC_B)
+    )
+    for source_id in (clarify_id, unsupported_id):
+        rejected = client.post(
+            gaps,
+            json={
+                "messageId": str(source_id),
+                "title": "澄清与超范围禁止入缺口",
+                "topicId": str(_TOPIC_B),
+            },
+            headers={**admin, "Idempotency-Key": str(uuid4())},
+        )
+        assert rejected.status_code == 422 and rejected.json()["code"] == "VALIDATION_ERROR"
+    after_reject = client.get(gaps, headers=admin).json()
+    assert all(item["title"] != "澄清与超范围禁止入缺口" for item in after_reject["items"])
 
     listed = client.get(gaps, headers=admin)
     assert listed.status_code == 200
@@ -804,7 +912,21 @@ def test_gap_aggregation_state_machine_verification_and_reopen_history(
         headers={**admin, "If-Match": str(revision)},
     )
     assert missing_proof.status_code == 422
-    for bad_proof in (ids["a4"], ids["q1"], ids["a2"]):
+    old_answer_wrong_topic = ids["a1"]
+    wrong_topic_new = asyncio.run(
+        _insert_done_message(ids["user_b"], outcome="answered", topic_id=_TOPIC_A)
+    )
+    partial_new = asyncio.run(
+        _insert_done_message(ids["user_b"], outcome="partial", topic_id=_TOPIC_B)
+    )
+    for bad_proof in (
+        ids["a4"],
+        ids["q1"],
+        ids["a2"],
+        old_answer_wrong_topic,
+        wrong_topic_new,
+        partial_new,
+    ):
         bad = client.patch(
             url,
             json={
@@ -815,10 +937,13 @@ def test_gap_aggregation_state_machine_verification_and_reopen_history(
             headers={**admin, "If-Match": str(revision)},
         )
         assert bad.status_code == 422, bad.text
-    verified = transition("verified", "补充政策并复测通过", verification=ids["a1"])
+    verify1 = asyncio.run(
+        _insert_done_message(ids["user_b"], outcome="answered", topic_id=_TOPIC_B)
+    )
+    verified = transition("verified", "补充政策并复测通过", verification=verify1)
     assert verified["status"] == "verified"
     assert verified["resolution"] == "补充政策并复测通过"
-    assert verified["verification"]["messageId"] == str(ids["a1"])
+    assert verified["verification"]["messageId"] == str(verify1)
     assert verified["verification"]["outcome"] == "answered"
     assert verified["verification"]["citationCount"] == 1
     assert verified["verifiedBy"] == str(ids["admin"]) and verified["verifiedAt"] is not None
@@ -854,12 +979,80 @@ def test_gap_aggregation_state_machine_verification_and_reopen_history(
     assert closed_history["detail"]["before"]["status"] == "verified"
     assert reopen_history["detail"]["before"]["status"] == "closed"
     assert reopen_history["detail"]["before"]["resolution"] == "补充政策并复测通过"
-    assert reopen_history["detail"]["before"]["verification"]["messageId"] == str(ids["a1"])
+    assert reopen_history["detail"]["before"]["verification"]["messageId"] == str(verify1)
     working_again = transition("working", "重新领取")
-    verified_again = transition("verified", "再次复测通过", verification=ids["a1"])
+    verify2 = asyncio.run(
+        _insert_done_message(ids["user_b"], outcome="answered", topic_id=_TOPIC_B)
+    )
+    verified_again = transition("verified", "再次复测通过", verification=verify2)
     assert working_again["status"] == "working" and verified_again["status"] == "verified"
     retest_failed = transition("working", "复测仍不通过")
     assert retest_failed["status"] == "working"
     assert retest_failed["verification"] is None and retest_failed["resolution"] is None
     assert retest_failed["verifiedBy"] is None
     assert retest_failed["count"] == 2
+
+
+def test_quality_mark_concurrent_and_soft_deleted_session(
+    qa_env: tuple[TestClient, dict[str, str], dict[str, str], dict[str, int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core.errors import AppError
+    from app.modules.qa_records import service
+    from app.modules.qa_records.schemas import QualityMarkCreateRequest
+
+    client, admin, _, ids = qa_env
+    monkeypatch.setenv("DATABASE_URL", os.environ["A08_CTR_RUNTIME_DATABASE_URL"])
+    get_settings.cache_clear()
+    try:
+        body = QualityMarkCreateRequest(reason="bad_citation", note="并发测试")
+
+        async def race() -> list[str]:
+            results = await asyncio.gather(
+                service.create_quality_mark(
+                    raw_message_id=str(ids["a1"]),
+                    body=body,
+                    actor_id=ids["admin"],
+                    request_id=str(uuid4()),
+                ),
+                service.create_quality_mark(
+                    raw_message_id=str(ids["a1"]),
+                    body=body,
+                    actor_id=ids["admin"],
+                    request_id=str(uuid4()),
+                ),
+                return_exceptions=True,
+            )
+            return [
+                r.status
+                if hasattr(r, "status")
+                else (r.code if isinstance(r, AppError) else str(r))
+                for r in results
+            ]
+
+        outcomes = sorted(asyncio.run(race()))
+        assert outcomes == ["MARK_EXISTS", "open"], outcomes
+
+        # 已软删会话的回答不允许新建质量标记。
+        async def make_deleted_answer() -> int:
+            mid = await _insert_done_message(ids["user_a"], outcome="refused", topic_id=_TOPIC_B)
+            connection = await asyncpg.connect(_OWNER_DSN, timeout=10)
+            try:
+                await connection.execute(
+                    "UPDATE public.chat_sessions SET is_deleted=true, deleted_at=now() "
+                    "WHERE id=(SELECT session_id FROM public.chat_messages WHERE id=$1)",
+                    mid,
+                )
+            finally:
+                await connection.close()
+            return mid
+
+        deleted_mid = asyncio.run(make_deleted_answer())
+        resp = client.post(
+            f"/api/v1/admin/qa-records/{deleted_mid}/mark",
+            json={"reason": "incomplete"},
+            headers={**admin, "Idempotency-Key": str(uuid4())},
+        )
+        assert resp.status_code == 404
+    finally:
+        get_settings.cache_clear()

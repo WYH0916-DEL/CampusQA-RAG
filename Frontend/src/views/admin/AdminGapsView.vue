@@ -77,6 +77,9 @@ const saving = ref(false)
 const updatingId = ref('')
 const selectedGapId = ref('')
 const selectedDetail = ref<GapDetail | null>(null)
+const detailLoading = ref(false)
+const detailError = ref('')
+let detailRequestSeq = 0
 const actionNote = ref('')
 const actionOwnerId = ref('')
 const actionVerificationMessageId = ref('')
@@ -229,7 +232,14 @@ const result = useApiData<GapPage>(async () => {
   return { items, total }
 })
 
-const gaps = computed(() => result.data.value?.items ?? [])
+const loadedGaps = computed(() => result.data.value?.items ?? [])
+const gaps = computed(() => {
+  const rows = loadedGaps.value
+  if (auth.isPreview) return rows
+  const query = appliedKeyword.value.trim().toLowerCase()
+  if (!query) return rows
+  return rows.filter((item) => item.title.toLowerCase().includes(query))
+})
 const total = computed(() => result.data.value?.total ?? 0)
 const openCount = computed(
   () => gaps.value.filter((item) => ['open', 'working', 'new', 'investigating'].includes(item.status)).length,
@@ -237,7 +247,7 @@ const openCount = computed(
 const selectedGap = computed<GapRow | GapDetail | null>(() => {
   if (!selectedGapId.value) return null
   if (selectedDetail.value?.id === selectedGapId.value) return selectedDetail.value
-  return gaps.value.find((item) => item.id === selectedGapId.value) ?? null
+  return loadedGaps.value.find((item) => item.id === selectedGapId.value) ?? null
 })
 
 function topicLabel(value: string): string {
@@ -254,21 +264,84 @@ function historySummary(entry: GapHistory): string {
   const detail = entry.detail
   const parts: string[] = []
   if (typeof detail.from === 'string' && typeof detail.to === 'string') {
-    parts.push(`${detail.from} → ${detail.to}`)
+    parts.push(
+      `${STATUS_LABELS[detail.from] ?? detail.from} → ${STATUS_LABELS[detail.to] ?? detail.to}`,
+    )
   }
-  if (typeof detail.note === 'string' && detail.note) parts.push(detail.note)
+  if (typeof detail.note === 'string' && detail.note) parts.push(`处置说明：${detail.note}`)
   if (typeof detail.ownerId === 'string' && detail.ownerId) {
     parts.push(`负责人 #${detail.ownerId}`)
   }
+  const before = isRecord(detail.before) ? detail.before : null
+  if (before) {
+    if (typeof before.status === 'string' && before.status) {
+      parts.push(`变更前状态：${STATUS_LABELS[before.status] ?? before.status}`)
+    }
+    if (typeof before.resolution === 'string' && before.resolution) {
+      parts.push(`变更前处置结论：${before.resolution}`)
+    } else {
+      parts.push('变更前处置结论：无')
+    }
+    const verification = isRecord(before.verification) ? before.verification : null
+    if (verification) {
+      const evidence: string[] = []
+      if (verification.messageId != null && verification.messageId !== '') {
+        evidence.push(`复测消息 #${String(verification.messageId)}`)
+      }
+      if (typeof verification.outcome === 'string' && verification.outcome) {
+        evidence.push(`结论 ${verification.outcome}`)
+      }
+      if (typeof verification.note === 'string' && verification.note) {
+        evidence.push(`验证说明：${verification.note}`)
+      }
+      if (typeof verification.verifiedAt === 'string' && verification.verifiedAt) {
+        evidence.push(`验证时间 ${verification.verifiedAt}`)
+      }
+      parts.push(`变更前验证结论/复测消息出处：${evidence.join('，') || '无'}`)
+    } else {
+      parts.push('变更前验证结论/复测消息出处：无')
+    }
+  }
   if (typeof detail.verificationMessageId === 'string' && detail.verificationMessageId) {
-    parts.push(`复测消息 #${detail.verificationMessageId}`)
+    parts.push(`本次复测消息 #${detail.verificationMessageId}`)
   }
   return parts.join(' · ') || entry.action
 }
 
+function verificationText(verification: Record<string, unknown> | null | undefined): string {
+  if (!verification) return '—'
+  const parts: string[] = []
+  if (verification.messageId != null && verification.messageId !== '') {
+    parts.push(`复测消息 #${String(verification.messageId)}`)
+  }
+  if (typeof verification.outcome === 'string' && verification.outcome) {
+    parts.push(`结论 ${verification.outcome}`)
+  }
+  if (typeof verification.citationCount === 'number') {
+    parts.push(`引用 ${verification.citationCount}`)
+  }
+  if (typeof verification.note === 'string' && verification.note) {
+    parts.push(`说明：${verification.note}`)
+  }
+  if (typeof verification.verifiedAt === 'string' && verification.verifiedAt) {
+    parts.push(`时间 ${verification.verifiedAt}`)
+  }
+  return parts.join(' · ') || '—'
+}
+
 function search(): void {
+  appliedKeyword.value = keyword.value.trim()
   page.value = 1
+  if (auth.isPreview) void result.reload()
+}
+
+function applyLocalKeyword(): void {
+  if (!auth.isPreview) appliedKeyword.value = keyword.value.trim()
+}
+
+function onFilterChange(): void {
   if (auth.isPreview) appliedKeyword.value = keyword.value.trim()
+  page.value = 1
   void result.reload()
 }
 
@@ -287,9 +360,41 @@ function selectGap(item: GapRow): void {
   if (auth.isPreview) return
   selectedGapId.value = item.id
   selectedDetail.value = null
+  detailError.value = ''
   actionNote.value = ''
   actionOwnerId.value = ''
   actionVerificationMessageId.value = ''
+  void loadGapDetail(item.id)
+}
+
+async function loadGapDetail(gapId: string): Promise<void> {
+  if (!gapId) return
+  const sequence = ++detailRequestSeq
+  detailLoading.value = true
+  detailError.value = ''
+  try {
+    const payload = await apiGet<unknown>(`/admin/gaps/${encodeURIComponent(gapId)}`)
+    if (sequence !== detailRequestSeq) return
+    const detail = mapRealDetail(isRecord(payload) ? payload : {})
+    if (!detail.id) throw new Error('缺口详情格式异常')
+    selectedGapId.value = detail.id
+    selectedDetail.value = detail
+  } catch (error) {
+    if (sequence !== detailRequestSeq) return
+    selectedDetail.value = null
+    detailError.value =
+      error instanceof ApiError
+        ? `${error.message}${error.code ? `（${error.code}）` : ''}`
+        : error instanceof Error
+          ? error.message
+          : '缺口详情加载失败'
+  } finally {
+    if (sequence === detailRequestSeq) detailLoading.value = false
+  }
+}
+
+function retryLoadDetail(): void {
+  if (selectedGapId.value) void loadGapDetail(selectedGapId.value)
 }
 
 function openCreate(): void {
@@ -357,12 +462,15 @@ async function createGap(): Promise<void> {
     createAttempt = undefined
     const detail = mapRealDetail(isRecord(response) ? response : {})
     selectedGapId.value = detail.id
-    selectedDetail.value = detail
+    selectedDetail.value = null
     actionNote.value = ''
     actionOwnerId.value = ''
     actionVerificationMessageId.value = ''
     createOpen.value = false
-    await result.reload()
+    await Promise.all([
+      result.reload(),
+      detail.id ? loadGapDetail(detail.id) : Promise.resolve(),
+    ])
     ElMessage.success('知识缺口已登记或合并到已有缺口')
   } catch (error) {
     notifyApiError(error, '登记知识缺口')
@@ -433,12 +541,13 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
       { headers: { 'If-Match': String(gap.revision) } },
     )
     const detail = mapRealDetail(isRecord(response) ? response : {})
-    selectedGapId.value = detail.id || gap.id
-    selectedDetail.value = detail
+    const detailId = detail.id || gap.id
+    selectedGapId.value = detailId
+    selectedDetail.value = null
     actionNote.value = ''
     actionOwnerId.value = ''
     actionVerificationMessageId.value = ''
-    await result.reload()
+    await Promise.all([result.reload(), loadGapDetail(detailId)])
     ElMessage.success('缺口状态已更新')
   } catch (error) {
     if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') {
@@ -450,7 +559,7 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
     const previousId = selectedGapId.value
     selectedDetail.value = null
     await result.reload()
-    const refreshed = gaps.value.find((item) => item.id === previousId)
+    const refreshed = loadedGaps.value.find((item) => item.id === previousId)
     if (refreshed && previousHistory.length) {
       selectedDetail.value = {
         ...refreshed,
@@ -489,11 +598,17 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
     </PageHeader>
 
     <div class="ap-toolbar">
-      <form v-if="auth.isPreview" class="ap-search" @submit.prevent="search">
+      <form class="ap-search" @submit.prevent="search">
         <AppIcon name="search" :size="16" />
-        <input v-model="keyword" type="search" placeholder="搜索缺口标题、说明或编号" aria-label="搜索知识缺口" />
+        <input
+          v-model="keyword"
+          type="search"
+          :placeholder="auth.isPreview ? '搜索缺口标题、说明或编号' : '筛选当前页标题（本地）'"
+          :aria-label="auth.isPreview ? '搜索知识缺口' : '筛选当前页标题（本地）'"
+          @input="applyLocalKeyword"
+        />
       </form>
-      <template v-else>
+      <template v-if="!auth.isPreview">
         <input
           v-model="filterTopicId"
           class="input gap-filter-input"
@@ -502,24 +617,24 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
           maxlength="19"
           placeholder="主题数字 ID"
           aria-label="筛选主题 ID"
-          @change="search"
+          @change="onFilterChange"
         />
         <input
           v-model="fromDate"
           class="input gap-filter-date"
           type="date"
           aria-label="起始日期"
-          @change="search"
+          @change="onFilterChange"
         />
         <input
           v-model="toDate"
           class="input gap-filter-date"
           type="date"
           aria-label="结束日期"
-          @change="search"
+          @change="onFilterChange"
         />
       </template>
-      <select v-model="status" class="select" aria-label="缺口状态" @change="search">
+      <select v-model="status" class="select" aria-label="缺口状态" @change="onFilterChange">
         <option value="">全部状态</option>
         <option v-for="value in statusOptions" :key="value" :value="value">
           {{ STATUS_LABELS[value] || value }}
@@ -547,6 +662,25 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
           :tone="STATUS_TONES[selectedGap.status] || 'neutral'"
         />
       </header>
+      <div
+        v-if="detailLoading"
+        class="gap-detail-status"
+        role="status"
+        data-testid="gap-detail-loading"
+      >
+        正在加载缺口详情（含关联消息、历史处置与复测出处）…
+      </div>
+      <div
+        v-else-if="detailError"
+        class="gap-detail-error"
+        role="alert"
+        data-testid="gap-detail-error"
+      >
+        <span>缺口详情加载失败：{{ detailError }}</span>
+        <button type="button" class="btn btn-ghost btn-sm" @click="retryLoadDetail">
+          重试加载详情
+        </button>
+      </div>
       <dl class="gap-detail-meta">
         <div><dt>出现次数</dt><dd>{{ selectedGap.count ?? '—' }}</dd></div>
         <div><dt>负责人</dt><dd>{{ ownerLabel(selectedGap) }}</dd></div>
@@ -554,6 +688,19 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
         <div><dt>创建 / 更新</dt><dd>{{ selectedGap.createdAt || '—' }} / {{ selectedGap.updatedAt || '—' }}</dd></div>
       </dl>
       <p v-if="selectedGap.resolution" class="gap-resolution">当前处置结论：{{ selectedGap.resolution }}</p>
+      <p v-if="selectedGap.messageIds?.length" class="gap-resolution">
+        关联消息：<span class="ap-mono">{{ selectedGap.messageIds.join('、') }}</span>
+      </p>
+      <p v-if="selectedGap.verification" class="gap-resolution">
+        当前验证记录：{{ verificationText(selectedGap.verification) }}
+      </p>
+      <p v-if="selectedGap.verifiedBy" class="gap-resolution">
+        验证人：管理员 #{{ selectedGap.verifiedBy }}
+        <template v-if="selectedGap.verifiedAt"> · {{ selectedGap.verifiedAt }}</template>
+      </p>
+      <p v-if="selectedGap.closedAt" class="gap-resolution">
+        关闭时间：{{ selectedGap.closedAt }}
+      </p>
 
       <div class="gap-action-form">
         <label class="field field--full">
@@ -785,6 +932,31 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
 .gap-detail-panel {
   margin-bottom: 0.85rem;
   padding: 1rem;
+}
+
+.gap-detail-status {
+  margin-bottom: 0.65rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 8px;
+  color: var(--ink-soft);
+  background: var(--surface-soft);
+  font-size: 0.68rem;
+}
+
+.gap-detail-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.65rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid #e2b6ab;
+  border-radius: 8px;
+  color: var(--danger);
+  background: #fff7f4;
+  font-size: 0.68rem;
+  line-height: 1.6;
 }
 
 .gap-detail-head {

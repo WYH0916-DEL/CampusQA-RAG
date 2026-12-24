@@ -677,7 +677,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "PR #14分支已实现挂载 POST：UUID Idempotency-Key必填；reason四值白名单/note≤1000；仅未软删会话助手消息可标（否则404）；同消息同原因open冲突含并发唯一冲突统一409 MARK_EXISTS；写quality_mark.create审计。证据 docs/G4-C-知识缺口实施记录.md 与 tests/test_qa_records_api.py；实现状态仍TODO待复核签字"
   },
   {
     "id": "API-052",
@@ -703,7 +703,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "PR #14分支已实现挂载 GET：status/reason白名单交集分页，返回adminId/note/createdAt等，非法筛选422，写quality_mark.list审计。证据 docs/G4-C-知识缺口实施记录.md；实现状态仍TODO待复核签字"
   },
   {
     "id": "API-054",
@@ -755,7 +755,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "PR #14分支已实现挂载 GET：actorId/action/from/to交集筛选与北京时间日界分页；detail键名+字符串内容正则双重脱敏（手机号/学号/JWT/Bearer/sk-密钥）；幂等缓存审计行保留不隐藏但缓存正文仅回statusCode与redacted标记；证据 docs/G4-C-知识缺口实施记录.md；实现状态仍TODO"
   },
   {
     "id": "API-058",
@@ -768,7 +768,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "PR #14分支已实现挂载 GET：status/topicId/from/to筛选分页，按有效不同message频次降序，仅返回脱敏摘要不含学生身份与完整提问；证据 docs/G4-C-知识缺口实施记录.md；实现状态仍TODO"
   },
   {
     "id": "API-059",
@@ -781,7 +781,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "PR #14分支已实现挂载 POST：OpenAPI显式201新建与200合并响应模型、UUID Idempotency-Key；拒绝clarify/unsupported返回422，answered须有点踩/纠错/开放质量标记信号；同主题规范化摘要合并、同消息同原因不重复计数；证据 docs/G4-C-知识缺口实施记录.md；实现状态仍TODO"
   },
   {
     "id": "API-060",
@@ -794,7 +794,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "PR #14分支已实现挂载 GET并接前端详情：返回脱敏字段、有效messageIds、resolution/verification及审计history（含变更前验证结论/出处）；证据 docs/G4-C-知识缺口实施记录.md；实现状态仍TODO"
   },
   {
     "id": "API-061",
@@ -807,7 +807,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "PR #14分支已实现挂载 PATCH：If-Match必填；严格状态机open→working→verified→closed及合法退回/重开；verified须为进入working后新产生的同主题有引用answered复测回答；重开清空本轮但审计before保留旧验证出处；证据 docs/G4-C-知识缺口实施记录.md；实现状态仍TODO"
   },
   {
     "id": "API-062",

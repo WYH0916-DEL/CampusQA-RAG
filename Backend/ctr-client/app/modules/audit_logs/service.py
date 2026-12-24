@@ -17,7 +17,24 @@ _SENSITIVE = re.compile(
     r"(pass(word|wd)?|secret|token|authorization|cookie|credential|api[_-]?key|jwt|salt|private[_-]?key)",
     re.IGNORECASE,
 )
-_OMIT_ACTIONS = {"idempotency.result"}
+_CACHE_ACTIONS = {"idempotency.result"}
+
+_VALUE_PATTERNS = (
+    (re.compile(r"(?i)bearer\s+[A-Za-z0-9._~+/=-]{8,}"), "Bearer [REDACTED]"),
+    (re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+"), "[REDACTED_JWT]"),
+    (re.compile(r"sk-[A-Za-z0-9_-]{12,}"), "[REDACTED_KEY]"),
+    (re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)"), "[REDACTED_PHONE]"),
+    (re.compile(r"(?<!\d)\d{8,10}(?!\d)"), "[REDACTED_ID]"),
+)
+
+
+def _redact_text(text: str) -> str:
+    value = text
+    for pattern, replacement in _VALUE_PATTERNS:
+        value = pattern.sub(replacement, value)
+    if len(value) > 500:
+        value = value[:500] + "…[TRUNCATED]"
+    return value
 
 
 def _redact(value: Any, *, key: str = "", depth: int = 0) -> Any:
@@ -30,9 +47,7 @@ def _redact(value: Any, *, key: str = "", depth: int = 0) -> Any:
     if isinstance(value, list):
         return [_redact(item, depth=depth + 1) for item in value[:100]]
     if isinstance(value, str):
-        if len(value) > 500:
-            return value[:500] + "…[TRUNCATED]"
-        return value
+        return _redact_text(value)
     if value is None or isinstance(value, (int, float, bool)):
         return value
     return str(value)
@@ -47,10 +62,12 @@ def _sanitized_row(row: Any) -> AuditLogItem:
             raw = {}
     if not isinstance(raw, dict):
         raw = {}
-    if row["action"] in _OMIT_ACTIONS:
-        detail: dict[str, Any] = {
+    # 保留全部审计行（含幂等结果记录）不隐藏；幂等缓存正文属于完整业务响应，
+    # 仅返回状态码与 redacted 标记，其余字段按 key+内容双重规则脱敏。
+    if row["action"] in _CACHE_ACTIONS:
+        detail = {
             "redacted": True,
-            "reason": "幂等响应缓存仅保存业务状态码摘要，不通过审计接口暴露响应正文",
+            "reason": "幂等结果响应缓存正文脱敏省略",
         }
         if "statusCode" in raw and isinstance(raw["statusCode"], int):
             detail["statusCode"] = raw["statusCode"]

@@ -351,22 +351,25 @@ async def create_quality_mark(
     note = body.note.strip() if body.note is not None else None
     if note == "":
         note = None
-    async with _db() as connection:
-        async with connection.transaction():
-            role = await connection.fetchval(
-                "SELECT role FROM public.chat_messages WHERE id=$1 FOR SHARE", message_id
-            )
-            if role != "assistant":
-                raise AppError(404, "NOT_FOUND", "问答记录不存在")
-            existing = await connection.fetchval(
-                "SELECT id FROM public.quality_marks "
-                "WHERE message_id=$1 AND reason=$2 AND status='open' FOR UPDATE",
-                message_id,
-                body.reason,
-            )
-            if existing is not None:
-                raise AppError(409, "MARK_EXISTS", "该回答已存在同原因开放标记")
-            try:
+    try:
+        async with _db() as connection:
+            async with connection.transaction():
+                row_meta = await connection.fetchrow(
+                    "SELECT m.role, s.is_deleted FROM public.chat_messages m "
+                    "JOIN public.chat_sessions s ON s.id=m.session_id "
+                    "WHERE m.id=$1 FOR SHARE OF m",
+                    message_id,
+                )
+                if row_meta is None or row_meta["role"] != "assistant" or row_meta["is_deleted"]:
+                    raise AppError(404, "NOT_FOUND", "问答记录不存在")
+                existing = await connection.fetchval(
+                    "SELECT id FROM public.quality_marks "
+                    "WHERE message_id=$1 AND reason=$2 AND status='open' FOR UPDATE",
+                    message_id,
+                    body.reason,
+                )
+                if existing is not None:
+                    raise AppError(409, "MARK_EXISTS", "该回答已存在同原因开放标记")
                 row = await connection.fetchrow(
                     "INSERT INTO public.quality_marks(message_id,admin_id,reason,note) "
                     "VALUES ($1,$2,$3,$4) RETURNING id,revision",
@@ -375,20 +378,20 @@ async def create_quality_mark(
                     body.reason,
                     note,
                 )
-            except AppError as exc:
-                if exc.code == "CONFLICT":
-                    raise AppError(409, "MARK_EXISTS", "该回答已存在同原因开放标记") from None
-                raise
-            await connection.execute(
-                "INSERT INTO public.audit_logs (actor_id,action,target_type,target_id,detail) "
-                "VALUES ($1,'quality_mark.create','quality_mark',$2,$3::jsonb)",
-                actor_id,
-                int(row["id"]),
-                json.dumps(
-                    {"requestId": request_id, "messageId": message_id, "reason": body.reason},
-                    ensure_ascii=False,
-                ),
-            )
+                await connection.execute(
+                    "INSERT INTO public.audit_logs (actor_id,action,target_type,target_id,detail) "
+                    "VALUES ($1,'quality_mark.create','quality_mark',$2,$3::jsonb)",
+                    actor_id,
+                    int(row["id"]),
+                    json.dumps(
+                        {"requestId": request_id, "messageId": message_id, "reason": body.reason},
+                        ensure_ascii=False,
+                    ),
+                )
+    except AppError as exc:
+        if exc.code == "CONFLICT":
+            raise AppError(409, "MARK_EXISTS", "该回答已存在同原因开放标记") from None
+        raise
     return QualityMarkCreated(
         id=str(row["id"]),
         messageId=str(message_id),

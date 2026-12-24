@@ -106,7 +106,10 @@ async def _detail(connection: Any, gap_id: int) -> GapDetail:
 
 
 def _reason_from_signals(
-    outcome: str | None, feedback_type: str | None, has_correction: bool
+    outcome: str | None,
+    feedback_type: str | None,
+    has_correction: bool,
+    has_open_mark: bool,
 ) -> str:
     if feedback_type == "down":
         return "down"
@@ -147,6 +150,13 @@ async def create_gap(
                 is None
             ):
                 raise AppError(422, "VALIDATION_ERROR", "topicId 必须引用启用主题")
+            outcome = str(source["outcome"])
+            if outcome in {"clarify", "unsupported"}:
+                raise AppError(
+                    422,
+                    "VALIDATION_ERROR",
+                    "单纯澄清（clarify）与个人超范围（unsupported）提问不计入知识缺口",
+                )
             feedback_type = await connection.fetchval(
                 "SELECT f.type FROM public.feedbacks f JOIN public.chat_messages m "
                 "ON m.id=f.message_id JOIN public.chat_sessions s ON s.id=m.session_id "
@@ -159,7 +169,25 @@ async def create_gap(
                 )
                 is not None
             )
-            reason = _reason_from_signals(source["outcome"], feedback_type, has_correction)
+            has_open_mark = (
+                await connection.fetchval(
+                    "SELECT 1 FROM public.quality_marks "
+                    "WHERE message_id=$1 AND status='open' LIMIT 1",
+                    message_id,
+                )
+                is not None
+            )
+            if outcome not in {"refused", "partial"} and not (
+                feedback_type == "down" or has_correction or has_open_mark
+            ):
+                raise AppError(
+                    422,
+                    "VALIDATION_ERROR",
+                    "仅拒答/部分回答或有点踩、纠错、开放低质量标记的回答可进入缺口",
+                )
+            reason = _reason_from_signals(
+                source["outcome"], feedback_type, has_correction, has_open_mark
+            )
             existing = await connection.fetchrow(
                 "SELECT id FROM public.knowledge_gaps WHERE topic_id=$1 AND normalized_key=$2 "
                 "FOR UPDATE",
@@ -373,13 +401,19 @@ async def transition_gap(
                     "(SELECT count(*) FROM public.message_citations c "
                     "WHERE c.message_id=m.id) AS citations "
                     "FROM public.chat_messages m JOIN public.chat_sessions s ON s.id=m.session_id "
+                    "JOIN public.chat_messages q ON q.id=m.reply_to AND q.session_id=m.session_id "
                     "WHERE m.id=$1 AND m.role='assistant' AND m.status='done' "
-                    "AND m.outcome IN ('answered','partial') AND NOT s.is_deleted",
+                    "AND m.outcome = 'answered' AND NOT s.is_deleted "
+                    "AND m.created_at > $2 AND q.topic_id = $3",
                     verify_id,
+                    row["updated_at"],
+                    row["topic_id"],
                 )
                 if proof is None or int(proof["citations"]) <= 0:
                     raise AppError(
-                        422, "VALIDATION_ERROR", "复测回答必须是有引用的 answered/partial 完成态"
+                        422,
+                        "VALIDATION_ERROR",
+                        "复测必须是认领后新产生的同主题、有引用的 answered 回答",
                     )
                 verification = {
                     "messageId": str(verify_id),

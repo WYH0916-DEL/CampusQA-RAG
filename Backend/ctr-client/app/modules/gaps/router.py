@@ -41,7 +41,17 @@ async def list_gaps(
     )
 
 
-@router.post("/gaps")
+@router.post(
+    "/gaps",
+    status_code=201,
+    response_model=GapDetail,
+    responses={
+        200: {
+            "description": "同主题规范化摘要已存在则合并到已有缺口",
+            "model": GapDetail,
+        }
+    },
+)
 async def create_gap(
     request: Request,
     principal: AdminPrincipal,
