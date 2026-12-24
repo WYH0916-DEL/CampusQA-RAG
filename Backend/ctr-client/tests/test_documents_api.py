@@ -29,7 +29,7 @@ _JTI = uuid4()
 _MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
-def _docx() -> bytes:
+def _docx(prefix: str = "") -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr(
@@ -38,7 +38,7 @@ def _docx() -> bytes:
                 '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
                 "<w:body>"
                 + "".join(
-                    f"<w:p><w:r><w:t>第{i}条 本科生缓考与奖学金申请说明。</w:t></w:r></w:p>"
+                    f"<w:p><w:r><w:t>{prefix}第{i}条 本科生缓考与奖学金申请说明。</w:t></w:r></w:p>"
                     for i in range(1, 30)
                 )
                 + "</w:body></w:document>"
@@ -503,3 +503,158 @@ def test_g2c_validation_and_chunk_revision_boundaries(
     )
     assert deleted.status_code == 204, deleted.text
     assert client.get(f"/api/v1/admin/documents/{document_id}", headers=auth).status_code == 404
+
+
+def test_version_diff_and_rollback_creates_new_candidate_without_rewriting_history(
+    documents_client: tuple[TestClient, dict[str, str]],
+) -> None:
+    client, auth = documents_client
+    accepted = _post(
+        client,
+        "/api/v1/admin/documents/upload",
+        auth,
+        key=str(uuid4()),
+        files=[("files", ("policy.docx", _docx(), _MIME))],
+        data={"deptId": "1", "topicId": "1"},
+    )
+    assert accepted.status_code == 202, accepted.text
+    document_id = accepted.json()["items"][0]["documentId"]
+    doc = _ready_detail(client, document_id, auth)
+    assert doc["status"] == "ready"
+    metadata = {
+        "title": "版本一",
+        "policy": {
+            "validFrom": "2026-01-01",
+            "validTo": "2027-12-31",
+            "audiences": ["undergraduate"],
+            "grades": [2025],
+            "campuses": ["松山湖"],
+        },
+        "sourceUrl": "https://www.dgut.edu.cn/policy/v1",
+        "issuedOn": "2026-01-01",
+    }
+    first = client.patch(
+        f"/api/v1/admin/documents/{document_id}",
+        json=metadata,
+        headers={**auth, "If-Match": str(doc["revision"])},
+    )
+    assert first.status_code == 200, first.text
+    doc = first.json()
+    pub_headers = {
+        **auth,
+        "Idempotency-Key": str(uuid4()),
+        "If-Match": str(doc["revision"]),
+    }
+    published = client.post(
+        f"/api/v1/admin/documents/{document_id}/publish",
+        json={"versionNo": 1},
+        headers=pub_headers,
+    )
+    assert published.status_code == 200, published.text
+    revision = published.json()["revision"]
+    second = client.post(
+        f"/api/v1/admin/documents/{document_id}/versions",
+        headers={**auth, "Idempotency-Key": str(uuid4()), "If-Match": str(revision)},
+        files={"file": ("policy-v2.docx", _docx("新版"), _MIME)},
+        data={"summary": "修改正文与政策条件"},
+    )
+    assert second.status_code == 202, second.text
+    doc = _ready_detail(client, document_id, auth)
+    assert doc["versionNo"] == 2 and doc["status"] == "ready"
+    second_metadata = {
+        **metadata,
+        "title": "版本二",
+        "issuedOn": "2026-06-01",
+        "policy": {
+            **metadata["policy"],
+            "validTo": "2028-06-30",
+            "grades": [2026],
+        },
+    }
+    changed_meta = client.patch(
+        f"/api/v1/admin/documents/{document_id}",
+        json=second_metadata,
+        headers={**auth, "If-Match": str(doc["revision"])},
+    )
+    assert changed_meta.status_code == 200, changed_meta.text
+    doc = changed_meta.json()
+    second_pub = client.post(
+        f"/api/v1/admin/documents/{document_id}/publish",
+        json={"versionNo": 2},
+        headers={**auth, "Idempotency-Key": str(uuid4()), "If-Match": str(doc["revision"])},
+    )
+    assert second_pub.status_code == 200, second_pub.text
+    published_revision = second_pub.json()["revision"]
+
+    diff_path = f"/api/v1/admin/documents/{document_id}/versions/diff"
+    assert client.get(diff_path).status_code == 401
+    assert client.get(diff_path, params={"from": 1, "to": 2}, headers=auth).status_code == 200
+    diff = client.get(diff_path, params={"from": 1, "to": 2}, headers=auth).json()
+    assert diff["fromVersionNo"] == 1 and diff["toVersionNo"] == 2
+    assert diff["added"] == [] and diff["removed"] == []
+    assert len(diff["changed"]) >= 1
+    assert all(item["from"]["content"] != item["to"]["content"] for item in diff["changed"])
+    assert diff["policyDiff"]["title"] == {"from": "版本一", "to": "版本二"}
+    assert diff["policyDiff"]["grades"] == {"from": [2025], "to": [2026]}
+    assert diff["policyDiff"]["validTo"] == {"from": "2027-12-31", "to": "2028-06-30"}
+    assert diff["policyDiff"]["issuedOn"] == {"from": "2026-01-01", "to": "2026-06-01"}
+    assert diff["relatedFaqCount"] is None and diff["faqComparisonAvailable"] is False
+    assert client.get(diff_path, params={"from": 0, "to": 2}, headers=auth).status_code == 422
+    assert client.get(diff_path, params={"from": 1, "to": 99}, headers=auth).status_code == 404
+
+    rollback_url = f"/api/v1/admin/documents/{document_id}/versions/1/rollback"
+    rollback_body = {"reason": "恢复第一版正文与政策范围"}
+    assert client.post(rollback_url, json=rollback_body, headers=auth).status_code == 400
+    key = str(uuid4())
+    rollback_headers = {
+        **auth,
+        "Idempotency-Key": key,
+        "If-Match": str(published_revision),
+    }
+    stale = client.post(
+        rollback_url,
+        json=rollback_body,
+        headers={**rollback_headers, "If-Match": "1"},
+    )
+    assert stale.status_code == 409 and stale.json()["code"] == "REVISION_CONFLICT"
+    rolled = client.post(rollback_url, json=rollback_body, headers=rollback_headers)
+    assert rolled.status_code == 202, rolled.text
+    task = rolled.json()
+    assert task["versionNo"] == 3 and task["sourceVersionNo"] == 1
+    assert task["status"] == "pending"
+    replay = client.post(rollback_url, json=rollback_body, headers=rollback_headers)
+    assert replay.status_code == 202 and replay.json() == task
+    assert _published_title(document_id) == "版本二"
+    candidate = _ready_detail(client, document_id, auth)
+    assert candidate["versionNo"] == 3 and candidate["status"] == "ready"
+    assert candidate["publishedVersionNo"] == 2 and candidate["publishStatus"] == "published"
+    assert candidate["title"] == "版本一" and candidate["policy"]["grades"] == [2025]
+    # 新候选处理完成后线上仍指 v2；旧修订原样保留，不修改旧引用。
+    assert _published_title(document_id) == "版本二"
+    versions = client.get(
+        f"/api/v1/admin/documents/{document_id}/versions?page=1&pageSize=20", headers=auth
+    ).json()
+    assert [item["versionNo"] for item in versions["items"]] == [3, 2, 1]
+    assert (
+        client.post(
+            f"/api/v1/admin/documents/{document_id}/versions/99/rollback",
+            json=rollback_body,
+            headers={
+                **auth,
+                "Idempotency-Key": str(uuid4()),
+                "If-Match": str(candidate["revision"]),
+            },
+        ).status_code
+        == 404
+    )
+    final_pub = client.post(
+        f"/api/v1/admin/documents/{document_id}/publish",
+        json={"versionNo": 3},
+        headers={
+            **auth,
+            "Idempotency-Key": str(uuid4()),
+            "If-Match": str(candidate["revision"]),
+        },
+    )
+    assert final_pub.status_code == 200, final_pub.text
+    assert final_pub.json()["versionNo"] == 3 and _published_title(document_id) == "版本一"

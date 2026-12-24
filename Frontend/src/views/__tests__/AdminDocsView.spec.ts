@@ -478,3 +478,321 @@ test('表单编辑 grades/campuses/audiences 校验后提交真实数组并在�
     wrapper.unmount()
   }
 })
+
+function versionOut(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'v1',
+    documentId: '101',
+    versionNo: 1,
+    changeType: 'upload',
+    summary: '历史修订',
+    status: 'ready',
+    stage: 'done',
+    progress: 100,
+    chunkCount: 2,
+    fileName: 'policy.pdf',
+    fileType: 'pdf',
+    fileSize: 1024,
+    createdAt: '2026-12-20T10:00:00+08:00',
+    publishedAt: null,
+    ...overrides,
+  }
+}
+
+test('真实版本列表区分解析状态，点击对比请求正确 from/to 并展示截断差异与 FAQ 占位', async () => {
+  const diffCalls: string[] = []
+  let diffFail = false
+  const longContent = '超长新增正文'.repeat(160)
+  const sourceUrl = 'https://www.dgut.edu.cn/policy.pdf'
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/admin/documents/101/chunks') return Response.json({ items: [] })
+    if (url.pathname === '/api/v1/admin/documents/101/versions' && method === 'GET') {
+      return Response.json({
+        items: [
+          versionOut({ id: 'v2', versionNo: 2, summary: '当前候选', status: 'ready', publishedAt: null }),
+          versionOut({ id: 'v1', versionNo: 1, summary: '历史版本', status: 'ready', publishedAt: '2026-12-21T10:00:00+08:00' }),
+        ],
+        page: 1,
+        pageSize: 20,
+        total: 2,
+      })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101/versions/diff' && method === 'GET') {
+      diffCalls.push(`${url.pathname}${url.search}`)
+      if (diffFail) {
+        return Response.json({ code: 'NOT_FOUND', message: '待比较的版本不存在' }, { status: 404 })
+      }
+      return Response.json({
+        documentId: '101',
+        fromVersionNo: 1,
+        toVersionNo: 2,
+        added: [{
+          id: 'c3', chunkIndex: 3, sectionTitle: '新增章节', pageStart: 2, pageEnd: 2,
+          charStart: 0, charEnd: longContent.length, content: longContent, revision: 1,
+        }],
+        removed: [{
+          id: 'c0', chunkIndex: 0, sectionTitle: '删除章节', pageStart: 1, pageEnd: 1,
+          charStart: 0, charEnd: 4, content: '旧内容', revision: 1,
+        }],
+        changed: [{
+          chunkIndex: 1,
+          from: { id: 'c1', chunkIndex: 1, sectionTitle: '变更章节', content: '变化前内容', revision: 1 },
+          to: { id: 'c2', chunkIndex: 1, sectionTitle: '变更章节', content: '变化后内容', revision: 2 },
+        }],
+        policyDiff: {
+          title: { from: '旧标题', to: '新标题' },
+          audiences: { from: ['undergraduate'], to: ['undergraduate', 'staff'] },
+        },
+        relatedFaqCount: null,
+        faqComparisonAvailable: false,
+        faqUnavailableReason: 'UPSTREAM_FAQS_NOT_AVAILABLE',
+      })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101' && method === 'GET') {
+      return Response.json({
+        id: '101', title: '政策文档', deptId: '7', topicId: '3', uploadedBy: '2',
+        status: 'ready', publishStatus: 'draft', versionNo: 2, publishedVersionNo: null,
+        revision: 6, createdAt: '2026-12-20T10:00:00+08:00', updatedAt: '2026-12-22T11:00:00+08:00',
+        fileName: 'policy.pdf', fileType: 'pdf', fileSize: 1024, progress: 100, step: 'done',
+        errorCode: null, errorMsg: null,
+        policy: { validFrom: null, validTo: null, audiences: [], grades: [2024], campuses: ['松山湖'], supersedesId: null },
+        policyNo: null, sourceUrl, issuedOn: '2026-08-20', chunkCount: 2,
+      })
+    }
+    throw new Error(`unexpected request ${method} ${url.pathname}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const router = makeRouter()
+  await router.push('/admin/docs/101')
+  const wrapper = mount(AdminDocDetailView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    const versionsTab = wrapper.findAll('button').find((button) => button.text().includes('版本历史'))
+    await versionsTab?.trigger('click')
+    await flushPromises()
+    const rows = wrapper.findAll('.versions-panel tbody tr')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.findAll('.chip')[0]?.text()).toBe('解析就绪')
+    expect(rows[0]!.text()).not.toContain('已发布记录')
+    expect(rows[1]!.findAll('.chip')[0]?.text()).toBe('解析就绪')
+    expect(rows[1]!.text()).toContain('已发布记录：2026-12-21T10:00:00+08:00')
+
+    await rows[1]!.findAll('button').find((button) => button.text() === '对比')?.trigger('click')
+    await flushPromises()
+    expect(diffCalls[0]).toBe('/api/v1/admin/documents/101/versions/diff?from=1&to=2')
+    const diffPanel = wrapper.get('[data-testid="version-diff"]')
+    expect(diffPanel.text()).toContain('新增 1')
+    expect(diffPanel.text()).toContain('删除 1')
+    expect(diffPanel.text()).toContain('变化 1')
+    expect(diffPanel.text()).toContain('新增章节')
+    expect(diffPanel.text()).toContain('已截断，原长 960 字')
+    expect(diffPanel.text()).not.toContain(longContent)
+    await diffPanel.find('[data-testid="diff-added"] button').trigger('click')
+    expect(diffPanel.text()).toContain('已截断，原长 960 字')
+    expect(diffPanel.text()).not.toContain(longContent)
+    expect(wrapper.get('[data-testid="diff-removed"]').text()).toContain('删除章节')
+    expect(wrapper.get('[data-testid="diff-removed"]').text()).toContain('旧内容')
+    expect(wrapper.get('[data-testid="diff-changed"]').text()).toContain('变化前内容')
+    expect(wrapper.get('[data-testid="diff-changed"]').text()).toContain('变化后内容')
+    const policy = wrapper.get('[data-testid="diff-policy"]')
+    expect(policy.text()).toContain('标题')
+    expect(policy.text()).toContain('旧标题 → 新标题')
+    expect(policy.text()).toContain('适用对象')
+    expect(policy.text()).toContain('本科生 → 本科生、教职工')
+    const faq = wrapper.get('[data-testid="diff-faq"]').text()
+    expect(faq).toContain('FAQ关联数待上游表/接口，当前不可用')
+    expect(faq).not.toContain('0')
+
+    diffFail = true
+    await wrapper.findAll('.version-compare-bar button').find((button) => button.text().includes('加载差异'))?.trigger('click')
+    await flushPromises()
+    expect(diffCalls).toHaveLength(2)
+    expect(diffPanel.get('[role="alert"]').text()).toContain('待比较的版本不存在')
+    expect(wrapper.findAll('.versions-panel tbody tr')).toHaveLength(2)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('真实版本回滚仅 ready 可用，携带 If-Match 与重试复用幂等键并刷新三组数据', async () => {
+  let rolledBack = false
+  let rollbackAttempts = 0
+  const rollbackCalls: Array<{ url: string; body: Record<string, unknown>; ifMatch: string | null; key: string | null }> = []
+  const reloadCounts = { detail: 0, versions: 0, chunks: 0 }
+  const promptSpy = vi.spyOn(ElMessageBox, 'prompt').mockResolvedValue({ value: '历史版本更符合现行政策' } as never)
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/admin/documents/101/chunks' && method === 'GET') {
+      reloadCounts.chunks += 1
+      return Response.json({ items: [] })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101/versions' && method === 'GET') {
+      reloadCounts.versions += 1
+      const items = [
+        versionOut({ id: 'v2', versionNo: 2, summary: '当前候选', status: 'ready' }),
+        versionOut({ id: 'v1', versionNo: 1, summary: '历史可用', status: 'ready' }),
+        versionOut({ id: 'v3', versionNo: 3, summary: '解析失败版本', status: 'failed' }),
+      ]
+      if (rolledBack) {
+        items.unshift(versionOut({ id: 'v4', versionNo: 4, summary: '回滚恢复', status: 'pending', changeType: 'rollback' }))
+      }
+      return Response.json({ items, page: 1, pageSize: 20, total: items.length })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101' && method === 'GET') {
+      reloadCounts.detail += 1
+      return Response.json({
+        id: '101', title: '政策文档', deptId: '7', topicId: '3', uploadedBy: '2',
+        status: rolledBack ? 'pending' : 'ready', publishStatus: 'draft',
+        versionNo: rolledBack ? 4 : 2, publishedVersionNo: null,
+        revision: rolledBack ? 7 : 6, createdAt: '2026-12-20T10:00:00+08:00',
+        updatedAt: '2026-12-22T11:00:00+08:00', fileName: 'policy.pdf', fileType: 'pdf',
+        fileSize: 1024, progress: 100, step: 'done', errorCode: null, errorMsg: null,
+        policy: { validFrom: null, validTo: null, audiences: [], grades: [2024], campuses: ['松山湖'], supersedesId: null },
+        policyNo: null, sourceUrl: 'https://www.dgut.edu.cn/policy.pdf', issuedOn: '2026-08-20', chunkCount: 2,
+      })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101/versions/1/rollback' && method === 'POST') {
+      rollbackAttempts += 1
+      rollbackCalls.push({
+        url: `${url.pathname}${url.search}`,
+        body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+        ifMatch: new Headers(init?.headers).get('If-Match'),
+        key: new Headers(init?.headers).get('Idempotency-Key'),
+      })
+      if (rollbackAttempts === 1) {
+        return Response.json({ code: 'UNAVAILABLE', message: '服务暂时不可用' }, { status: 503 })
+      }
+      rolledBack = true
+      return Response.json({
+        taskId: 'task-rollback-1',
+        documentId: '101',
+        versionNo: 4,
+        sourceVersionNo: 1,
+        status: 'pending',
+      }, { status: 202 })
+    }
+    throw new Error(`unexpected request ${method} ${url.pathname}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const router = makeRouter()
+  await router.push('/admin/docs/101')
+  const wrapper = mount(AdminDocDetailView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text().includes('版本历史'))?.trigger('click')
+    await flushPromises()
+    const rows = wrapper.findAll('.versions-panel tbody tr')
+    expect(rows).toHaveLength(3)
+    const rowsByText = (text: string) => {
+      const row = rows.find((item) => item.text().includes(text))
+      if (!row) throw new Error(`missing version row ${text}`)
+      return row
+    }
+    const currentRow = rowsByText('当前候选')
+    expect(currentRow.get('button[title*="当前候选版本"]').attributes('title')).toContain('更大版本号')
+    const failedRow = rowsByText('解析失败版本')
+    const failedButton = failedRow.findAll('button').find((button) => button.text().includes('恢复为新候选'))
+    expect(failedButton?.attributes('disabled')).toBeDefined()
+    expect(failedRow.text()).toContain('仅 ready 可恢复')
+    const readyRow = rowsByText('历史可用')
+    const readyButton = readyRow.findAll('button').find((button) => button.text().includes('恢复为新候选'))
+    expect(readyButton?.attributes('disabled')).toBeUndefined()
+
+    await readyButton?.trigger('click')
+    await flushPromises()
+    expect(promptSpy).toHaveBeenCalledTimes(1)
+    expect(rollbackCalls).toHaveLength(1)
+    expect(rollbackCalls[0]).toMatchObject({
+      url: '/api/v1/admin/documents/101/versions/1/rollback',
+      body: { reason: '历史版本更符合现行政策' },
+      ifMatch: '6',
+    })
+    expect(rollbackCalls[0]?.key).toMatch(/^[0-9a-f-]{36}$/)
+    expect(document.body.textContent).toContain('服务暂时不可用')
+
+    const beforeDetail = reloadCounts.detail
+    const beforeVersions = reloadCounts.versions
+    const beforeChunks = reloadCounts.chunks
+    await rowsByText('历史可用').findAll('button').find((button) => button.text().includes('恢复为新候选'))?.trigger('click')
+    await flushPromises()
+    expect(rollbackCalls).toHaveLength(2)
+    expect(rollbackCalls[1]?.key).toBe(rollbackCalls[0]?.key)
+    expect(rollbackCalls[1]?.body).toEqual({ reason: '历史版本更符合现行政策' })
+    expect(rollbackCalls[1]?.ifMatch).toBe('6')
+    expect(document.body.textContent).toContain('已生成新候选版本 v4')
+    expect(document.body.textContent).toContain('task-rollback-1')
+    expect(document.body.textContent).toContain('未发布，线上版本保持不变')
+    expect(reloadCounts.detail).toBeGreaterThan(beforeDetail)
+    expect(reloadCounts.versions).toBeGreaterThan(beforeVersions)
+    expect(reloadCounts.chunks).toBeGreaterThan(beforeChunks)
+    await flushPromises()
+    expect(wrapper.findAll('.versions-panel tbody tr').some((row) => row.text().includes('v4'))).toBe(true)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('真实版本回滚 409 REVISION_CONFLICT 提示并刷新文档与版本', async () => {
+  let conflict = true
+  const reloadCounts = { detail: 0, versions: 0, chunks: 0 }
+  const promptSpy = vi.spyOn(ElMessageBox, 'prompt').mockResolvedValue({ value: '恢复旧版' } as never)
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/admin/documents/101/chunks' && method === 'GET') {
+      reloadCounts.chunks += 1
+      return Response.json({ items: [] })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101/versions' && method === 'GET') {
+      reloadCounts.versions += 1
+      return Response.json({ items: [versionOut({ versionNo: 1, summary: '历史版本' })], page: 1, pageSize: 20, total: 1 })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101' && method === 'GET') {
+      reloadCounts.detail += 1
+      return Response.json({
+        id: '101', title: '政策文档', deptId: '7', topicId: '3', uploadedBy: '2',
+        status: 'ready', publishStatus: 'draft', versionNo: 1, publishedVersionNo: null,
+        revision: conflict ? 6 : 7, createdAt: '2026-12-20T10:00:00+08:00',
+        updatedAt: '2026-12-22T11:00:00+08:00', fileName: 'policy.pdf', fileType: 'pdf',
+        fileSize: 1024, progress: 100, step: 'done', errorCode: null, errorMsg: null,
+        policy: { validFrom: null, validTo: null, audiences: [], grades: [2024], campuses: ['松山湖'], supersedesId: null },
+        policyNo: null, sourceUrl: 'https://www.dgut.edu.cn/policy.pdf', issuedOn: '2026-08-20', chunkCount: 2,
+      })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101/versions/1/rollback' && method === 'POST') {
+      conflict = false
+      return Response.json({ code: 'REVISION_CONFLICT', message: '资源版本已变化，请刷新后重试' }, { status: 409 })
+    }
+    throw new Error(`unexpected request ${method} ${url.pathname}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const router = makeRouter()
+  await router.push('/admin/docs/101')
+  const wrapper = mount(AdminDocDetailView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text().includes('版本历史'))?.trigger('click')
+    await flushPromises()
+    const beforeDetail = reloadCounts.detail
+    const beforeVersions = reloadCounts.versions
+    const beforeChunks = reloadCounts.chunks
+    await wrapper.findAll('.versions-panel tbody tr')[0]!.findAll('button')
+      .find((button) => button.text().includes('恢复为新候选'))?.trigger('click')
+    await flushPromises()
+    expect(promptSpy).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).toContain('REVISION_CONFLICT')
+    expect(document.body.textContent).toContain('刷新')
+    expect(reloadCounts.detail).toBeGreaterThan(beforeDetail)
+    expect(reloadCounts.versions).toBeGreaterThan(beforeVersions)
+    expect(reloadCounts.chunks).toBeGreaterThan(beforeChunks)
+    expect(wrapper.findAll('.versions-panel tbody tr')).toHaveLength(1)
+  } finally {
+    wrapper.unmount()
+  }
+})

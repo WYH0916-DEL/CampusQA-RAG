@@ -94,6 +94,17 @@ class ReprocessRequest(Schema):
     pass
 
 
+class RollbackRequest(Schema):
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def reason_nonblank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("reason 不得为空")
+        return value.strip()
+
+
 class VersionUploadMeta(Schema):
     summary: str | None = Field(default=None, max_length=500)
 

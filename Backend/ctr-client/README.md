@@ -4,7 +4,7 @@ CampusQA-RAG 管理端（运营管理）FastAPI 服务，提供 `/api/v1/admin` 
 
 ## 当前状态
 
-- 53 个管理端契约接口**全部保持 `TODO`**。本 PR 工作区（G2-C 整改，未合并、未签字）运行态：**24 项已挂载真实现仍为 TODO**（全局：API-001～004 认证/健康 4 项、API-032～047 文档入库/发布/知识块/版本 16 项、API-075～078 A08 模型路由 4 项）；API-025/027（G2-D）已接真实 PostgreSQL 仓储可查询（仅未配置/连接失败 503）仍 TODO；**58 项受保护 501 TODO**（用户端 25 + 管理端 33）；**公开直接 501 已清零**。本端 53 项中已挂载 20 项（模型路由 4 + 文档 16）、其余 33 项为鉴权后返回 `501 NOT_IMPLEMENTED` 的受保护 TODO；CSV 84 项全部 TODO。G2-C 仍 `进行中`；真实 BGE-M3/重排、≥30 份核验语料、FAQ 发布失效/停用转复核联动（上游无 faqs 表/接口）与复核签字未闭环，API-037/038 只完成文档主表/指针/校验/审计，**不得宣称 FAQ 联动已完整落地**。最新隔离实测：管理端 96 passed/0 skipped、用户端 179 passed/0 skipped、平台 96 passed/17 subtests/0 skipped，详见 [G2-C 实施记录](../../docs/G2-C-入库与发布实施记录.md)。
+- 53 个管理端契约接口**全部保持 `TODO`**。本 PR 工作区（G2-C 整改，未合并、未签字）运行态：**26 项已挂载真实现仍为 TODO**（全局：API-001～004 认证/健康 4 项、API-032～048、079 文档入库/发布/知识块/版本与恢复 16 项、API-075～078 A08 模型路由 4 项）；API-025/027（G2-D）已接真实 PostgreSQL 仓储可查询（仅未配置/连接失败 503）仍 TODO；**56 项受保护 501 TODO**（用户端 25 + 管理端 31）；**公开直接 501 已清零**。本端 53 项中已挂载 20 项（模型路由 4 + 文档 16）、其余 31 项为鉴权后返回 `501 NOT_IMPLEMENTED` 的受保护 TODO；CSV 84 项全部 TODO。G2-C 仍 `进行中`；真实 BGE-M3/重排、≥30 份核验语料、FAQ 发布失效/停用转复核联动（上游无 faqs 表/接口）与复核签字未闭环，API-037/038 只完成文档主表/指针/校验/审计，**不得宣称 FAQ 联动已完整落地**。最新隔离实测：管理端 97 passed/0 skipped、用户端 179 passed/0 skipped、平台 96 passed/17 subtests/0 skipped，详见 [G2-C 实施记录](../../docs/G2-C-入库与发布实施记录.md)。
 - 管理员通过用户端取得令牌；本服务核验签名、有效期、数据库登录态与管理员角色，两端共同识别登出或账号停用。
 - `/livez` 检查进程存活；统一探活契约为用户端 `/api/v1/health`。
 - 生产 JWT fail-fast（D-24）：`ENVIRONMENT=production` 时 `JWT_SECRET` 为空、UTF-8 不足 32 字节或含 `dev-only`/`change-me`/`password`/`secret` 等占位词，`Settings` 构造即抛 `ValidationError`；非生产空值约定不变，非空值始终要求至少 32 字节。`JWT_SECRET` 须与用户端一致。
@@ -77,7 +77,7 @@ $env:CAMPUSQA_REQUIRE_DB_TESTS = "1"
 uv run --locked pytest
 ```
 
-测试库名须匹配 `test_*` 或 `*_test`，仅本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`），不得与生产目标或其它套件复用同一测试库；同套两连接指向同一测试库且账号不同，连接后核对 `current_database()`/`current_user`。`campusqa_app` 无 `TRUNCATE`/`DELETE`、审计仅 `INSERT`；测试清理使用迁移账号独立 engine，破坏性 SQL/downgrade 前先通过护栏校验。管理端测试覆盖角色守卫、契约、A07 参数、A08 并发/事务/审计/幂等、迁移回退与 G2-C 文档 API；PR #6 历史合并前树 `e00cb12` 隔离实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过；G2-C 本轮新增 `tests/test_documents_api.py` 2 项状态机/幂等回归，合并 PR #11 前置后的隔离实测管理端 96 passed/0 skipped、用户端 179 passed/0 skipped、平台 96 passed/17 subtests/0 skipped，详见 [G2-C 实施记录](../../docs/G2-C-入库与发布实施记录.md)，不得把 skip 写成全量通过。
+测试库名须匹配 `test_*` 或 `*_test`，仅本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`），不得与生产目标或其它套件复用同一测试库；同套两连接指向同一测试库且账号不同，连接后核对 `current_database()`/`current_user`。`campusqa_app` 无 `TRUNCATE`/`DELETE`、审计仅 `INSERT`；测试清理使用迁移账号独立 engine，破坏性 SQL/downgrade 前先通过护栏校验。管理端测试覆盖角色守卫、契约、A07 参数、A08 并发/事务/审计/幂等、迁移回退与 G2-C 文档 API；PR #6 历史合并前树 `e00cb12` 隔离实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过；G2-C 本轮新增 `tests/test_documents_api.py` 2 项状态机/幂等回归，合并 PR #11 前置后的隔离实测管理端 97 passed/0 skipped、用户端 179 passed/0 skipped、平台 96 passed/17 subtests/0 skipped，详见 [G2-C 实施记录](../../docs/G2-C-入库与发布实施记录.md)，不得把 skip 写成全量通过。
 
 ## 代码地图
 

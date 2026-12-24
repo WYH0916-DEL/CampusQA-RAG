@@ -22,7 +22,10 @@ from app.modules.model_routes.router import router as model_routes_router
 from app.workers.document_worker import document_worker_loop
 
 MODEL_ROUTE_IMPLEMENTED_IDS = frozenset({"API-075", "API-076", "API-077", "API-078"})
-DOCUMENT_IMPLEMENTED_IDS = frozenset(f"API-{number:03d}" for number in range(32, 48))
+DOCUMENT_IMPLEMENTED_IDS = frozenset(f"API-{number:03d}" for number in range(32, 48)) | {
+    "API-048",
+    "API-079",
+}
 IMPLEMENTED_ADMIN_ENDPOINT_IDS = MODEL_ROUTE_IMPLEMENTED_IDS | DOCUMENT_IMPLEMENTED_IDS
 
 
