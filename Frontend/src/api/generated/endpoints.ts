@@ -196,7 +196,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "type取up/down/null；撤票删投票行；仅本人status=done助手消息可投，否则409 MESSAGE_NOT_READY；工作树已实现 API：POST /messages/{id}/feedback，up/down/null 同票幂等/改票单行/撤票删行，仅本人未删会话 done 助手，409 MESSAGE_NOT_READY，422 校验；真实库测试2项，仍 TODO 待复核签字"
+    "notes": "type取up/down/null；撤票删投票行；仅本人status=done助手消息可投，否则409 MESSAGE_NOT_READY；已随 PR #12 合入主干（合并提交 23f5946）API：POST /messages/{id}/feedback，up/down/null 同票幂等/改票单行/撤票删行，仅本人未删会话 done 助手，409 MESSAGE_NOT_READY，422 校验；真实库测试2项，仍 TODO 待复核签字"
   },
   {
     "id": "API-015",
@@ -651,7 +651,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "工作树已实现 GET /admin/qa-records：from/to/userId/topicId/keyword/satisfaction/outcome/status/page/pageSize 交集、北京日界、软删标识与 qa_record.list 访问审计；真实库测试通过，仍 TODO 待复核签字"
+    "notes": "已随 PR #12 合入主干（23f5946）GET /admin/qa-records：from/to/userId/topicId/keyword/satisfaction/outcome/status/page/pageSize 交集、北京日界、软删标识与 qa_record.list 访问审计；真实库测试通过，仍 TODO 待复核签字"
   },
   {
     "id": "API-050",
@@ -664,7 +664,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "工作树已实现 GET /admin/qa-records/{messageId}：仅助手消息，返回完整问答、citations、qualityMarks、corrections 并写 qa_record.read 审计；真实库测试通过，仍 TODO 待复核签字"
+    "notes": "已随 PR #12 合入主干（23f5946）GET /admin/qa-records/{messageId}：仅助手消息，返回完整问答、citations、qualityMarks、corrections 并写 qa_record.read 审计；真实库测试通过，仍 TODO 待复核签字"
   },
   {
     "id": "API-051",
