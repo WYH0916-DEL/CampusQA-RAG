@@ -1,9 +1,15 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
-import { extractItems } from '@/api/adapters'
-import { apiGet } from '@/api/http'
+import { ApiError } from '@/api/http'
+import {
+  fetchDepartments,
+  fetchKbDocuments,
+  fetchTopics,
+  sanitizeKbIdQuery,
+  sanitizePageQuery,
+} from '@/api/knowledge'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -11,7 +17,7 @@ import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
 import { DEPARTMENTS, PREVIEW_DOCUMENTS, TOPICS, topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
-import type { KbDocument, KbDocumentItem, KbOption, KbSearchItem } from '@/types/domain'
+import type { KbDocument, KbDocumentItem, KbOption } from '@/types/domain'
 
 interface KbCard {
   cardKey: string
@@ -20,12 +26,8 @@ interface KbCard {
   deptName: string
   topicName: string
   versionLabel: string
-  summary: string
-  issuedOn: string
-  updatedAt: string
-  pages: number
-  chunkCount: number
-  chapterTitle: string
+  summary?: string
+  chapterTitle?: string
 }
 
 interface DocumentPage {
@@ -33,33 +35,63 @@ interface DocumentPage {
   total: number
 }
 
+type TopicOptionsState = 'loading' | 'ready' | 'todo' | 'error'
+
+const pageSize = 8
 const auth = useAuthStore()
+const route = useRoute()
 const router = useRouter()
-const keyword = ref('')
-const appliedKeyword = ref('')
-const keywordError = ref('')
-const departmentId = ref('')
-const topicId = ref('')
+
+const questionText = ref('')
 const departmentOptions = ref<KbOption[]>([])
 const topicOptions = ref<KbOption[]>([])
-const page = ref(1)
-const pageSize = 8
+const departmentOptionsLoading = ref(false)
+const departmentOptionsError = ref('')
+const topicOptionsState = ref<TopicOptionsState>('loading')
+const topicOptionsError = ref('')
 
-function previewCard(document: KbDocument): KbCard {
-  return {
-    cardKey: `preview:${document.id}`,
-    id: document.id,
-    title: document.title,
-    deptName: document.department,
-    topicName: topicName(document.topicId),
-    versionLabel: document.versionLabel,
-    summary: document.summary,
-    issuedOn: document.issuedOn,
-    updatedAt: document.updatedAt,
-    pages: document.pages,
-    chunkCount: document.chunkCount,
-    chapterTitle: document.chapters?.[0]?.title ?? '',
-  }
+// URL query 是筛选与页码的唯一数据源：改下拉框立即生效并回第 1 页，返回/刷新不丢条件。
+const departmentId = computed<string>({
+  get: () => sanitizeKbIdQuery(route.query.deptId),
+  set: (value) => updateFilters(value, topicId.value),
+})
+const topicId = computed<string>({
+  get: () => sanitizeKbIdQuery(route.query.topicId),
+  set: (value) => updateFilters(departmentId.value, value),
+})
+const currentPage = computed(() => sanitizePageQuery(route.query.page))
+
+function buildQuery(deptId: string, selectedTopicId: string, page: number): Record<string, string> {
+  const query: Record<string, string> = {}
+  if (deptId) query.deptId = deptId
+  if (selectedTopicId) query.topicId = selectedTopicId
+  if (page > 1) query.page = String(page)
+  return query
+}
+
+function updateFilters(deptId: string, selectedTopicId: string): void {
+  void router.push({ name: 'kb', query: buildQuery(deptId, selectedTopicId, 1) })
+}
+
+function toggleTopic(id: string): void {
+  topicId.value = topicId.value === id ? '' : id
+}
+
+function goPage(next: number): void {
+  if (next < 1 || next > totalPages.value || next === currentPage.value) return
+  void router.push({
+    name: 'kb',
+    query: buildQuery(departmentId.value, topicId.value, next),
+  })
+}
+
+function resetFilters(): void {
+  void router.push({ name: 'kb', query: {} })
+}
+
+function askQuestion(): void {
+  const question = questionText.value.trim()
+  void router.push({ name: 'chat', query: question ? { q: question } : {} })
 }
 
 function listCard(item: KbDocumentItem): KbCard {
@@ -70,133 +102,136 @@ function listCard(item: KbDocumentItem): KbCard {
     deptName: item.deptName,
     topicName: item.topicName,
     versionLabel: `第 ${item.versionNo} 版`,
-    summary: '',
-    issuedOn: '',
-    updatedAt: '',
-    pages: 0,
-    chunkCount: 0,
-    chapterTitle: '',
   }
 }
 
-function searchCard(item: KbSearchItem): KbCard {
+function previewCard(document: KbDocument): KbCard {
   return {
-    cardKey: `search:${item.documentId}:${item.chunkId}`,
-    id: item.documentId,
-    title: item.title,
-    deptName: '',
-    topicName: '',
-    versionLabel: '',
-    summary: item.snippet,
-    issuedOn: '',
-    updatedAt: '',
-    pages: 0,
-    chunkCount: 0,
-    chapterTitle: item.section,
+    cardKey: `preview:${document.id}`,
+    id: document.id,
+    title: document.title,
+    deptName: document.department,
+    topicName: topicName(document.topicId),
+    versionLabel: document.versionLabel,
+    summary: document.summary,
+    chapterTitle: document.chapters?.[0]?.title ?? '',
   }
 }
 
-function toOptions(payload: unknown): KbOption[] {
-  return extractItems<Record<string, unknown>>(payload).flatMap((item) => {
-    const id = item.id
-    const name = item.name
-    if (typeof id !== 'string' || typeof name !== 'string') return []
-    const sortOrder = typeof item.sortOrder === 'number' ? item.sortOrder : undefined
-    return [{ id, name, sortOrder }]
-  })
-}
-
-async function loadOptions(): Promise<void> {
+async function loadDepartments(): Promise<void> {
+  departmentOptionsError.value = ''
   if (auth.isPreview) {
     departmentOptions.value = DEPARTMENTS.map((name) => ({ id: name, name }))
-    topicOptions.value = TOPICS.map((topic) => ({ id: topic.id, name: topic.name }))
     return
   }
-  const [departmentPayload, topicPayload] = await Promise.all([
-    apiGet<unknown>('/kb/departments').catch(() => []),
-    apiGet<unknown>('/kb/topics').catch(() => []),
-  ])
-  departmentOptions.value = toOptions(departmentPayload)
-  topicOptions.value = toOptions(topicPayload)
+  departmentOptionsLoading.value = true
+  try {
+    departmentOptions.value = await fetchDepartments()
+  } catch (error) {
+    departmentOptions.value = []
+    departmentOptionsError.value =
+      error instanceof ApiError
+        ? `部门选项加载失败：${error.message}`
+        : '部门选项加载失败，请稍后重试。'
+  } finally {
+    departmentOptionsLoading.value = false
+  }
 }
 
-const departmentName = computed(
-  () => departmentOptions.value.find((item) => item.id === departmentId.value)?.name ?? '',
-)
-const topicLabel = computed(
-  () => topicOptions.value.find((item) => item.id === topicId.value)?.name ?? '',
-)
-
-const { state, data, reload } = useApiData<DocumentPage>(async () => {
+async function loadTopics(): Promise<void> {
+  topicOptionsError.value = ''
   if (auth.isPreview) {
-    const query = appliedKeyword.value.toLowerCase()
+    topicOptions.value = TOPICS.map((topic) => ({ id: topic.id, name: topic.name }))
+    topicOptionsState.value = 'ready'
+    return
+  }
+  topicOptionsState.value = 'loading'
+  try {
+    topicOptions.value = await fetchTopics()
+    topicOptionsState.value = 'ready'
+  } catch (error) {
+    topicOptions.value = []
+    if (error instanceof ApiError && (error.status === 501 || error.code === 'NOT_IMPLEMENTED')) {
+      topicOptionsState.value = 'todo'
+    } else {
+      topicOptionsState.value = 'error'
+      topicOptionsError.value =
+        error instanceof ApiError
+          ? `主题选项加载失败：${error.message}`
+          : '主题选项加载失败，请检查网络后重试。'
+    }
+  }
+}
+
+const { state: listState, data: listData, reload: reloadList } = useApiData<DocumentPage>(async () => {
+  if (auth.isPreview) {
     const rows = PREVIEW_DOCUMENTS.filter(
       (document) =>
         document.publishStatus === 'published' &&
         (!departmentId.value || document.department === departmentId.value) &&
-        (!topicId.value || document.topicId === topicId.value) &&
-        (!query ||
-          [document.title, document.summary, document.department, document.source, topicName(document.topicId)]
-            .join(' ')
-            .toLowerCase()
-            .includes(query)),
+        (!topicId.value || document.topicId === topicId.value),
     ).map(previewCard)
-    const start = (page.value - 1) * pageSize
+    const start = (currentPage.value - 1) * pageSize
     return { items: rows.slice(start, start + pageSize), total: rows.length }
   }
 
-  const params = new URLSearchParams()
-  if (departmentId.value) params.set('deptId', departmentId.value)
-  if (topicId.value) params.set('topicId', topicId.value)
-  params.set('page', String(page.value))
-  params.set('pageSize', String(pageSize))
-
-  const endpoint = appliedKeyword.value ? '/kb/search' : '/kb/documents'
-  if (appliedKeyword.value) params.set('q', appliedKeyword.value)
-  const payload = await apiGet<unknown>(`${endpoint}?${params.toString()}`)
-  const items = appliedKeyword.value
-    ? extractItems<KbSearchItem>(payload).map(searchCard)
-    : extractItems<KbDocumentItem>(payload).map(listCard)
-  const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
-  const total = typeof record.total === 'number' ? record.total : items.length
-  return { items, total }
+  const result = await fetchKbDocuments({
+    deptId: departmentId.value,
+    topicId: topicId.value,
+    page: currentPage.value,
+    pageSize,
+  })
+  return { items: result.items.map(listCard), total: result.total }
 })
 
-const documents = computed(() => data.value?.items ?? [])
-const total = computed(() => data.value?.total ?? 0)
+const documents = computed(() => listData.value?.items ?? [])
+const total = computed(() => listData.value?.total ?? 0)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
-const hasFilters = computed(() => Boolean(appliedKeyword.value || departmentId.value || topicId.value))
+const hasFilters = computed(() => Boolean(departmentId.value || topicId.value))
 
-function search(): void {
-  const next = keyword.value.trim()
-  const keywordLength = Array.from(next).length
-  if (keywordLength === 1) {
-    keywordError.value = '关键词至少需要 2 个字'
-    return
+const departmentLabel = computed(
+  () =>
+    departmentOptions.value.find((item) => item.id === departmentId.value)?.name ??
+    (departmentId.value ? `部门 #${departmentId.value}` : ''),
+)
+const topicLabel = computed(
+  () =>
+    topicOptions.value.find((item) => item.id === topicId.value)?.name ??
+    (topicId.value ? `主题 #${topicId.value}` : ''),
+)
+
+const topicOptionsNotice = computed(() => {
+  if (topicOptionsState.value === 'todo') {
+    return '主题选项接口（API-026）尚未挂载，主题分类暂不可用，可先按部门筛选浏览。'
   }
-  keywordError.value = ''
-  appliedKeyword.value = next
-  page.value = 1
-  reload()
-}
+  if (topicOptionsState.value === 'error') {
+    return topicOptionsError.value || '主题选项加载失败，请稍后重试。'
+  }
+  if (topicOptionsState.value === 'ready' && topicOptions.value.length === 0) {
+    return '当前暂无可用的主题分类选项。'
+  }
+  return ''
+})
 
-function goPage(next: number): void {
-  if (next < 1 || next > totalPages.value || next === page.value) return
-  page.value = next
-  reload()
-}
+// 翻页/切筛选时由路由 query 驱动重新加载；useApiData 内置序号防竞态。
+watch([departmentId, topicId, currentPage], () => {
+  void reloadList()
+})
 
-function reset(): void {
-  keyword.value = ''
-  appliedKeyword.value = ''
-  keywordError.value = ''
-  departmentId.value = ''
-  topicId.value = ''
-  page.value = 1
-  reload()
-}
+// 数据量变化导致当前页越界时自动回落到最后有效页，避免误报空状态。
+watch(listData, (result) => {
+  if (!result || listState.loading || listState.error || listState.notImplemented) return
+  const maxPage = Math.max(1, Math.ceil(result.total / pageSize))
+  if (currentPage.value > maxPage) {
+    void router.replace({
+      name: 'kb',
+      query: buildQuery(departmentId.value, topicId.value, maxPage),
+    })
+  }
+})
 
-void loadOptions()
+void loadDepartments()
+void loadTopics()
 </script>
 
 <template>
@@ -204,74 +239,120 @@ void loadOptions()
     <PageHeader
       eyebrow="CampusQ public knowledge base"
       title="知识库"
-      description="在这里浏览已发布、可引用的校园制度与服务指南。每条回答的证据，都可以回到这里核对。"
+      description="在这里按部门与主题浏览已发布、可引用的校园制度与服务指南，每条回答的证据都可以回到原文核对。"
     />
 
     <section class="kb-hero">
       <div class="kb-hero__copy">
         <span class="kb-hero__tag"><AppIcon name="shield" :size="15" /> 只读 · 已发布文档</span>
-        <h2>先找到依据，<br />再提出你的问题。</h2>
-        <p>按标题、主题或责任部门检索公开文档。文档的生效日期、版本与章节页码会在阅读页完整列出。</p>
+        <h2>按类找文件，<br />有据再提问。</h2>
+        <p>按责任部门和咨询主题交叉筛选当前有效文档。需要直接问答案时，可带着问题去智能咨询。</p>
       </div>
-      <form class="kb-search" role="search" @submit.prevent="search">
-        <label for="kb-keyword" class="sr-only">搜索知识库</label>
-        <div class="kb-search__field">
-          <AppIcon name="search" :size="19" />
-          <input
-            id="kb-keyword"
-            v-model="keyword"
-            type="search"
-            placeholder="试试：缓考、奖学金、校园卡…"
-            :aria-invalid="keywordError ? 'true' : undefined"
-            :aria-describedby="keywordError ? 'kb-keyword-error' : undefined"
-            @input="keywordError = ''"
-          />
-          <button type="submit" class="btn btn-primary btn-sm">检索</button>
-        </div>
-        <p v-if="keywordError" id="kb-keyword-error" class="kb-search__error" role="alert">
-          {{ keywordError }}
-        </p>
+      <div class="kb-search">
+        <form class="kb-ask" role="search" @submit.prevent="askQuestion">
+          <label for="kb-ask-input" class="kb-ask__label">有问题想直接问？</label>
+          <div class="kb-search__field">
+            <AppIcon name="search" :size="19" />
+            <input
+              id="kb-ask-input"
+              v-model="questionText"
+              type="search"
+              placeholder="例如：缓考怎么申请？回车去智能咨询提问"
+            />
+            <button type="submit" class="btn btn-primary btn-sm">去智能咨询</button>
+          </div>
+        </form>
         <div class="kb-search__filters">
           <label>
             <span>责任部门</span>
-            <select v-model="departmentId" class="select">
+            <select v-model="departmentId" class="select" aria-label="责任部门">
               <option value="">全部部门</option>
               <option v-for="item in departmentOptions" :key="item.id" :value="item.id">{{ item.name }}</option>
             </select>
           </label>
           <label>
             <span>咨询主题</span>
-            <select v-model="topicId" class="select">
+            <select v-model="topicId" class="select" aria-label="咨询主题">
               <option value="">全部主题</option>
               <option v-for="topic in topicOptions" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
             </select>
           </label>
-          <button type="button" class="btn btn-ghost btn-sm kb-search__apply" @click="search">应用筛选</button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm kb-search__apply"
+            :disabled="!hasFilters"
+            @click="resetFilters"
+          >
+            清除
+          </button>
         </div>
-      </form>
+        <p v-if="departmentOptionsLoading" class="kb-search__hint">正在加载部门选项…</p>
+        <p v-if="departmentOptionsError" class="kb-search__error" role="alert">
+          {{ departmentOptionsError }}
+          <button type="button" class="kb-inline-retry" @click="loadDepartments">重试</button>
+        </p>
+      </div>
       <div class="kb-hero__seal" aria-hidden="true">
         <AppIcon name="book" :size="46" />
         <span>OPEN<br />KNOWLEDGE</span>
       </div>
     </section>
 
+    <section class="kb-topic-nav" aria-label="主题分类导航">
+      <div class="kb-topic-nav__head">
+        <strong>主题分类导航</strong>
+        <span>点击主题快速筛选，再次点击取消</span>
+      </div>
+      <div v-if="topicOptionsState === 'loading'" class="kb-topic-nav__loading">正在加载主题选项…</div>
+      <div v-else-if="topicOptions.length" class="kb-topic-nav__chips">
+        <button
+          type="button"
+          class="topic-chip"
+          :class="{ 'is-active': !topicId }"
+          :aria-pressed="!topicId"
+          @click="topicId = ''"
+        >
+          全部主题
+        </button>
+        <button
+          v-for="topic in topicOptions"
+          :key="topic.id"
+          type="button"
+          class="topic-chip"
+          :class="{ 'is-active': topicId === topic.id }"
+          :aria-pressed="topicId === topic.id"
+          @click="toggleTopic(topic.id)"
+        >
+          {{ topic.name }}
+        </button>
+      </div>
+      <div
+        v-if="topicOptionsNotice"
+        class="kb-topic-nav__notice"
+        :role="topicOptionsState === 'error' ? 'alert' : 'status'"
+      >
+        <span>{{ topicOptionsNotice }}</span>
+        <button type="button" class="btn btn-soft btn-sm" @click="loadTopics">重新加载</button>
+      </div>
+    </section>
+
     <div class="kb-toolbar">
       <div>
-        <strong>{{ hasFilters ? '检索结果' : '已发布文档' }}</strong>
-        <span v-if="!state.loading && !state.error && !state.notImplemented" class="kb-toolbar__count">共 {{ total }} 份</span>
+        <strong>{{ hasFilters ? '分类筛选结果' : '已发布文档' }}</strong>
+        <span v-if="!listState.loading && !listState.error && !listState.notImplemented" class="kb-toolbar__count">共 {{ total }} 份</span>
         <span v-if="hasFilters" class="kb-toolbar__filters">
-          <template v-if="appliedKeyword">关键词「{{ appliedKeyword }}」</template>
-          <template v-if="departmentId"> · {{ departmentName }}</template>
-          <template v-if="topicId"> · {{ topicLabel }}</template>
+          <template v-if="departmentId">{{ departmentLabel }}</template>
+          <template v-if="departmentId && topicId"> · </template>
+          <template v-if="topicId">{{ topicLabel }}</template>
         </span>
       </div>
-      <button v-if="hasFilters" type="button" class="btn btn-ghost btn-sm" @click="reset">
+      <button v-if="hasFilters" type="button" class="btn btn-ghost btn-sm" @click="resetFilters">
         <AppIcon name="x" :size="14" />
         清除筛选
       </button>
     </div>
 
-    <ApiState :state="state" :api-ids="['API-027', 'API-031']" :hint="'知识库文档接口尚未接入，真实文档列表暂不可用。'" @retry="reload">
+    <ApiState :state="listState" :api-ids="['API-027']" :hint="'部门/主题浏览接口（API-027）尚未接入，真实文档列表暂不可用。'" @retry="reloadList">
       <div v-if="documents.length" class="kb-grid">
         <article v-for="(document, index) in documents" :key="document.cardKey" class="kb-card" @click="router.push(`/kb/${document.id}`)">
           <div class="kb-card__stripe" :class="`kb-card__stripe--${index % 4}`"></div>
@@ -283,14 +364,11 @@ void loadOptions()
             <p v-if="document.chapterTitle" class="kb-card__chapter">{{ document.chapterTitle }}</p>
             <h3>{{ document.title }}</h3>
             <p v-if="document.summary" class="kb-card__summary">{{ document.summary }}</p>
-            <dl class="kb-card__facts">
-              <div v-if="document.versionLabel"><dt>版本</dt><dd>{{ document.versionLabel }}</dd></div>
-              <div v-if="document.issuedOn"><dt>发布日期</dt><dd>{{ document.issuedOn }}</dd></div>
-              <div v-if="document.pages"><dt>页数 / 片段</dt><dd>{{ document.pages }} 页 · {{ document.chunkCount }} 段</dd></div>
+            <dl v-if="document.versionLabel" class="kb-card__facts">
+              <div><dt>当前版本</dt><dd>{{ document.versionLabel }}</dd></div>
             </dl>
             <div class="kb-card__foot">
-              <span v-if="document.updatedAt">更新于 {{ document.updatedAt }}</span>
-              <span v-else />
+              <span />
               <RouterLink :to="`/kb/${document.id}`" class="kb-card__link" @click.stop>
                 阅读文档
                 <AppIcon name="arrow-up-right" :size="15" />
@@ -302,16 +380,16 @@ void loadOptions()
       <div v-else class="panel empty-block kb-empty">
         <AppIcon name="book" :size="32" class="empty-block__icon" />
         <h3>{{ hasFilters ? '没有找到匹配的文档' : '知识库里暂无已发布文档' }}</h3>
-        <p>{{ hasFilters ? '换一个关键词，或放宽部门、主题筛选后再试。' : '当管理员完成文档解析、审核与发布后，它会出现在这里。' }}</p>
-        <button v-if="hasFilters" type="button" class="btn btn-soft btn-sm" @click="reset">重置筛选条件</button>
+        <p>{{ hasFilters ? '换个部门或主题，或者清除筛选条件后再试。' : '当管理员完成文档解析、审核与发布后，它会出现在这里。' }}</p>
+        <button v-if="hasFilters" type="button" class="btn btn-soft btn-sm" @click="resetFilters">重置筛选条件</button>
       </div>
 
       <nav v-if="totalPages > 1" class="kb-pagination" aria-label="知识库分页">
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="page === 1" @click="goPage(page - 1)">
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="currentPage === 1" @click="goPage(currentPage - 1)">
           <AppIcon name="chevron-left" :size="15" /> 上一页
         </button>
-        <span>第 {{ page }} / {{ totalPages }} 页</span>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="page === totalPages" @click="goPage(page + 1)">
+        <span>第 {{ currentPage }} / {{ totalPages }} 页</span>
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="currentPage === totalPages" @click="goPage(currentPage + 1)">
           下一页 <AppIcon name="chevron-right" :size="15" />
         </button>
       </nav>
@@ -420,6 +498,13 @@ void loadOptions()
   backdrop-filter: blur(6px);
 }
 
+.kb-ask__label {
+  display: block;
+  margin: 0 0 0.4rem 0.2rem;
+  color: #e8dfcb;
+  font-size: 0.66rem;
+}
+
 .kb-search__field {
   display: flex;
   align-items: center;
@@ -438,18 +523,11 @@ void loadOptions()
   outline: 0;
   color: var(--ink);
   background: transparent;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
 }
 
 .kb-search__field input::placeholder {
   color: #899083;
-}
-
-.kb-search__error {
-  margin: 0.4rem 0 0 0.2rem;
-  color: #ffd9c2;
-  font-size: 0.68rem;
-  line-height: 1.5;
 }
 
 .kb-search__filters {
@@ -484,10 +562,38 @@ void loadOptions()
   color: #f7eedc;
 }
 
-.kb-search__apply:hover {
+.kb-search__apply:hover:not(:disabled) {
   border-color: rgb(239 225 197 / 50%);
   color: #fff;
   background: rgb(255 255 255 / 10%);
+}
+
+.kb-search__apply:disabled {
+  opacity: 0.5;
+}
+
+.kb-search__hint {
+  margin: 0.45rem 0 0 0.2rem;
+  color: #e8dfcb;
+  font-size: 0.66rem;
+}
+
+.kb-search__error {
+  margin: 0.45rem 0 0 0.2rem;
+  color: #ffd9c2;
+  font-size: 0.7rem;
+  line-height: 1.5;
+}
+
+.kb-inline-retry {
+  margin-left: 0.45rem;
+  padding: 0.1rem 0.45rem;
+  border: 1px solid rgb(255 217 194 / 45%);
+  border-radius: 6px;
+  color: #fff1e6;
+  background: rgb(255 255 255 / 8%);
+  cursor: pointer;
+  font-size: 0.66rem;
 }
 
 .kb-hero__seal {
@@ -508,12 +614,91 @@ void loadOptions()
   line-height: 1.7;
 }
 
+.kb-topic-nav {
+  margin-top: 1.25rem;
+  padding: 1rem 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.kb-topic-nav__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.8rem;
+  margin-bottom: 0.75rem;
+}
+
+.kb-topic-nav__head strong {
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+}
+
+.kb-topic-nav__head span {
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.kb-topic-nav__loading {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.kb-topic-nav__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.topic-chip {
+  padding: 0.42rem 0.85rem;
+  border: 1px solid #e3dccb;
+  border-radius: 99px;
+  color: var(--ink-soft);
+  background: #fffdf8;
+  cursor: pointer;
+  font-size: 0.75rem;
+  transition:
+    border-color 0.16s ease,
+    color 0.16s ease,
+    background 0.16s ease;
+}
+
+.topic-chip:hover {
+  border-color: var(--forest);
+  color: var(--forest);
+}
+
+.topic-chip.is-active {
+  border-color: var(--forest);
+  color: #fffdf8;
+  background: var(--forest);
+  font-weight: 600;
+}
+
+.kb-topic-nav__notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px dashed #dcc99f;
+  border-radius: 10px;
+  color: var(--gold-deep);
+  background: #fffaf0;
+  font-size: 0.74rem;
+  line-height: 1.6;
+}
+
 .kb-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.8rem;
-  margin: 1.6rem 0 0.85rem;
+  margin: 1.5rem 0 0.85rem;
 }
 
 .kb-toolbar strong {
@@ -540,7 +725,7 @@ void loadOptions()
 
 .kb-card {
   display: flex;
-  min-height: 17.6rem;
+  min-height: 15rem;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
@@ -603,7 +788,7 @@ void loadOptions()
 }
 
 .kb-card h3 {
-  margin: 0.28rem 0 0.48rem;
+  margin: 0.45rem 0 0.48rem;
   font-size: 1.08rem;
   line-height: 1.5;
 }
@@ -616,7 +801,7 @@ void loadOptions()
 
 .kb-card__facts {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: 1fr 1fr;
   gap: 0.3rem;
   margin: auto 0 0;
   padding: 0.75rem 0 0.65rem;
@@ -645,6 +830,7 @@ void loadOptions()
   align-items: center;
   justify-content: space-between;
   gap: 0.6rem;
+  margin-top: auto;
   padding-top: 0.6rem;
   border-top: 1px solid #eee7da;
   color: var(--muted);
@@ -751,6 +937,11 @@ void loadOptions()
 
   .kb-search__apply {
     grid-column: 1 / -1;
+  }
+
+  .kb-topic-nav__head {
+    flex-direction: column;
+    gap: 0.2rem;
   }
 
   .kb-card__facts {
