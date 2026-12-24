@@ -22,7 +22,7 @@
 - **管理端 ctr-client**：Ruff 通过；隔离真实 PostgreSQL 全量 **100 passed / 0 skipped**（原 96 + QA 记录审计 2 项 + 质量标记 1 项 + 脱敏审计日志 1 项；`tests/test_qa_records_api.py`：筛选边界/分页/访问审计、详情引用/标记/纠错/读取审计、标记创建幂等/冲突/列表筛选、审计日志过滤/分页/脱敏与北京时间日界）。
 - **用户端 user-client**：Ruff 通过；隔离真实 PostgreSQL 全量 **181 passed / 0 skipped**（原 179 + 新增反馈 2 项；`tests/test_feedback_api.py`：投票/改票/撤票/幂等与满意度行数、非本人/提问/流式/非法请求边界）。
 - **平台包**：沿用前轮 **96 passed / 17 subtests passed / 0 skipped**（本轮仅新增独立 G3-C 模块与迁移，不修改平台包核心认证/配置逻辑）。
-- **前端**：type-check 通过；Vitest **5 test files / 23 passed**（AdminReviewGapsView.spec.ts 新增5项 + 原18项）；oxlint/eslint通过，build-only通过。AdminReview/Gaps 已接入真实 API 字段、幂等键、If-Match、严格状态机与详情重试；API-052 trace/API-054处理未实现时真实模式不发请求并明确提示。
+- **前端**：type-check 通过；Vitest **5 test files / 26 passed**（AdminReviewGapsView.spec.ts 5项 + 原文档21项）；oxlint/eslint通过，build-only通过。AdminReview/Gaps 已接入真实 API 字段、幂等键、If-Match、严格状态机与详情重试，文档详情另对齐版本差异/回滚；API-052 trace/API-054处理未实现时真实模式不发请求并明确提示。
 - 真实数据库测试使用 D-24 隔离测试库与受限运行角色 `campusqa_app`，测试数据为合成夹具；迁移链、唯一 head 与运行角色权限由迁移测试/真实库测试覆盖。
 
 ## 3. 未闭环与阻塞（不得写成已完成）

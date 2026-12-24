@@ -73,10 +73,49 @@ interface AdminChunk {
 interface VersionRow {
   id: string
   versionNo: number
+  changeType: string
   label: string
-  status: PublishStatus
+  status: string
+  stage: string
+  progress: number | null
+  chunkCount: number | null
+  fileName: string
+  fileType: string
+  fileSize: number | null
+  publishedAt: string | null
   createdAt: string
   note: string
+}
+
+interface DiffChunkItem {
+  id: string
+  chunkIndex: number | null
+  sectionTitle: string | null
+  pageStart: number | null
+  pageEnd: number | null
+  charStart: number | null
+  charEnd: number | null
+  content: string
+  revision: number | null
+}
+
+interface DiffChangedItem {
+  chunkIndex: number | null
+  from: DiffChunkItem | null
+  to: DiffChunkItem | null
+}
+
+interface VersionDiff {
+  documentId: string
+  fromVersionNo: number | null
+  toVersionNo: number | null
+  added: DiffChunkItem[]
+  removed: DiffChunkItem[]
+  changed: DiffChangedItem[]
+  policyDiff: Record<string, { from: unknown; to: unknown }>
+  relatedFaqCount: number | null
+  faqComparisonAvailable: boolean
+  faqUnavailableReason: string
 }
 
 const DECIMAL_ID = /^[1-9][0-9]{0,18}$/
@@ -228,6 +267,39 @@ const chunkEditReason = ref('')
 const departments = ref<DepartmentOption[]>([])
 const departmentState = ref<DepartmentState>('idle')
 const departmentError = ref('')
+const rollingBackNo = ref<number | null>(null)
+const diffFromNo = ref('')
+const diffToNo = ref('')
+const diffData = ref<VersionDiff | null>(null)
+const diffLoading = ref(false)
+const diffError = ref('')
+const expandedDiffs = ref<Set<string>>(new Set())
+let pendingRollback: { signature: string; key: string } | undefined
+
+const POLICY_FIELD_LABELS: Record<string, string> = {
+  title: '标题',
+  deptId: '责任部门',
+  topicId: '咨询主题',
+  policyNo: '政策文号',
+  sourceUrl: '原文来源',
+  issuedOn: '发布日期',
+  validFrom: '生效开始日',
+  validTo: '生效结束日',
+  audiences: '适用对象',
+  grades: '适用年级',
+  campuses: '适用校区',
+  supersedesId: '替代版本 ID',
+}
+
+const CHANGE_TYPE_LABELS: Record<string, string> = {
+  upload: '上传原件',
+  alternative: '替代原件',
+  reprocess: '重新处理',
+  rollback: '回滚恢复',
+}
+
+const DIFF_COLLAPSED_LIMIT = 120
+const DIFF_EXPANDED_LIMIT = 400
 
 const departmentById = computed(() => new Map(departments.value.map((item) => [item.id, item.name])))
 
@@ -297,6 +369,180 @@ function publishedVersionLabel(document: AdminDocumentDetail): string {
   return document.publishedVersionNo == null
     ? '线上：未发布'
     : `线上版本 v${document.publishedVersionNo}`
+}
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function versionParseLabel(status: string): string {
+  const parsed = parseStatusOf(status)
+  return parsed ? parseLabel(parsed) : status || '状态未返回'
+}
+
+function versionParseTone(status: string): ChipTone {
+  const parsed = parseStatusOf(status)
+  return parsed ? parseTone(parsed) : 'neutral'
+}
+
+function previewPublishLabel(status: string): string {
+  return PUBLISH_LABELS[status as PublishStatus] ?? status
+}
+
+function previewPublishTone(status: string): ChipTone {
+  return PUBLISH_TONES[status as PublishStatus] ?? 'neutral'
+}
+
+function mapRealVersion(item: Record<string, unknown>, index: number): VersionRow {
+  const versionNo = nullableInt(item.versionNo) ?? index + 1
+  const changeType = textValue(item.changeType)
+  return {
+    id: String(item.id ?? ''),
+    versionNo,
+    changeType,
+    label: CHANGE_TYPE_LABELS[changeType] ?? (changeType || `第 ${versionNo} 版`),
+    status: textValue(item.status),
+    stage: textValue(item.stage),
+    progress: nullableInt(item.progress),
+    chunkCount: nullableInt(item.chunkCount),
+    fileName: textValue(item.fileName),
+    fileType: textValue(item.fileType),
+    fileSize: nullableInt(item.fileSize),
+    publishedAt: typeof item.publishedAt === 'string' ? item.publishedAt : null,
+    createdAt: textValue(item.createdAt),
+    note: textValue(item.summary),
+  }
+}
+
+function mapDiffChunk(value: unknown): DiffChunkItem | null {
+  if (!isRecordValue(value)) return null
+  return {
+    id: String(value.id ?? ''),
+    chunkIndex: nullableInt(value.chunkIndex),
+    sectionTitle: typeof value.sectionTitle === 'string' ? value.sectionTitle : null,
+    pageStart: nullableInt(value.pageStart),
+    pageEnd: nullableInt(value.pageEnd),
+    charStart: nullableInt(value.charStart),
+    charEnd: nullableInt(value.charEnd),
+    content: textValue(value.content),
+    revision: nullableInt(value.revision),
+  }
+}
+
+function mapVersionDiff(payload: unknown, fromFallback: number, toFallback: number): VersionDiff {
+  const record = isRecordValue(payload) ? payload : {}
+  const added = Array.isArray(record.added)
+    ? record.added.map(mapDiffChunk).filter((item): item is DiffChunkItem => item !== null)
+    : []
+  const removed = Array.isArray(record.removed)
+    ? record.removed.map(mapDiffChunk).filter((item): item is DiffChunkItem => item !== null)
+    : []
+  const changed: DiffChangedItem[] = Array.isArray(record.changed)
+    ? record.changed.filter(isRecordValue).map((item) => ({
+        chunkIndex: nullableInt(item.chunkIndex),
+        from: mapDiffChunk(item.from),
+        to: mapDiffChunk(item.to),
+      }))
+    : []
+  const policyDiff: Record<string, { from: unknown; to: unknown }> = {}
+  if (isRecordValue(record.policyDiff)) {
+    for (const [field, value] of Object.entries(record.policyDiff)) {
+      if (isRecordValue(value)) {
+        policyDiff[field] = { from: value.from, to: value.to }
+      }
+    }
+  }
+  return {
+    documentId: textValue(record.documentId),
+    fromVersionNo: nullableInt(record.fromVersionNo) ?? fromFallback,
+    toVersionNo: nullableInt(record.toVersionNo) ?? toFallback,
+    added,
+    removed,
+    changed,
+    policyDiff,
+    relatedFaqCount: nullableInt(record.relatedFaqCount),
+    faqComparisonAvailable: record.faqComparisonAvailable === true,
+    faqUnavailableReason: textValue(record.faqUnavailableReason),
+  }
+}
+
+function policyDiffEntries(
+  policyDiff: Record<string, { from: unknown; to: unknown }>,
+): Array<{ field: string; from: unknown; to: unknown }> {
+  return Object.entries(policyDiff).map(([field, value]) => ({
+    field,
+    from: value.from,
+    to: value.to,
+  }))
+}
+
+function policyFieldLabel(field: string): string {
+  return POLICY_FIELD_LABELS[field] ?? field
+}
+
+function formatPolicyValue(field: string, value: unknown): string {
+  if (value == null) return '未设置'
+  if (Array.isArray(value)) {
+    if (!value.length) return '空'
+    if (field === 'audiences') {
+      return value
+        .map((item) => {
+          const option = AUDIENCE_OPTIONS.find((candidate) => candidate.value === item)
+          return option ? option.label : String(item)
+        })
+        .join('、')
+    }
+    return value.map((item) => String(item)).join('、')
+  }
+  if (typeof value === 'boolean') return value ? '是' : '否'
+  if (typeof value === 'string') return value || '空'
+  return JSON.stringify(value)
+}
+
+function truncateDiffText(value: string, limit: number): string {
+  if (value.length <= limit) return value
+  return `${value.slice(0, limit)}…（已截断，原长 ${value.length} 字）`
+}
+
+function diffText(key: string, content: string): string {
+  return truncateDiffText(
+    content,
+    expandedDiffs.value.has(key) ? DIFF_EXPANDED_LIMIT : DIFF_COLLAPSED_LIMIT,
+  )
+}
+
+function canExpandDiff(content: string): boolean {
+  return content.length > DIFF_COLLAPSED_LIMIT
+}
+
+function isDiffExpanded(key: string): boolean {
+  return expandedDiffs.value.has(key)
+}
+
+function toggleDiff(key: string): void {
+  const next = new Set(expandedDiffs.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedDiffs.value = next
+}
+
+function invalidateDiff(): void {
+  diffData.value = null
+  diffError.value = ''
+  expandedDiffs.value = new Set()
+}
+
+function parseVersionNumber(value: string): number | null {
+  const trimmed = value.trim()
+  if (!/^[1-9][0-9]*$/.test(trimmed)) return null
+  const parsed = Number(trimmed)
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null
+}
+
+function previousOtherVersion(currentVersion: VersionRow): number | null {
+  const rows = versionsResult.data.value ?? []
+  const other = rows.find((item) => item.versionNo !== currentVersion.versionNo)
+  return other ? other.versionNo : null
 }
 
 const form = reactive({
@@ -394,16 +640,32 @@ function buildPreviewVersions(document: KbDocument): VersionRow[] {
     {
       id: 'ver-preview-02',
       versionNo: 2,
+      changeType: 'preview',
       label: document.versionLabel || '当前候选稿',
       status: document.publishStatus,
+      stage: document.parseStatus,
+      progress: 100,
+      chunkCount: document.chunkCount,
+      fileName: '',
+      fileType: document.fileType ?? '',
+      fileSize: null,
+      publishedAt: document.publishStatus === 'published' ? document.updatedAt : null,
       createdAt: document.updatedAt,
       note: '示例：当前候选稿 / 线上版本',
     },
     {
       id: 'ver-preview-01',
       versionNo: 1,
+      changeType: 'preview',
       label: '上一版本（示例）',
       status: 'disabled',
+      stage: 'ready',
+      progress: 100,
+      chunkCount: null,
+      fileName: '',
+      fileType: '',
+      fileSize: null,
+      publishedAt: null,
       createdAt: document.issuedOn || '2026-08-20',
       note: '示例：历史版本保留用于回答引用与追溯。',
     },
@@ -446,15 +708,163 @@ const versionsResult = useApiData<VersionRow[]>(async () => {
     return found ? buildPreviewVersions(found) : []
   }
   const payload = await apiGet<unknown>(`/admin/documents/${documentId.value}/versions?page=1&pageSize=20`)
-  return extractItems<Record<string, unknown>>(payload).map((item, index) => ({
-    id: String(item.id ?? ''),
-    versionNo: Number(item.versionNo ?? index + 1),
-    label: item.publishedAt ? '已发布记录' : String(item.changeType ?? `第 ${index + 1} 版`),
-    status: item.publishedAt ? 'published' : 'draft',
-    createdAt: String(item.createdAt ?? item.updatedAt ?? ''),
-    note: String(item.summary ?? ''),
-  }))
+  return extractItems<Record<string, unknown>>(payload).map(mapRealVersion)
 })
+
+async function loadDiff(fromArg?: number, toArg?: number): Promise<void> {
+  if (diffLoading.value) return
+  const fromNo = fromArg ?? parseVersionNumber(diffFromNo.value)
+  const toNo = toArg ?? parseVersionNumber(diffToNo.value)
+  if (fromNo == null || toNo == null) {
+    ElMessage.warning('请选择有效的正整数版本号后再加载差异')
+    return
+  }
+  diffFromNo.value = String(fromNo)
+  diffToNo.value = String(toNo)
+  diffLoading.value = true
+  diffError.value = ''
+  expandedDiffs.value = new Set()
+  try {
+    const payload = await apiGet<unknown>(
+      `/admin/documents/${encodeURIComponent(documentId.value)}/versions/diff?from=${fromNo}&to=${toNo}`,
+    )
+    diffData.value = mapVersionDiff(payload, fromNo, toNo)
+  } catch (error) {
+    diffData.value = null
+    diffError.value = error instanceof Error ? error.message : '版本差异加载失败'
+    notifyApiError(error, '加载版本差异')
+  } finally {
+    diffLoading.value = false
+  }
+}
+
+function compareVersion(version: VersionRow): void {
+  const currentVersionNo = document.value?.versionNo
+  const toNo =
+    currentVersionNo != null && currentVersionNo !== version.versionNo
+      ? currentVersionNo
+      : previousOtherVersion(version) ?? version.versionNo
+  diffFromNo.value = String(version.versionNo)
+  diffToNo.value = String(toNo)
+  expandedDiffs.value = new Set()
+  void loadDiff(version.versionNo, toNo)
+}
+
+async function rollbackVersion(version: VersionRow): Promise<void> {
+  const current = document.value
+  if (!current || rollingBackNo.value != null) return
+  if (version.status !== 'ready') {
+    ElMessage.warning('仅解析就绪（ready）的版本可恢复为新候选')
+    return
+  }
+  let reason = ''
+  try {
+    const promptResult = await ElMessageBox.prompt(
+      version.versionNo === current.versionNo
+        ? '该版本是当前候选版本，恢复将复制生成版本号更大的新候选稿，不会修改或直接发布线上版本。请填写恢复原因。'
+        : '将从该历史版本复制生成版本号更大的新候选稿，不会改写旧版本或直接发布线上版本。请填写恢复原因。',
+      '恢复为新候选',
+      {
+        inputType: 'textarea',
+        inputPlaceholder: '填写恢复原因（必填，≤500 字）',
+        inputValidator: (value) => {
+          const cleaned = String(value ?? '').trim()
+          if (!cleaned) return '请填写恢复原因'
+          if (cleaned.length > 500) return '恢复原因不能超过 500 字'
+          return true
+        },
+        type: 'warning',
+      },
+    )
+    reason = String(promptResult.value ?? '').trim()
+  } catch {
+    return
+  }
+  if (!reason) {
+    ElMessage.warning('请填写恢复原因')
+    return
+  }
+  if (reason.length > 500) {
+    ElMessage.warning('恢复原因不能超过 500 字')
+    return
+  }
+  if (current.revision == null) {
+    ElMessage.warning('文档修订号未返回，请刷新后重试')
+    return
+  }
+  const signature = JSON.stringify([current.id, version.versionNo, reason, current.revision])
+  if (pendingRollback?.signature !== signature) {
+    pendingRollback = { signature, key: crypto.randomUUID() }
+  }
+  const idempotencyKey = pendingRollback.key
+  rollingBackNo.value = version.versionNo
+  try {
+    const response = await apiPost<unknown>(
+      `/admin/documents/${encodeURIComponent(current.id)}/versions/${version.versionNo}/rollback`,
+      { reason },
+      {
+        headers: {
+          'If-Match': String(current.revision),
+          'Idempotency-Key': idempotencyKey,
+        },
+      },
+    )
+    pendingRollback = undefined
+    const record = isRecordValue(response) ? response : {}
+    const newVersionNo = nullableInt(record.versionNo)
+    const taskId = textValue(record.taskId)
+    invalidateDiff()
+    ElMessage.success(
+      `已生成新候选版本${newVersionNo == null ? '' : ` v${newVersionNo}`}，任务号 ${taskId || '—'}；未发布，线上版本保持不变`,
+    )
+    await Promise.all([
+      documentResult.reload(),
+      versionsResult.reload(),
+      chunksResult.reload(),
+    ])
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') {
+      pendingRollback = undefined
+      ElMessage.warning('文档版本已变化（REVISION_CONFLICT），已刷新文档与版本列表，请重新确认后重试')
+      await Promise.all([
+        documentResult.reload(),
+        versionsResult.reload(),
+        chunksResult.reload(),
+      ])
+    } else {
+      notifyApiError(error, '恢复历史版本为新候选')
+    }
+  } finally {
+    rollingBackNo.value = null
+  }
+}
+
+watch(
+  () => versionsResult.data.value,
+  (list) => {
+    const rows = list ?? []
+    if (!rows.length) {
+      diffFromNo.value = ''
+      diffToNo.value = ''
+      invalidateDiff()
+      return
+    }
+    const numbers = new Set(rows.map((item) => String(item.versionNo)))
+    if (!numbers.has(diffFromNo.value)) {
+      const currentVersionNo = document.value?.versionNo
+      diffFromNo.value = String(
+        currentVersionNo != null && numbers.has(String(currentVersionNo))
+          ? currentVersionNo
+          : rows[0]!.versionNo,
+      )
+    }
+    if (!numbers.has(diffToNo.value) || diffToNo.value === diffFromNo.value) {
+      const other = rows.find((item) => String(item.versionNo) !== diffFromNo.value)
+      diffToNo.value = String(other ? other.versionNo : diffFromNo.value)
+    }
+  },
+  { immediate: true },
+)
 
 watch(
   document,
@@ -476,6 +886,10 @@ watch(
   () => route.params.id,
   () => {
     activeTab.value = 'overview'
+    diffFromNo.value = ''
+    diffToNo.value = ''
+    invalidateDiff()
+    pendingRollback = undefined
     documentResult.reload()
     chunksResult.reload()
     versionsResult.reload()
@@ -1050,21 +1464,94 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
               <h2>版本历史</h2>
               <p>替代原件、回滚或差异对比都只创建新候选稿，不覆盖线上版本；历史引用保留其当时的版本。</p>
             </div>
-            <StatusChip label="历史版本只读" tone="neutral" />
+            <StatusChip :label="auth.isPreview ? '历史版本只读' : '差异对比 · 恢复为新候选'" tone="neutral" />
+          </div>
+          <div v-if="!auth.isPreview" class="version-compare-bar" data-testid="version-compare-bar">
+            <label class="field">
+              <span>对比基准（from）</span>
+              <select v-model="diffFromNo" class="select" aria-label="对比基准版本" @change="invalidateDiff">
+                <option v-for="version in versionsResult.data.value ?? []" :key="version.id" :value="String(version.versionNo)">
+                  v{{ version.versionNo }}
+                </option>
+              </select>
+            </label>
+            <label class="field">
+              <span>对比目标（to）</span>
+              <select v-model="diffToNo" class="select" aria-label="对比目标版本" @change="invalidateDiff">
+                <option v-for="version in versionsResult.data.value ?? []" :key="version.id" :value="String(version.versionNo)">
+                  v{{ version.versionNo }}
+                </option>
+              </select>
+            </label>
+            <button type="button" class="btn btn-primary btn-sm" :disabled="diffLoading" @click="loadDiff()">
+              {{ diffLoading ? '差异加载中…' : '加载差异' }}
+            </button>
           </div>
           <ApiState :state="versionsResult.state" :api-ids="['API-046']" :hint="'文档版本列表接口尚未接入。'" @retry="versionsResult.reload">
             <div class="table-scroll">
               <table v-if="versionsResult.data.value?.length" class="data-table">
                 <thead>
-                  <tr><th>版本</th><th>状态</th><th>时间</th><th>说明</th><th>版本号</th></tr>
+                  <tr>
+                    <th>版本</th>
+                    <th>解析状态</th>
+                    <th>时间</th>
+                    <th>说明</th>
+                    <th>版本号</th>
+                    <th v-if="!auth.isPreview">操作</th>
+                  </tr>
                 </thead>
                 <tbody>
                   <tr v-for="version in versionsResult.data.value" :key="version.id">
-                    <td><strong>{{ version.label }}</strong></td>
-                    <td><StatusChip :label="PUBLISH_LABELS[version.status] || version.status" :tone="PUBLISH_TONES[version.status] || 'neutral'" /></td>
+                    <td>
+                      <strong>{{ version.label }}</strong>
+                      <small v-if="version.publishedAt" class="cell-sub">已发布记录：{{ version.publishedAt }}</small>
+                    </td>
+                    <td>
+                      <template v-if="auth.isPreview">
+                        <StatusChip
+                          :label="previewPublishLabel(version.status)"
+                          :tone="previewPublishTone(version.status)"
+                        />
+                      </template>
+                      <template v-else>
+                        <StatusChip :label="versionParseLabel(version.status)" :tone="versionParseTone(version.status)" />
+                        <small v-if="version.stage || version.progress != null" class="cell-sub">
+                          {{ version.stage || '—' }}<template v-if="version.progress != null"> · {{ version.progress }}%</template>
+                        </small>
+                      </template>
+                    </td>
                     <td class="cell-muted">{{ version.createdAt }}</td>
                     <td>{{ version.note || '—' }}</td>
                     <td class="mono">v{{ version.versionNo }}</td>
+                    <td v-if="!auth.isPreview">
+                      <div class="version-actions">
+                        <button type="button" class="btn btn-ghost btn-sm" @click="compareVersion(version)">
+                          对比
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-sm"
+                          :disabled="version.status !== 'ready' || rollingBackNo != null"
+                          :title="
+                            version.status !== 'ready'
+                              ? '仅解析就绪（ready）的版本可恢复为新候选'
+                              : version.versionNo === document?.versionNo
+                                ? '当前候选版本；恢复将复制生成更大版本号的新候选稿'
+                                : '从该历史版本复制生成版本号更大的新候选稿'
+                          "
+                          @click="rollbackVersion(version)"
+                        >
+                          {{ rollingBackNo === version.versionNo ? '恢复中…' : '恢复为新候选' }}
+                        </button>
+                        <small v-if="version.status !== 'ready'" class="version-hint">仅 ready 可恢复</small>
+                        <small
+                          v-else-if="version.versionNo === document?.versionNo"
+                          class="version-hint"
+                        >
+                          当前候选版本；恢复将生成更大版本号的新候选
+                        </small>
+                      </div>
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -1074,10 +1561,138 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
               </div>
             </div>
           </ApiState>
-          <p class="chunks-note">
-            <AppIcon name="info" :size="15" />
-            版本回滚（API-048）与差异比较（API-079）属于 G4 扩展能力，接口契约已定义，前端入口待实现后接入。
-          </p>
+          <section
+            v-if="!auth.isPreview && (diffLoading || diffError || diffData)"
+            class="version-diff-panel"
+            data-testid="version-diff"
+          >
+            <div class="diff-head">
+              <h3>
+                版本差异
+                <template v-if="diffData">v{{ diffData.fromVersionNo }} → v{{ diffData.toVersionNo }}</template>
+              </h3>
+              <span v-if="diffLoading" role="status">版本差异加载中…</span>
+            </div>
+            <p v-if="diffError && !diffLoading" class="diff-error" role="alert">{{ diffError }}</p>
+            <template v-if="diffData">
+              <div class="diff-summary">
+                <span>新增 {{ diffData.added.length }}</span>
+                <span>删除 {{ diffData.removed.length }}</span>
+                <span>变化 {{ diffData.changed.length }}</span>
+              </div>
+              <p class="diff-faq" data-testid="diff-faq">
+                <template v-if="diffData.faqComparisonAvailable && diffData.relatedFaqCount != null">
+                  关联 FAQ：{{ diffData.relatedFaqCount }} 条
+                </template>
+                <template v-else>
+                  FAQ关联数待上游表/接口，当前不可用
+                  <small v-if="diffData.faqUnavailableReason">（{{ diffData.faqUnavailableReason }}）</small>
+                </template>
+              </p>
+              <p
+                v-if="!diffData.added.length && !diffData.removed.length && !diffData.changed.length"
+                class="version-hint"
+              >
+                两个版本的块内容无差异。
+              </p>
+              <section v-if="diffData.added.length" class="diff-group" data-testid="diff-added">
+                <h4>新增块（{{ diffData.added.length }}）</h4>
+                <div
+                  v-for="(chunk, index) in diffData.added"
+                  :key="`added-${chunk.id}-${index}`"
+                  class="diff-item"
+                >
+                  <div class="diff-item-head">
+                    <strong>#{{ chunk.chunkIndex ?? index + 1 }}</strong>
+                    <span>{{ chunk.sectionTitle || '未命名章节' }}</span>
+                  </div>
+                  <p>{{ diffText(`added-${index}`, chunk.content) }}</p>
+                  <button
+                    v-if="canExpandDiff(chunk.content)"
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    @click="toggleDiff(`added-${index}`)"
+                  >
+                    {{ isDiffExpanded(`added-${index}`) ? '收起内容' : '展开内容' }}
+                  </button>
+                </div>
+              </section>
+              <section v-if="diffData.removed.length" class="diff-group" data-testid="diff-removed">
+                <h4>删除块（{{ diffData.removed.length }}）</h4>
+                <div
+                  v-for="(chunk, index) in diffData.removed"
+                  :key="`removed-${chunk.id}-${index}`"
+                  class="diff-item"
+                >
+                  <div class="diff-item-head">
+                    <strong>#{{ chunk.chunkIndex ?? index + 1 }}</strong>
+                    <span>{{ chunk.sectionTitle || '未命名章节' }}</span>
+                  </div>
+                  <p>{{ diffText(`removed-${index}`, chunk.content) }}</p>
+                  <button
+                    v-if="canExpandDiff(chunk.content)"
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    @click="toggleDiff(`removed-${index}`)"
+                  >
+                    {{ isDiffExpanded(`removed-${index}`) ? '收起内容' : '展开内容' }}
+                  </button>
+                </div>
+              </section>
+              <section v-if="diffData.changed.length" class="diff-group" data-testid="diff-changed">
+                <h4>变化块（{{ diffData.changed.length }}）</h4>
+                <div
+                  v-for="(change, index) in diffData.changed"
+                  :key="`changed-${change.chunkIndex ?? index}-${index}`"
+                  class="diff-item"
+                >
+                  <div class="diff-item-head">
+                    <strong>#{{ change.chunkIndex ?? index + 1 }}</strong>
+                    <span>变化前 → 变化后</span>
+                  </div>
+                  <div class="diff-side">
+                    <small>变化前</small>
+                    <p>{{ change.from ? diffText(`changed-${index}-from`, change.from.content) : '（无）' }}</p>
+                    <button
+                      v-if="change.from && canExpandDiff(change.from.content)"
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      @click="toggleDiff(`changed-${index}-from`)"
+                    >
+                      {{ isDiffExpanded(`changed-${index}-from`) ? '收起内容' : '展开内容' }}
+                    </button>
+                  </div>
+                  <div class="diff-side">
+                    <small>变化后</small>
+                    <p>{{ change.to ? diffText(`changed-${index}-to`, change.to.content) : '（无）' }}</p>
+                    <button
+                      v-if="change.to && canExpandDiff(change.to.content)"
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      @click="toggleDiff(`changed-${index}-to`)"
+                    >
+                      {{ isDiffExpanded(`changed-${index}-to`) ? '收起内容' : '展开内容' }}
+                    </button>
+                  </div>
+                </div>
+              </section>
+              <section class="diff-policy" data-testid="diff-policy">
+                <h4>政策字段差异</h4>
+                <ul v-if="policyDiffEntries(diffData.policyDiff).length">
+                  <li
+                    v-for="entry in policyDiffEntries(diffData.policyDiff)"
+                    :key="entry.field"
+                  >
+                    <strong>{{ policyFieldLabel(entry.field) }}</strong>
+                    <span>
+                      {{ formatPolicyValue(entry.field, entry.from) }} → {{ formatPolicyValue(entry.field, entry.to) }}
+                    </span>
+                  </li>
+                </ul>
+                <p v-else class="version-hint">政策字段无差异。</p>
+              </section>
+            </template>
+          </section>
         </section>
       </template>
     </ApiState>
@@ -1527,6 +2142,172 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
   .overview-grid {
     grid-template-columns: 1fr;
   }
+}
+
+.version-compare-bar {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-bottom: 0.8rem;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fffdf8;
+}
+
+.version-compare-bar .field {
+  min-width: 8rem;
+  margin: 0;
+}
+
+.version-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  min-width: 9.5rem;
+}
+
+.version-hint {
+  display: block;
+  color: var(--muted);
+  font-size: 0.61rem;
+  line-height: 1.5;
+}
+
+.version-diff-panel {
+  margin-top: 1rem;
+  padding: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #fffdf8;
+}
+
+.diff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+  margin-bottom: 0.55rem;
+}
+
+.diff-head h3 {
+  font-size: 0.86rem;
+}
+
+.diff-head span {
+  color: var(--muted);
+  font-size: 0.64rem;
+}
+
+.diff-error {
+  padding: 0.55rem 0.65rem;
+  border: 1px solid #e2b6ab;
+  border-radius: 8px;
+  color: var(--danger);
+  background: #fff7f4;
+  font-size: 0.68rem;
+}
+
+.diff-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.5rem;
+}
+
+.diff-summary span {
+  padding: 0.22rem 0.5rem;
+  border-radius: 99px;
+  color: var(--ink-soft);
+  background: var(--surface-soft);
+  font-size: 0.64rem;
+}
+
+.diff-faq {
+  margin-bottom: 0.7rem;
+  color: var(--muted);
+  font-size: 0.66rem;
+  line-height: 1.6;
+}
+
+.diff-group,
+.diff-policy {
+  margin-top: 0.8rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--line);
+}
+
+.diff-group h4,
+.diff-policy h4 {
+  margin-bottom: 0.45rem;
+  font-size: 0.75rem;
+}
+
+.diff-item {
+  margin-bottom: 0.45rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fffef9;
+  font-size: 0.67rem;
+}
+
+.diff-item-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.25rem;
+}
+
+.diff-item-head strong {
+  color: var(--forest);
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+}
+
+.diff-item p {
+  color: var(--ink-soft);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.diff-side {
+  margin-top: 0.35rem;
+}
+
+.diff-side small {
+  display: block;
+  margin-bottom: 0.12rem;
+  color: var(--muted);
+  font-size: 0.6rem;
+}
+
+.diff-policy ul {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.diff-policy li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: baseline;
+  font-size: 0.67rem;
+}
+
+.diff-policy li strong {
+  color: var(--ink);
+}
+
+.diff-policy li span {
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 740px) {

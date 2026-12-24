@@ -82,9 +82,10 @@ def upgrade() -> None:
         "FOR EACH ROW EXECUTE FUNCTION public.campusqa_maintain_timestamps('updated_at')"
     )
     op.execute(
-        "GRANT SELECT, INSERT, UPDATE ON public.knowledge_gaps, public.gap_occurrences "
-        "TO campusqa_app"
+        "GRANT SELECT, INSERT, UPDATE ON public.knowledge_gaps TO campusqa_app"
     )
+    # 发生记录为只追加事实（T），运行账号不得 UPDATE/DELETE/TRUNCATE。
+    op.execute("GRANT SELECT, INSERT ON public.gap_occurrences TO campusqa_app")
     op.execute(
         "GRANT USAGE ON SEQUENCE public.knowledge_gaps_id_seq, "
         "public.gap_occurrences_id_seq TO campusqa_app"

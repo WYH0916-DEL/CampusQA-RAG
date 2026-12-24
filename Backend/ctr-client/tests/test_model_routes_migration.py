@@ -351,6 +351,18 @@ async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> N
             """
         )
         assert citation_fk is not None and citation_fk["confdeltype"] == b"n"
+        assert (
+            await runtime.fetchval(
+                "SELECT has_table_privilege('campusqa_app','public.gap_occurrences','UPDATE')"
+            )
+            is False
+        )
+        assert (
+            await runtime.fetchval(
+                "SELECT has_table_privilege('campusqa_app','public.gap_occurrences','INSERT')"
+            )
+            is True
+        )
         for table in _DOCUMENT_TABLES:
             assert (
                 await runtime.fetchval(

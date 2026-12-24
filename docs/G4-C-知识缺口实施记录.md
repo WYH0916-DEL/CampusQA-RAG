@@ -4,7 +4,7 @@
 
 ## 本轮实现（API-058～061，梁展榕）
 
-- 迁移 `0007_knowledge_gaps`（down_revision=`0006_feedbacks_quality`）：`knowledge_gaps` 按 `(topic_id,normalized_key)` 唯一聚合，状态 open/working/verified/closed、负责人、resolution、verification jsonb、验证人/时间、关闭时间、last_seen_at、revision；`gap_occurrences` 以 `(gap_id,message_id,reason)` 唯一，reason 白名单 refused/partial/down/correction/quality；运行角色仅 SELECT/INSERT/UPDATE，无 DELETE/TRUNCATE。
+- 迁移 `0007_knowledge_gaps`（down_revision=`0006_feedbacks_quality`）：`knowledge_gaps` 按 `(topic_id,normalized_key)` 唯一聚合，状态 open/working/verified/closed、负责人、resolution、verification jsonb、验证人/时间、关闭时间、last_seen_at、revision；`gap_occurrences` 以 `(gap_id,message_id,reason)` 唯一，reason 白名单 refused/partial/down/correction/quality；`knowledge_gaps` 运行角色 SELECT/INSERT/UPDATE；`gap_occurrences` 为只追加事实，仅 SELECT/INSERT（无 UPDATE/DELETE/TRUNCATE），并有迁移权限断言。
 - **API-058 `GET /admin/gaps`**：状态/主题/created_at 日期时间交集筛选分页；按有效不同 message 的频次降序、最近触发与 ID 倒序；只返回脱敏摘要/主题/频次/状态/负责人，不返回学生身份或完整提问；日期按北京时间，非法筛选422。
 - **API-059 `POST /admin/gaps`**：UUID `Idempotency-Key` 必填；messageId 必须为未删会话 done 助手回答，topicId 为启用主题，title 去空白后1～500；规范化摘要（NFKC+casefold+去标点空白）与主题相同即合并到同一条目（同键回放201同响应；已有同消息同原因返回200不重复加频次）；新贡献记录 occurrence 并递增 revision/last_seen；原因按现有点踩、纠错、refused、partial 等信号归类；审计 gap.create/gap.contribute；新条目201、已有200。
 - **API-060 `GET /admin/gaps/{id}`**：返回 gap 字段、关联有效 answered 等 done messageIds、resolution、verification、验证人/时间、关闭时间及审计派生 history；不返回完整原文/个人身份。
@@ -13,7 +13,7 @@
 ## 验证（2026-12-24 隔离 PostgreSQL 16）
 
 - 管理端 Ruff 通过；全量 **102 passed / 0 skipped**。新增 `test_qa_records_api.py` 第5项覆盖：规范化合并与多回答贡献频次、同键回放/已有200、脱敏列表、状态筛选/主题/日期/422/404、open直接verified拒绝、缺验证/流式/无据验证422、working→verified证据快照、verified→closed、非法closed→working、重开清空本轮并保留history旧处置、再次验证及复测不通过退回working。
-- 用户端 Ruff 通过，**181 passed / 0 skipped**（迁移头断言更新为0007）；平台前轮96 passed/17 subtests；前端 type-check/oxlint/eslint/build-only通过，Vitest **5 files/23 passed**，AdminGaps 真实列表/create幂等键/状态机If-Match/history组件测试纳入。
+- 用户端 Ruff 通过，**181 passed / 0 skipped**（迁移头断言更新为0007）；平台前轮96 passed/17 subtests；前端 type-check/oxlint/eslint/build-only通过，Vitest **5 files/26 passed**，AdminGaps 真实列表/create幂等键/状态机If-Match/history组件测试纳入。
 - `alembic heads` 唯一 `0007_knowledge_gaps`；生成物与文档一致性检查通过。
 
 ## 尚未完成
