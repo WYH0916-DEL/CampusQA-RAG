@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Protocol
 
 import asyncpg
@@ -47,6 +47,41 @@ class DocumentRow:
     version_no: int
 
 
+@dataclass(frozen=True, slots=True)
+class ChapterRow:
+    title: str
+    page: int
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentDetailRow:
+    """当前线上发布版本（current_version）的详情快照及章节定位。"""
+
+    id: int
+    title: str
+    dept_id: int
+    dept_name: str
+    topic_id: int
+    topic_name: str
+    version_no: int
+    summary: str | None
+    policy_no: str | None
+    source_url: str | None
+    issued_on: date | None
+    valid_from: date | None
+    valid_to: date | None
+    audiences: tuple[str, ...]
+    grades: tuple[int, ...]
+    campuses: tuple[str, ...]
+    chunk_count: int
+    file_type: str
+    storage_path: str
+    preview_path: str | None
+    updated_at: datetime
+    pages: int
+    chapters: tuple[ChapterRow, ...]
+
+
 class KnowledgeRepository(Protocol):
     """知识库只读查询端口，实现方负责排序、过滤、分页与事务一致性。"""
 
@@ -75,6 +110,15 @@ class KnowledgeRepository(Protocol):
         """
         ...
 
+    async def get_visible_document_detail(
+        self,
+        *,
+        document_id: int,
+        today: date,
+    ) -> DocumentDetailRow | None:
+        """返回当前可见文档的线上版本详情与章节；不可见（停用/草稿/过期/未发布）返回 None。"""
+        ...
+
 
 class UnavailableKnowledgeRepository:
     """数据库未接入时的默认实现：每个查询都明确报告存储不可用。"""
@@ -94,6 +138,14 @@ class UnavailableKnowledgeRepository:
         page_size: int,
         today: date,
     ) -> tuple[Sequence[DocumentRow], int]:
+        raise KnowledgeStoreUnavailable("知识库存储尚未就绪")
+
+    async def get_visible_document_detail(
+        self,
+        *,
+        document_id: int,
+        today: date,
+    ) -> DocumentDetailRow | None:
         raise KnowledgeStoreUnavailable("知识库存储尚未就绪")
 
 
@@ -233,6 +285,95 @@ class PostgresKnowledgeRepository:
             for row in rows
         ]
         return items, total
+
+    async def get_visible_document_detail(
+        self,
+        *,
+        document_id: int,
+        today: date,
+    ) -> DocumentDetailRow | None:
+        # WHERE 条件与 list_visible_documents 及 visibility.is_visible 逐条一致；
+        # 不读取 documents.status（避免新候选稿状态掩盖仍可用的已发布修订）。
+        detail_sql = """
+            SELECT d.id, v.title, d.dept_id, dp.name AS dept_name,
+                   d.topic_id, tp.name AS topic_name, v.version_no,
+                   v.summary, v.policy_no, v.source_url, v.issued_on,
+                   v.valid_from, v.valid_to, v.audiences, v.grades, v.campuses,
+                   v.chunk_count, v.file_type, v.storage_path, v.preview_path, v.updated_at
+            FROM public.documents AS d
+            JOIN public.departments AS dp ON dp.id = d.dept_id
+            JOIN public.topics AS tp ON tp.id = d.topic_id
+            JOIN public.document_versions AS v
+              ON v.document_id = d.id AND v.version_no = d.current_version
+            WHERE d.id = $1
+              AND d.publish_status = 'published'
+              AND d.current_version IS NOT NULL
+              AND v.status = 'ready'
+              AND v.chunk_count > 0
+              AND (v.valid_from IS NULL OR v.valid_from <= $2::date)
+              AND (v.valid_to IS NULL OR v.valid_to >= $2::date)
+        """
+        # 章节排除已软删知识块，按首次出现顺序排序；无章节名回退文档标题、无页码回退第 1 页。
+        chapters_sql = """
+            SELECT COALESCE(NULLIF(btrim(c.section_title), ''), $3::text) AS chapter_title,
+                   COALESCE(MIN(c.page_no), 1) AS chapter_page
+            FROM public.chunks AS c
+            WHERE c.document_id = $1 AND c.version_no = $2 AND c.is_deleted = false
+            GROUP BY COALESCE(NULLIF(btrim(c.section_title), ''), $3::text)
+            ORDER BY MIN(c.chunk_index) ASC
+        """
+        pages_sql = """
+            SELECT COALESCE(MAX(COALESCE(c.page_end, c.page_no)), 0)
+            FROM public.chunks AS c
+            WHERE c.document_id = $1 AND c.version_no = $2 AND c.is_deleted = false
+        """
+        try:
+            connection = await self._connect()
+            try:
+                async with connection.transaction(isolation="repeatable_read", readonly=True):
+                    detail = await connection.fetchrow(detail_sql, document_id, today)
+                    if detail is None:
+                        return None
+                    version_no = int(detail["version_no"])
+                    chapter_rows = await connection.fetch(
+                        chapters_sql, document_id, version_no, str(detail["title"])
+                    )
+                    pages = int(await connection.fetchval(pages_sql, document_id, version_no))
+            finally:
+                await connection.close()
+        except KnowledgeStoreUnavailable:
+            raise
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
+            raise KnowledgeStoreUnavailable("知识库存储暂不可用") from None
+
+        return DocumentDetailRow(
+            id=int(detail["id"]),
+            title=str(detail["title"]),
+            dept_id=int(detail["dept_id"]),
+            dept_name=str(detail["dept_name"]),
+            topic_id=int(detail["topic_id"]),
+            topic_name=str(detail["topic_name"]),
+            version_no=version_no,
+            summary=detail["summary"],
+            policy_no=detail["policy_no"],
+            source_url=detail["source_url"],
+            issued_on=detail["issued_on"],
+            valid_from=detail["valid_from"],
+            valid_to=detail["valid_to"],
+            audiences=tuple(str(x) for x in detail["audiences"] or []),
+            grades=tuple(int(x) for x in detail["grades"] or []),
+            campuses=tuple(str(x) for x in detail["campuses"] or []),
+            chunk_count=int(detail["chunk_count"]),
+            file_type=str(detail["file_type"]),
+            storage_path=str(detail["storage_path"]),
+            preview_path=detail["preview_path"],
+            updated_at=detail["updated_at"],
+            pages=pages,
+            chapters=tuple(
+                ChapterRow(title=str(c["chapter_title"]), page=int(c["chapter_page"]))
+                for c in chapter_rows
+            ),
+        )
 
 
 def get_knowledge_repository() -> KnowledgeRepository:
