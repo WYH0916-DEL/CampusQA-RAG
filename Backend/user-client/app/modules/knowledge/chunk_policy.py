@@ -153,8 +153,8 @@ def evaluate_chunk_detail(
                 policy=_to_policy(chunk),
             )
 
-    # 模式 B：只有本人合法引用快照存在时才允许降级，绝不返回 chunks 表正文。
-    if citation is None:
+    # 模式 B：只有显式携带 citationId 且本人合法引用快照存在时才允许降级，绝不返回 chunks 表正文。
+    if citation is None or not citation_requested:
         raise ChunkNotFoundError("知识块不存在或当前不可查看")
 
     reason = _stale_reason(chunk, citation, today=today)

@@ -16,7 +16,11 @@ from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.main import app
-from app.modules.knowledge.chunk_policy import is_live_chunk
+from app.modules.knowledge.chunk_policy import (
+    ChunkNotFoundError,
+    evaluate_chunk_detail,
+    is_live_chunk,
+)
 from app.modules.knowledge.repository import (
     ChunkSourceRow,
     CitationSnapshotRow,
@@ -141,7 +145,10 @@ class _ChunkRepoStub:
         self.calls.append((chunk_id, citation_id, user_id))
         if self._fail:
             raise KnowledgeStoreUnavailable("simulated db failure with secret dsn")
-        if citation_id is not None and self._citation is None:
+        # 与真实 SQL 语义一致：未传 citation_id 时不返回引用行；传了但 ID 不匹配视同查不到。
+        if citation_id is None:
+            return None, self._chunk
+        if self._citation is None or self._citation.id != citation_id:
             return None, None
         return self._citation, self._chunk
 
@@ -415,6 +422,18 @@ def test_tc14_version_upgrade_snapshot_keeps_historical_version_and_never_new_te
     assert body["content"] == "当时引用快照片段"
     assert body["docTitle"] == "历史标题"
     assert "v1数据库正文" not in resp.text
+
+
+def test_policy_pure_function_refuses_snapshot_when_citation_not_requested() -> None:
+    # 防御式双保险：即使调用方误传了非空 citation 对象，只要 citation_requested=False 也拒绝降级。
+    with pytest.raises(ChunkNotFoundError):
+        evaluate_chunk_detail(
+            chunk_id=101,
+            chunk=_chunk(is_deleted=True),
+            citation=_citation(),
+            citation_requested=False,
+            today=TODAY,
+        )
 
 
 def test_tc15_deleted_document_snapshot_kept_but_raw_url_404() -> None:

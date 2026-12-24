@@ -376,7 +376,9 @@ def test_contract_registration_skips_implemented_endpoints() -> None:
     from app.api.routes import register_contract_routes
     from app.modules.knowledge.router import IMPLEMENTED_USER_ENDPOINT_IDS
 
-    assert IMPLEMENTED_USER_ENDPOINT_IDS == frozenset({"API-025", "API-026", "API-027", "API-028"})
+    assert IMPLEMENTED_USER_ENDPOINT_IDS == frozenset(
+        {"API-025", "API-026", "API-027", "API-028", "API-030"}
+    )
     probe = FastAPI()
     register_contract_routes(
         probe,
@@ -395,6 +397,7 @@ def test_contract_registration_skips_implemented_endpoints() -> None:
     assert "/api/v1/kb/documents/{id}" not in registered
     assert "/api/v1/kb/documents/{id}/preview" in registered
     assert "/api/v1/kb/topics" not in registered
+    assert "/api/v1/kb/chunks/{id}" not in registered
 
 
 # ---------------------------------------------------------------- 部门选项
