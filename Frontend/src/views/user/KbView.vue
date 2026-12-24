@@ -6,10 +6,12 @@ import { ApiError } from '@/api/http'
 import {
   fetchDepartments,
   fetchKbDocuments,
+  fetchKbSearch,
   fetchTopics,
   firstQueryValue,
   sanitizeKbIdQuery,
   sanitizePageQuery,
+  type KbSearchPageResult,
 } from '@/api/knowledge'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -19,7 +21,8 @@ import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
 import { DEPARTMENTS, PREVIEW_DOCUMENTS, TOPICS, topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
-import type { KbDocument, KbDocumentItem, KbOption } from '@/types/domain'
+import type { KbDocument, KbDocumentItem, KbOption, KbSearchItem } from '@/types/domain'
+import { highlightSegments } from '@/utils/highlight'
 
 interface KbCard {
   cardKey: string
@@ -40,11 +43,14 @@ interface DocumentPage {
 type TopicOptionsState = 'loading' | 'ready' | 'todo' | 'error'
 
 const pageSize = 8
+const searchPageSize = 10
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
 const questionText = ref('')
+const searchText = ref(firstQueryValue(route.query.q).trim())
+const searchHint = ref('')
 const departmentOptions = ref<KbOption[]>([])
 const topicOptions = ref<KbOption[]>([])
 const departmentOptionsLoading = ref(false)
@@ -64,11 +70,24 @@ const topicId = computed<string>({
   set: (value) => updateFilters(departmentId.value, value),
 })
 const currentPage = computed(() => sanitizePageQuery(route.query.page))
+const isKbRoute = computed(() => route.name === 'kb' || route.path === '/kb')
+const searchQuery = computed(() => {
+  if (!isKbRoute.value) return ''
+  const raw = firstQueryValue(route.query.q).trim()
+  return raw.length >= 2 && raw.length <= 100 ? raw : ''
+})
+const searchActive = computed(() => searchQuery.value !== '')
 
-function buildQuery(deptId: string, selectedTopicId: string, page: number): Record<string, string> {
+function buildQuery(
+  deptId: string,
+  selectedTopicId: string,
+  page: number,
+  keyword = searchQuery.value,
+): Record<string, string> {
   const query: Record<string, string> = {}
   if (deptId) query.deptId = deptId
   if (selectedTopicId) query.topicId = selectedTopicId
+  if (keyword) query.q = keyword
   if (page > 1) query.page = String(page)
   return query
 }
@@ -90,7 +109,40 @@ function goPage(next: number): void {
 }
 
 function resetFilters(): void {
-  void router.push({ name: 'kb', query: {} })
+  void router.push({
+    name: 'kb',
+    query: searchQuery.value ? { q: searchQuery.value } : {},
+  })
+}
+
+function submitSearch(): void {
+  const keyword = searchText.value.trim()
+  if (keyword.length < 2) {
+    searchHint.value = '请输入至少 2 个字符后再检索。'
+    return
+  }
+  if (keyword.length > 100) {
+    searchHint.value = '关键词不能超过 100 个字符。'
+    return
+  }
+  searchHint.value = ''
+  void router.push({
+    name: 'kb',
+    query: buildQuery(departmentId.value, topicId.value, 1, keyword),
+  })
+}
+
+function clearSearch(): void {
+  searchHint.value = ''
+  searchText.value = ''
+  void router.push({
+    name: 'kb',
+    query: buildQuery(departmentId.value, topicId.value, 1, ''),
+  })
+}
+
+function askFromSearch(): void {
+  void router.push({ name: 'chat', query: searchQuery.value ? { q: searchQuery.value } : {} })
 }
 
 function askQuestion(): void {
@@ -168,6 +220,7 @@ async function loadTopics(): Promise<void> {
 }
 
 const { state: listState, data: listData, reload: reloadList } = useApiData<DocumentPage>(async () => {
+  if (searchActive.value) return { items: [], total: 0 }
   if (auth.isPreview) {
     const rows = PREVIEW_DOCUMENTS.filter(
       (document) =>
@@ -188,10 +241,41 @@ const { state: listState, data: listData, reload: reloadList } = useApiData<Docu
   return { items: result.items.map(listCard), total: result.total }
 })
 
+const {
+  state: searchState,
+  data: searchData,
+  reload: reloadSearch,
+} = useApiData<KbSearchPageResult>(async () => {
+  if (!searchActive.value) {
+    return { items: [], page: currentPage.value, pageSize: searchPageSize, total: 0 }
+  }
+  if (auth.isPreview) {
+    return { items: [], page: currentPage.value, pageSize: searchPageSize, total: 0 }
+  }
+  return fetchKbSearch({
+    q: searchQuery.value,
+    deptId: departmentId.value,
+    topicId: topicId.value,
+    page: currentPage.value,
+    pageSize: searchPageSize,
+  })
+})
+
 const documents = computed(() => listData.value?.items ?? [])
-const total = computed(() => listData.value?.total ?? 0)
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
+const searchResults = computed(() => searchData.value?.items ?? [])
+const total = computed(() =>
+  searchActive.value ? (searchData.value?.total ?? 0) : (listData.value?.total ?? 0),
+)
+const totalPages = computed(() =>
+  Math.max(1, Math.ceil(total.value / (searchActive.value ? searchPageSize : pageSize))),
+)
 const hasFilters = computed(() => Boolean(departmentId.value || topicId.value))
+
+function resultLink(item: KbSearchItem): string {
+  const query = new URLSearchParams({ chunk: item.chunkId })
+  if (item.pageStart !== null) query.set('page', String(item.pageStart))
+  return `/kb/${item.documentId}?${query.toString()}`
+}
 
 const departmentLabel = computed(
   () =>
@@ -218,14 +302,36 @@ const topicOptionsNotice = computed(() => {
 })
 
 // 翻页/切筛选时由路由 query 驱动重新加载；useApiData 内置序号防竞态。
-watch([departmentId, topicId, currentPage], () => {
-  void reloadList()
+watch([departmentId, topicId, currentPage, searchQuery], () => {
+  if (!isKbRoute.value) return
+  if (searchActive.value) void reloadSearch()
+  else void reloadList()
 })
+
+watch(
+  () => firstQueryValue(route.query.q),
+  (value) => {
+    searchText.value = value.trim()
+    searchHint.value = ''
+  },
+)
 
 // 数据量变化导致当前页越界时自动回落到最后有效页，避免误报空状态。
 watch(listData, (result) => {
+  if (searchActive.value) return
   if (!result || listState.loading || listState.error || listState.notImplemented) return
   const maxPage = Math.max(1, Math.ceil(result.total / pageSize))
+  if (currentPage.value > maxPage) {
+    void router.replace({
+      name: 'kb',
+      query: buildQuery(departmentId.value, topicId.value, maxPage),
+    })
+  }
+})
+
+watch(searchData, (result) => {
+  if (!searchActive.value || !result || searchState.loading || searchState.error) return
+  const maxPage = Math.max(1, Math.ceil(result.total / searchPageSize))
   if (currentPage.value > maxPage) {
     void router.replace({
       name: 'kb',
@@ -265,6 +371,21 @@ void loadTopics()
             />
             <button type="submit" class="btn btn-primary btn-sm">去智能咨询</button>
           </div>
+        </form>
+        <form class="kb-fulltext" role="search" @submit.prevent="submitSearch">
+          <label for="kb-search-input" class="kb-ask__label">全文检索已发布文档</label>
+          <div class="kb-search__field">
+            <AppIcon name="search" :size="19" />
+            <input
+              id="kb-search-input"
+              v-model="searchText"
+              type="search"
+              maxlength="100"
+              placeholder="至少输入 2 个字，例如：转专业"
+            />
+            <button type="submit" class="btn btn-soft btn-sm">检索</button>
+          </div>
+          <p v-if="searchHint" class="kb-search__error" role="alert">{{ searchHint }}</p>
         </form>
         <div class="kb-search__filters">
           <label>
@@ -342,21 +463,31 @@ void loadTopics()
 
     <div class="kb-toolbar">
       <div>
-        <strong>{{ hasFilters ? '分类筛选结果' : '已发布文档' }}</strong>
-        <span v-if="!listState.loading && !listState.error && !listState.notImplemented" class="kb-toolbar__count">共 {{ total }} 份</span>
+        <strong>{{ searchActive ? '全文检索结果' : hasFilters ? '分类筛选结果' : '已发布文档' }}</strong>
+        <span
+          v-if="searchActive ? !searchState.loading && !searchState.error : !listState.loading && !listState.error && !listState.notImplemented"
+          class="kb-toolbar__count"
+        >共 {{ total }} {{ searchActive ? '条' : '份' }}</span>
+        <span v-if="searchActive" class="kb-toolbar__filters">关键词“{{ searchQuery }}”</span>
         <span v-if="hasFilters" class="kb-toolbar__filters">
           <template v-if="departmentId">{{ departmentLabel }}</template>
           <template v-if="departmentId && topicId"> · </template>
           <template v-if="topicId">{{ topicLabel }}</template>
         </span>
       </div>
-      <button v-if="hasFilters" type="button" class="btn btn-ghost btn-sm" @click="resetFilters">
-        <AppIcon name="x" :size="14" />
-        清除筛选
-      </button>
+      <div class="kb-toolbar__actions">
+        <button v-if="searchActive" type="button" class="btn btn-ghost btn-sm" @click="clearSearch">
+          <AppIcon name="x" :size="14" />
+          清除关键词
+        </button>
+        <button v-if="hasFilters" type="button" class="btn btn-ghost btn-sm" @click="resetFilters">
+          <AppIcon name="x" :size="14" />
+          清除筛选
+        </button>
+      </div>
     </div>
 
-    <ApiState :state="listState" :api-ids="['API-027']" :hint="'部门/主题浏览接口（API-027）尚未接入，真实文档列表暂不可用。'" @retry="reloadList">
+    <ApiState v-if="!searchActive" :state="listState" :api-ids="['API-027']" :hint="'部门/主题浏览接口（API-027）尚未接入，真实文档列表暂不可用。'" @retry="reloadList">
       <div v-if="documents.length" class="kb-grid">
         <article v-for="(document, index) in documents" :key="document.cardKey" class="kb-card" @click="router.push(`/kb/${document.id}`)">
           <div class="kb-card__stripe" :class="`kb-card__stripe--${index % 4}`"></div>
@@ -389,6 +520,63 @@ void loadTopics()
       </div>
 
       <nav v-if="totalPages > 1" class="kb-pagination" aria-label="知识库分页">
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="currentPage === 1" @click="goPage(currentPage - 1)">
+          <AppIcon name="chevron-left" :size="15" /> 上一页
+        </button>
+        <span>第 {{ currentPage }} / {{ totalPages }} 页</span>
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="currentPage === totalPages" @click="goPage(currentPage + 1)">
+          下一页 <AppIcon name="chevron-right" :size="15" />
+        </button>
+      </nav>
+    </ApiState>
+
+    <ApiState
+      v-else
+      :state="searchState"
+      :api-ids="['API-031']"
+      hint="知识库全文检索接口（API-031）暂不可用，可稍后重试或清空关键词继续浏览。"
+      @retry="reloadSearch"
+    >
+      <div v-if="searchResults.length" class="kb-search-results">
+        <article
+          v-for="item in searchResults"
+          :key="`${item.documentId}:${item.chunkId}`"
+          class="panel kb-result"
+        >
+          <div class="kb-result__meta">
+            <StatusChip :label="item.section" tone="neutral" :dot="false" />
+            <span v-if="item.pageStart !== null" class="kb-result__page">
+              第 {{ item.pageStart }}<template
+                v-if="item.pageEnd !== null && item.pageEnd !== item.pageStart"
+              >–{{ item.pageEnd }}</template> 页
+            </span>
+          </div>
+          <h3>{{ item.title }}</h3>
+          <p class="kb-result__snippet">
+            <template
+              v-for="(segment, index) in highlightSegments(item.snippet, item.highlights)"
+              :key="index"
+            >
+              <mark v-if="segment.highlighted" class="kb-result__mark">{{ segment.text }}</mark>
+              <template v-else>{{ segment.text }}</template>
+            </template>
+          </p>
+          <RouterLink :to="resultLink(item)" class="kb-card__link">
+            定位原文
+            <AppIcon name="arrow-up-right" :size="15" />
+          </RouterLink>
+        </article>
+      </div>
+      <div v-else class="panel empty-block kb-empty">
+        <AppIcon name="search" :size="32" class="empty-block__icon" />
+        <h3>未找到与“{{ searchQuery }}”匹配的内容</h3>
+        <p>可以换个关键词或放宽部门、主题筛选，也可以直接去智能咨询提问。</p>
+        <div class="kb-search-empty__actions">
+          <button type="button" class="btn btn-soft btn-sm" @click="clearSearch">清空关键词</button>
+          <button type="button" class="btn btn-primary btn-sm" @click="askFromSearch">去智能咨询</button>
+        </div>
+      </div>
+      <nav v-if="totalPages > 1" class="kb-pagination" aria-label="全文检索分页">
         <button type="button" class="btn btn-ghost btn-sm" :disabled="currentPage === 1" @click="goPage(currentPage - 1)">
           <AppIcon name="chevron-left" :size="15" /> 上一页
         </button>
@@ -908,6 +1096,73 @@ void loadTopics()
   color: var(--muted);
   font-size: 0.7rem;
   line-height: 1.7;
+}
+
+.kb-fulltext {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 0.8rem;
+}
+
+.kb-fulltext .kb-ask__label {
+  margin-bottom: 0.45rem;
+}
+
+.kb-toolbar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+
+.kb-search-results {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.kb-result {
+  display: grid;
+  gap: 0.55rem;
+  padding: 1.15rem 1.25rem;
+}
+
+.kb-result__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+  color: var(--muted, #68736d);
+  font-size: 0.76rem;
+}
+
+.kb-result h3 {
+  margin: 0;
+  color: var(--ink, #1b3a2f);
+  font-size: 1.05rem;
+}
+
+.kb-result__snippet {
+  margin: 0;
+  color: #3d4a43;
+  font-size: 0.86rem;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.kb-result__mark {
+  padding: 0 0.15em;
+  border-radius: 4px;
+  background: #fbe6a2;
+  color: inherit;
+}
+
+.kb-search-empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  justify-content: center;
+  margin-top: 0.75rem;
 }
 
 @media (max-width: 1050px) {

@@ -456,4 +456,5 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            '稳定排序；仅查当前发布版本未软删块并按今日过滤有效期；结果总数上限 20、pageSize 1～20；返回 '
            'documentId/title/chunkId/section/pageStart/pageEnd/snippet/highlights（片段内码点左闭右开区间且纯文本不返回 '
            'HTML）；未登录 401、非法参数 422、存储不可用 503。证据 tests/test_kb_search.py；离线用户端 608 passed/74 skipped；隔离 PG '
-           '未在本机复跑'})
+           '未在本机复跑；前端交互分支 feat/g4b-kb-search-ui 实现 KbView 全文检索表单/结果/码点安全高亮/筛选分页/迟到响应防护/空态与去智能咨询（证据 '
+           'KbViewSearch.spec.ts 与 highlight.spec.ts；前端全量 29 files/172 passed；CSV 仍 TODO）'})
