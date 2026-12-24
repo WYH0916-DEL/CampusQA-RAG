@@ -146,9 +146,10 @@ async def _insert_chunk(
     content: str,
     section_title: str | None = "第一章 总则",
     page_no: int | None = 1,
-    page_end: int | None = 1,
+    page_end: int | None = None,
     is_deleted: bool = False,
 ) -> int:
+    resolved_page_end = page_end if page_end is not None else page_no
     chunk_id = int(
         await conn.fetchval(
             """
@@ -163,7 +164,7 @@ async def _insert_chunk(
             chunk_index,
             section_title,
             page_no,
-            page_end,
+            resolved_page_end,
             len(content),
             content,
             is_deleted,
@@ -312,6 +313,7 @@ async def chunk_env(
     dept_id = 0
     topic_id = 0
     today = current_business_date()
+    original_store = getattr(app.state, "auth_store", None)
     try:
         async with admin.transaction():
             dept_id = int(
@@ -685,7 +687,7 @@ async def chunk_env(
         monkeypatch.setenv("DATABASE_URL", suite.runtime_url)
         monkeypatch.setenv("JWT_SECRET", _TEST_SECRET)
         get_settings.cache_clear()
-        original_store = app.state.auth_store
+        # original_store 已在 fixture 入口保存
         store = AsyncMock(spec=AuthStore)
         store.resolve.return_value = User(
             id=user_a, username="api030_actor", role="user", nickname="甲"
@@ -729,7 +731,8 @@ async def chunk_env(
             "today": today,
         }
     finally:
-        app.state.auth_store = original_store
+        if original_store is not None:
+            app.state.auth_store = original_store
         app.dependency_overrides.clear()
         get_settings.cache_clear()
         await _cleanup(
