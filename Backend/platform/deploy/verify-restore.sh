@@ -43,9 +43,12 @@ if [ -n "$EXPECTED_REVISION" ]; then
     echo "恢复后迁移版本=$REVISION，期望=$EXPECTED_REVISION" >&2
     exit 3
   fi
+  echo "已按 EXPECTED_REVISION 强校验迁移版本=$REVISION" >&2
 elif [ -z "$REVISION" ]; then
   echo "恢复后 public.alembic_version.version_num 为空" >&2
   exit 3
+else
+  echo "提示：未设置 EXPECTED_REVISION，跳过指定迁移版本强校验（实际恢复迁移版本=$REVISION）" >&2
 fi
 EXTENSIONS="$(psql_val "SELECT string_agg(extname,',' ORDER BY extname) FROM pg_extension WHERE extname IN ('vector','pg_trgm')")"
 if [ "$EXTENSIONS" != "pg_trgm,vector" ]; then

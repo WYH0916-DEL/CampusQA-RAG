@@ -111,3 +111,10 @@ existing_target_cleanup_rc=1 elapsed_seconds=65.5
 - 未在生产/准生产独立主机执行定时备份、异地加密存储、保留周期、PITR/WAL 或 RTO/RPO 压测；并发测试仅证明数据库快照内 dump 与四表清单一致，不替代生产窗口与性能验证。
 - 恢复依赖同版本 `pg_dump/pg_restore/psql`、目标空白库已由 DBA 创建，且集群含相同角色与扩展安装文件；恢复后应用启动与真实问答回归仍需部署环境执行。
 - G5-C 盲测金标复核需要正式封存题集/金标与双人复核材料，目前未提供，不以合成数据冒充。**当前演练不得作为满足完整 NF05 的证据**。接口状态仍按 8.4 保持 `TODO`，任务 `进行中`，跨阶段提前启动准备，待项目负责人确认放行。
+
+
+## 补充说明（PR #15 复核暂缓期整改）
+
+- **放行时间**：按项目负责人要求，本 PR 留到 **2026-12-25 中期检查之后**再合入，G5-C 保持 `进行中`，接口 CSV 保持 `TODO`。
+- **`EXPECTED_REVISION` 默认行为**：代码默认 `EXPECTED_REVISION` 为空时**不会**锁定校验 `0006_feedbacks_quality` 等特定版本，仅校验 `public.alembic_version.version_num` 非空，并在 stderr 打印提示行：`提示：未设置 EXPECTED_REVISION，跳过指定迁移版本强校验（实际恢复迁移版本=...）`；设置非空时才严格比对指定版本（不符 exit 3）。
+- **本地清理 DROP 未完成披露**：本机临时 PostgreSQL 二进制环境（受沙箱补丁限制）执行 `cleanup-restore.sh` 的真实 `DROP DATABASE`（无论 `WITH (FORCE)` 还是普通 `DROP DATABASE`）均报 `could not signal for checkpoint: Operation not permitted` 或挂起超时，因此**本地尚未跑通真实删除隔离库这一步闭环**；已验证非前缀/非法名称拒绝守卫与脚本语法，正常 PG16 环境下的“备份→恢复→核验→真实 DROP 清理”全闭环留待中期后环境具备条件时补跑并贴证据。
