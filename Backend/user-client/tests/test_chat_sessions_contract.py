@@ -156,8 +156,9 @@ def test_openapi_keeps_31_operations_and_fixed_chat_operation_ids() -> None:
 
 
 def test_api_011_mounted_and_scaffold_501_semantics_preserved() -> None:
-    # API-011 已由真实路由替换（OpenAPI 不再声明脚手架 501）；skip_ids 机制对其余未实现契约仍保留 501。
-    # 动态从 OpenAPI 挑选带脚手架 501 响应声明的静态 GET 路径，避免其它 PR 挂载 /profile 等接口后硬编码失效。
+    # API-011 已实现并从 skip_ids 移除，其余未实现契约保持 501。
+    # 动态从 OpenAPI 挑选仍声明 501 响应的静态 GET 路径，避免其他接口
+    # （如 /profile）挂载真实实现后硬编码路径失效。
     from app.modules.chat.ask_schemas import CancelTurnResponse
     from app.modules.chat.ask_service import get_chat_ask_service
 
