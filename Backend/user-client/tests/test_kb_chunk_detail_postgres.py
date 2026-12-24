@@ -313,366 +313,367 @@ async def chunk_env(
     topic_id = 0
     today = current_business_date()
     try:
-        dept_id = int(
-            await admin.fetchval(
-                "INSERT INTO public.departments(name, sort_order, enabled) "
-                "VALUES ($1, 98, true) RETURNING id",
-                f"API030测试部门-{suffix}",
-            )
-        )
-        topic_id = int(
-            await admin.fetchval(
-                "INSERT INTO public.topics(name, sort_order, enabled) "
-                "VALUES ($1, 98, true) RETURNING id",
-                f"API030测试主题-{suffix}",
-            )
-        )
-        for tag in ("a", "b"):
-            uid = int(
+        async with admin.transaction():
+            dept_id = int(
                 await admin.fetchval(
-                    "INSERT INTO public.users(username,password_hash,role,nickname) "
-                    "VALUES ($1,'synthetic','user',$2) RETURNING id",
-                    f"api030_{tag}_{suffix}",
-                    f"API030用户{tag}",
+                    "INSERT INTO public.departments(name, sort_order, enabled) "
+                    "VALUES ($1, 98, true) RETURNING id",
+                    f"API030测试部门-{suffix}",
                 )
             )
-            user_ids.append(uid)
-        user_a, user_b = user_ids
-
-        # 1. DOC_LIVE：线上 v1 可用，候选 v2 processing（主表 status='processing'）
-        doc_live, title_live = await _insert_doc_with_version(
-            admin,
-            title="API030线上缓考办法",
-            dept_id=dept_id,
-            topic_id=topic_id,
-            uploaded_by=user_a,
-            doc_status="processing",
-            current_version=1,
-            candidate_version=2,
-        )
-        doc_ids.append(doc_live)
-        await _insert_version_row_only(
-            admin,
-            document_id=doc_live,
-            version_no=2,
-            title="API030候选v2标题",
-            dept_id=dept_id,
-            topic_id=topic_id,
-            created_by=user_a,
-            status="processing",
-            chunk_count=0,
-        )
-        chunk_a1 = await _insert_chunk(
-            admin,
-            document_id=doc_live,
-            version_no=1,
-            chunk_index=1,
-            content="线上正文：学生因病或因公可申请缓考，须在考试前三天提交申请。",
-            section_title="第一章 缓考条件",
-            page_no=1,
-            page_end=2,
-        )
-        chunk_a2 = await _insert_chunk(
-            admin,
-            document_id=doc_live,
-            version_no=1,
-            chunk_index=2,
-            content="线上正文第二条：缓考申请由教务处审批。",
-            section_title=None,
-            page_no=3,
-            page_end=3,
-        )
-        chunk_a_soft = await _insert_chunk(
-            admin,
-            document_id=doc_live,
-            version_no=1,
-            chunk_index=3,
-            content="即将被软删的旧库正文，绝不应对外暴露。",
-            is_deleted=True,
-        )
-        chunk_v2_cand = await _insert_chunk(
-            admin,
-            document_id=doc_live,
-            version_no=2,
-            chunk_index=1,
-            content="候选v2草稿块正文不应公开",
-        )
-
-        # 2. DOC_VERSIONED：current_version=2，v1 为历史版本
-        doc_ver, title_ver_v1 = await _insert_doc_with_version(
-            admin,
-            title="API030版本演进办法",
-            dept_id=dept_id,
-            topic_id=topic_id,
-            uploaded_by=user_a,
-            current_version=1,
-        )
-        doc_ids.append(doc_ver)
-        await _insert_version_row_only(
-            admin,
-            document_id=doc_ver,
-            version_no=2,
-            title="API030版本演进办法-v2",
-            dept_id=dept_id,
-            topic_id=topic_id,
-            created_by=user_a,
-        )
-        await admin.execute(
-            "UPDATE public.documents SET current_version = 2 WHERE id = $1", doc_ver
-        )
-        chunk_b_v1 = await _insert_chunk(
-            admin,
-            document_id=doc_ver,
-            version_no=1,
-            chunk_index=1,
-            content="v1 历史库正文（不得在新版上下文冒充）",
-            page_no=2,
-        )
-        chunk_b_v2 = await _insert_chunk(
-            admin,
-            document_id=doc_ver,
-            version_no=2,
-            chunk_index=1,
-            content="v2 全新政策正文内容",
-            page_no=2,
-        )
-
-        # 3. DOC_DISABLED 与 DOC_EXPIRED
-        doc_disabled, title_disabled = await _insert_doc_with_version(
-            admin,
-            title="API030已停用政策",
-            dept_id=dept_id,
-            topic_id=topic_id,
-            uploaded_by=user_a,
-            publish_status="disabled",
-        )
-        doc_ids.append(doc_disabled)
-        chunk_dis = await _insert_chunk(
-            admin,
-            document_id=doc_disabled,
-            version_no=1,
-            chunk_index=1,
-            content="停用文档库正文不可见",
-        )
-
-        doc_expired, _ = await _insert_doc_with_version(
-            admin,
-            title="API030已过期政策",
-            dept_id=dept_id,
-            topic_id=topic_id,
-            uploaded_by=user_a,
-            valid_from=today - timedelta(days=100),
-            valid_to=today - timedelta(days=1),
-        )
-        doc_ids.append(doc_expired)
-        chunk_exp = await _insert_chunk(
-            admin,
-            document_id=doc_expired,
-            version_no=1,
-            chunk_index=1,
-            content="过期政策正文",
-        )
-
-        # 4. DOC_PURGE：用于 PG-07 物理 DELETE 测试 FK SET NULL
-        doc_purge, title_purge = await _insert_doc_with_version(
-            admin,
-            title="API030待物理清理政策",
-            dept_id=dept_id,
-            topic_id=topic_id,
-            uploaded_by=user_a,
-        )
-        doc_ids.append(doc_purge)
-        chunk_purge = await _insert_chunk(
-            admin,
-            document_id=doc_purge,
-            version_no=1,
-            chunk_index=1,
-            content="待物理清理的库正文",
-            page_no=5,
-        )
-
-        # 会话与引用快照
-        s_a = int(
-            await admin.fetchval(
-                "INSERT INTO public.chat_sessions(user_id, title) VALUES ($1, $2) RETURNING id",
-                user_a,
-                "甲的问答",
+            topic_id = int(
+                await admin.fetchval(
+                    "INSERT INTO public.topics(name, sort_order, enabled) "
+                    "VALUES ($1, 98, true) RETURNING id",
+                    f"API030测试主题-{suffix}",
+                )
             )
-        )
-        _, cits_a = await _insert_turn_with_citations(
-            admin,
-            session_id=s_a,
-            seq_user=1,
-            question="缓考怎么办？",
-            citations=[
-                {
-                    "chunk_id": chunk_a1,
-                    "document_id": doc_live,
-                    "version_no": 1,
-                    "doc_title": title_live,
-                    "section_title": "第一章 缓考条件",
-                    "page_no": 1,
-                    "page_end": 2,
-                    "excerpt": "学生因病或因公可申请缓考，须提前三天。",
-                    "score": 0.92,
-                },
-                {
-                    "chunk_id": chunk_a_soft,
-                    "document_id": doc_live,
-                    "version_no": 1,
-                    "doc_title": title_live,
-                    "section_title": None,
-                    "page_no": 4,
-                    "page_end": 4,
-                    "excerpt": "软删块对应的保留摘录快照。",
-                },
-            ],
-        )
-        # 同会话第二轮放多块引用（版本旧块、超期块、停用块、清理块）便于分场景断言
-        _, cits_a2 = await _insert_turn_with_citations(
-            admin,
-            session_id=s_a,
-            seq_user=3,
-            question="旧版政策与清理测试",
-            citations=[
-                {
-                    "chunk_id": chunk_b_v1,
-                    "document_id": doc_ver,
-                    "version_no": 1,
-                    "doc_title": title_ver_v1,
-                    "section_title": "旧版条款",
-                    "page_no": 2,
-                    "page_end": 2,
-                    "excerpt": "v1 历史保留摘录片段",
-                    "score": 0.77,
-                },
-                {
-                    "chunk_id": chunk_a2,
-                    "document_id": doc_live,
-                    "version_no": 1,
-                    "doc_title": title_live,
-                    "section_title": None,
-                    "page_no": 3,
-                    "page_end": 3,
-                    "excerpt": "超365天的旧引用摘录",
-                },
-            ],
-        )
-        cit_ver_b1, cit_expired_row = cits_a2
-        # 单独为过期快照改插入时间（用新建一条独立消息避免多行 created_at 同批影响）
-        _, cits_old = await _insert_turn_with_citations(
-            admin,
-            session_id=s_a,
-            seq_user=5,
-            question="过期快照专项",
-            citations=[
-                {
-                    "chunk_id": chunk_a2,
-                    "document_id": doc_live,
-                    "version_no": 1,
-                    "doc_title": title_live,
-                    "section_title": None,
-                    "page_no": 3,
-                    "page_end": 3,
-                    "excerpt": "超过365天保留期的历史摘录",
-                }
-            ],
-            created_at_offset_days=366,
-        )
-        cit_older_than_365 = cits_old[0]
+            for tag in ("a", "b"):
+                uid = int(
+                    await admin.fetchval(
+                        "INSERT INTO public.users(username,password_hash,role,nickname) "
+                        "VALUES ($1,'synthetic','user',$2) RETURNING id",
+                        f"api030_{tag}_{suffix}",
+                        f"API030用户{tag}",
+                    )
+                )
+                user_ids.append(uid)
+            user_a, user_b = user_ids
 
-        _, cits_dis_purge = await _insert_turn_with_citations(
-            admin,
-            session_id=s_a,
-            seq_user=7,
-            question="停用与物理清理",
-            citations=[
-                {
-                    "chunk_id": chunk_dis,
-                    "document_id": doc_disabled,
-                    "version_no": 1,
-                    "doc_title": title_disabled,
-                    "section_title": "停用条款",
-                    "page_no": 1,
-                    "page_end": 1,
-                    "excerpt": "文档停用前保留的引用摘录",
-                },
-                {
-                    "chunk_id": chunk_purge,
-                    "document_id": doc_purge,
-                    "version_no": 1,
-                    "doc_title": title_purge,
-                    "section_title": "清理条款",
-                    "page_no": 5,
-                    "page_end": 5,
-                    "excerpt": "物理清理后仍保留的引用片段",
-                },
-            ],
-        )
-        cit_dis, cit_purge = cits_dis_purge
-
-        # 拒答消息（无引用）所在会话与用户 B 的私有引用
-        _, _ = await _insert_turn_with_citations(
-            admin,
-            session_id=s_a,
-            seq_user=9,
-            question="无关拒答问题",
-            citations=[],
-            outcome="refused",
-        )
-        s_b = int(
-            await admin.fetchval(
-                "INSERT INTO public.chat_sessions(user_id, title) VALUES ($1, $2) RETURNING id",
-                user_b,
-                "乙的问答",
+            # 1. DOC_LIVE：线上 v1 可用，候选 v2 processing（主表 status='processing'）
+            doc_live, title_live = await _insert_doc_with_version(
+                admin,
+                title="API030线上缓考办法",
+                dept_id=dept_id,
+                topic_id=topic_id,
+                uploaded_by=user_a,
+                doc_status="processing",
+                current_version=1,
+                candidate_version=2,
             )
-        )
-        _, cits_b = await _insert_turn_with_citations(
-            admin,
-            session_id=s_b,
-            seq_user=1,
-            question="乙的私有引用",
-            citations=[
-                {
-                    "chunk_id": chunk_a2,
-                    "document_id": doc_live,
-                    "version_no": 1,
-                    "doc_title": title_live,
-                    "excerpt": "乙的引用摘录",
-                }
-            ],
-        )
-        cit_of_b = cits_b[0]
-
-        # 已软删会话中的引用
-        s_deleted = int(
-            await admin.fetchval(
-                "INSERT INTO public.chat_sessions(user_id, title) VALUES ($1, '甲已删会话') "
-                "RETURNING id",
-                user_a,
+            doc_ids.append(doc_live)
+            await _insert_version_row_only(
+                admin,
+                document_id=doc_live,
+                version_no=2,
+                title="API030候选v2标题",
+                dept_id=dept_id,
+                topic_id=topic_id,
+                created_by=user_a,
+                status="processing",
+                chunk_count=0,
             )
-        )
-        _, cits_del_s = await _insert_turn_with_citations(
-            admin,
-            session_id=s_deleted,
-            seq_user=1,
-            question="已删会话里的提问",
-            citations=[
-                {
-                    "chunk_id": chunk_a1,
-                    "document_id": doc_live,
-                    "version_no": 1,
-                    "doc_title": title_live,
-                    "excerpt": "已删会话里的引用摘录",
-                }
-            ],
-        )
-        cit_in_deleted_session = cits_del_s[0]
-        await admin.execute(
-            "UPDATE public.chat_sessions SET is_deleted = true, deleted_at = statement_timestamp() "
-            "WHERE id = $1",
-            s_deleted,
-        )
+            chunk_a1 = await _insert_chunk(
+                admin,
+                document_id=doc_live,
+                version_no=1,
+                chunk_index=1,
+                content="线上正文：学生因病或因公可申请缓考，须在考试前三天提交申请。",
+                section_title="第一章 缓考条件",
+                page_no=1,
+                page_end=2,
+            )
+            chunk_a2 = await _insert_chunk(
+                admin,
+                document_id=doc_live,
+                version_no=1,
+                chunk_index=2,
+                content="线上正文第二条：缓考申请由教务处审批。",
+                section_title=None,
+                page_no=3,
+                page_end=3,
+            )
+            chunk_a_soft = await _insert_chunk(
+                admin,
+                document_id=doc_live,
+                version_no=1,
+                chunk_index=3,
+                content="即将被软删的旧库正文，绝不应对外暴露。",
+                is_deleted=True,
+            )
+            chunk_v2_cand = await _insert_chunk(
+                admin,
+                document_id=doc_live,
+                version_no=2,
+                chunk_index=1,
+                content="候选v2草稿块正文不应公开",
+            )
+
+            # 2. DOC_VERSIONED：current_version=2，v1 为历史版本
+            doc_ver, title_ver_v1 = await _insert_doc_with_version(
+                admin,
+                title="API030版本演进办法",
+                dept_id=dept_id,
+                topic_id=topic_id,
+                uploaded_by=user_a,
+                current_version=1,
+            )
+            doc_ids.append(doc_ver)
+            await _insert_version_row_only(
+                admin,
+                document_id=doc_ver,
+                version_no=2,
+                title="API030版本演进办法-v2",
+                dept_id=dept_id,
+                topic_id=topic_id,
+                created_by=user_a,
+            )
+            await admin.execute(
+                "UPDATE public.documents SET current_version = 2 WHERE id = $1", doc_ver
+            )
+            chunk_b_v1 = await _insert_chunk(
+                admin,
+                document_id=doc_ver,
+                version_no=1,
+                chunk_index=1,
+                content="v1 历史库正文（不得在新版上下文冒充）",
+                page_no=2,
+            )
+            chunk_b_v2 = await _insert_chunk(
+                admin,
+                document_id=doc_ver,
+                version_no=2,
+                chunk_index=1,
+                content="v2 全新政策正文内容",
+                page_no=2,
+            )
+
+            # 3. DOC_DISABLED 与 DOC_EXPIRED
+            doc_disabled, title_disabled = await _insert_doc_with_version(
+                admin,
+                title="API030已停用政策",
+                dept_id=dept_id,
+                topic_id=topic_id,
+                uploaded_by=user_a,
+                publish_status="disabled",
+            )
+            doc_ids.append(doc_disabled)
+            chunk_dis = await _insert_chunk(
+                admin,
+                document_id=doc_disabled,
+                version_no=1,
+                chunk_index=1,
+                content="停用文档库正文不可见",
+            )
+
+            doc_expired, _ = await _insert_doc_with_version(
+                admin,
+                title="API030已过期政策",
+                dept_id=dept_id,
+                topic_id=topic_id,
+                uploaded_by=user_a,
+                valid_from=today - timedelta(days=100),
+                valid_to=today - timedelta(days=1),
+            )
+            doc_ids.append(doc_expired)
+            chunk_exp = await _insert_chunk(
+                admin,
+                document_id=doc_expired,
+                version_no=1,
+                chunk_index=1,
+                content="过期政策正文",
+            )
+
+            # 4. DOC_PURGE：用于 PG-07 物理 DELETE 测试 FK SET NULL
+            doc_purge, title_purge = await _insert_doc_with_version(
+                admin,
+                title="API030待物理清理政策",
+                dept_id=dept_id,
+                topic_id=topic_id,
+                uploaded_by=user_a,
+            )
+            doc_ids.append(doc_purge)
+            chunk_purge = await _insert_chunk(
+                admin,
+                document_id=doc_purge,
+                version_no=1,
+                chunk_index=1,
+                content="待物理清理的库正文",
+                page_no=5,
+            )
+
+            # 会话与引用快照
+            s_a = int(
+                await admin.fetchval(
+                    "INSERT INTO public.chat_sessions(user_id, title) VALUES ($1, $2) RETURNING id",
+                    user_a,
+                    "甲的问答",
+                )
+            )
+            _, cits_a = await _insert_turn_with_citations(
+                admin,
+                session_id=s_a,
+                seq_user=1,
+                question="缓考怎么办？",
+                citations=[
+                    {
+                        "chunk_id": chunk_a1,
+                        "document_id": doc_live,
+                        "version_no": 1,
+                        "doc_title": title_live,
+                        "section_title": "第一章 缓考条件",
+                        "page_no": 1,
+                        "page_end": 2,
+                        "excerpt": "学生因病或因公可申请缓考，须提前三天。",
+                        "score": 0.92,
+                    },
+                    {
+                        "chunk_id": chunk_a_soft,
+                        "document_id": doc_live,
+                        "version_no": 1,
+                        "doc_title": title_live,
+                        "section_title": None,
+                        "page_no": 4,
+                        "page_end": 4,
+                        "excerpt": "软删块对应的保留摘录快照。",
+                    },
+                ],
+            )
+            # 同会话第二轮放多块引用（版本旧块、超期块、停用块、清理块）便于分场景断言
+            _, cits_a2 = await _insert_turn_with_citations(
+                admin,
+                session_id=s_a,
+                seq_user=3,
+                question="旧版政策与清理测试",
+                citations=[
+                    {
+                        "chunk_id": chunk_b_v1,
+                        "document_id": doc_ver,
+                        "version_no": 1,
+                        "doc_title": title_ver_v1,
+                        "section_title": "旧版条款",
+                        "page_no": 2,
+                        "page_end": 2,
+                        "excerpt": "v1 历史保留摘录片段",
+                        "score": 0.77,
+                    },
+                    {
+                        "chunk_id": chunk_a2,
+                        "document_id": doc_live,
+                        "version_no": 1,
+                        "doc_title": title_live,
+                        "section_title": None,
+                        "page_no": 3,
+                        "page_end": 3,
+                        "excerpt": "超365天的旧引用摘录",
+                    },
+                ],
+            )
+            cit_ver_b1, cit_expired_row = cits_a2
+            # 单独为过期快照改插入时间（用新建一条独立消息避免多行 created_at 同批影响）
+            _, cits_old = await _insert_turn_with_citations(
+                admin,
+                session_id=s_a,
+                seq_user=5,
+                question="过期快照专项",
+                citations=[
+                    {
+                        "chunk_id": chunk_a2,
+                        "document_id": doc_live,
+                        "version_no": 1,
+                        "doc_title": title_live,
+                        "section_title": None,
+                        "page_no": 3,
+                        "page_end": 3,
+                        "excerpt": "超过365天保留期的历史摘录",
+                    }
+                ],
+                created_at_offset_days=366,
+            )
+            cit_older_than_365 = cits_old[0]
+
+            _, cits_dis_purge = await _insert_turn_with_citations(
+                admin,
+                session_id=s_a,
+                seq_user=7,
+                question="停用与物理清理",
+                citations=[
+                    {
+                        "chunk_id": chunk_dis,
+                        "document_id": doc_disabled,
+                        "version_no": 1,
+                        "doc_title": title_disabled,
+                        "section_title": "停用条款",
+                        "page_no": 1,
+                        "page_end": 1,
+                        "excerpt": "文档停用前保留的引用摘录",
+                    },
+                    {
+                        "chunk_id": chunk_purge,
+                        "document_id": doc_purge,
+                        "version_no": 1,
+                        "doc_title": title_purge,
+                        "section_title": "清理条款",
+                        "page_no": 5,
+                        "page_end": 5,
+                        "excerpt": "物理清理后仍保留的引用片段",
+                    },
+                ],
+            )
+            cit_dis, cit_purge = cits_dis_purge
+
+            # 拒答消息（无引用）所在会话与用户 B 的私有引用
+            _, _ = await _insert_turn_with_citations(
+                admin,
+                session_id=s_a,
+                seq_user=9,
+                question="无关拒答问题",
+                citations=[],
+                outcome="refused",
+            )
+            s_b = int(
+                await admin.fetchval(
+                    "INSERT INTO public.chat_sessions(user_id, title) VALUES ($1, $2) RETURNING id",
+                    user_b,
+                    "乙的问答",
+                )
+            )
+            _, cits_b = await _insert_turn_with_citations(
+                admin,
+                session_id=s_b,
+                seq_user=1,
+                question="乙的私有引用",
+                citations=[
+                    {
+                        "chunk_id": chunk_a2,
+                        "document_id": doc_live,
+                        "version_no": 1,
+                        "doc_title": title_live,
+                        "excerpt": "乙的引用摘录",
+                    }
+                ],
+            )
+            cit_of_b = cits_b[0]
+
+            # 已软删会话中的引用
+            s_deleted = int(
+                await admin.fetchval(
+                    "INSERT INTO public.chat_sessions(user_id, title) VALUES ($1, '甲已删会话') "
+                    "RETURNING id",
+                    user_a,
+                )
+            )
+            _, cits_del_s = await _insert_turn_with_citations(
+                admin,
+                session_id=s_deleted,
+                seq_user=1,
+                question="已删会话里的提问",
+                citations=[
+                    {
+                        "chunk_id": chunk_a1,
+                        "document_id": doc_live,
+                        "version_no": 1,
+                        "doc_title": title_live,
+                        "excerpt": "已删会话里的引用摘录",
+                    }
+                ],
+            )
+            cit_in_deleted_session = cits_del_s[0]
+            await admin.execute(
+                "UPDATE public.chat_sessions SET is_deleted = true, "
+                "deleted_at = statement_timestamp() WHERE id = $1",
+                s_deleted,
+            )
 
         # 真实验证业务运行角色为 campusqa_app
         verify_conn = await asyncpg.connect(normalize_database_url(suite.runtime_url), timeout=10)
