@@ -1,0 +1,450 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { setActiveToken } from '@/api/http'
+import { useAuthStore } from '@/stores/auth'
+import ChatView from '@/views/user/ChatView.vue'
+
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ params: { sessionId: '101' }, query: {} }),
+  useRouter: () => ({ push: vi.fn() }),
+}))
+
+vi.mock('element-plus', () => ({
+  ElMessageBox: { confirm: vi.fn(), alert: vi.fn() },
+  ElMessage: Object.assign(vi.fn(), {
+    success: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+    error: vi.fn(),
+  }),
+}))
+
+// 将 ChatView 显式传入的轮询常量缩到毫秒级，使组件测试用真实定时器也能毫秒级完成多轮轮询。
+vi.mock('@/api/chatRecovery', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/chatRecovery')>()
+  return {
+    ...actual,
+    DEFAULT_POLL_INTERVAL_MS: 5,
+    DISCONNECT_POLL_MAX_ATTEMPTS: 4,
+    DUPLICATE_POLL_INTERVAL_MS: 5,
+    DUPLICATE_POLL_MAX_ATTEMPTS: 8,
+  }
+})
+
+interface StreamHandle {
+  push: (frame: string) => void
+  close: () => void
+  isCancelled: () => boolean
+}
+
+function makeSseStream(): { response: Response; handle: StreamHandle } {
+  let ctrl: ReadableStreamDefaultController<Uint8Array> | null = null
+  let cancelled = false
+  const encoder = new TextEncoder()
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      ctrl = controller
+    },
+  })
+  const handle: StreamHandle = {
+    push(frame) {
+      if (!ctrl) return
+      try {
+        ctrl.enqueue(encoder.encode(frame))
+      } catch {
+        // 已关闭/取消后忽略迟到分片
+      }
+    },
+    close() {
+      if (!ctrl) return
+      try {
+        ctrl.close()
+      } catch {
+        // 忽略重复 close
+      }
+    },
+    isCancelled: () => cancelled,
+  }
+  // 当 streamSse 的 signal abort 时模拟浏览器终止读取。
+  currentFetchSignal?.addEventListener(
+    'abort',
+    () => {
+      cancelled = true
+      handle.close()
+    },
+    { once: true },
+  )
+  return { response: new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }), handle }
+}
+
+let currentFetchSignal: AbortSignal | null = null
+
+function sse(name: string, data: Record<string, unknown>): string {
+  return `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`
+}
+
+function serverMsg(overrides: Record<string, unknown> = {}) {
+  return {
+    id: '800',
+    role: 'assistant',
+    content: '服务端已保存正文',
+    status: 'cancelled',
+    outcome: null,
+    errorCode: null,
+    citations: [],
+    createdAt: '2026-12-24T10:00:00+08:00',
+    clientRequestId: 'crid-placeholder',
+    ...overrides,
+  }
+}
+
+interface Harness {
+  askBodies: Array<Record<string, unknown>>
+  cancelBodies: Array<Record<string, unknown>>
+  keyQueries: number
+  streams: StreamHandle[]
+}
+
+function mountChat(overrides: {
+  onAsk?: (body: Record<string, unknown>, signal: AbortSignal | undefined) => Response
+  onCancel?: (body: Record<string, unknown>) => Response
+  onKeyHistory?: (crid: string) => unknown
+  initialItems?: unknown[]
+}) {
+  const h: Harness = { askBodies: [], cancelBodies: [], keyQueries: 0, streams: [] }
+
+  const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost')
+    const method = (init?.method ?? 'GET').toUpperCase()
+
+    if (method === 'POST' && url.pathname === '/api/v1/chat/sessions') {
+      return Response.json({
+        id: '101',
+        title: '蓝桥奖怎么申请',
+        isPinned: false,
+        revision: 1,
+        createdAt: '2026-12-24T10:00:00+08:00',
+        updatedAt: '2026-12-24T10:00:00+08:00',
+      }, { status: 201 })
+    }
+    if (method === 'POST' && url.pathname === '/api/v1/chat/sessions/101/messages') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      h.askBodies.push(body)
+      currentFetchSignal = (init?.signal as AbortSignal | undefined) ?? null
+      if (overrides.onAsk) return overrides.onAsk(body, currentFetchSignal)
+      const { response, handle } = makeSseStream()
+      h.streams.push(handle)
+      // 把当前 signal 绑到 handle：在 abort 时关闭流
+      currentFetchSignal?.addEventListener('abort', () => handle.close(), { once: true })
+      return response
+    }
+    if (method === 'POST' && url.pathname === '/api/v1/chat/sessions/101/cancel') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      h.cancelBodies.push(body)
+      if (overrides.onCancel) return overrides.onCancel(body)
+      return Response.json({ messageId: '800', status: 'cancelled' })
+    }
+    if (method === 'GET' && url.pathname === '/api/v1/chat/sessions/101/messages') {
+      if (url.searchParams.has('clientRequestId')) {
+        h.keyQueries += 1
+        const crid = url.searchParams.get('clientRequestId') ?? ''
+        const payload = overrides.onKeyHistory ? overrides.onKeyHistory(crid) : { items: [] }
+        return Response.json(payload)
+      }
+      return Response.json({ items: overrides.initialItems ?? [], page: 1, pageSize: 20, total: (overrides.initialItems ?? []).length })
+    }
+    return Response.json({ items: [] })
+  })
+
+  vi.stubGlobal('fetch', fetchMock)
+  const pinia = createPinia()
+  const authStore = useAuthStore(pinia)
+  authStore.preview = false
+  authStore.user = { id: '1', username: 'student1', role: 'user', nickname: '学生' }
+  const wrapper = mount(ChatView, {
+    global: { plugins: [pinia], stubs: { RouterLink: true } },
+  })
+  return { wrapper, h }
+}
+
+async function startQuestion(wrapper: ReturnType<typeof mount>) {
+  for (let i = 0; i < 5; i += 1) await flushPromises()
+  await wrapper.get('textarea.composer__input').setValue('蓝桥奖怎么申请')
+  await wrapper.get('form.composer').trigger('submit')
+  await flushPromises()
+}
+
+let hadScrollTo = false
+let prevScrollTo: unknown
+
+beforeEach(() => {
+  hadScrollTo = 'scrollTo' in Element.prototype
+  prevScrollTo = (Element.prototype as unknown as Record<string, unknown>).scrollTo
+  Object.defineProperty(Element.prototype, 'scrollTo', { configurable: true, writable: true, value: vi.fn() })
+  localStorage.clear()
+  localStorage.setItem('campusqa.accessToken', 'test-token')
+  localStorage.setItem('campusqa.user', JSON.stringify({ id: '1', username: 'student1', role: 'user', nickname: '学生' }))
+  setActiveToken('test-token')
+})
+
+afterEach(() => {
+  if (hadScrollTo) {
+    Object.defineProperty(Element.prototype, 'scrollTo', { configurable: true, writable: true, value: prevScrollTo })
+  } else {
+    delete (Element.prototype as unknown as Record<string, unknown>).scrollTo
+  }
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  setActiveToken(null)
+  localStorage.clear()
+})
+
+describe('ChatView 取消与断流恢复联调', () => {
+  test('点击停止按钮调用 API-011 并用权威历史收敛气泡（citations 清空、id 收敛）', async () => {
+    let capturedCrid = ''
+    const { wrapper, h } = mountChat({
+      onAsk: (body) => {
+        capturedCrid = String(body.clientRequestId)
+        const { response, handle } = makeSseStream()
+        currentFetchSignal?.addEventListener('abort', () => handle.close(), { once: true })
+        setTimeout(() => {
+          handle.push(sse('stage', { stage: 'generate', ts: 1 }))
+          handle.push(sse('token', { delta: '先展示半句' }))
+        }, 5)
+        return response
+      },
+      onKeyHistory: (crid) => ({
+        items: [
+          serverMsg({ id: '799', role: 'user', status: 'done', content: '蓝桥奖怎么申请' }),
+          serverMsg({
+            id: '800',
+            status: 'cancelled',
+            content: '服务端已保存的验证片段',
+            outcome: null,
+            errorCode: null,
+            citations: [],
+          }),
+        ].map((it) => ({ ...it, clientRequestId: crid || capturedCrid })),
+      }),
+    })
+    try {
+      await flushPromises()
+      await startQuestion(wrapper)
+      await new Promise((r) => setTimeout(r, 20))
+      await flushPromises()
+
+      const stopBtn = wrapper.get('button.composer__send.btn-soft')
+      await stopBtn.trigger('click')
+      await flushPromises()
+      await new Promise((r) => setTimeout(r, 30))
+      await flushPromises()
+
+      expect(h.cancelBodies).toHaveLength(1)
+      expect(h.cancelBodies[0]?.clientRequestId).toBe(capturedCrid)
+      expect(h.askBodies).toHaveLength(1) // 绝不重发 POST
+
+      const text = wrapper.text()
+      expect(text).toContain('已停止生成')
+      expect(text).toContain('服务端已保存的验证片段')
+      expect(text).not.toContain('服务端未确认受理')
+      // 取消后显示复制等 done 操作按钮消失（cancelled 不允许投票/复制成功框）
+      expect(wrapper.find('.message-actions').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test('取消与完成 done 竞争：/cancel 返回 done 时气泡收敛为完整 done 而非误标已停止', async () => {
+    const { wrapper } = mountChat({
+      onAsk: () => {
+        const { response, handle } = makeSseStream()
+        currentFetchSignal?.addEventListener('abort', () => handle.close(), { once: true })
+        setTimeout(() => handle.push(sse('token', { delta: '部分前缀' })), 5)
+        return response
+      },
+      onCancel: () => Response.json({ messageId: '881', status: 'done' }),
+      onKeyHistory: (crid) => ({
+        items: [
+          serverMsg({ id: '798', role: 'user', status: 'done', content: '蓝桥奖怎么申请' }),
+          serverMsg({
+            id: '881',
+            status: 'done',
+            content: '服务端已完整生成的答案[1]',
+            outcome: 'answered',
+            citations: [{ rank: 1, citationId: 'c-1', documentId: '7', chunkId: '9', versionNo: 1, docTitle: '办法' }],
+          }),
+        ].map((it) => ({ ...it, clientRequestId: crid })),
+      }),
+    })
+    try {
+      await flushPromises()
+      await startQuestion(wrapper)
+      await new Promise((r) => setTimeout(r, 20))
+      await flushPromises()
+      await wrapper.get('button.composer__send.btn-soft').trigger('click')
+      await new Promise((r) => setTimeout(r, 30))
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('服务端已完整生成的答案[1]')
+      expect(wrapper.find('.message-actions').exists()).toBe(true) // status=done 操作区可见
+      expect(wrapper.findAll('.chip').some((c) => c.text() === '已停止生成')).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test('SSE 提前 EOF 无终态时轮询至服务端 cancelled，不自动重发也不误报 STREAM_INTERRUPTED', async () => {
+    let pollCount = 0
+    const { wrapper, h } = mountChat({
+      onAsk: () => {
+        const { response, handle } = makeSseStream()
+        setTimeout(() => {
+          handle.push(sse('token', { delta: '已落库前半句' }))
+          handle.close() // 模拟代理提前断流 EOF，无 done/error
+        }, 5)
+        return response
+      },
+      onKeyHistory: (crid) => {
+        pollCount += 1
+        const settled = pollCount >= 2
+        return {
+          items: [
+            serverMsg({ id: '700', role: 'user', status: 'done', content: '蓝桥奖怎么申请' }),
+            serverMsg({
+              id: '701',
+              status: settled ? 'cancelled' : 'streaming',
+              content: '已落库前半句',
+              outcome: null,
+              errorCode: null,
+              citations: [],
+            }),
+          ].map((it) => ({ ...it, clientRequestId: crid })),
+        }
+      },
+    })
+    try {
+      await flushPromises()
+      await startQuestion(wrapper)
+      await new Promise((r) => setTimeout(r, 80))
+      await flushPromises()
+
+      expect(h.askBodies).toHaveLength(1)
+      expect(pollCount).toBeGreaterThanOrEqual(2)
+      expect(wrapper.text()).toContain('已停止生成')
+      expect(wrapper.text()).not.toContain('STREAM_INTERRUPTED')
+      expect(wrapper.text()).toContain('已落库前半句')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test('SSE 提前 EOF 但服务端已提交 done 时直接显示完整成功答案（AC-U02-04）', async () => {
+    const { wrapper, h } = mountChat({
+      onAsk: () => {
+        const { response, handle } = makeSseStream()
+        setTimeout(() => handle.close(), 5)
+        return response
+      },
+      onKeyHistory: (crid) => ({
+        items: [
+          serverMsg({ id: '600', role: 'user', status: 'done', content: '蓝桥奖怎么申请' }),
+          serverMsg({ id: '601', status: 'done', content: '完整落库答案[1]', outcome: 'answered' }),
+        ].map((it) => ({ ...it, clientRequestId: crid })),
+      }),
+    })
+    try {
+      await flushPromises()
+      await startQuestion(wrapper)
+      await new Promise((r) => setTimeout(r, 50))
+      await flushPromises()
+
+      expect(h.askBodies).toHaveLength(1)
+      expect(wrapper.text()).toContain('完整落库答案[1]')
+      expect(wrapper.find('.message-actions').exists()).toBe(true)
+      expect(wrapper.text()).not.toContain('STREAM_INTERRUPTED')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test('轮询超预算仍 streaming 时不伪造 done，提供手动刷新按钮并在服务端终态后收敛', async () => {
+    let manualRefreshDone = false
+    const { wrapper, h } = mountChat({
+      onAsk: () => {
+        const { response, handle } = makeSseStream()
+        setTimeout(() => handle.close(), 5)
+        return response
+      },
+      onKeyHistory: (crid) => ({
+        items: [
+          serverMsg({ id: '500', role: 'user', status: 'done', content: '蓝桥奖怎么申请' }),
+          serverMsg({
+            id: '501',
+            status: manualRefreshDone ? 'done' : 'streaming',
+            content: manualRefreshDone ? '后台最终完成答案' : '仍在后台收尾',
+            outcome: manualRefreshDone ? 'answered' : null,
+          }),
+        ].map((it) => ({ ...it, clientRequestId: crid })),
+      }),
+    })
+    try {
+      await flushPromises()
+      await startQuestion(wrapper)
+      // DISCONNECT_POLL_MAX_ATTEMPTS=4 × 5ms + 请求耗时，约 100ms 内耗尽预算
+      await new Promise((r) => setTimeout(r, 200))
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('立即刷新状态')
+      expect(wrapper.text()).not.toContain('后台最终完成答案')
+      expect(h.askBodies).toHaveLength(1)
+
+      manualRefreshDone = true
+      const refreshBtn = wrapper.findAll('button.text-button').find((b) => b.text() === '立即刷新状态')
+      expect(refreshBtn).toBeDefined()
+      await refreshBtn!.trigger('click')
+      await new Promise((r) => setTimeout(r, 50))
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('后台最终完成答案')
+      expect(wrapper.text()).not.toContain('立即刷新状态')
+      expect(h.askBodies).toHaveLength(1)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test('收到 409 DUPLICATE_REQUEST 时按原 clientRequestId 收敛原轮结果且不重发 POST', async () => {
+    const { wrapper, h } = mountChat({
+      onAsk: () =>
+        Response.json(
+          {
+            code: 'DUPLICATE_REQUEST',
+            message: '该提问已受理',
+            requestId: 'r-dup',
+            details: { messageId: '910', status: 'done' },
+          },
+          { status: 409 },
+        ),
+      onKeyHistory: (crid) => ({
+        items: [
+          serverMsg({ id: '909', role: 'user', status: 'done', content: '蓝桥奖怎么申请' }),
+          serverMsg({ id: '910', status: 'done', content: '原轮已生成的完整答案', outcome: 'answered' }),
+        ].map((it) => ({ ...it, clientRequestId: crid })),
+      }),
+    })
+    try {
+      await flushPromises()
+      await startQuestion(wrapper)
+      await new Promise((r) => setTimeout(r, 50))
+      await flushPromises()
+
+      expect(h.askBodies).toHaveLength(1)
+      expect(wrapper.text()).toContain('原轮已生成的完整答案')
+      expect(wrapper.text()).not.toContain('发送提问')
+      expect(wrapper.find('.message-actions').exists()).toBe(true)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+})

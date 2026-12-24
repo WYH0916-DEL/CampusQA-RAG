@@ -36,6 +36,7 @@ from app.modules.chat.ask_schemas import (
     SSE_HEARTBEAT_INTERVAL_SECONDS,
     STALE_STREAM_TIMEOUT_SECONDS,
     AskRequest,
+    CancelTurnResponse,
 )
 from app.modules.chat.repository import citation_from_row, make_auto_title
 from app.modules.chat.sse import (
@@ -83,6 +84,7 @@ UNSUPPORTED_REPLY = (
 )
 ERROR_LLM_MESSAGE = "模型生成服务暂不可用，本次回答未完成。"
 ERROR_TECH_MESSAGE = "问答服务依赖暂时异常，本次回答未完成，请稍后重试。"
+CANCEL_LOCAL_GRACE_SECONDS = 1.5
 MODEL_UNAVAILABLE_MESSAGE = "模型生成服务暂不可用"
 
 
@@ -101,6 +103,9 @@ class ActiveTurnRegistry:
 
     def done_event(self, assistant_id: int) -> asyncio.Event | None:
         return self._done_events.get(assistant_id)
+
+    def is_active(self, assistant_id: int) -> bool:
+        return assistant_id in self._cancel_events
 
     def request_cancel(self, assistant_id: int) -> bool:
         ev = self._cancel_events.get(assistant_id)
@@ -468,48 +473,77 @@ class ChatAskService:
 
         return self._registry.request_cancel(assistant_id)
 
-    async def cancel_by_client_request(
+    async def cancel_turn(
         self, *, session_id: int, user_id: int, client_request_id: str
-    ) -> dict[str, Any] | None:
-        """内部取消协作方法（API-011 下期可直接包装为 HTTP 路由）。"""
+    ) -> CancelTurnResponse:
+        """API-011 取消协议：不依赖模型可用性；本进程信号优先、DB 条件 CAS 收敛后返回终态。"""
 
+        # Tx1：会话行锁内做归属、软删与轮次存在性检查（只读，退出即释放连接与锁）。
         async with repository._chat_db(self._settings) as conn:
             locked = await repository.lock_owned_session(
                 conn, session_id=session_id, user_id=user_id
             )
             if locked is None:
-                return None
+                raise AppError(404, "NOT_FOUND", "会话不存在")
             row = await ask_repository.find_by_client_request(
                 conn, session_id=session_id, client_request_id=client_request_id
             )
             if row is None or row["assistant_id"] is None:
-                return {"status": "not_found", "messageId": None}
+                raise AppError(404, "NOT_FOUND", "该提问轮次不存在")
+            assistant_id = int(row["assistant_id"])
+            initial_status = str(row["assistant_status"])
 
-        aid = int(row["assistant_id"])
-        done_ev = self._registry.done_event(aid)
-        self._registry.request_cancel(aid)
-        if done_ev is not None:
-            try:
-                async with asyncio.timeout(3.0):
-                    await done_ev.wait()
-            except TimeoutError:
-                pass
+        # 已处于终态：幂等返回真实状态，不发取消信号以免干扰已提交 done 的 SSE 帧下发。
+        if initial_status != "streaming":
+            return CancelTurnResponse(message_id=str(assistant_id), status=initial_status)
 
+        # streaming：本进程活跃流先发内存取消信号让其自行写入已验证片段，有界等待且不持有 DB 连接。
+        if self._registry.is_active(assistant_id):
+            self._registry.request_cancel(assistant_id)
+            done_ev = self._registry.done_event(assistant_id)
+            if done_ev is not None:
+                try:
+                    async with asyncio.timeout(CANCEL_LOCAL_GRACE_SECONDS):
+                        await done_ev.wait()
+                except TimeoutError:
+                    logger.info(
+                        "chat cancel local stream grace timeout assistant_id=%s",
+                        assistant_id,
+                    )
+
+        # Tx2：跨进程/超时/竞争统一兜底。先锁会话行保持锁顺序，但不滤软删以免留下僵尸流。
         async with repository._chat_db(self._settings) as conn:
-            # 若流生成器未及时完成收尾，这里兜底条件 UPDATE；已是终态则 UPDATE 0 行不覆盖。
-            await ask_repository.finalize_cancelled(
-                conn,
-                message_id=aid,
-                session_id=session_id,
-                content="",
-                latency_ms=0,
-                first_token_ms=None,
-                trace={"cancelReason": "user_cancel_fallback"},
+            await ask_repository.lock_session_row_by_id(conn, session_id=session_id)
+            final_status = await ask_repository.get_message_status(
+                conn, message_id=assistant_id, session_id=session_id
             )
-            status_val = await conn.fetchval(
-                "SELECT status FROM public.chat_messages WHERE id = $1", aid
-            )
-        return {"messageId": str(aid), "status": str(status_val)}
+            if final_status == "streaming":
+                await ask_repository.finalize_cancelled(
+                    conn,
+                    message_id=assistant_id,
+                    session_id=session_id,
+                    content="",
+                    latency_ms=0,
+                    first_token_ms=None,
+                    trace={"cancelReason": "user_cancel_api"},
+                )
+                final_status = await ask_repository.get_message_status(
+                    conn, message_id=assistant_id, session_id=session_id
+                )
+
+        if final_status not in {"cancelled", "done", "error"}:
+            raise AppError(503, "UNAVAILABLE", "会话服务暂不可用")
+        return CancelTurnResponse(message_id=str(assistant_id), status=final_status)
+
+    async def cancel_by_client_request(
+        self, *, session_id: int, user_id: int, client_request_id: str
+    ) -> dict[str, Any]:
+        """兼容旧内部调用：薄委托到 cancel_turn 并返回字典。"""
+
+        result = await self.cancel_turn(
+            session_id=session_id, user_id=user_id, client_request_id=client_request_id
+        )
+        return {"messageId": result.message_id, "status": result.status}
 
     async def stream_turn(self, reg: RegisteredTurn, *, request_id: str) -> AsyncGenerator[bytes]:
         cancel_event = self._registry.register(reg.assistant_id)
@@ -534,11 +568,16 @@ class ChatAskService:
                 ):
                     yield frame
         finally:
-            self._registry.complete(reg.assistant_id)
-            if not state.terminal_db_written:
-                await self._shield_cancel_cleanup(reg, state)
-            await _close_router_quietly(reg.router)
-            self._registry.unregister(reg.assistant_id)
+            # 先完成 DB 收尾再置 done_event，保证等待完成事件的 cancel_turn 唤醒时 DB 已是终态。
+            try:
+                if not state.terminal_db_written:
+                    await self._shield_cancel_cleanup(reg, state)
+            finally:
+                self._registry.complete(reg.assistant_id)
+                try:
+                    await _close_router_quietly(reg.router)
+                finally:
+                    self._registry.unregister(reg.assistant_id)
 
     async def _iterate_turn(
         self,

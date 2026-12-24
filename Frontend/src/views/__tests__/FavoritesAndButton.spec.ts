@@ -84,7 +84,7 @@ test('收藏 API 封装：查询参数、Idempotency-Key 透传与 204 取消', 
   fetchMock.mockResolvedValueOnce(Response.json(backendItem({ id: '503' }), { status: 201 }))
   const created = await createFavorite('message', '9001', '11111111-1111-4111-8111-111111111111')
   expect(created.id).toBe('503')
-  const postInit = fetchMock.mock.calls[1]?.[1] as RequestInit
+  const postInit = fetchMock.mock.calls[1]![1] as RequestInit
   expect(postInit.method).toBe('POST')
   expect(new Headers(postInit.headers).get('Idempotency-Key')).toBe(
     '11111111-1111-4111-8111-111111111111',
@@ -93,7 +93,7 @@ test('收藏 API 封装：查询参数、Idempotency-Key 透传与 204 取消', 
 
   fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
   await cancelFavorite('503')
-  expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({ method: 'DELETE' })
+  expect(fetchMock.mock.calls[2]![1]).toMatchObject({ method: 'DELETE' })
   expect(String(fetchMock.mock.calls[2]?.[0])).toBe('/api/v1/favorites/503')
 })
 
@@ -121,7 +121,7 @@ test('FavoriteButton 非预览：首次收藏后变为已收藏，再次点击�
   expect(wrapper.get('button').attributes('aria-pressed')).toBe('false')
   expect(wrapper.text()).toContain('收藏')
   expect(wrapper.emitted('removed')).toHaveLength(1)
-  expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: 'DELETE' })
+  expect(fetchMock.mock.calls[1]![1]).toMatchObject({ method: 'DELETE' })
   wrapper.unmount()
 })
 
@@ -230,10 +230,10 @@ test('FavoriteButton 切换收藏目标时重置未完成的幂等键', async ()
   await wrapper.get('button').trigger('click')
   await flushPromises()
 
-  const firstKey = new Headers((fetchMock.mock.calls[0]?.[1] as RequestInit).headers).get(
+  const firstKey = new Headers((fetchMock.mock.calls[0]![1] as RequestInit).headers).get(
     'Idempotency-Key',
   )
-  const secondInit = fetchMock.mock.calls[1]?.[1] as RequestInit
+  const secondInit = fetchMock.mock.calls[1]![1] as RequestInit
   const secondKey = new Headers(secondInit.headers).get('Idempotency-Key')
   expect(firstKey).toBeTruthy()
   expect(secondKey).toBeTruthy()
@@ -457,8 +457,8 @@ test('FavoriteButton 竞态：A 的 POST 挂起期间切到 B，A 晚到 201 不
   await wrapper.get('button').trigger('click')
   await flushPromises()
   expect(fetchMock).toHaveBeenCalledTimes(2)
-  expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('POST')
-  expect(JSON.parse(String((fetchMock.mock.calls[1]?.[1] as RequestInit).body))).toEqual({
+  expect(fetchMock.mock.calls[1]![1]?.method).toBe('POST')
+  expect(JSON.parse(String((fetchMock.mock.calls[1]![1] as RequestInit).body))).toEqual({
     targetType: 'message',
     targetId: '9002',
   })
@@ -497,7 +497,7 @@ test('FavoriteButton 竞态：A 的 DELETE 挂起期间切到已收藏 B，A 返
   // 对 B 再次点击应正常取消 B（DELETE /620），而不是因状态被污染去重复新增
   await wrapper.get('button').trigger('click')
   await flushPromises()
-  expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('DELETE')
+  expect(fetchMock.mock.calls[1]![1]?.method).toBe('DELETE')
   expect(String(fetchMock.mock.calls[1]?.[0])).toBe('/api/v1/favorites/620')
   expect(wrapper.get('button').attributes('aria-pressed')).toBe('false')
   wrapper.unmount()
@@ -552,7 +552,7 @@ test('FavoriteButton 竞态：切到 B 发起新请求后，A 旧任务晚失败
   expect(wrapper.get('button').attributes('disabled')).toBeUndefined()
   await wrapper.get('button').trigger('click')
   expect(wrapper.text()).toContain('处理中…')
-  const keyB = new Headers((fetchMock.mock.calls[1]?.[1] as RequestInit).headers).get(
+  const keyB = new Headers((fetchMock.mock.calls[1]![1] as RequestInit).headers).get(
     'Idempotency-Key',
   )
 

@@ -12,7 +12,7 @@ from starlette.types import Send
 
 from app.api.deps import CurrentPrincipal, get_current_principal
 from app.core.errors import AppError
-from app.modules.chat.ask_schemas import AskRequest
+from app.modules.chat.ask_schemas import AskRequest, CancelTurnRequest, CancelTurnResponse
 from app.modules.chat.ask_service import ChatAskService, get_chat_ask_service
 from app.modules.chat.idempotency import parse_idempotency_key, single_header_value
 from app.modules.chat.schemas import (
@@ -34,6 +34,7 @@ from app.schemas.common import ErrorResponse
 
 CHAT_SESSION_ENDPOINT_IDS = frozenset({"API-005", "API-006", "API-007", "API-008", "API-009"})
 CHAT_STREAM_ENDPOINT_IDS = frozenset({"API-010"})
+CHAT_CANCEL_ENDPOINT_IDS = frozenset({"API-011"})
 
 router = APIRouter(prefix="/chat", tags=["会话与流式问答"])
 
@@ -347,4 +348,60 @@ async def ask_message(
         status_code=200,
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+_CANCEL_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
+    400: {
+        "model": ErrorResponse,
+        "description": "BAD_REQUEST：请求体 JSON 语法损坏。",
+    },
+    401: {
+        "model": ErrorResponse,
+        "description": "AUTH_EXPIRED：缺少、无效、过期或已撤销的 Bearer 令牌。",
+    },
+    404: {
+        "model": ErrorResponse,
+        "description": "NOT_FOUND：会话或 clientRequestId 对应轮次不存在、非本人私有会话或已软删。",
+    },
+    422: {
+        "model": ErrorResponse,
+        "description": (
+            "VALIDATION_ERROR：clientRequestId 为空/超长/含额外字段，或 query 参数未知/重复。"
+        ),
+    },
+    503: {
+        "model": ErrorResponse,
+        "description": "UNAVAILABLE：会话数据库未配置、连接失败或超时。",
+    },
+}
+
+
+@router.post(
+    "/sessions/{id}/cancel",
+    response_model=CancelTurnResponse,
+    operation_id="api_api_011_cancel",
+    status_code=200,
+    summary="POST /chat/sessions/{id}/cancel",
+    description=(
+        "API-011：取消本人会话内仍在生成的轮次（按 clientRequestId）。仍在生成时条件更新为 "
+        "cancelled（outcome/error_code=NULL，保留已验证片段，citations=[]）并关闭 SSE 不补发 "
+        "done/error（D-15）；已完成/已失败/已取消幂等返回实际终态，绝不返回 streaming。"
+    ),
+    dependencies=[Depends(get_current_principal), Depends(_validate_ask_query)],
+    responses=_CANCEL_ERROR_RESPONSES,
+)
+async def cancel_session_turn(
+    response: Response,
+    id: Annotated[str, Path(description="会话 ID（正整数字符串）")],
+    data: CancelTurnRequest,
+    principal: CurrentPrincipal,
+    service: Annotated[ChatAskService, Depends(get_chat_ask_service)],
+) -> CancelTurnResponse:
+    response.headers["Cache-Control"] = "no-store"
+    session_id = parse_session_id(id)
+    return await service.cancel_turn(
+        user_id=int(principal.subject),
+        session_id=session_id,
+        client_request_id=data.client_request_id,
     )
