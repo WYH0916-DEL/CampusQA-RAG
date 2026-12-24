@@ -25,6 +25,7 @@ _DOCUMENT_REVISION = "0005_documents"
 _G3_REVISION = "0006_feedbacks_quality"
 _FAVORITES_REVISION = "0007_favorites"
 _GAP_REVISION = "0008_knowledge_gaps"
+_STANDARD_QUESTION_REVISION = "0009_standard_questions"
 _NOTIFICATION_REVISION = "0010_notifications"
 _G1_TABLES = ["users", "login_sessions", "login_attempt_buckets", "departments", "topics"]
 _OPERATION_TABLES = ["audit_logs", "operation_keys"]
@@ -33,6 +34,7 @@ _DOCUMENT_TABLES = ["documents", "document_versions", "chunks"]
 _G3_TABLES = ["feedbacks", "corrections", "quality_marks"]
 _FAVORITES_TABLES = ["favorites"]
 _GAP_TABLES = ["knowledge_gaps", "gap_occurrences"]
+_STANDARD_QUESTION_TABLES = ["standard_questions"]
 _NOTIFICATION_TABLES = ["notifications"]
 _ROUTE_TABLE = "model_routes"
 _INSERT_ROUTE = (
@@ -343,6 +345,7 @@ async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> N
             *_G3_TABLES,
             *_FAVORITES_TABLES,
             *_GAP_TABLES,
+            *_STANDARD_QUESTION_TABLES,
             *_NOTIFICATION_TABLES,
         ]
         await _assert_schema(owner, _NOTIFICATION_REVISION, all_tables)

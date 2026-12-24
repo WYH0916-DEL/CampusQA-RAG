@@ -125,7 +125,7 @@ def _load_migration() -> ModuleType:
 def test_notification_0010_offline_sql_and_permissions() -> None:
     module = _load_migration()
     assert module.revision == "0010_notifications"
-    assert module.down_revision == "0008_knowledge_gaps"
+    assert module.down_revision == "0009_standard_questions"
 
     statements: list[str] = []
     module.op = type("R", (), {"execute": staticmethod(lambda s: statements.append(str(s)))})()

@@ -3,7 +3,7 @@
 from alembic import op
 
 revision = "0010_notifications"
-down_revision = "0008_knowledge_gaps"
+down_revision = "0009_standard_questions"
 branch_labels = None
 depends_on = None
 

@@ -117,8 +117,8 @@ async def _done_assistant(
 async def test_schema_indexes_triggers_and_orm_alignment(chat_db) -> None:
     owner, _, _, _ = chat_db
     version = await owner.fetchval("SELECT version_num FROM public.alembic_version")
-    # 前置链追加 0005_documents、0006_feedbacks_quality、0007_favorites、
-    # 0008_knowledge_gaps、0010_notifications。
+    # 前置链依次为 0005_documents、0006_feedbacks_quality、0007_favorites、
+    # 0008_knowledge_gaps、0009_standard_questions、0010_notifications。
     assert version == "0010_notifications"
 
     for model in _MODELS:
@@ -132,6 +132,9 @@ async def test_schema_indexes_triggers_and_orm_alignment(chat_db) -> None:
         if table.name == "message_citations":
             # PR #11 交接的跨模块外键由后续 0005_documents 在 chunks 建表后补建。
             expected_constraints.add("fk_message_citations_chunk_id")
+        if table.name == "chat_messages":
+            # 标准问表由 0009_standard_questions 建立后补建跨模块外键。
+            expected_constraints.add("fk_chat_messages_standard_question_id")
         db_constraints = {
             r["conname"]
             for r in await owner.fetch(
