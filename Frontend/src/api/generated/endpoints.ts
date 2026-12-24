@@ -638,7 +638,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "202 任务号，非原地覆盖"
+    "notes": "202 任务号，非原地覆盖；分支已挂载实现见 Backend/ctr-client/app/modules/documents/router.py 与 service.py（rollback_document 复用源 file_size/file_hash 不在锁内整读原件），测试见 tests/test_documents_api.py::test_version_diff_and_rollback_creates_new_candidate_without_rewriting_history 及前端 AdminDocDetailView.vue / AdminDocsView.spec.ts"
   },
   {
     "id": "API-049",
@@ -1041,7 +1041,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "V3.0 新增接口"
+    "notes": "V3.0 新增接口；分支已挂载实现见 Backend/ctr-client/app/modules/documents/router.py 与 service.py（from/to 必填正整数漏传422、VersionDiffOut 响应模型、FAQ 未接入 relatedFaqCount=null），测试见 tests/test_documents_api.py::test_version_diff_and_rollback_creates_new_candidate_without_rewriting_history 及前端 AdminDocDetailView.vue / AdminDocsView.spec.ts"
   },
   {
     "id": "API-081",

@@ -38,6 +38,7 @@ from app.modules.documents.schemas import (
     ReprocessRequest,
     RollbackRequest,
     SplitChunkRequest,
+    VersionDiffOut,
 )
 
 router = APIRouter(tags=["管理端·文档与知识块"], dependencies=[Depends(require_admin_principal)])
@@ -513,20 +514,22 @@ async def rollback_document(
     return JSONResponse(status_code=status_code, content=result)
 
 
-@router.get("/documents/{id}/versions/diff")
+@router.get("/documents/{id}/versions/diff", response_model=VersionDiffOut)
 async def diff_document_versions(
     request: Request,
     principal: AdminPrincipal,
-    id: str = Path(description="文档 ID"),
-    from_version: Annotated[int, Query(alias="from", ge=1)] = 1,
-    to_version: Annotated[int, Query(alias="to", ge=1)] = 1,
-) -> Any:
+    id: Annotated[str, Path(description="文档 ID")],
+    from_version: Annotated[int, Query(..., ge=1, alias="from")],
+    to_version: Annotated[int, Query(..., ge=1, alias="to")],
+) -> VersionDiffOut:
     """API-079：比较两版本活动知识块与政策条件差异；FAQ 关联数在表未就绪时为空。"""
 
-    return await service.diff_document_versions(
-        document_id=id,
-        from_version=from_version,
-        to_version=to_version,
-        actor_id=_actor(principal),
-        request_id=_rid(request),
+    return VersionDiffOut.model_validate(
+        await service.diff_document_versions(
+            document_id=id,
+            from_version=from_version,
+            to_version=to_version,
+            actor_id=_actor(principal),
+            request_id=_rid(request),
+        )
     )

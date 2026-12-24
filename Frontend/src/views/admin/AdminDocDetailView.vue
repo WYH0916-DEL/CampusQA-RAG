@@ -268,6 +268,14 @@ const departments = ref<DepartmentOption[]>([])
 const departmentState = ref<DepartmentState>('idle')
 const departmentError = ref('')
 const rollingBackNo = ref<number | null>(null)
+const rollbackDialogOpen = ref(false)
+const rollbackTargetVersion = ref<VersionRow | null>(null)
+const rollbackReason = ref('')
+const rollbackError = ref('')
+const rollbackDiff = ref<VersionDiff | null>(null)
+const rollbackDiffLoading = ref(false)
+const rollbackDiffError = ref('')
+let rollbackDiffSequence = 0
 const diffFromNo = ref('')
 const diffToNo = ref('')
 const diffData = ref<VersionDiff | null>(null)
@@ -750,61 +758,121 @@ function compareVersion(version: VersionRow): void {
   void loadDiff(version.versionNo, toNo)
 }
 
-async function rollbackVersion(version: VersionRow): Promise<void> {
+const rollbackCompareInfo = computed(() => {
+  const current = document.value
+  const target = rollbackTargetVersion.value
+  if (!current || !target) return null
+  if (current.publishedVersionNo != null && current.publishedVersionNo !== target.versionNo) {
+    return {
+      fromNo: current.publishedVersionNo,
+      toNo: target.versionNo,
+      sourceLabel: '当前线上版本',
+    }
+  }
+  if (current.versionNo != null) {
+    return {
+      fromNo: current.versionNo,
+      toNo: target.versionNo,
+      sourceLabel: '当前候选版本',
+    }
+  }
+  if (current.publishedVersionNo != null) {
+    return {
+      fromNo: current.publishedVersionNo,
+      toNo: target.versionNo,
+      sourceLabel: '当前线上版本',
+    }
+  }
+  return { fromNo: target.versionNo, toNo: target.versionNo, sourceLabel: '目标版本' }
+})
+
+function rollbackErrorText(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) return `${error.code}：${error.message}`
+  if (error instanceof Error && error.message) return error.message
+  return fallback
+}
+
+async function loadRollbackDiff(): Promise<void> {
+  const info = rollbackCompareInfo.value
+  if (!info || !documentId.value) return
+  const sequence = ++rollbackDiffSequence
+  rollbackDiffLoading.value = true
+  rollbackDiffError.value = ''
+  rollbackDiff.value = null
+  try {
+    const payload = await apiGet<unknown>(
+      `/admin/documents/${encodeURIComponent(documentId.value)}/versions/diff?from=${info.fromNo}&to=${info.toNo}`,
+    )
+    if (sequence !== rollbackDiffSequence || !rollbackDialogOpen.value) return
+    rollbackDiff.value = mapVersionDiff(payload, info.fromNo, info.toNo)
+  } catch (error) {
+    if (sequence !== rollbackDiffSequence || !rollbackDialogOpen.value) return
+    rollbackDiff.value = null
+    rollbackDiffError.value = rollbackErrorText(error, '版本差异加载失败')
+  } finally {
+    if (sequence === rollbackDiffSequence) rollbackDiffLoading.value = false
+  }
+}
+
+function rollbackVersion(version: VersionRow): void {
   const current = document.value
   if (!current || rollingBackNo.value != null) return
   if (version.status !== 'ready') {
     ElMessage.warning('仅解析就绪（ready）的版本可恢复为新候选')
     return
   }
-  let reason = ''
-  try {
-    const promptResult = await ElMessageBox.prompt(
-      version.versionNo === current.versionNo
-        ? '该版本是当前候选版本，恢复将复制生成版本号更大的新候选稿，不会修改或直接发布线上版本。请填写恢复原因。'
-        : '将从该历史版本复制生成版本号更大的新候选稿，不会改写旧版本或直接发布线上版本。请填写恢复原因。',
-      '恢复为新候选',
-      {
-        inputType: 'textarea',
-        inputPlaceholder: '填写恢复原因（必填，≤500 字）',
-        inputValidator: (value) => {
-          const cleaned = String(value ?? '').trim()
-          if (!cleaned) return '请填写恢复原因'
-          if (cleaned.length > 500) return '恢复原因不能超过 500 字'
-          return true
-        },
-        type: 'warning',
-      },
-    )
-    reason = String(promptResult.value ?? '').trim()
-  } catch {
+  rollbackTargetVersion.value = version
+  rollbackReason.value = ''
+  rollbackError.value = ''
+  rollbackDiff.value = null
+  rollbackDiffError.value = ''
+  rollbackDialogOpen.value = true
+  void loadRollbackDiff()
+}
+
+function closeRollbackDialog(): void {
+  if (rollingBackNo.value != null) return
+  rollbackDialogOpen.value = false
+  rollbackError.value = ''
+  rollbackDiffSequence += 1
+  rollbackDiffLoading.value = false
+}
+
+async function submitRollback(): Promise<void> {
+  const current = document.value
+  const target = rollbackTargetVersion.value
+  if (!current || !target || rollingBackNo.value != null) return
+  if (target.status !== 'ready') {
+    rollbackError.value = '仅解析就绪（ready）的版本可恢复为新候选，请重新选择版本'
     return
   }
+  const reason = rollbackReason.value.trim()
   if (!reason) {
-    ElMessage.warning('请填写恢复原因')
+    rollbackError.value = '请填写恢复原因（必填，≤500 字）'
     return
   }
   if (reason.length > 500) {
-    ElMessage.warning('恢复原因不能超过 500 字')
+    rollbackError.value = '恢复原因不能超过 500 字'
     return
   }
   if (current.revision == null) {
-    ElMessage.warning('文档修订号未返回，请刷新后重试')
+    rollbackError.value = '文档修订号未返回，请先刷新文档后再重试'
     return
   }
-  const signature = JSON.stringify([current.id, version.versionNo, reason, current.revision])
+  const signature = JSON.stringify([current.id, target.versionNo, reason])
   if (pendingRollback?.signature !== signature) {
     pendingRollback = { signature, key: crypto.randomUUID() }
   }
   const idempotencyKey = pendingRollback.key
-  rollingBackNo.value = version.versionNo
+  rollbackError.value = ''
+  rollingBackNo.value = target.versionNo
   try {
     const response = await apiPost<unknown>(
-      `/admin/documents/${encodeURIComponent(current.id)}/versions/${version.versionNo}/rollback`,
+      `/admin/documents/${encodeURIComponent(current.id)}/versions/${target.versionNo}/rollback`,
       { reason },
       {
         headers: {
-          'If-Match': String(current.revision),
+          'If-Match': String(document.value?.revision ?? current.revision),
           'Idempotency-Key': idempotencyKey,
         },
       },
@@ -813,9 +881,15 @@ async function rollbackVersion(version: VersionRow): Promise<void> {
     const record = isRecordValue(response) ? response : {}
     const newVersionNo = nullableInt(record.versionNo)
     const taskId = textValue(record.taskId)
+    rollbackDialogOpen.value = false
+    rollbackReason.value = ''
+    rollbackError.value = ''
+    rollbackTargetVersion.value = null
+    rollbackDiff.value = null
+    rollbackDiffSequence += 1
     invalidateDiff()
     ElMessage.success(
-      `已生成新候选版本${newVersionNo == null ? '' : ` v${newVersionNo}`}，任务号 ${taskId || '—'}；未发布，线上版本保持不变`,
+      `已生成新候选版本${newVersionNo == null ? '' : ` v${newVersionNo}`}，任务号 ${taskId || '—'}；未直接发布（新候选未发布，线上版本保持不变）`,
     )
     await Promise.all([
       documentResult.reload(),
@@ -824,15 +898,14 @@ async function rollbackVersion(version: VersionRow): Promise<void> {
     ])
   } catch (error) {
     if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') {
-      pendingRollback = undefined
-      ElMessage.warning('文档版本已变化（REVISION_CONFLICT），已刷新文档与版本列表，请重新确认后重试')
-      await Promise.all([
+      rollbackError.value = `${rollbackErrorText(error, 'REVISION_CONFLICT：资源版本已变化')}：已刷新文档修订号与版本列表，已填原因保留，可直接点击重试`
+      await Promise.allSettled([
         documentResult.reload(),
         versionsResult.reload(),
         chunksResult.reload(),
       ])
     } else {
-      notifyApiError(error, '恢复历史版本为新候选')
+      rollbackError.value = `${rollbackErrorText(error, '恢复历史版本为新候选失败')}（已填原因保留，可直接点击重试或修改原因后重试）`
     }
   } finally {
     rollingBackNo.value = null
@@ -889,6 +962,12 @@ watch(
     diffFromNo.value = ''
     diffToNo.value = ''
     invalidateDiff()
+    rollbackDialogOpen.value = false
+    rollbackTargetVersion.value = null
+    rollbackReason.value = ''
+    rollbackError.value = ''
+    rollbackDiff.value = null
+    rollbackDiffSequence += 1
     pendingRollback = undefined
     documentResult.reload()
     chunksResult.reload()
@@ -1714,6 +1793,151 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
         <button type="button" class="btn btn-primary btn-sm" :disabled="savingChunk" @click="saveChunkEdit">{{ savingChunk ? '保存中…' : '保存候选分块' }}</button>
       </template>
     </ElDialog>
+
+    <div
+      v-if="rollbackDialogOpen && rollbackTargetVersion"
+      class="rollback-modal-backdrop"
+      data-testid="rollback-backdrop"
+      @click.self="closeRollbackDialog"
+      @keydown.esc.stop="closeRollbackDialog"
+    >
+      <section
+        class="rollback-modal panel panel-pad"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="rollback-dialog-title"
+        tabindex="-1"
+        data-testid="rollback-dialog"
+      >
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">Rollback confirmation</span>
+            <h2 id="rollback-dialog-title">确认恢复为新候选</h2>
+            <p>将从目标历史版本复制生成更大版本号的新候选稿，不会改写旧版本或直接发布线上版本。</p>
+          </div>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            aria-label="关闭回滚确认"
+            :disabled="rollingBackNo != null"
+            @click="closeRollbackDialog"
+          >
+            关闭
+          </button>
+        </div>
+
+        <dl class="rollback-version-grid" data-testid="rollback-versions">
+          <div>
+            <dt>目标版本</dt>
+            <dd>
+              v{{ rollbackTargetVersion.versionNo }}
+              <small>{{ rollbackTargetVersion.label }}</small>
+            </dd>
+          </div>
+          <div>
+            <dt>当前线上版本</dt>
+            <dd>{{ document?.publishedVersionNo != null ? `v${document.publishedVersionNo}` : '未发布' }}</dd>
+          </div>
+          <div>
+            <dt>当前候选版本</dt>
+            <dd>{{ document?.versionNo != null ? `v${document.versionNo}` : '—' }}</dd>
+          </div>
+        </dl>
+
+        <section class="rollback-diff-box" data-testid="rollback-diff" :aria-busy="rollbackDiffLoading">
+          <div class="diff-head">
+            <h3>差异摘要</h3>
+            <span v-if="rollbackCompareInfo" data-testid="rollback-diff-direction">
+              对比方向：v{{ rollbackCompareInfo.fromNo }}（{{ rollbackCompareInfo.sourceLabel }}）→
+              v{{ rollbackCompareInfo.toNo }}（目标版本）
+            </span>
+          </div>
+          <p v-if="rollbackDiffLoading" role="status" data-testid="rollback-diff-loading">差异摘要加载中…</p>
+          <div v-else-if="rollbackDiffError" class="diff-error" data-testid="rollback-diff-error">
+            <p>差异摘要暂不可用（{{ rollbackDiffError }}）</p>
+            <button type="button" class="btn btn-ghost btn-sm" @click="loadRollbackDiff">重新加载差异</button>
+          </div>
+          <template v-else-if="rollbackDiff">
+            <div class="diff-summary" data-testid="rollback-diff-counts">
+              <span>新增块数：{{ rollbackDiff.added.length }}</span>
+              <span>删除块数：{{ rollbackDiff.removed.length }}</span>
+              <span>改动块数：{{ rollbackDiff.changed.length }}</span>
+            </div>
+            <p class="version-hint" data-testid="rollback-diff-brief">
+              差异摘要：v{{ rollbackDiff.fromVersionNo }} → v{{ rollbackDiff.toVersionNo }} 将新增
+              {{ rollbackDiff.added.length }} 块、删除 {{ rollbackDiff.removed.length }} 块、改动
+              {{ rollbackDiff.changed.length }} 块，政策/适用范围变更
+              {{ policyDiffEntries(rollbackDiff.policyDiff).length }} 项。
+            </p>
+            <div class="diff-policy rollback-policy-diff" data-testid="rollback-policy-diff">
+              <h4>适用范围差异</h4>
+              <ul v-if="policyDiffEntries(rollbackDiff.policyDiff).length">
+                <li v-for="entry in policyDiffEntries(rollbackDiff.policyDiff)" :key="entry.field">
+                  <strong>{{ policyFieldLabel(entry.field) }}</strong>
+                  <span>
+                    {{ formatPolicyValue(entry.field, entry.from) }} → {{ formatPolicyValue(entry.field, entry.to) }}
+                  </span>
+                </li>
+              </ul>
+              <p v-else class="version-hint">适用范围/政策字段无差异。</p>
+            </div>
+          </template>
+          <p class="rollback-faq" data-testid="rollback-faq">
+            <template v-if="rollbackDiffLoading">
+              受影响 FAQ：差异摘要加载中…
+            </template>
+            <template v-else-if="rollbackDiffError">
+              FAQ 关联数暂不可用（上游 FAQ 表/接口未接入）
+            </template>
+            <template v-else-if="rollbackDiff && rollbackDiff.faqComparisonAvailable && rollbackDiff.relatedFaqCount != null">
+              受影响 FAQ 条数：{{ rollbackDiff.relatedFaqCount }} 条
+            </template>
+            <template v-else-if="rollbackDiff">
+              FAQ 关联数暂不可用（上游 FAQ 表/接口未接入）
+            </template>
+          </p>
+        </section>
+
+        <div v-if="rollbackError" class="diff-error rollback-submit-error" role="alert" data-testid="rollback-error">
+          {{ rollbackError }}
+        </div>
+
+        <label class="field field--full rollback-reason-field">
+          <span>恢复原因（必填，≤500 字）</span>
+          <textarea
+            v-model="rollbackReason"
+            class="textarea"
+            rows="3"
+            maxlength="500"
+            aria-label="恢复原因"
+            placeholder="填写恢复原因（必填，≤500 字）"
+            :disabled="rollingBackNo != null"
+          ></textarea>
+          <small>{{ rollbackReason.length }}/500；提交失败不会关闭窗口或清空已填原因</small>
+        </label>
+        <p class="version-hint">确认后仅创建新候选稿并交由后台重新解析，线上发布指针不变，恢复后仍需另行确认发布。</p>
+
+        <div class="form-actions">
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            :disabled="rollingBackNo != null"
+            @click="closeRollbackDialog"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            data-testid="rollback-submit"
+            :disabled="rollingBackNo != null"
+            @click="submitRollback"
+          >
+            {{ rollingBackNo != null ? '提交中…' : (rollbackError ? '重试恢复' : '确认恢复为新候选') }}
+          </button>
+        </div>
+      </section>
+    </div>
   </div>
 </template>
 
@@ -2136,6 +2360,95 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
   background: var(--surface-soft);
   font-size: 0.72rem;
   line-height: 1.65;
+}
+
+.rollback-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgb(30 37 33 / 42%);
+}
+
+.rollback-modal {
+  width: min(44rem, 96vw);
+  max-height: 88vh;
+  overflow-y: auto;
+  background: #fffdf8;
+  box-shadow: var(--shadow-lg, 0 18px 44px rgb(30 37 33 / 20%));
+}
+
+.rollback-version-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin: 0 0 0.8rem;
+}
+
+.rollback-version-grid > div {
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f8f4ea;
+}
+
+.rollback-version-grid dt {
+  color: var(--muted);
+  font-size: 0.64rem;
+}
+
+.rollback-version-grid dd {
+  margin: 0.2rem 0 0;
+  color: var(--forest);
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.rollback-version-grid dd small {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.6rem;
+  font-weight: 400;
+}
+
+.rollback-diff-box {
+  margin-bottom: 0.8rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #fffef9;
+}
+
+.rollback-faq {
+  margin: 0.6rem 0 0;
+  color: var(--ink-soft);
+  font-size: 0.68rem;
+  line-height: 1.6;
+}
+
+.rollback-submit-error {
+  margin-bottom: 0.75rem;
+  line-height: 1.6;
+}
+
+.rollback-reason-field {
+  margin-bottom: 0.4rem;
+}
+
+.rollback-reason-field small {
+  color: var(--muted);
+  font-size: 0.62rem;
+}
+
+@media (max-width: 640px) {
+  .rollback-version-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 1000px) {

@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.main import create_app
+from app.modules.documents import service
 
 _SECRET = "documents-test-secret-" + "x" * 40
 _ADMIN = User(id=900001, username="documents_admin", role="admin", nickname="文档测试管理员")
@@ -108,6 +109,35 @@ def _published_title(document_id: str) -> str | None:
                 "WHERE d.id=$1 AND d.publish_status='published' AND v.status='ready'",
                 int(document_id),
             )
+        finally:
+            await connection.close()
+
+    return asyncio.run(run())
+
+
+def _version_file_metadata(
+    document_id: str, version_nos: list[int]
+) -> dict[int, tuple[int, str, str]]:
+    async def run() -> dict[int, tuple[int, str, str]]:
+        connection = await asyncpg.connect(
+            normalize_database_url(os.environ["A08_CTR_DATABASE_URL"]), timeout=10
+        )
+        try:
+            rows = await connection.fetch(
+                "SELECT version_no, file_size, file_hash, storage_path "
+                "FROM public.document_versions "
+                "WHERE document_id=$1 AND version_no = ANY($2::integer[])",
+                int(document_id),
+                version_nos,
+            )
+            return {
+                int(row["version_no"]): (
+                    int(row["file_size"]),
+                    str(row["file_hash"]),
+                    str(row["storage_path"]),
+                )
+                for row in rows
+            }
         finally:
             await connection.close()
 
@@ -507,8 +537,17 @@ def test_g2c_validation_and_chunk_revision_boundaries(
 
 def test_version_diff_and_rollback_creates_new_candidate_without_rewriting_history(
     documents_client: tuple[TestClient, dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, auth = documents_client
+    create_calls: list[tuple[bool | None, bytes | None]] = []
+    real_create_version_row = service._create_version_row
+
+    async def recording_create_version_row(*args, **kwargs):
+        create_calls.append((kwargs.get("reuse_storage"), kwargs.get("data")))
+        return await real_create_version_row(*args, **kwargs)
+
+    monkeypatch.setattr(service, "_create_version_row", recording_create_version_row)
     accepted = _post(
         client,
         "/api/v1/admin/documents/upload",
@@ -588,11 +627,38 @@ def test_version_diff_and_rollback_creates_new_candidate_without_rewriting_histo
 
     diff_path = f"/api/v1/admin/documents/{document_id}/versions/diff"
     assert client.get(diff_path).status_code == 401
+    assert client.get(diff_path, headers=auth).status_code == 422
+    assert client.get(diff_path, params={"to": 2}, headers=auth).status_code == 422
+    assert client.get(diff_path, params={"from": 1}, headers=auth).status_code == 422
     assert client.get(diff_path, params={"from": 1, "to": 2}, headers=auth).status_code == 200
     diff = client.get(diff_path, params={"from": 1, "to": 2}, headers=auth).json()
+    assert set(diff) == {
+        "documentId",
+        "fromVersionNo",
+        "toVersionNo",
+        "added",
+        "removed",
+        "changed",
+        "policyDiff",
+        "relatedFaqCount",
+        "faqComparisonAvailable",
+        "faqUnavailableReason",
+    }
     assert diff["fromVersionNo"] == 1 and diff["toVersionNo"] == 2
     assert diff["added"] == [] and diff["removed"] == []
     assert len(diff["changed"]) >= 1
+    assert set(diff["changed"][0]) == {"chunkIndex", "from", "to"}
+    assert set(diff["changed"][0]["from"]) == {
+        "id",
+        "chunkIndex",
+        "sectionTitle",
+        "pageStart",
+        "pageEnd",
+        "charStart",
+        "charEnd",
+        "content",
+        "revision",
+    }
     assert all(item["from"]["content"] != item["to"]["content"] for item in diff["changed"])
     assert diff["policyDiff"]["title"] == {"from": "版本一", "to": "版本二"}
     assert diff["policyDiff"]["grades"] == {"from": [2025], "to": [2026]}
@@ -601,6 +667,19 @@ def test_version_diff_and_rollback_creates_new_candidate_without_rewriting_histo
     assert diff["relatedFaqCount"] is None and diff["faqComparisonAvailable"] is False
     assert client.get(diff_path, params={"from": 0, "to": 2}, headers=auth).status_code == 422
     assert client.get(diff_path, params={"from": 1, "to": 99}, headers=auth).status_code == 404
+    diff_openapi = client.app.openapi()[
+        "paths"
+    ]["/api/v1/admin/documents/{id}/versions/diff"]["get"]
+    required_query = {
+        item["name"]
+        for item in diff_openapi["parameters"]
+        if item["in"] == "query" and item.get("required") is True
+    }
+    assert {"from", "to"} <= required_query
+    assert (
+        diff_openapi["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+        == "#/components/schemas/VersionDiffOut"
+    )
 
     rollback_url = f"/api/v1/admin/documents/{document_id}/versions/1/rollback"
     rollback_body = {"reason": "恢复第一版正文与政策范围"}
@@ -629,6 +708,9 @@ def test_version_diff_and_rollback_creates_new_candidate_without_rewriting_histo
     assert candidate["versionNo"] == 3 and candidate["status"] == "ready"
     assert candidate["publishedVersionNo"] == 2 and candidate["publishStatus"] == "published"
     assert candidate["title"] == "版本一" and candidate["policy"]["grades"] == [2025]
+    reused_meta = _version_file_metadata(document_id, [1, 3])
+    assert reused_meta[3] == reused_meta[1]
+    assert (True, None) in create_calls
     # 新候选处理完成后线上仍指 v2；旧修订原样保留，不修改旧引用。
     assert _published_title(document_id) == "版本二"
     versions = client.get(
@@ -658,3 +740,21 @@ def test_version_diff_and_rollback_creates_new_candidate_without_rewriting_histo
     )
     assert final_pub.status_code == 200, final_pub.text
     assert final_pub.json()["versionNo"] == 3 and _published_title(document_id) == "版本一"
+
+    reprocessed = client.post(
+        f"/api/v1/admin/documents/{document_id}/reprocess",
+        json={},
+        headers={
+            **auth,
+            "Idempotency-Key": str(uuid4()),
+            "If-Match": str(final_pub.json()["revision"]),
+        },
+    )
+    assert reprocessed.status_code == 202, reprocessed.text
+    assert reprocessed.json()["versionNo"] == 4
+    assert create_calls[-1] == (True, None)
+    reprocess_meta = _version_file_metadata(document_id, [1, 3, 4])
+    assert reprocess_meta[4] == reprocess_meta[3] == reprocess_meta[1]
+    final_candidate = _ready_detail(client, document_id, auth)
+    assert final_candidate["versionNo"] == 4 and final_candidate["status"] == "ready"
+    assert _published_title(document_id) == "版本一"

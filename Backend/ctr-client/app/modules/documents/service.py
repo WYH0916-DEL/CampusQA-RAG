@@ -319,7 +319,7 @@ async def _create_version_row(
     title: str,
     file_name: str,
     file_type: str,
-    data: bytes,
+    data: bytes | None,
     change_type: str,
     summary: str | None = None,
     source: asyncpg.Record | None = None,
@@ -333,13 +333,20 @@ async def _create_version_row(
             document_id,
         )
     )
-    rel_path = f"documents/{document_id}/{version_no}/{uuid4().hex}_{_safe_filename(file_name)}"
-    digest = hashlib.sha256(data).hexdigest()
     reuse = source is not None if reuse_storage is None else reuse_storage
-    if reuse and source is not None:
+    if reuse:
+        if source is None:
+            raise ValueError("复用原件必须提供源版本")
         rel_path = str(source["storage_path"])
+        file_size = source["file_size"]
+        file_hash = source["file_hash"]
     else:
+        if data is None:
+            raise ValueError("非复用原件必须提供文件字节")
+        rel_path = f"documents/{document_id}/{version_no}/{uuid4().hex}_{_safe_filename(file_name)}"
         _write_original(rel_path, data)
+        file_size = len(data)
+        file_hash = hashlib.sha256(data).hexdigest()
     try:
         version_id = await conn.fetchval(
             """
@@ -363,8 +370,8 @@ async def _create_version_row(
             topic_id,
             file_name,
             file_type,
-            len(data),
-            digest,
+            file_size,
+            file_hash,
             rel_path,
             (source["preview_path"] if source is not None else None),
             (source["policy_no"] if source is not None else None),
@@ -593,7 +600,6 @@ async def reprocess_document(
             storage = (_storage_root() / str(source["storage_path"])).resolve()
             if _storage_root().resolve() not in storage.parents or not storage.is_file():
                 raise AppError(503, "UNAVAILABLE", "原件暂不可用")
-            data = storage.read_bytes()
             version_id, version_no, _ = await _create_version_row(
                 conn,
                 document_id=doc_id,
@@ -603,10 +609,11 @@ async def reprocess_document(
                 title=str(source["title"]),
                 file_name=str(source["file_name"]),
                 file_type=str(source["file_type"]),
-                data=data,
+                data=None,
                 change_type="reprocess",
                 summary="管理员发起重新解析",
                 source=source,
+                reuse_storage=True,
                 task_key=f"{idempotency_key}:reprocess" if idempotency_key else None,
             )
             await conn.execute(
@@ -1774,7 +1781,6 @@ async def rollback_document(
             storage = (_storage_root() / str(source["storage_path"])).resolve()
             if _storage_root().resolve() not in storage.parents or not storage.is_file():
                 raise AppError(409, "NOT_READY", "目标修订原件不可用，无法恢复")
-            data = storage.read_bytes()
             version_id, new_version_no, _ = await _create_version_row(
                 conn,
                 document_id=doc_id,
@@ -1784,7 +1790,7 @@ async def rollback_document(
                 title=str(source["title"]),
                 file_name=str(source["file_name"]),
                 file_type=str(source["file_type"]),
-                data=data,
+                data=None,
                 change_type="rollback",
                 summary=body.reason,
                 source=source,
