@@ -6,7 +6,7 @@
 
 | 层级 | 文档 / 目录 | 作用与维护规则 |
 |---|---|---|
-| 规范总纲（唯一开发入口） | [企业级软件开发基线 v1.1](CampusQA-RAG-企业级软件开发基线-v1.0.md) | 架构、模块、RAG 方案、阶段与分工、接口通则与开发规范；与历史资料冲突时按附录 C 的 D-xx 台账执行（已顺序追加至 D-24） |
+| 规范总纲（唯一开发入口） | [企业级软件开发基线 v1.1](CampusQA-RAG-企业级软件开发基线-v1.0.md) | 架构、模块、RAG 方案、阶段与分工、接口通则与开发规范；与历史资料冲突时按附录 C 的 D-xx 台账执行（已顺序追加至 D-25） |
 | 接口契约清单（生成器输入源） | [api-todo.csv](Api/api-todo.csv) | 84 个唯一“方法+路径”接口的唯一 CSV 源；修改后须运行代码生成器同步后端注册表与前端契约 |
 | 任务计划与证据 | [delivery-plan.csv](Api/delivery-plan.csv) | 25 项任务牵头人/复核人、交付边界、优先级、窗口与状态（前九列与基线 6.3 机器同步） |
 | 需求追踪矩阵 | [requirements-traceability.csv](Api/requirements-traceability.csv) | 29 项 FR（14 P0/15 P1）、133 条 AC、TC01～TC62（62 个回归场景）映射与整项验收结论 |
@@ -16,6 +16,7 @@
 | G2-C 文档入库与发布实施记录 | [G2-C-入库与发布实施记录](G2-C-入库与发布实施记录.md) | 本轮 G2-C 整改：候选稿/发布指针分离、发布前必填元数据、If-Match 必填、8 个 POST operation_keys 幂等、chunks 全文/向量字段、独立后台 Worker 与租约回收、约束错误映射、存储忽略；G2-D 已接真实 PostgreSQL 仓储；真实模型/语料/FAQ 联动与复核签字待闭环；隔离实测管理端 96 passed、用户端 179 passed、平台 96 passed/17 subtests，全部 0 skipped |
 | G3-C 反馈与问答审计实施记录 | [G3-C-反馈与问答审计实施记录](G3-C-反馈与问答审计实施记录.md) | 反馈投票与问答只读审计 API-014/049/050、0006 迁移、真实库 98/181 passed 与 G3-A/B/P1/前端/签字未闭环 |
 | 会话与消息表迁移设计 | [会话消息表迁移工程设计](会话消息表迁移工程设计.md) | `0004_chat_core`（`chat_sessions/chat_messages/message_citations`）字段/约束/触发器/列级权限/并发事务与跨表 FK 分期补建设计说明；规则 SSOT 仍为基线 B.2/B.3/8.3 |
+| 会话管理与历史接口详细设计 | [会话管理与历史接口详细设计](会话管理与历史接口详细设计.md) | API-005～009 企业级详细设计（Q1～Q7 已确认按推荐默认值执行，5 接口已实现挂载（PR #19）、CSV 仍 TODO）：字段 DTO、同事务幂等指针协议、锁顺序与 SQL 模板、错误码矩阵、为 API-010/011 预留内部接口、测试矩阵与 G2-A/G3-A 边界；规则 SSOT 仍为基线/CSV/04/05 |
 | 项目运行与启动说明 | [根 README.md](../README.md) | 本地依赖安装、开发预览、三个进程启动命令、质量检查命令与四套测试库配置 |
 | 历史资料归档 | [archive/main-baseline/](../archive/main-baseline/) | 01～07 Markdown（`Markdown/` 子目录，已按 v1.1 基线与 D-22～D-24 同步相关条款）；08 Word、V3.0 工作簿与课程要求 PDF **只读保留**；开发统一以基线与 CSV 为准 |
 
@@ -28,9 +29,9 @@
 
 ## 3. 状态与完成口径（防虚报）
 
-- **接口 `实现状态`**：在“代码合并 + 契约/权限正反向实测证据 + 负责人和复核人签字”三者闭环前统一为 `TODO`。当前 [api-todo.csv](Api/api-todo.csv) **84 项全部为 `TODO`**。主干当前运行态（PR #9～#12 已合入，复核签字未完成）：**27 项已挂载真实实现仍为 TODO**（API-001～004 认证/健康探针、API-014 反馈投票、API-032～047 文档入库/发布/知识块/版本、API-049/050 问答审计、API-075～078 A08 模型路由）；**API-025、API-027（G2-D）已接入真实 PostgreSQL 仓储并可查询**（仅未配置数据库或连接失败才返回 `503 UNAVAILABLE`，仍为 TODO）；**55 项受保护 501 TODO**（用户端 24 项 + 管理端 31 项，其中管理端为总 53 项减去模型路由 4 项、文档 16 项与问答审计 2 项）；**公开直接 501 已清零**（`/health` 与 `/login` 已实现）。CSV 84 项全部 `TODO`，不代替复核签署。G2-C：G2-C 整改新增 documents.candidate_version/current_version 指针分离、发布前必填 issuedOn/sourceUrl/grades/campuses、If-Match 必填、8 个 POST 的 operation_keys 幂等、chunks 的 page_no/search_text/search_vector/token_count/source_text/source_locator/edit_reason、独立后台 Worker（app/workers/document_worker.py，lifespan 在配置 DATABASE_URL 时启动）及约束错误映射；`file_root` 为不依赖 cwd 的包内绝对 storage 路径（当前 `Backend/ctr-client/storage`），`.gitignore` 忽略 `**/storage/`。真实 BGE-M3/重排、≥30 份核验语料、FAQ 发布失效/停用转复核联动（上游无 faqs 表/接口）与复核签字未闭环；API-037/038 不得宣称 FAQ 联动已完整落地，G2-C 仍进行中。测试数字与证据见 [G2-C 实施记录](G2-C-入库与发布实施记录.md)（G2-C 隔离实测 96/179）与 [G3-C 实施记录](G3-C-反馈与问答审计实施记录.md)（G2-C+G3-C 合并前工作树复跑 98/181，平台 96 passed/17 subtests，0 skipped）（历史 PR #6 隔离数据保留在 [G1-C 验收记录](G1-C-验收记录.md)，不改写）。
+- **接口 `实现状态`**：在“代码合并 + 契约/权限正反向实测证据 + 负责人和复核人签字”三者闭环前统一为 `TODO`。当前 [api-todo.csv](Api/api-todo.csv) **84 项全部为 `TODO`**。当前运行态（PR #9～#12 已合入主干，另含本切片已挂载的 API-005～009（PR #19）；复核签字未完成）：**32 项已挂载真实实现仍为 TODO**（用户端已挂载真实现 10 项：API-001～009（含 001～004 认证/健康探针与分支挂载的 005～009 会话管理与历史消息）、014 反馈投票；管理端 API-032～047、049～050、075～078）；**API-025、API-027（G2-D）已接入真实 PostgreSQL 仓储并可查询**（仅未配置数据库或连接失败才返回 `503 UNAVAILABLE`，仍为 TODO）；**50 项受保护 501 TODO**（用户端 19 项 + 管理端 31 项，其中管理端为总 53 项减去模型路由 4 项、文档 16 项与问答审计 2 项；32+2+50=84 闭合）；**公开直接 501 已清零**（`/health` 与 `/login` 已实现）。CSV 84 项全部 `TODO`，不代替复核签署。G2-C：G2-C 整改新增 documents.candidate_version/current_version 指针分离、发布前必填 issuedOn/sourceUrl/grades/campuses、If-Match 必填、8 个 POST 的 operation_keys 幂等、chunks 的 page_no/search_text/search_vector/token_count/source_text/source_locator/edit_reason、独立后台 Worker（app/workers/document_worker.py，lifespan 在配置 DATABASE_URL 时启动）及约束错误映射；`file_root` 为不依赖 cwd 的包内绝对 storage 路径（当前 `Backend/ctr-client/storage`），`.gitignore` 忽略 `**/storage/`。真实 BGE-M3/重排、≥30 份核验语料、FAQ 发布失效/停用转复核联动（上游无 faqs 表/接口）与复核签字未闭环；API-037/038 不得宣称 FAQ 联动已完整落地，G2-C 仍进行中。测试数字与证据见 [G2-C 实施记录](G2-C-入库与发布实施记录.md)（G2-C 隔离实测 96/179）与 [G3-C 实施记录](G3-C-反馈与问答审计实施记录.md)（G2-C+G3-C 合并前工作树复跑 98/181，平台 96 passed/17 subtests，0 skipped）（历史 PR #6 隔离数据保留在 [G1-C 验收记录](G1-C-验收记录.md)，不改写）。会话切片（PR #19，`feat/chat-sessions-crud`）实测：用户端无库 334 passed/28 skipped（新增纯单测 90 项、真实 PG 集成测试 13 项），独立 PG16 容器 `CAMPUSQA_REQUIRE_DB_TESTS=1` 全量 362 passed/0 skipped，管理端无库 74 passed/24 skipped。
 - **进程探针 vs 契约探针**：`GET /livez` 是已实现的进程存活探针；`GET /api/v1/health`（API-001）是目标就绪契约，代码已挂载真实就绪探测（校验 JWT 配置并检查认证表可读；200 `status=ok` / 503 `status=unavailable`），CSV 按 8.4 在复核签署前保持 `TODO`，不得把 `/livez` 冒充契约就绪能力。
-- **任务与需求状态**：任务状态词表为 `未开始 / 进行中 / 待复核 / 已完成 / 阻塞`（定义见基线 6.1）。当前交付计划中 G1-A `待复核`（2026-12-23 复核人已签署，任务正式关闭待 G1 阶段门禁及当前提交真实模型自检重放闭环）、G2-D `待复核`（G2-C 已接 PostgreSQL 仓储，前端真实联调/复核待签字）、G1-D `待复核`（DTO/样例/隔离测试已在 PR #9，复核人已确认口径待正式签署回填）、G2-C/G3-C/G1-B/G1-C/G3-B/G4-A08 `进行中`，其余 `未开始`。FR 的 `当前结论` 只允许 `未执行 / 通过 / 失败 / 阻塞`；当前为 27 项 `未执行`（含已改回 `未执行` 的 FR-C01）、FR-C02 与 FR-A08 `阻塞`，无 FR 记通过。外部资源缺失或未执行记未执行/阻塞，不计入通过。
+- **任务与需求状态**：任务状态词表为 `未开始 / 进行中 / 待复核 / 已完成 / 阻塞`（定义见基线 6.1）。当前交付计划中 G1-A `待复核`（2026-12-23 复核人已签署，任务正式关闭待 G1 阶段门禁及当前提交真实模型自检重放闭环）、G2-D `待复核`（G2-C 已接 PostgreSQL 仓储，前端真实联调/复核待签字）、G1-D `待复核`（DTO/样例/隔离测试已在 PR #9，复核人已确认口径待正式签署回填）、G2-C/G3-C/G3-A/G3-B/G1-B/G1-C/G4-A08 `进行中`，其余 `未开始`。FR 的 `当前结论` 只允许 `未执行 / 通过 / 失败 / 阻塞`；当前为 27 项 `未执行`（含已改回 `未执行` 的 FR-C01）、FR-C02 与 FR-A08 `阻塞`，无 FR 记通过。外部资源缺失或未执行记未执行/阻塞，不计入通过。
 
 ## 4. 修改与校验流程（提交前必做）
 
