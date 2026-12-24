@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
-import { apiGet, apiPatch, apiPost } from '@/api/http'
+import { ApiError, apiGet, apiPatch, apiPost, apiUrl, authenticatedSignal } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -27,6 +27,7 @@ type ProfileIdentity = 'undergraduate' | 'graduate' | 'staff' | 'unset'
 
 interface ProfileViewModel extends PreviewProfile {
   identity: ProfileIdentity
+  avatarUrl: string | null
 }
 
 interface CorrectionRecord {
@@ -54,11 +55,15 @@ const CORRECTION_STATUS_LABELS: Record<string, string> = {
 }
 
 function normalizeIdentity(raw: unknown): ProfileIdentity {
-  return raw === 'undergraduate' || raw === 'graduate' || raw === 'staff' || raw === 'unset' ? raw : 'unset'
+  return raw === 'undergraduate' || raw === 'graduate' || raw === 'staff' || raw === 'unset'
+    ? raw
+    : 'unset'
 }
 
 function formatMinute(iso: string): string {
-  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(iso) ? `${iso.slice(0, 10)} ${iso.slice(11, 16)}` : iso
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(iso)
+    ? `${iso.slice(0, 10)} ${iso.slice(11, 16)}`
+    : iso
 }
 
 const auth = useAuthStore()
@@ -92,7 +97,7 @@ const previewNotifications: NotificationItem[] = [
 ]
 
 const profileData = useApiData<ProfileViewModel>(async () => {
-  if (auth.isPreview) return { ...PREVIEW_PROFILE, identity: 'undergraduate' }
+  if (auth.isPreview) return { ...PREVIEW_PROFILE, identity: 'undergraduate', avatarUrl: null }
   const payload = await apiGet<unknown>('/profile')
   const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
   const identity = normalizeIdentity(record.identity)
@@ -105,6 +110,7 @@ const profileData = useApiData<ProfileViewModel>(async () => {
     department: '—',
     email: '—',
     notifications: record.notifyEnabled !== false,
+    avatarUrl: typeof record.avatarUrl === 'string' && record.avatarUrl ? record.avatarUrl : null,
   }
 })
 
@@ -112,7 +118,9 @@ const { state, data, reload } = profileData
 
 const correctionsData = useApiData<CorrectionRecord[]>(async () => {
   if (auth.isPreview) return previewCorrections
-  const rawItems = extractItems<Record<string, unknown>>(await apiGet('/profile/corrections?page=1&pageSize=100'))
+  const rawItems = extractItems<Record<string, unknown>>(
+    await apiGet('/profile/corrections?page=1&pageSize=100'),
+  )
   return rawItems.map((item) => {
     const statusRaw = typeof item.status === 'string' ? item.status : 'pending'
     return {
@@ -133,11 +141,16 @@ const notificationsData = useApiData<NotificationItem[]>(async () => {
       .map((item) => ({ ...item }))
   }
   const query = unreadOnly.value ? 'unreadOnly=true&' : ''
-  const items = extractItems<Record<string, unknown>>(await apiGet(`/notifications?${query}page=1&pageSize=100`))
+  const items = extractItems<Record<string, unknown>>(
+    await apiGet(`/notifications?${query}page=1&pageSize=100`),
+  )
   return items.map((item) => ({
     id: String(item.id ?? ''),
     kind: 'correction_result' as const,
-    correctionId: item.correctionId !== null && item.correctionId !== undefined ? String(item.correctionId) : null,
+    correctionId:
+      item.correctionId !== null && item.correctionId !== undefined
+        ? String(item.correctionId)
+        : null,
     summary: typeof item.summary === 'string' ? item.summary : '',
     createdAt: formatMinute(String(item.createdAt ?? '')),
     readAt: typeof item.readAt === 'string' && item.readAt ? item.readAt : null,
@@ -177,6 +190,77 @@ const isDirty = computed(() => {
 const nicknameCodePointLength = computed(() => Array.from(form.nickname.trim()).length)
 
 const avatarInitial = computed(() => (data.value?.nickname || '同').trim().slice(0, 1) || '同')
+const avatarImageSrc = ref<string | null>(null)
+let avatarLoadSeq = 0
+let avatarAttempt: { signature: string; key: string } | undefined
+
+function resolveAvatarFetchUrl(path: string): string {
+  if (path.startsWith('http://') || path.startsWith('https://')) return path
+  const base = new URL(apiUrl('/'), window.location.origin)
+  return `${base.origin}${path.startsWith('/') ? path : `/${path}`}`
+}
+
+function arrayBufferToDataUrl(buffer: ArrayBuffer, mime: string): string {
+  const bytes = new Uint8Array(buffer)
+  const parts: string[] = []
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    parts.push(String.fromCharCode(...bytes.subarray(offset, offset + 0x8000)))
+  }
+  return `data:${mime};base64,${btoa(parts.join(''))}`
+}
+
+/** 受控头像须带 Bearer 读取（05 册）；每次加载先清空旧图，失败或切号回退昵称首字。 */
+async function loadAvatarImage(url: string | null): Promise<void> {
+  const seq = ++avatarLoadSeq
+  avatarImageSrc.value = null
+  if (!url || auth.isPreview) return
+  const token = auth.token
+  if (!token) return
+  try {
+    const response = await fetch(resolveAvatarFetchUrl(url), {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'image/*' },
+      signal: authenticatedSignal(),
+    })
+    if (!response.ok || seq !== avatarLoadSeq) return
+    const mime = response.headers.get('content-type') || 'image/png'
+    const dataUrl = arrayBufferToDataUrl(await response.arrayBuffer(), mime)
+    if (seq === avatarLoadSeq) avatarImageSrc.value = dataUrl
+  } catch {
+    // 切号取消或网络异常时保持昵称首字兜底，不打断页面。
+  }
+}
+
+function onAvatarImgError(): void {
+  avatarImageSrc.value = null
+}
+
+watch(
+  () => data.value?.avatarUrl ?? null,
+  (url) => {
+    void loadAvatarImage(url)
+  },
+)
+
+watch(
+  () => auth.token,
+  (next, prev) => {
+    // token 变化（切号/登出）立即丢弃旧头像显示并按新 token 重拉资料，绝不串号。
+    avatarLoadSeq++
+    avatarImageSrc.value = null
+    if (next && next !== prev && !auth.isPreview) void reload()
+  },
+)
+
+onBeforeUnmount(() => {
+  avatarLoadSeq++
+})
+
+function uploadMayHaveStarted(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.status === 0 || error.status >= 500 || error.code === 'IN_PROGRESS')
+  )
+}
 
 function resetForm(): void {
   if (!data.value) return
@@ -205,7 +289,8 @@ async function saveProfile(): Promise<void> {
     ElMessage.success('个人资料已在本地预览中更新')
     return
   }
-  const changes: Partial<{ nickname: string; identity: ProfileIdentity; notifyEnabled: boolean }> = {}
+  const changes: Partial<{ nickname: string; identity: ProfileIdentity; notifyEnabled: boolean }> =
+    {}
   if (nickname !== data.value.nickname) changes.nickname = nickname
   if (identity !== data.value.identity) changes.identity = identity
   if (form.notifications !== data.value.notifications) changes.notifyEnabled = form.notifications
@@ -243,14 +328,33 @@ async function onAvatarChange(event: Event): Promise<void> {
     ElMessage.info('以上传校验通过。预览模式不会真正上传文件。')
     return
   }
+  if (uploading.value) return
   uploading.value = true
+  const signature = JSON.stringify([file.name, file.size, file.lastModified, file.type])
+  if (avatarAttempt?.signature !== signature) {
+    avatarAttempt = { signature, key: crypto.randomUUID() }
+  }
+  const idempotencyKey = avatarAttempt.key
   try {
     const formData = new FormData()
     formData.append('file', file)
-    await apiPost('/profile/avatar', formData)
+    const uploaded = await apiPost<unknown>('/profile/avatar', formData, {
+      headers: { 'Idempotency-Key': idempotencyKey },
+    })
+    avatarAttempt = undefined
     ElMessage.success('头像已更新')
     await reload()
+    const uploadedUrl =
+      uploaded &&
+      typeof uploaded === 'object' &&
+      typeof (uploaded as { avatarUrl?: unknown }).avatarUrl === 'string'
+        ? (uploaded as { avatarUrl: string }).avatarUrl
+        : null
+    // 即使同扩展名导致 avatarUrl 字符串不变，也强制拉取最新图片。
+    await loadAvatarImage(data.value?.avatarUrl || uploadedUrl)
   } catch (error) {
+    // 网络/5xx/处理中重试复用同一幂等键；明确 4xx（413/415 等）后重置。
+    if (!uploadMayHaveStarted(error)) avatarAttempt = undefined
     notifyApiError(error, '上传头像')
   } finally {
     uploading.value = false
@@ -289,8 +393,11 @@ async function markRead(item: NotificationItem): Promise<void> {
   }
   markBusyId.value = item.id
   try {
-    const updated = await apiPatch<Record<string, unknown>>(`/notifications/${item.id}`, { read: true })
-    item.readAt = typeof updated?.readAt === 'string' && updated.readAt ? updated.readAt : item.createdAt
+    const updated = await apiPatch<Record<string, unknown>>(`/notifications/${item.id}`, {
+      read: true,
+    })
+    item.readAt =
+      typeof updated?.readAt === 'string' && updated.readAt ? updated.readAt : item.createdAt
     notificationsData.data.value = [...(notificationsData.data.value ?? [])]
     if (unreadOnly.value) {
       await notificationsData.reload()
@@ -321,54 +428,109 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
       <aside class="profile-side">
         <section class="identity-card panel">
           <div class="identity-card__top">
-            <span class="avatar">{{ avatarInitial }}</span>
+            <span class="avatar">
+              <img
+                v-if="avatarImageSrc"
+                :src="avatarImageSrc"
+                class="avatar__img"
+                alt="个人头像"
+                @error="onAvatarImgError"
+              />
+              <template v-else>{{ avatarInitial }}</template>
+            </span>
             <div>
               <h2>{{ data?.nickname || auth.user?.nickname || '同学' }}</h2>
               <p>@{{ data?.username || auth.user?.username || '—' }}</p>
             </div>
           </div>
           <dl class="identity-facts">
-            <div><dt>咨询身份</dt><dd>{{ data?.identityLabel || '—' }}</dd></div>
-            <div><dt>院系 / 部门</dt><dd>{{ data?.department || '—' }}</dd></div>
-            <div><dt>学号</dt><dd>{{ data?.studentNo || '—' }}</dd></div>
+            <div>
+              <dt>咨询身份</dt>
+              <dd>{{ data?.identityLabel || '—' }}</dd>
+            </div>
+            <div>
+              <dt>院系 / 部门</dt>
+              <dd>{{ data?.department || '—' }}</dd>
+            </div>
+            <div>
+              <dt>学号</dt>
+              <dd>{{ data?.studentNo || '—' }}</dd>
+            </div>
           </dl>
-          <button type="button" class="btn btn-soft btn-sm btn-block" :disabled="uploading" @click="chooseAvatar">
+          <button
+            type="button"
+            class="btn btn-soft btn-sm btn-block"
+            :disabled="uploading"
+            @click="chooseAvatar"
+          >
             <AppIcon name="upload" :size="15" />
             {{ uploading ? '上传中…' : '更换头像' }}
           </button>
-          <input ref="fileInput" class="sr-only" type="file" accept="image/jpeg,image/png,image/webp" @change="onAvatarChange" />
-          <p class="avatar-hint">JPG / PNG / WebP，不超过 2 MB。{{ auth.isPreview ? '预览模式不会上传文件。' : '' }}</p>
+          <input
+            ref="fileInput"
+            class="sr-only"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            @change="onAvatarChange"
+          />
+          <p class="avatar-hint">
+            JPG / PNG / WebP，不超过 2 MB。{{ auth.isPreview ? '预览模式不会上传文件。' : '' }}
+          </p>
         </section>
 
         <section class="privacy-note">
           <AppIcon name="shield" :size="17" />
           <div>
             <strong>你的资料边界</strong>
-            <p>昵称、身份与通知偏好仅用于个人化和咨询范围判断；普通用户不能自行修改账号、角色或权限。</p>
+            <p>
+              昵称、身份与通知偏好仅用于个人化和咨询范围判断；普通用户不能自行修改账号、角色或权限。
+            </p>
           </div>
         </section>
       </aside>
 
       <div class="profile-main">
-        <ApiState :state="state" :api-ids="['API-019']" hint="个人资料接口尚未接入。" @retry="reload">
+        <ApiState
+          :state="state"
+          :api-ids="['API-019']"
+          hint="个人资料接口尚未接入。"
+          @retry="reload"
+        >
           <section class="panel panel-pad">
             <div class="section-head">
               <div>
                 <span class="eyebrow">Basic information</span>
                 <h2>基本资料与偏好</h2>
               </div>
-              <StatusChip :label="isDirty ? '有未保存修改' : '已同步'" :tone="isDirty ? 'warn' : 'neutral'" />
+              <StatusChip
+                :label="isDirty ? '有未保存修改' : '已同步'"
+                :tone="isDirty ? 'warn' : 'neutral'"
+              />
             </div>
             <form class="form-grid profile-form" @submit.prevent="saveProfile">
               <label class="field">
                 <span>昵称</span>
-                <input v-model="form.nickname" class="input" type="text" placeholder="2～20 字称呼" />
-                <small>按字符计 2～20 字（支持 emoji，不计首尾空格），当前 {{ nicknameCodePointLength }} 字。</small>
+                <input
+                  v-model="form.nickname"
+                  class="input"
+                  type="text"
+                  placeholder="2～20 字称呼"
+                />
+                <small
+                  >按字符计 2～20 字（支持 emoji，不计首尾空格），当前
+                  {{ nicknameCodePointLength }} 字。</small
+                >
               </label>
               <label class="field">
                 <span>咨询身份</span>
                 <select v-model="form.identity" class="select" aria-label="咨询身份">
-                  <option v-for="identity in identityOptions" :key="identity.value" :value="identity.value">{{ identity.label }}</option>
+                  <option
+                    v-for="identity in identityOptions"
+                    :key="identity.value"
+                    :value="identity.value"
+                  >
+                    {{ identity.label }}
+                  </option>
                 </select>
                 <small>身份只影响可咨询范围，不代表账号权限。</small>
               </label>
@@ -396,8 +558,20 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
               </div>
             </form>
             <div class="form-actions">
-              <button type="button" class="btn btn-ghost btn-sm" :disabled="!isDirty" @click="resetForm">放弃修改</button>
-              <button type="button" class="btn btn-primary btn-sm" :disabled="!isDirty || saving" @click="saveProfile">
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm"
+                :disabled="!isDirty"
+                @click="resetForm"
+              >
+                放弃修改
+              </button>
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                :disabled="!isDirty || saving"
+                @click="saveProfile"
+              >
                 <AppIcon name="check" :size="15" />
                 {{ saving ? '保存中…' : '保存修改' }}
               </button>
@@ -419,8 +593,24 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
               />
             </div>
             <div class="filter-tabs" role="group" aria-label="通知筛选">
-              <button type="button" class="filter-tab" :class="{ 'is-active': !unreadOnly }" :aria-pressed="!unreadOnly" @click="setUnreadFilter(false)">全部</button>
-              <button type="button" class="filter-tab" :class="{ 'is-active': unreadOnly }" :aria-pressed="unreadOnly" @click="setUnreadFilter(true)">仅看未读</button>
+              <button
+                type="button"
+                class="filter-tab"
+                :class="{ 'is-active': !unreadOnly }"
+                :aria-pressed="!unreadOnly"
+                @click="setUnreadFilter(false)"
+              >
+                全部
+              </button>
+              <button
+                type="button"
+                class="filter-tab"
+                :class="{ 'is-active': unreadOnly }"
+                :aria-pressed="unreadOnly"
+                @click="setUnreadFilter(true)"
+              >
+                仅看未读
+              </button>
             </div>
             <ApiState
               :state="notificationsData.state"
@@ -429,16 +619,34 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
               @retry="notificationsData.reload"
             >
               <ul v-if="notificationsData.data.value?.length" class="record-list">
-                <li v-for="item in notificationsData.data.value" :key="item.id" class="notification-item" :class="{ 'is-unread': item.readAt === null }">
+                <li
+                  v-for="item in notificationsData.data.value"
+                  :key="item.id"
+                  class="notification-item"
+                  :class="{ 'is-unread': item.readAt === null }"
+                >
                   <span class="notification-dot"></span>
                   <div class="notification-copy">
-                    <button type="button" class="notification-open" :data-test="`open-notification-${item.id}`" @click="focusNotification(item)">
+                    <button
+                      type="button"
+                      class="notification-open"
+                      :data-test="`open-notification-${item.id}`"
+                      @click="focusNotification(item)"
+                    >
                       <strong>{{ item.summary }}</strong>
-                      <p v-if="item.correctionId" class="notification-locate-note">纠错处理结果 · 点击定位下方对应记录</p>
+                      <p v-if="item.correctionId" class="notification-locate-note">
+                        纠错处理结果 · 点击定位下方对应记录
+                      </p>
                       <time>{{ item.createdAt }}</time>
                     </button>
                   </div>
-                  <button v-if="item.readAt === null" type="button" class="text-button mark-read-btn" :disabled="markBusyId !== null" @click="markRead(item)">
+                  <button
+                    v-if="item.readAt === null"
+                    type="button"
+                    class="text-button mark-read-btn"
+                    :disabled="markBusyId !== null"
+                    @click="markRead(item)"
+                  >
                     {{ markBusyId === item.id ? '标记中…' : '标为已读' }}
                   </button>
                 </li>
@@ -473,11 +681,19 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
                   :class="{ 'is-highlighted': highlightedCorrectionId === item.id }"
                 >
                   <div class="correction-head">
-                    <StatusChip :label="item.messageId ? `关联消息 #${item.messageId}` : '纠错记录'" tone="neutral" />
-                    <StatusChip :label="item.statusLabel" :tone="correctionTone(item.statusLabel)" />
+                    <StatusChip
+                      :label="item.messageId ? `关联消息 #${item.messageId}` : '纠错记录'"
+                      tone="neutral"
+                    />
+                    <StatusChip
+                      :label="item.statusLabel"
+                      :tone="correctionTone(item.statusLabel)"
+                    />
                     <time>{{ item.updatedAt }}</time>
                   </div>
-                  <p v-if="!item.reply" class="correction-pending-note">正在等待工作人员核对，处理回复会更新在这里。</p>
+                  <p v-if="!item.reply" class="correction-pending-note">
+                    正在等待工作人员核对，处理回复会更新在这里。
+                  </p>
                   <div v-if="item.reply" class="correction-reply">
                     <strong>处理回复</strong>
                     <span>{{ item.reply }}</span>
@@ -530,6 +746,7 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
   place-items: center;
   width: 4.4rem;
   height: 4.4rem;
+  overflow: hidden;
   border: 3px solid #f4ead7;
   border-radius: 50%;
   color: #fffdf5;
@@ -538,6 +755,13 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
   font-size: 1.55rem;
   font-weight: 700;
   box-shadow: 0 5px 15px rgb(23 79 62 / 18%);
+}
+
+.avatar__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .identity-card h2 {
