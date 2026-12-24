@@ -219,7 +219,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G3',
   'owner': '梁展榕',
   'status': 'TODO',
-  'notes': '工作树已实现 GET '
+  'notes': '已随 PR #12 合入主干（23f5946）GET '
            '/admin/qa-records：from/to/userId/topicId/keyword/satisfaction/outcome/status/page/pageSize '
            '交集、北京日界、软删标识与 qa_record.list 访问审计；真实库测试通过，仍 TODO 待复核签字'},
  {'id': 'API-050',
@@ -232,8 +232,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G3',
   'owner': '梁展榕',
   'status': 'TODO',
-  'notes': '工作树已实现 GET /admin/qa-records/{messageId}：仅助手消息，返回完整问答、citations、qualityMarks、corrections 并写 '
-           'qa_record.read 审计；真实库测试通过，仍 TODO 待复核签字'},
+  'notes': '已随 PR #12 合入主干（23f5946）GET '
+           '/admin/qa-records/{messageId}：仅助手消息，返回完整问答、citations、qualityMarks、corrections 并写 qa_record.read '
+           '审计；真实库测试通过，仍 TODO 待复核签字'},
  {'id': 'API-051',
   'group': '管理端·审计与治理',
   'method': 'POST',
