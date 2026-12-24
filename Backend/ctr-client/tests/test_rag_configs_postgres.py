@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import secrets
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -27,6 +28,7 @@ from app.modules.rag_configs.schemas import RagConfig
 from app.schemas.rag_config import RAG_CONFIG_KEYS
 
 URL = "/api/v1/admin/rag-configs"
+_TEST_SECRET = secrets.token_hex(32)
 AUDIT_URL = "/api/v1/admin/audit-logs"
 
 # 与 user-client app/modules/chat/ask_repository.py 完全一致的读取激活快照 SQL。
@@ -93,6 +95,7 @@ async def rag_pg(
         )
 
         monkeypatch.setenv("DATABASE_URL", suite.runtime_url)
+        monkeypatch.setenv("JWT_SECRET", _TEST_SECRET)
         get_settings.cache_clear()
         original_store = getattr(app.state, "auth_store", None)
         store = AsyncMock(spec=AuthStore)
@@ -188,7 +191,7 @@ def _admin_headers(ctx: dict[str, Any]) -> dict[str, str]:
         jti=uuid4(),
         issued_at=now,
         expires_at=now + timedelta(hours=1),
-        secret=get_settings().jwt_secret.get_secret_value(),
+        secret=_TEST_SECRET,
     )
     return {"Authorization": f"Bearer {token}"}
 
@@ -235,8 +238,9 @@ async def test_pg_01_seed_dictionary_defaults_and_runtime_get(rag_pg: dict[str, 
         "DELETE FROM public.rag_config_versions WHERE false",
         "TRUNCATE public.rag_config_versions",
         "UPDATE public.rag_config_values SET description = 'hack' WHERE false",
-        "INSERT INTO public.rag_config_versions (id, version_no, config_snapshot, change_reason) "
-        "VALUES (999999, 99999, '{}'::jsonb, 'x')",
+        "INSERT INTO public.rag_config_versions "
+        "(version_no, config_snapshot, change_reason, created_at) "
+        "VALUES (99999, '{}'::jsonb, 'x', now())",
     ],
 )
 async def test_pg_02_runtime_role_least_privilege_enforced(
@@ -357,7 +361,7 @@ async def test_pg_06_in_flight_snapshot_unchanged_and_next_request_uses_new_vers
     vals = {**_defaults(), "topK": 11}
     try:
         async with rt_reader.transaction(isolation="repeatable_read", readonly=True):
-            v_in_tx_1 = await rt_reader.fetchval(USER_ACTIVE_SQL)
+            v_in_tx_1 = await rt_reader.fetchrow(USER_ACTIVE_SQL)
             snap_in_tx_1 = int(v_in_tx_1["version_no"])
             in_flight_memory_cfg = json.loads(v_in_tx_1["config_snapshot"])
             assert snap_in_tx_1 == base_v
@@ -372,7 +376,7 @@ async def test_pg_06_in_flight_snapshot_unchanged_and_next_request_uses_new_vers
                 assert resp.status_code == 200, resp.text
 
             # 未结束的旧 REPEATABLE READ 事务内再次读：仍是旧版本（PG 快照隔离）
-            v_in_tx_2 = await rt_reader.fetchval(USER_ACTIVE_SQL)
+            v_in_tx_2 = await rt_reader.fetchrow(USER_ACTIVE_SQL)
             assert int(v_in_tx_2["version_no"]) == base_v
 
         # 事务结束后新请求读到新版本（AC-A07-03）
