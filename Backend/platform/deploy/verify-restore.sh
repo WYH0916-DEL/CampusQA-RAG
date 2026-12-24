@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
 # 将备份恢复到已创建的空白演练库，并校验迁移版本、表/索引/约束、角色权限与数据计数。
 # 绝不针对已有业务库执行；RESTORE_DATABASE 必须以 campusqa_restore_ 开头。
+# 恢复后核验失败时严禁在该库原地重跑或手工删表；用 cleanup-restore.sh 清理后换新空白库重跑。
 set -eu
 
 : "${PGHOST:?请设置 PGHOST}"
@@ -15,6 +16,14 @@ case "$RESTORE_DATABASE" in
 esac
 BACKUP_FILE="${1:?用法: RESTORE_DATABASE=campusqa_restore_xxx sh verify-restore.sh /path/to/backup.dump}"
 EXPECTED_REVISION="${EXPECTED_REVISION:-}"
+STAGE="prepare"
+on_exit() {
+  rc=$?
+  if [ "$rc" -ne 0 ] && [ "$STAGE" != "prepare" ] && [ "$STAGE" != "done" ]; then
+    echo "恢复/核验失败，目标库 $RESTORE_DATABASE 可能已含数据。禁止原地二次恢复或手工删表；先执行 sh cleanup-restore.sh $RESTORE_DATABASE（无权限交 DBA），排查备份与预期后换新空白目标重跑。" >&2
+  fi
+}
+trap on_exit 0
 
 psql_val() { psql -X -v ON_ERROR_STOP=1 -w -d "$RESTORE_DATABASE" -Atq -c "$1"; }
 TABLES_BEFORE="$(psql_val "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public'")"
@@ -23,8 +32,10 @@ if [ "$TABLES_BEFORE" != "0" ]; then
   exit 7
 fi
 
+STAGE="restore"
 pg_restore --exit-on-error --single-transaction --no-password \
   --dbname="$RESTORE_DATABASE" "$BACKUP_FILE"
+STAGE="verify"
 
 REVISION="$(psql_val "SELECT version_num FROM public.alembic_version")"
 if [ -n "$EXPECTED_REVISION" ]; then
@@ -118,3 +129,4 @@ if [ -n "$VECTOR_DIMS" ] && [ "$VECTOR_DIMS" != "1024" ]; then
 fi
 
 echo "restore_ok revision=$REVISION tables=$TABLES indexes=$INDEXES constraints=$CONSTRAINTS extensions=$EXTENSIONS chunks=$CHUNKS citations=$MESSAGE_CITATIONS vector_dims=${VECTOR_DIMS:-none}"
+STAGE="done"
