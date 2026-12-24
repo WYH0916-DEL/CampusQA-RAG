@@ -345,7 +345,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '曾谞炫',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'PR #16（feat/g3b-recommendations-faq-p0）已挂载真实 PostgreSQL '
+           '仓储（PostgresKnowledgeRepository.list_topics，仅 enabled=true 按 sort_order 与 id 升序，裸数组字段 '
+           'id/name/sortOrder 且 id 为十进制字符串）；鉴权后可用，未配置数据库或连接失败 503，未知/重复查询参数 422；保持 TODO（待复核签署与 G3/P0 '
+           '正式验收）；证据 tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py'},
  {'id': 'API-027',
   'group': '知识库只读',
   'method': 'GET',

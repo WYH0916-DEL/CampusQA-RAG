@@ -1,7 +1,7 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 
-import { ApiError } from '@/api/http'
 import { API_ENDPOINTS } from '@/api/generated/endpoints'
+import { formatApiErrorForToast, normalizeApiError } from '@/utils/errors'
 
 export function notifyTodo(apiId: string, action: string): void {
   const endpoint = API_ENDPOINTS.find((item) => item.id === apiId)
@@ -15,25 +15,10 @@ export function notifyTodo(apiId: string, action: string): void {
 }
 
 export function notifyApiError(error: unknown, action = '操作'): void {
-  if (error instanceof ApiError) {
-    if (error.status === 501 || error.code === 'NOT_IMPLEMENTED') {
-      ElMessage({
-        type: 'info',
-        message: `「${action}」的后端接口尚未实现（TODO），请查看接口契约。`,
-        grouping: true,
-      })
-      return
-    }
-    ElMessage({
-      type: 'error',
-      message: error.requestId ? `${error.message}（requestId: ${error.requestId}）` : error.message,
-      grouping: true,
-    })
-    return
-  }
+  const info = normalizeApiError(error, action)
   ElMessage({
-    type: 'error',
-    message: error instanceof Error ? error.message : `「${action}」失败，请稍后重试。`,
+    type: info.kind === 'todo' ? 'info' : 'error',
+    message: formatApiErrorForToast(error, action),
     grouping: true,
   })
 }

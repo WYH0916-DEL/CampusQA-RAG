@@ -1,4 +1,4 @@
-"""知识库只读路由：部门选项与文档列表（G2-D）。"""
+"""知识库只读路由：部门/主题选项与文档列表（G2-D / FR-U04）。"""
 
 from __future__ import annotations
 
@@ -9,13 +9,14 @@ from fastapi import APIRouter, Depends, Query, Request
 from app.api.deps import get_current_principal
 from app.core.errors import AppError
 from app.modules.knowledge.repository import KnowledgeRepository, get_knowledge_repository
-from app.modules.knowledge.schemas import DepartmentItem, IdStr, KbDocumentPage
+from app.modules.knowledge.schemas import DepartmentItem, IdStr, KbDocumentPage, TopicItem
 from app.modules.knowledge.service import KnowledgeService
 from app.schemas.common import ErrorResponse
 
 # 已用真实实现替换 501 占位的用户端接口；登记表 api-todo.csv 不因此改写状态。
-IMPLEMENTED_USER_ENDPOINT_IDS = frozenset({"API-025", "API-027"})
+IMPLEMENTED_USER_ENDPOINT_IDS = frozenset({"API-025", "API-026", "API-027"})
 ALLOWED_DEPARTMENT_QUERY_PARAMS: frozenset[str] = frozenset()
+ALLOWED_TOPIC_QUERY_PARAMS: frozenset[str] = frozenset()
 ALLOWED_DOCUMENT_QUERY_PARAMS = frozenset({"deptId", "topicId", "page", "pageSize"})
 
 router = APIRouter(tags=["知识库只读"])
@@ -80,6 +81,12 @@ def validate_department_query(request: Request) -> None:
     _reject_query_params(request, ALLOWED_DEPARTMENT_QUERY_PARAMS)
 
 
+def validate_topic_query(request: Request) -> None:
+    """主题选项接口不接受任何查询参数。"""
+
+    _reject_query_params(request, ALLOWED_TOPIC_QUERY_PARAMS)
+
+
 def validate_document_query(request: Request) -> None:
     """文档列表接口只接受 deptId/topicId/page/pageSize。"""
 
@@ -103,6 +110,25 @@ async def list_departments(
     service: Annotated[KnowledgeService, Depends(get_knowledge_service)],
 ) -> list[DepartmentItem]:
     return await service.list_departments()
+
+
+@router.get(
+    "/kb/topics",
+    response_model=list[TopicItem],
+    operation_id="api_api_026_topics",
+    summary="GET /kb/topics",
+    description=(
+        "主题选项：按 04 契约返回裸数组，每项含 id、name、sortOrder；"
+        "仅返回启用主题，按 sortOrder、id 升序；不接受任何查询参数，"
+        "未知或重复参数返回 422 VALIDATION_ERROR。"
+    ),
+    dependencies=[Depends(get_current_principal), Depends(validate_topic_query)],
+    responses={**_AUTH_ERROR_RESPONSE, **_VALIDATION_ERROR_RESPONSE},
+)
+async def list_topics(
+    service: Annotated[KnowledgeService, Depends(get_knowledge_service)],
+) -> list[TopicItem]:
+    return await service.list_topics()
 
 
 @router.get(

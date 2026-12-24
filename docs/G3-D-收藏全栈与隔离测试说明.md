@@ -73,19 +73,19 @@ python Backend/scripts/check_docs_consistency.py      # [OK] 全部一致性校�
 
 | 套件 | ruff | pytest（`CAMPUSQA_REQUIRE_DB_TESTS=1`） | 无库离线对照（未设库环境变量） |
 |---|---|---|---|
-| `Backend/user-client` | All checks passed! | **387 passed / 0 skipped** | 356 passed, 31 skipped |
+| `Backend/user-client` | All checks passed! | **393 passed / 0 skipped**（已合入含 PR #16/#17/#18/#22 的最新 main） | 362 passed, 31 skipped |
 | `Backend/ctr-client` | All checks passed! | **98 passed / 0 skipped** | 纯单测可单独运行，真库全量 0 skip 已验证迁移升降级链 |
 | `Backend/platform` | All checks passed! | **96 passed / 0 skipped** | 含 7 项 `auth_store` 真库用例，auth 库迁移至 head 后全过 |
 
 收藏专项测试构成：
-- `tests/test_favorites_api.py`：**22 项**纯离线 API/权限/契约测试全部 passed（含 ISO-09/10/15/16、幂等键回放与 409 `IDEMPOTENCY_CONFLICT`、OpenAPI 31 项检查、503 映射、`Cache-Control: no-store` 断言，以及新增的幂等存储最小字段/失效后重放/取消后重放 404/失败后零预留可重试 2 项测试）；无库时它们同样运行（用户端无库 31 项 skipped 来自其他模块 PG 测试与 `test_favorites_postgres.py` 的 3 项，不含收藏离线测试）。
+- `tests/test_favorites_api.py`：**22 项**纯离线 API/权限/契约测试全部 passed（含 ISO-09/10/15/16、幂等键回放与 409 `IDEMPOTENCY_CONFLICT`、OpenAPI 31 项检查、503 映射、`Cache-Control: no-store` 断言，以及新增的幂等存储最小字段/失效后重放/取消后重放 404/失败后零预留可重试 2 项测试）；无库时它们同样运行（用户端无库共 362 passed/31 skipped，31 项 skipped 来自其他模块 PG 测试与 `test_favorites_postgres.py` 的 3 项，不含收藏离线测试）。
 - `tests/test_favorites_postgres.py`：**3 项**真 PG 测试（`test_migration_version_and_runtime_role_privileges`、`test_favorites_real_pg_isolation_idempotency_and_invalidation`、新增 `test_favorites_idempotent_atomic_replay_and_privacy`），真库全量中实际执行且全部 passed（非 skip）。前 2 项覆盖迁移版本 `0007_favorites`、`campusqa_app` 列级权限（`INSERT` 仅三列、`UPDATE` 仅 `invalidated_at`、`DELETE` 允许、`TRUNCATE` 拒绝）、归属列不可改，以及 ISO-09/10/15/16、跨类型同 ID 并存、幂等回放、重复 POST 200、取消 204、失效占位与 `invalidated_at` 落库；新增第 3 项专项覆盖：① 真库 `audit_logs` 回执 `detail` 键集合精确等于 `{statusCode, favoriteId}` 且不含原问答文本；② 同键重复 3 次回放与 **5 路并发同键请求**均只产生 1 条收藏行、1 条 `favorite.add` 审计与 1 条回执审计；③ 在业务写入后、回执落库前注入模拟崩溃，验证收藏行/`favorite.add`/`operation_keys` 预留/回执**全部整体回滚（0 残留）**，恢复后同键重试 201 成功且再次回放不重复；④ 会话软删失效后同键重放返回 `available=false`、`summary/sessionId=null` 且不含原文摘要，取消收藏后同键重放返回 404 不复活行。
 - PG 测试种子已按真实约束修复并通过：种子整体包裹在单事务中（失败整体回滚、断言前后零残留）；`chat_messages` 显式 bigint 主键使用 `OVERRIDING SYSTEM VALUE` 并 `setval` 对齐序列；`user` 行带唯一 `client_request_id` 且终态字段满足 CHECK，`assistant` 行满足 `reply_to` 唯一及同会话关联；`done` 助手种子使用 `outcome='refused'`（满足 0 引用约束）与 `finished_at`，`streaming` 助手 `content=''`、`outcome=NULL`；清理时先将 `documents.current_version` 置 `NULL` 解除 `ON DELETE RESTRICT` 再删版本；软删会话目标测试前移到目标创建前记录 `before_count` 基准，确保计数断言口径正确。
 - 另修复 `tests/test_auth.py` 中以 `/api/v1/favorites` 充当“未实现 501”示例的旧假设，改用仍属 501 骨架的 `/api/v1/profile`（API-019）验证 501 行为，不削弱原断言强度。
 
 前端（在 `Frontend`）：
 ```bash
-pnpm test         # 5 个测试文件、27 passed（其中 FavoritesAndButton.spec.ts 9 项，含新增幂等键切换重置、跨页定位 ID、收藏页服务端分页、阅读页回显 DELETE 4 项）
+pnpm test         # 合并最新 main 后 12 个测试文件、77 passed（其中 FavoritesAndButton.spec.ts 9 项，含幂等键切换重置、跨页定位 ID、收藏页服务端分页、阅读页回显 DELETE 4 项）
 pnpm type-check   # vue-tsc --build 通过
 pnpm build-only   # vite build 通过
 pnpm exec eslint src/components/FavoriteButton.vue src/views/user/FavoritesView.vue src/views/user/DocumentReaderView.vue src/views/__tests__/FavoritesAndButton.spec.ts   # 通过
@@ -108,6 +108,6 @@ pnpm exec eslint src/components/FavoriteButton.vue src/views/user/FavoritesView.
 ## 5. 外部协调项（不阻塞本分支代码评审，阻塞端到端闭环）
 
 1. **迁移编号与顺序（王祎豪已拍板，2026-12-24）**：`0007_favorites` 编号不改（`revision='0007_favorites'`、`down_revision='0006_feedbacks_quality'`），归本 PR #20 先合入主干；并行 PR #14 的 `0007_knowledge_gaps` 由王祎豪顺延改为 `0008`。
-2. **复核复审签署（曾谞炫）**：D-26 权限边界、4 响应字段扩展、`message` 非 `done`/已删会话 409 与取消 204 已在 PR #20 review 确认；本地真 PG16 `CAMPUSQA_REQUIRE_DB_TESTS=1` 全量 0 skip 已跑通（用户端 387 passed），现状态已按台账规则回到 `待复核`，待复审确认后签署台账。复审时如需指定复核环境，可使用上述本地隔离 PG16 测试库连接参数复跑。
+2. **复核复审签署（曾谞炫）**：D-26 权限边界、4 响应字段扩展、`message` 非 `done`/已删会话 409 与取消 204 已在 PR #20 review 确认；本地真 PG16 `CAMPUSQA_REQUIRE_DB_TESTS=1` 全量 0 skip 已跑通（用户端合并最新 main 后 393 passed / 0 skipped，管理端 98 passed，平台 96 passed，前端 77 passed），现状态已按台账规则回到 `待复核`，待复审确认后签署台账。复审时如需指定复核环境，可使用上述本地隔离 PG16 测试库连接参数复跑。
 3. **问答页挂载（王祎豪 / 曾谞炫，G3-A/B 或 U01 页面侧）**：问答气泡收藏按钮接入需读取助手消息真实 `id`（依赖聊天主链接口），本交付已提供 `<FavoriteButton target-type="message" :target-id="..." />` 组件但未改动 `ChatView.vue` 主体。
 4. **文档阅读页非预览数据（API-028）**：`DocumentReaderView.vue` 非预览模式调用 `/kb/documents/{id}`（当前主干仍为 501 骨架），在 API-028 落地前，真实模式下的阅读页入口联调会受详情接口限制（按钮组件本身已通过单测与契约封装测试）。
