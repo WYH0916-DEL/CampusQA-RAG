@@ -716,7 +716,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "曾谞炫",
     "status": "TODO",
-    "notes": "后端代码实现归曾谞炫（06 交叉分工，D-11）；调用梁展榕审计写入函数；A05 业务牵头仍按交接清单"
+    "notes": "本分支已协作实现 PATCH：If-Match=mark.revision必填；body status resolved/open + note必填1..1000；open→resolved写resolvedBy/At，resolved→open清空解决人/time；同态/重开open冲突409 ALREADY_HANDLED/INVALID_TRANSITION/MARK_EXISTS；写quality_mark.transition审计保留before；真实库自动化通过，仍TODO待复核签字"
   },
   {
     "id": "API-055",

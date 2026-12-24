@@ -17,10 +17,12 @@ from app.modules.qa_records.schemas import (
     QaRecordPage,
     QualityMarkCreated,
     QualityMarkCreateRequest,
+    QualityMarkItem,
     QualityMarkPage,
+    QualityMarkUpdateRequest,
 )
 
-QA_RECORD_ENDPOINT_IDS = frozenset({"API-049", "API-050", "API-051", "API-053"})
+QA_RECORD_ENDPOINT_IDS = frozenset({"API-049", "API-050", "API-051", "API-053", "API-054"})
 
 router = APIRouter(
     tags=["管理端·问答审计"],
@@ -125,6 +127,25 @@ async def list_quality_marks(
         reason=reason,
         page=page,
         page_size=page_size,
+        actor_id=int(principal.subject),
+        request_id=str(request.state.request_id),
+    )
+
+
+@router.patch("/quality-marks/{id}", response_model=QualityMarkItem)
+async def update_quality_mark(
+    id: str,
+    body: QualityMarkUpdateRequest,
+    request: Request,
+    principal: AdminPrincipal,
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+) -> QualityMarkItem:
+    """API-054：If-Match 处理为 resolved 或重开 open，required note 记录处理依据。"""
+
+    return await service.update_quality_mark(
+        raw_mark_id=id,
+        body=body,
+        if_match=if_match,
         actor_id=int(principal.subject),
         request_id=str(request.state.request_id),
     )
