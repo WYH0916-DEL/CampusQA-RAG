@@ -185,9 +185,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '梁展榕',
   'status': 'TODO',
-  'notes': 'type取up/down/null；撤票删投票行；仅本人status=done助手消息可投，否则409 MESSAGE_NOT_READY；工作树已实现 API：POST '
-           '/messages/{id}/feedback，up/down/null 同票幂等/改票单行/撤票删行，仅本人未删会话 done 助手，409 MESSAGE_NOT_READY，422 '
-           '校验；真实库测试2项，仍 TODO 待复核签字'},
+  'notes': 'type取up/down/null；撤票删投票行；仅本人status=done助手消息可投，否则409 MESSAGE_NOT_READY；已随 PR #12 合入主干（合并提交 '
+           '23f5946）API：POST /messages/{id}/feedback，up/down/null 同票幂等/改票单行/撤票删行，仅本人未删会话 done 助手，409 '
+           'MESSAGE_NOT_READY，422 校验；真实库测试2项，仍 TODO 待复核签字'},
  {'id': 'API-015',
   'group': '推荐、反馈与收藏',
   'method': 'POST',
