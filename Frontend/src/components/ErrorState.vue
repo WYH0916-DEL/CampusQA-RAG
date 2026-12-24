@@ -5,6 +5,8 @@ defineProps<{
   message: string
   requestId?: string | null
   code?: string | null
+  title?: string
+  retryable?: boolean
 }>()
 
 const emit = defineEmits<{ retry: [] }>()
@@ -14,12 +16,14 @@ const emit = defineEmits<{ retry: [] }>()
   <div class="error-state" role="alert">
     <span class="error-state__icon"><AppIcon name="alert-circle" :size="26" /></span>
     <div>
-      <h3>暂时无法取得数据</h3>
+      <h3>{{ title || '暂时无法取得数据' }}</h3>
       <p>{{ message }}</p>
-      <p v-if="requestId" class="error-state__meta mono">requestId: {{ requestId }}</p>
-      <p v-else-if="code" class="error-state__meta mono">code: {{ code }}</p>
+      <p v-if="requestId || code" class="error-state__meta mono">
+        <span v-if="requestId">requestId: {{ requestId }}</span>
+        <span v-if="code">code: {{ code }}</span>
+      </p>
     </div>
-    <button type="button" class="btn btn-ghost btn-sm" @click="emit('retry')">
+    <button v-if="retryable !== false" type="button" class="btn btn-ghost btn-sm" @click="emit('retry')">
       <AppIcon name="refresh" :size="15" />
       重新载入
     </button>
@@ -61,6 +65,9 @@ const emit = defineEmits<{ retry: [] }>()
 }
 
 .error-state__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.8rem;
   color: var(--muted) !important;
   font-size: 0.72rem !important;
 }

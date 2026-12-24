@@ -1,6 +1,7 @@
 import { onMounted, reactive, ref, type Ref } from 'vue'
 
 import { ApiError } from '@/api/http'
+import { normalizeApiError } from '@/utils/errors'
 
 export interface ApiViewState {
   loading: boolean
@@ -45,15 +46,15 @@ export function useApiData<T>(loader: () => Promise<T>, options: UseApiDataOptio
       data.value = result
     } catch (error) {
       if (current !== sequence) return
+      const info = normalizeApiError(error)
       if (error instanceof ApiError) {
         state.status = error.status
         state.errorCode = error.code
         state.requestId = error.requestId
-        state.notImplemented =
-          error.status === 501 || error.code === 'NOT_IMPLEMENTED' || error.code === 'TODO'
-        state.error = state.notImplemented ? null : error.message
+        state.notImplemented = info.kind === 'todo'
+        state.error = state.notImplemented ? null : info.message
       } else {
-        state.error = error instanceof Error ? error.message : '加载失败，请稍后重试。'
+        state.error = info.message
       }
       data.value = null
     } finally {
