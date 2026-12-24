@@ -20,6 +20,8 @@ from app.modules.auth.router import AUTH_ENDPOINT_IDS
 from app.modules.auth.router import router as auth_router
 from app.modules.chat.router import CHAT_SESSION_ENDPOINT_IDS, CHAT_STREAM_ENDPOINT_IDS
 from app.modules.chat.router import router as chat_router
+from app.modules.favorites.router import FAVORITES_ENDPOINT_IDS
+from app.modules.favorites.router import router as favorites_router
 from app.modules.feedback.router import FEEDBACK_ENDPOINT_IDS
 from app.modules.feedback.router import router as feedback_router
 from app.modules.knowledge.router import IMPLEMENTED_USER_ENDPOINT_IDS
@@ -113,6 +115,7 @@ def create_app() -> FastAPI:
     app.include_router(chat_router, prefix=prefix)
     app.include_router(knowledge_router, prefix=settings.api_v1_prefix)
     app.include_router(feedback_router, prefix=prefix)
+    app.include_router(favorites_router, prefix=prefix)
     register_contract_routes(
         app,
         ENDPOINTS,
@@ -123,6 +126,7 @@ def create_app() -> FastAPI:
         | CHAT_STREAM_ENDPOINT_IDS
         | IMPLEMENTED_USER_ENDPOINT_IDS
         | FEEDBACK_ENDPOINT_IDS
+        | FAVORITES_ENDPOINT_IDS
         | {"API-001"},
     )
     return app
