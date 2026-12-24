@@ -348,6 +348,10 @@ def qa_env(
                 )
                 await connection.execute("DELETE FROM public.documents WHERE id=$1", _DOC_ID)
                 await connection.execute(
+                    "DELETE FROM public.knowledge_gaps WHERE topic_id = ANY($1::int[])",
+                    [_TOPIC_A, _TOPIC_B],
+                )
+                await connection.execute(
                     "DELETE FROM public.topics WHERE id = ANY($1::int[])", [_TOPIC_A, _TOPIC_B]
                 )
                 await connection.execute("DELETE FROM public.departments WHERE id=$1", _DEPT)
@@ -620,12 +624,10 @@ def test_audit_log_filters_pagination_and_redaction(
     assert audit_actions(actorId=ids["admin"], action="quality_mark.create") == [
         "quality_mark.create"
     ]
-    assert audit_actions(
-        actorId=ids["user_a"], **{"from": "2026-12-23", "to": "2026-12-23"}
-    ) == ["feedback.vote"]
-    assert audit_actions(
-        actorId=ids["admin"], **{"from": "2026-12-24", "to": "2026-12-24"}
-    ) == [
+    assert audit_actions(actorId=ids["user_a"], **{"from": "2026-12-23", "to": "2026-12-23"}) == [
+        "feedback.vote"
+    ]
+    assert audit_actions(actorId=ids["admin"], **{"from": "2026-12-24", "to": "2026-12-24"}) == [
         "idempotency.result",
         "quality_mark.create",
         "qa_record.list",
@@ -645,3 +647,219 @@ def test_audit_log_filters_pagination_and_redaction(
         {"from": "2026-12-25", "to": "2026-12-24"},
     ):
         assert client.get(path, headers=admin, params=params).status_code == 422
+
+
+def test_gap_aggregation_state_machine_verification_and_reopen_history(
+    qa_env: tuple[TestClient, dict[str, str], dict[str, str], dict[str, int]],
+) -> None:
+    client, admin, regular, ids = qa_env
+    gaps = "/api/v1/admin/gaps"
+    body = {
+        "messageId": str(ids["a2"]),
+        "title": "  海外交流奖学金申请条件！ ",
+        "topicId": str(_TOPIC_B),
+    }
+    assert client.post(gaps, json=body, headers=admin).status_code == 400
+    assert client.post(gaps, json=body, headers=regular).status_code == 403
+    key = str(uuid4())
+    headers = {**admin, "Idempotency-Key": key}
+    created = client.post(gaps, json=body, headers=headers)
+    assert created.status_code == 201, created.text
+    gap = created.json()
+    assert gap["status"] == "open" and gap["count"] == 1 and gap["revision"] == 1
+    assert gap["messageIds"] == [str(ids["a2"])]
+    assert gap["title"] == "海外交流奖学金申请条件！"
+    assert all(
+        forbidden not in created.text
+        for forbidden in ("校园卡丢失", "可以申请海外交流奖学金吗", '"userId"')
+    )
+    replay = client.post(gaps, json=body, headers=headers)
+    assert replay.status_code == 201 and replay.json() == gap
+    duplicate = client.post(
+        gaps,
+        json={**body, "title": "海外交流奖学金申请条件"},
+        headers={**admin, "Idempotency-Key": str(uuid4())},
+    )
+    assert duplicate.status_code == 200
+    assert duplicate.json()["id"] == gap["id"] and duplicate.json()["count"] == 1
+    assert duplicate.json()["revision"] == gap["revision"]
+    # 同一缺口由另一条有效回答再次贡献：多一条 occurrence，频次按不同 message 计数。
+    contributed = client.post(
+        gaps,
+        json={
+            "messageId": str(ids["a1"]),
+            "title": "海外交流奖学金申请条件",
+            "topicId": str(_TOPIC_B),
+        },
+        headers={**admin, "Idempotency-Key": str(uuid4())},
+    )
+    assert contributed.status_code == 200, contributed.text
+    gap = contributed.json()
+    assert gap["count"] == 2 and gap["messageIds"] == sorted(
+        [str(ids["a1"]), str(ids["a2"])], key=int
+    )
+    assert gap["revision"] == 2
+    second = client.post(
+        gaps,
+        json={"messageId": str(ids["a1"]), "title": "缓考申请材料", "topicId": str(_TOPIC_A)},
+        headers={**admin, "Idempotency-Key": str(uuid4())},
+    )
+    assert second.status_code == 201
+    second_gap = second.json()
+    assert second_gap["count"] == 1
+    for invalid_body, expected in (
+        ({"messageId": str(ids["q1"]), "title": "无效来源", "topicId": str(_TOPIC_A)}, 404),
+        ({"messageId": str(ids["a4"]), "title": "流式来源", "topicId": str(_TOPIC_A)}, 404),
+        ({"messageId": str(ids["a1"]), "title": "未知主题", "topicId": "999999"}, 422),
+        ({"messageId": str(ids["a1"]), "title": "   ", "topicId": str(_TOPIC_A)}, 422),
+    ):
+        assert (
+            client.post(
+                gaps,
+                json=invalid_body,
+                headers={**admin, "Idempotency-Key": str(uuid4())},
+            ).status_code
+            == expected
+        )
+
+    listed = client.get(gaps, headers=admin)
+    assert listed.status_code == 200
+    page = listed.json()
+    assert page["total"] == 2 and [item["id"] for item in page["items"]] == [
+        gap["id"],
+        second_gap["id"],
+    ]
+    assert page["items"][0]["count"] == 2 and page["items"][1]["count"] == 1
+    assert set(page["items"][0]) == {
+        "id",
+        "title",
+        "topicId",
+        "count",
+        "status",
+        "ownerId",
+        "revision",
+        "lastSeenAt",
+        "createdAt",
+        "updatedAt",
+    }
+    assert "校园卡丢失" not in listed.text and '"userId"' not in listed.text
+    filtered = client.get(
+        gaps, params={"status": "open", "topicId": _TOPIC_B}, headers=admin
+    ).json()
+    assert filtered["total"] == 1 and filtered["items"][0]["id"] == gap["id"]
+    today = (datetime.now(UTC) + timedelta(hours=8)).date().isoformat()
+    dated = client.get(gaps, params={"from": today, "to": today}, headers=admin).json()
+    assert dated["total"] == 2
+    assert client.get(gaps, params={"status": "other"}, headers=admin).status_code == 422
+    assert client.get(gaps, params={"topicId": "abc"}, headers=admin).status_code == 422
+    assert (
+        client.get(
+            gaps, params={"from": "2026-12-25", "to": "2026-12-24"}, headers=admin
+        ).status_code
+        == 422
+    )
+    assert client.get(f"{gaps}/999999", headers=admin).status_code == 404
+
+    url = f"{gaps}/{gap['id']}"
+    revision = gap["revision"]
+    assert (
+        client.patch(url, json={"status": "working", "note": "开始处理"}, headers=admin).status_code
+        == 400
+    )
+    assert (
+        client.patch(
+            url,
+            json={"status": "working", "note": "开始处理"},
+            headers={**admin, "If-Match": "1"},
+        ).status_code
+        == 409
+    )
+    direct = client.patch(
+        url,
+        json={"status": "verified", "note": "直接验证", "verificationMessageId": str(ids["a1"])},
+        headers={**admin, "If-Match": str(revision)},
+    )
+    assert direct.status_code == 409 and direct.json()["code"] == "INVALID_TRANSITION"
+
+    def transition(
+        status: str, note: str, *, verification: int | None = None, owner: int | None = None
+    ) -> dict:
+        nonlocal revision
+        payload: dict[str, object] = {"status": status, "note": note}
+        if verification is not None:
+            payload["verificationMessageId"] = str(verification)
+        if owner is not None:
+            payload["ownerId"] = str(owner)
+        result = client.patch(url, json=payload, headers={**admin, "If-Match": str(revision)})
+        assert result.status_code == 200, result.text
+        data = result.json()
+        revision = data["revision"]
+        return data
+
+    working = transition("working", "开始处理", owner=ids["admin"])
+    assert working["status"] == "working" and working["ownerId"] == str(ids["admin"])
+    missing_proof = client.patch(
+        url,
+        json={"status": "verified", "note": "缺少复测"},
+        headers={**admin, "If-Match": str(revision)},
+    )
+    assert missing_proof.status_code == 422
+    for bad_proof in (ids["a4"], ids["q1"], ids["a2"]):
+        bad = client.patch(
+            url,
+            json={
+                "status": "verified",
+                "note": "无效复测",
+                "verificationMessageId": str(bad_proof),
+            },
+            headers={**admin, "If-Match": str(revision)},
+        )
+        assert bad.status_code == 422, bad.text
+    verified = transition("verified", "补充政策并复测通过", verification=ids["a1"])
+    assert verified["status"] == "verified"
+    assert verified["resolution"] == "补充政策并复测通过"
+    assert verified["verification"]["messageId"] == str(ids["a1"])
+    assert verified["verification"]["outcome"] == "answered"
+    assert verified["verification"]["citationCount"] == 1
+    assert verified["verifiedBy"] == str(ids["admin"]) and verified["verifiedAt"] is not None
+    closed = transition("closed", "确认关闭")
+    assert closed["status"] == "closed" and closed["closedAt"] is not None
+    assert closed["resolution"] == "补充政策并复测通过"
+    illegal = client.patch(
+        url,
+        json={"status": "working", "note": "非法"},
+        headers={**admin, "If-Match": str(revision)},
+    )
+    assert illegal.status_code == 409 and illegal.json()["code"] == "INVALID_TRANSITION"
+    reopened = transition("open", "政策更新需要重开")
+    assert reopened["status"] == "open" and reopened["ownerId"] is None
+    assert reopened["resolution"] is None and reopened["verification"] is None
+    assert (
+        reopened["verifiedBy"] is None
+        and reopened["verifiedAt"] is None
+        and reopened["closedAt"] is None
+    )
+    history = reopened["history"]
+    assert [item["action"] for item in history].count("gap.transition") == 4
+    closed_history = [
+        item
+        for item in history
+        if item["action"] == "gap.transition" and item["detail"]["to"] == "closed"
+    ][0]
+    reopen_history = [
+        item
+        for item in history
+        if item["action"] == "gap.transition" and item["detail"]["to"] == "open"
+    ][-1]
+    assert closed_history["detail"]["before"]["status"] == "verified"
+    assert reopen_history["detail"]["before"]["status"] == "closed"
+    assert reopen_history["detail"]["before"]["resolution"] == "补充政策并复测通过"
+    assert reopen_history["detail"]["before"]["verification"]["messageId"] == str(ids["a1"])
+    working_again = transition("working", "重新领取")
+    verified_again = transition("verified", "再次复测通过", verification=ids["a1"])
+    assert working_again["status"] == "working" and verified_again["status"] == "verified"
+    retest_failed = transition("working", "复测仍不通过")
+    assert retest_failed["status"] == "working"
+    assert retest_failed["verification"] is None and retest_failed["resolution"] is None
+    assert retest_failed["verifiedBy"] is None
+    assert retest_failed["count"] == 2

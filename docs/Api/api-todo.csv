@@ -56,10 +56,10 @@ API-054,管理端·审计与治理,PATCH,/admin/quality-marks/{id},解决或重�
 API-055,管理端·审计与治理,GET,/admin/corrections,分页查看用户纠错/补充记录,FR-A05 / FR-U07,P1,G4,曾谞炫,TODO,后端代码实现归曾谞炫（见 06 交叉分工与基线 D-11）；梁展榕保留纠错后台规则审核与审计组件
 API-056,管理端·审计与治理,PATCH,/admin/corrections/{id},接受或驳回纠错并填写回复、触发本人通知,FR-A05 / FR-U07,P1,G4,曾谞炫,TODO,后端代码实现归曾谞炫（见 06 交叉分工与基线 D-11）；裁决触发通知按 event_key 去重并尊重 notifyEnabled，调用梁展榕审计写入函数
 API-057,管理端·审计与治理,GET,/admin/audit-logs,按操作者/动作/时间分页查看脱敏审计日志,FR-A04（审计扩展）,P1,G4,梁展榕,TODO,工作树已实现 GET：管理员 actorId/action/from/to 交集筛选分页；统一北京时间日界；递归脱敏 password/secret/token/authorization/cookie/apiKey 等键，幂等响应缓存不暴露正文；非法筛选422。真实库自动化通过，仍 TODO 待复核签字
-API-058,管理端·审计与治理,GET,/admin/gaps,按状态/主题/时间分页查看脱敏知识缺口，频次降序,FR-A11,P1,G4,梁展榕,TODO,
-API-059,管理端·审计与治理,POST,/admin/gaps,从消息建立或合并知识缺口,FR-A11,P1,G4,梁展榕,TODO,
-API-060,管理端·审计与治理,GET,/admin/gaps/{id},查看缺口详情、责任人、频次、关联消息与状态,FR-A11,P1,G4,梁展榕,TODO,
-API-061,管理端·审计与治理,PATCH,/admin/gaps/{id},按状态机处理/复测/关闭/重开，非法跳转 409,FR-A11,P1,G4,梁展榕,TODO,
+API-058,管理端·审计与治理,GET,/admin/gaps,按状态/主题/时间分页查看脱敏知识缺口，频次降序,FR-A11,P1,G4,梁展榕,TODO,工作树已实现 GET：管理员status/topicId/from/to交集分页，按有效不同message频次降序，脱敏摘要不暴露学生或完整提问，写gap.list审计；真实库自动化通过，仍TODO待复核签字
+API-059,管理端·审计与治理,POST,/admin/gaps,从消息建立或合并知识缺口,FR-A11,P1,G4,梁展榕,TODO,工作树已实现 POST：UUID Idempotency-Key；done助手+启用主题校验；同主题规范化摘要合并、同消息同原因不重复计数；新201/已有200；审计create/contribute；真实库自动化通过，仍TODO
+API-060,管理端·审计与治理,GET,/admin/gaps/{id},查看缺口详情、责任人、频次、关联消息与状态,FR-A11,P1,G4,梁展榕,TODO,工作树已实现 GET：返回脱敏字段、有效关联messageIds、resolution/verification/验证关闭字段及审计history；不存在404；真实库自动化通过，仍TODO
+API-061,管理端·审计与治理,PATCH,/admin/gaps/{id},按状态机处理/复测/关闭/重开，非法跳转 409,FR-A11,P1,G4,梁展榕,TODO,工作树已实现 PATCH：If-Match必填、严格状态机409 INVALID_TRANSITION；verified需有引用answered/partial复测回答；关闭保留证据、退回/重开清空本轮但审计保留旧处置；写gap.transition审计；真实库自动化通过，仍TODO
 API-062,管理端·标准问与 FAQ,GET,/admin/standard-questions,按主题/启用状态分页查看标准问题,FR-U05 / FR-A06,P0,G3,曾谞炫,TODO,
 API-063,管理端·标准问与 FAQ,POST,/admin/standard-questions,新建标准问题；人工审核后才可启用,FR-U05 / FR-A06,P0,G3,曾谞炫,TODO,
 API-064,管理端·标准问与 FAQ,PATCH,/admin/standard-questions/{id},修改问题/主题/启用状态，禁止写入个人提问原话,FR-U05 / FR-A06,P0,G3,曾谞炫,TODO,

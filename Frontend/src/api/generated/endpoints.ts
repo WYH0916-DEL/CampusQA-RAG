@@ -768,7 +768,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "工作树已实现 GET：管理员status/topicId/from/to交集分页，按有效不同message频次降序，脱敏摘要不暴露学生或完整提问，写gap.list审计；真实库自动化通过，仍TODO待复核签字"
   },
   {
     "id": "API-059",
@@ -781,7 +781,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "工作树已实现 POST：UUID Idempotency-Key；done助手+启用主题校验；同主题规范化摘要合并、同消息同原因不重复计数；新201/已有200；审计create/contribute；真实库自动化通过，仍TODO"
   },
   {
     "id": "API-060",
@@ -794,7 +794,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "工作树已实现 GET：返回脱敏字段、有效关联messageIds、resolution/verification/验证关闭字段及审计history；不存在404；真实库自动化通过，仍TODO"
   },
   {
     "id": "API-061",
@@ -807,7 +807,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": ""
+    "notes": "工作树已实现 PATCH：If-Match必填、严格状态机409 INVALID_TRANSITION；verified需有引用answered/partial复测回答；关闭保留证据、退回/重开清空本轮但审计保留旧处置；写gap.transition审计；真实库自动化通过，仍TODO"
   },
   {
     "id": "API-062",
