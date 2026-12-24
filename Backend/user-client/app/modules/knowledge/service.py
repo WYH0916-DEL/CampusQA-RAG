@@ -6,6 +6,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 
 from app.core.errors import AppError
+from app.modules.knowledge.chunk_policy import ChunkNotFoundError, evaluate_chunk_detail
 from app.modules.knowledge.repository import (
     DepartmentRow,
     DocumentRow,
@@ -14,6 +15,7 @@ from app.modules.knowledge.repository import (
     TopicRow,
 )
 from app.modules.knowledge.schemas import (
+    ChunkDetail,
     DepartmentItem,
     DocumentChapterItem,
     KbDocumentDetail,
@@ -153,3 +155,33 @@ class KnowledgeService:
             source=row.source_url,
             file_type=row.file_type,
         )
+
+    async def get_chunk_detail(
+        self,
+        *,
+        chunk_id: str,
+        citation_id: str | None,
+        user_id: int,
+    ) -> ChunkDetail:
+        """读取知识块可用原文或本人合法引用降级快照（API-030）。"""
+
+        chunk_pk = int(chunk_id)
+        citation_pk = int(citation_id) if citation_id is not None else None
+        try:
+            citation_row, chunk_row = await self._repository.get_chunk_read_context(
+                chunk_id=chunk_pk,
+                citation_id=citation_pk,
+                user_id=user_id,
+            )
+        except KnowledgeStoreUnavailable as exc:
+            raise _unavailable_error() from exc
+        try:
+            return evaluate_chunk_detail(
+                chunk_id=chunk_pk,
+                chunk=chunk_row,
+                citation=citation_row,
+                citation_requested=citation_pk is not None,
+                today=self._today_provider(),
+            )
+        except ChunkNotFoundError:
+            raise AppError(404, "NOT_FOUND", "知识块不存在或当前不可查看") from None

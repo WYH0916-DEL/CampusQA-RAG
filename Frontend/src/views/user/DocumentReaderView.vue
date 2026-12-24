@@ -22,6 +22,11 @@ const auth = useAuthStore()
 
 const documentId = computed(() => String(route.params.documentId ?? ''))
 const chunkId = computed(() => (typeof route.query.chunk === 'string' ? route.query.chunk : ''))
+const citationId = computed(() =>
+  typeof route.query.citationId === 'string' && /^[1-9][0-9]{0,18}$/.test(route.query.citationId)
+    ? route.query.citationId
+    : '',
+)
 const currentPage = ref(1)
 
 function unwrapRecord(payload: unknown): Record<string, unknown> {
@@ -126,8 +131,13 @@ const pagesData = useApiData<PreviewPage[]>(async () => {
 const chunkData = useApiData<Record<string, unknown> | null>(async () => {
   if (!chunkId.value) return null
   if (auth.isPreview) return null
-  return unwrapRecord(await apiGet(`/kb/chunks/${chunkId.value}`))
+  const suffix = citationId.value ? `?citationId=${encodeURIComponent(citationId.value)}` : ''
+  return unwrapRecord(await apiGet(`/kb/chunks/${chunkId.value}${suffix}`))
 })
+
+/** 判断当前片段返回是否为降级引用快照（API-030 snapshot=true）。 */
+const isChunkSnapshot = computed(() => chunkData.data.value?.snapshot === true)
+const chunkSnapshotVersion = computed(() => Number(chunkData.data.value?.versionNo ?? 0) || 0)
 
 const currentDocument = computed(() => documentData.data.value)
 /** 收藏回执与所属文档绑定，绝不把 A 或 B 的 favoriteId 挂到未匹配当前路由的旧详情上。 */
@@ -259,12 +269,9 @@ watch(
   { immediate: true },
 )
 
-watch(
-  () => route.query.chunk,
-  () => {
-    if (chunkId.value) chunkData.reload()
-  },
-)
+watch([() => route.query.chunk, () => route.query.citationId], () => {
+  void chunkData.reload()
+})
 </script>
 
 <template>
@@ -370,9 +377,18 @@ watch(
                 <template v-else>
                   <div v-if="chunkData.state.loading" class="chunk-banner__note">正在读取引用片段…</div>
                   <div v-else-if="chunkData.state.error" class="chunk-banner__note">片段接口暂不可用（API-030），仍可按页码核对原文。</div>
-                  <p v-else-if="chunkData.data.value">
-                    <code>{{ chunkId }}</code>：{{ chunkData.data.value.content || chunkData.data.value.text || '片段正文未返回' }}
-                  </p>
+                  <template v-else-if="chunkData.data.value">
+                    <p v-if="isChunkSnapshot" class="chunk-banner__note" role="status">
+                      以下为该回答保留的历史引用快照{{
+                        chunkSnapshotVersion > 0 ? `（第 ${chunkSnapshotVersion} 版）` : ''
+                      }}，原文已清理、停用或已有新版本，仅供核对，不代表当前有效政策。
+                    </p>
+                    <p>
+                      <code>{{ chunkId }}</code>：{{
+                        chunkData.data.value.content || chunkData.data.value.text || '片段正文未返回'
+                      }}
+                    </p>
+                  </template>
                 </template>
               </div>
             </div>
