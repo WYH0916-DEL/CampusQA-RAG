@@ -5,7 +5,7 @@
 > **当前状态：界面、认证/健康探针与模型路由代码已合入主干；业务问答主链尚未实现。**
 >
 > - 前端用户端、管理端页面和交互已可运行；数据来自仅限开发预览的示意数据，**不代表真实校园政策**。
-> - 后端已登记 84 个契约接口（用户端 31 个、管理端 53 个），**CSV 全部为 `TODO`**。当前分支运行态（分支 `feat/g4a03-version-diff`，PR #13；base 最新 `main` `fa42c36` 已合入 PR #9～#12，叠加本分支挂载的 API-048/079，尚未合入主干、复核签字未完成）：**29 项已挂载真实实现仍为 TODO**（API-001～004(4)、API-014(1)、API-032～048(17)、API-049～050(2)、API-075～078(4)、API-079(1)，即 4+1+17+2+4+1=29）；**API-025、API-027（G2-D，2 项）已接入真实 PostgreSQL 仓储并可查询**（仅未配置数据库或连接失败才返回 `503 UNAVAILABLE`，仍为 TODO）；**53 项受保护 501 TODO**（用户端 24 项 + 管理端 29 项；29+2+53=84，管理端非 501 为 24 项＝API-032～048(17)+API-049～050(2)+API-075～078(4)+API-079(1)、保护 501 为 53−24=29 项，用户端非 501 为 7 项＝API-001～004(4)+API-014(1)+API-025/027(2)、保护 501 为 31−4−1−2=24 项）；**公开直接 501 已清零**（`/health` 与 `/login` 已实现）。CSV 84 项全部 `TODO`，不代替复核签署。已合入主干的 PR #6 认证/健康与 A08 模型路由，以及已合入主干的 PR #10（G2-C）新增的 API-032～047 文档入库/发布/知识块/版本共 16 项均已挂载；G2-C 仍 `进行中`，真实 BGE-M3/重排、≥30 份核验语料、FAQ 发布失效/停用转复核联动（上游无 faqs 表/接口）与复核签字未闭环，API-037/038 不得宣称 FAQ 联动已完整落地。本分支 PR #13 最新复跑（四套 D-24 测试库配对）：管理端 99 passed/0 skipped、用户端 259 passed/0 skipped、平台 96 passed/0 skipped、前端 Vitest 4 files/23 passed（`pnpm test --pool=threads`），可复跑命令见 [G4-A03 实施记录](docs/G4-A03-版本恢复与差异实施记录.md)（G2-C/G3-C 合并前历史数字 96/179、98/181 见各自实施记录，非本分支当前数字）。
+> - 后端已登记 84 个契约接口（用户端 31 个、管理端 53 个），**CSV 全部为 `TODO`**。PR #13 工作分支运行态（已含主干 API-005～009 与本分支新增 API-048/079 回滚与差异；未合并、复核签字未完成）：**34 项已挂载真实实现仍为 TODO**（用户端已挂载真实现 10 项：API-001～009、API-014 反馈投票；管理端 24 项：API-032～048(17，含 048 回滚)、API-049～050(2)、API-075～078(4)、API-079(1 版本差异)）；**API-025、API-027（G2-D）已接入真实 PostgreSQL 仓储并可查询**（仅未配置数据库或连接失败才返回 `503 UNAVAILABLE`，仍为 TODO）；**48 项受保护 501 TODO**（用户端 19 项 + 管理端 29 项，其中管理端为总 53 项减去模型路由 4 项、文档/版本 18 项与问答审计 2 项；34+2+48=84 闭合）；**公开直接 501 已清零**（`/health` 与 `/login` 已实现）。CSV 84 项全部 `TODO`，不代替复核签署。已合入主干的 PR #6 认证/健康与 A08 模型路由，以及已合入主干的 PR #10（G2-C）新增的 API-032～047 文档入库/发布/知识块/版本共 16 项均已挂载；G2-C 仍 `进行中`，真实 BGE-M3/重排、≥30 份核验语料、FAQ 发布失效/停用转复核联动（上游无 faqs 表/接口）与复核签字未闭环，API-037/038 不得宣称 FAQ 联动已完整落地。G2-C 与 G3-C 合并前工作树隔离实测：管理端 98 passed/0 skipped、用户端 181 passed/0 skipped、平台 96 passed/17 subtests/0 skipped，详见 [G3-C 实施记录](docs/G3-C-反馈与问答审计实施记录.md)（G2-C 单独 96/179 见 [G2-C 实施记录](docs/G2-C-入库与发布实施记录.md)）。会话切片（PR #19，`feat/chat-sessions-crud`）实测：用户端无库 334 passed/28 skipped，独立 PG16 容器 `CAMPUSQA_REQUIRE_DB_TESTS=1` 真实库全量 362 passed/0 skipped。
 > - 当前仓库除认证/健康、G2-D 知识库查询（已接真实 PostgreSQL 仓储）、G2-C 文档入库/发布基础闭环（本地哈希向量与独立 Worker，待复核）及 FR-A08 模型路由、共享包 LLM 适配器与主备路由边界外，真实 BGE-M3/重排、正式语料、FAQ 联动、业务问答、向量检索与 Embedding/Reranker 全链路仍为 TODO；正式主链将在后续阶段按基线文档接入。
 
 ## 文档导航
@@ -143,35 +143,30 @@ curl.exe http://127.0.0.1:8002/livez
 
 ## 质量检查
 
-安装依赖后可按以下命令验证（均在对应子目录执行；本分支 PR #13 最新隔离实测（四套 D-24 测试库配对、`CAMPUSQA_REQUIRE_DB_TESTS=1`）：管理端 99 passed/0 skipped、用户端 259 passed/0 skipped、平台 96 passed/0 skipped，前端 `pnpm test --pool=threads` 4 files/23 passed，`type-check`、`exec oxlint .`、`exec eslint .`、`build-only` 全部通过，详见 [G4-A03 实施记录](docs/G4-A03-版本恢复与差异实施记录.md)；历史合并前记录 PR #6 / G2-C / G3-C 见 [G1-C 验收记录](docs/G1-C-验收记录.md)、[G2-C 实施记录](docs/G2-C-入库与发布实施记录.md)、[G3-C 实施记录](docs/G3-C-反馈与问答审计实施记录.md)；`pnpm lint`/`pnpm build` 聚合脚本受沙箱 spawn EPERM 限制不写成全量通过；不能把跳过集成测试写成全量通过）：
+安装依赖后可按以下命令验证（均在对应子目录执行；PR #6 历史合并前树 `e00cb12` 隔离实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过，历史见 [G1-C 验收记录](docs/G1-C-验收记录.md)；G2-C 本轮整改新增管理端文档 API 自动化 2 项、用户端 PostgreSQL 仓储 2 项与前端组件 6 项，合并 PR #11 前置后的隔离实测：管理端 98 passed/0 skipped、用户端 181 passed/0 skipped、平台 96 passed/17 subtests/0 skipped，详见 [G2-C 实施记录](docs/G2-C-入库与发布实施记录.md)，前端 type-check、Vitest 4 files/18 passed、oxlint、eslint、build-only 实测通过，`pnpm lint`/`pnpm build` 聚合脚本受沙箱 spawn EPERM 限制不写成全量通过；不能把跳过集成测试写成全量通过）：
 
 ```pwsh
-# 前端：测试、类型检查、代码检查与生产构建（worktree node_modules 为 junction 时关闭 pnpm 预安装检查）
+# 前端：测试、代码检查、类型检查与生产构建
 cd Frontend
-$env:PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN = "false"
-pnpm test --pool=threads
+pnpm test
+pnpm lint
 pnpm type-check
-pnpm exec oxlint .
-pnpm exec eslint .
-pnpm build-only
+pnpm build
 
-# 用户端 API：lint 与严格数据库测试（先按下方四套 D-24 配对配置 DSN）
+# 用户端 API：lint 与测试
 cd ../Backend/user-client
 uv run --locked ruff check app tests
-$env:CAMPUSQA_REQUIRE_DB_TESTS = "1"
-uv run --locked pytest -o addopts='' -q
+uv run --locked pytest
 
-# 管理端 API：lint 与严格数据库测试
+# 管理端 API：lint 与测试
 cd ../ctr-client
 uv run --locked ruff check app tests
-$env:CAMPUSQA_REQUIRE_DB_TESTS = "1"
-uv run --locked pytest -o addopts='' -q
+uv run --locked pytest
 
-# 平台包：lint 与严格数据库测试
-cd ../platform
+# 平台包：lint 与测试
+cd ../Backend/platform
 uv run --locked ruff check src tests
-$env:CAMPUSQA_REQUIRE_DB_TESTS = "1"
-uv run --locked pytest -o addopts='' -q
+uv run --locked --extra migrations pytest
 ```
 
 **测试库护栏与四套隔离 DSN（基线 D-24）**：真实数据库测试使用独立 PostgreSQL 16（含 `pgvector` 与 `pg_trgm`）。四套测试库两两互斥，每套由迁移/清理连接与运行连接配对，且两连接必须指向同一测试库、使用不同账号（运行账号必须是 `campusqa_app`，迁移/清理账号不得为 `campusqa_app`）：
@@ -240,7 +235,7 @@ uv run --locked pytest
 预览会话与页面操作只保存在内存或当前页面，属于有意设计，不会写入真实服务。
 
 **Swagger 中的业务接口返回 401 或 501？**
-需要登录的接口在未携带有效令牌时返回 401。当前分支 `feat/g4a03-version-diff`（PR #13）运行态：53 项受保护 501 TODO（用户端 24 项 + 管理端 29 项）在鉴权通过且仍标记 TODO 时返回 501；29 项已挂载真实现仍为 TODO（API-001～004(4)、API-014(1)、API-032～048(17)、API-049～050(2)、API-075～078(4)、API-079(1)，4+1+17+2+4+1=29）；API-025/027（2 项）已接真实 PostgreSQL 仓储可查询（仅未配置数据库或连接失败返回 503）；29+2+53=84，公开直接 501 已清零，CSV 仍全部 TODO、复核签字未完成，实际行为以代码与 [G4-A03 实施记录](docs/G4-A03-版本恢复与差异实施记录.md) 为准。
+需要登录的接口在未携带有效令牌时返回 401。PR #13 工作分支运行态：48 项受保护 501 TODO（用户端 19 项 + 管理端 29 项）在鉴权通过且仍标记 TODO 时返回 501；34 项已挂载真实现仍为 TODO（API-001～009、014、032～048、049～050、075～078、079）；API-025/027 已接真实 PostgreSQL 仓储可查询（仅未配置数据库或连接失败返回 503）；公开直接 501 已清零，CSV 仍全部 TODO、复核签字未完成，实际行为以代码与 [G2-C 实施记录](docs/G2-C-入库与发布实施记录.md) 为准。
 
 **端口被占用或页面访问异常？**
 确保 5173、8001、8002 未被占用，并按“启动服务”一节同时启动三个进程；前端开发代理依赖两个后端分别运行在 8001 与 8002。

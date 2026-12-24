@@ -4,7 +4,7 @@ CampusQA-RAG 管理端（运营管理）FastAPI 服务，提供 `/api/v1/admin` 
 
 ## 当前状态
 
-- 53 个管理端契约接口**全部保持 `TODO`**。当前分支运行态（分支 `feat/g4a03-version-diff`，PR #13；base 最新 `main` `fa42c36` 已合入 PR #9～#12，叠加本分支挂载的 API-048/079，尚未合入主干、复核签字未完成）：全局 **29 项已挂载真实实现仍为 TODO**（API-001～004(4)、API-014(1)、API-032～048(17)、API-049～050(2)、API-075～078(4)、API-079(1)，即 4+1+17+2+4+1=29）；API-025/027（2 项，G2-D）已接真实 PostgreSQL 仓储可查询（仅未配置/连接失败 503）仍 TODO；全局 **53 项受保护 501 TODO**（用户端 24 + 管理端 29；29+2+53=84）；**公开直接 501 已清零**。本端 53 项中已挂载 24 项（模型路由 4 + 文档/版本 18 + 问答审计 2 = 24，逐项写出为 API-032～048(17)、API-049～050(2)、API-075～078(4)、API-079(1)；其中文档/版本组为 `API-032～048` 的 17 项加 `API-079` 的 1 项合计 **18 项**，再加模型路由 4 项与问答审计 2 项共 **24 项**）、其余 29 项（53−24=29）为鉴权后返回 `501 NOT_IMPLEMENTED` 的受保护 TODO；CSV 84 项全部 TODO。G2-C 与 G4-A03 均仍 `进行中`、未复核签字；真实 BGE-M3/重排、≥30 份核验语料、FAQ 发布失效/停用转复核联动（上游无 faqs 表/接口）与复核签字未闭环，API-037/038 只完成文档主表/指针/校验/审计，API-079 的 `relatedFaqCount` 因上游无表返回 `null` 不伪造 0，**不得宣称 FAQ 联动已完整落地**。本分支 PR #13 最新复跑：管理端 **99 passed/0 skipped**、用户端 **259 passed/0 skipped**、平台 **96 passed/0 skipped**（均 Ruff 通过、`CAMPUSQA_REQUIRE_DB_TESTS=1`、0 skipped）、前端 **4 files/23 passed**，命令见 [G4-A03 实施记录](../../docs/G4-A03-版本恢复与差异实施记录.md)（G2-C/G3-C 合并前 96/179、98/181 为历史记录）。
+- 53 个管理端契约接口**全部保持 `TODO`**。PR #13 工作分支运行态（含主干 API-005～009 与本分支新增 048/079，未合并、复核签字未完成）：**34 项已挂载真实现仍为 TODO**（全局：API-001～004(4)、API-005～009(5)、API-014(1)、API-032～048(17)、API-049～050(2)、API-075～078(4)、API-079(1)，合计 4+5+1+17+2+4+1=34）；API-025/027（G2-D）已接真实 PostgreSQL 仓储可查询（仅未配置/连接失败 503）仍 TODO；**48 项受保护 501 TODO**（用户端 19 + 管理端 29）；**公开直接 501 已清零**。本端 53 项中已挂载 24 项（模型路由 4 + 文档/版本 18 + 问答审计 2，即 API-032～048(17)、API-079(1)、049～050(2) 与 075～078(4)）、其余 29 项为鉴权后返回 `501 NOT_IMPLEMENTED` 的受保护 TODO；CSV 84 项全部 TODO。G2-C 仍 `进行中`；真实 BGE-M3/重排、≥30 份核验语料、FAQ 发布失效/停用转复核联动（上游无 faqs 表/接口）与复核签字未闭环，API-037/038 只完成文档主表/指针/校验/审计，**不得宣称 FAQ 联动已完整落地**。G2-C 与 G3-C 合并前工作树隔离实测：管理端 98 passed/0 skipped、用户端 181 passed/0 skipped、平台 96 passed/17 subtests/0 skipped，详见 [G3-C 实施记录](../../docs/G3-C-反馈与问答审计实施记录.md)（G2-C 单独 96/179 见 [G2-C 实施记录](../../docs/G2-C-入库与发布实施记录.md)）。
 - 管理员通过用户端取得令牌；本服务核验签名、有效期、数据库登录态与管理员角色，两端共同识别登出或账号停用。
 - `/livez` 检查进程存活；统一探活契约为用户端 `/api/v1/health`。
 - 生产 JWT fail-fast（D-24）：`ENVIRONMENT=production` 时 `JWT_SECRET` 为空、UTF-8 不足 32 字节或含 `dev-only`/`change-me`/`password`/`secret` 等占位词，`Settings` 构造即抛 `ValidationError`；非生产空值约定不变，非空值始终要求至少 32 字节。`JWT_SECRET` 须与用户端一致。
@@ -13,8 +13,7 @@ CampusQA-RAG 管理端（运营管理）FastAPI 服务，提供 `/api/v1/admin` 
 
 - 候选稿 `documents.candidate_version` 与发布指针 `documents.current_version` 分离；发布仅原子切换线上指针，草稿/候选/解析中版本不进入 G2-D 查询；已发布修订拒绝原地编辑。
 - 发布前强制 `issuedOn`、`sourceUrl`、非空 `grades` 与 `campuses`、版本 `ready`、块数/向量完整及政策日期有效；PATCH/DELETE、发布、停用、重解析、替代版本与单块新增/编辑/删除均要求必填 `If-Match`，合并/拆分要求请求体 `revision`；缺失/非法 400，版本不符 409 `REVISION_CONFLICT`。
-- G2-C 的 8 个 POST（上传、发布、停用、重解析、新增块、合并块、拆分块、上传替代版本）及 G4-A03 的 API-048 回滚 POST 共 **9 个已挂载文档 POST** 使用 `operation_keys` 持久幂等：24h 同键同体回放原响应，同键异内容 409 `IDEMPOTENCY_CONFLICT`，处理中 409 `IN_PROGRESS`，失败可同键重试。
-- **G4-A03 版本恢复与差异（PR #13 分支已挂载，CSV 仍 TODO）**：API-048 仅恢复 `ready` 且 `chunk_count>0` 修订为新候选版本，`reuse_storage=True` 复用源 `file_size/file_hash/storage_path`、不在 `documents FOR UPDATE` 锁事务内 `read_bytes()` 整读原件（`reprocess` 同样复用源 size/hash）；API-079 `from/to` 必填正整数（漏传 422）并返回 `VersionDiffOut`。前端确认弹窗展示目标/当前线上/当前候选版本、diff 块计数与政策差异、FAQ 不可用提示，失败保留弹窗与原因供同键/最新 `If-Match` 重试。
+- 8 个 POST（上传、发布、停用、重解析、新增块、合并块、拆分块、上传替代版本）使用 `operation_keys` 持久幂等：24h 同键同体回放原响应，同键异内容 409 `IDEMPOTENCY_CONFLICT`，处理中 409 `IN_PROGRESS`，失败可同键重试。
 - `chunks` 使用 `page_no/search_text/search_vector(tsvector)/token_count/source_text/source_locator/edit_reason` 等 05 字段；`search_text` 为应用侧分词索引文本，`source_text` 保留原始片段；离线向量为确定性 `local-hash-v1` 1024 维，真实 BGE-M3/重排未接入。
 - 独立 Worker 位于 `app/workers/document_worker.py`，管理端 lifespan 在配置数据库时自动启动，也支持独立进程运行；轮询 pending 与租约过期任务，`GET` 文档/列表只读状态、不再同步解析。`file_root` 默认不依赖 cwd（当前解析为管理端包内 `Backend/ctr-client/storage`），根 `.gitignore` 忽略 `**/storage/`。
 - **阻塞**：真实 BGE-M3/重排、≥30 份公开语料、G3-C 反馈/审计上游表接口、FAQ 发布失效/停用转复核联动（上游当前无 `faqs` 表/接口）及负责人/复核人签字未完成；API-037/038 不得宣称 FAQ 联动已完整落地，全部 API 状态仍 `TODO`。
@@ -78,7 +77,7 @@ $env:CAMPUSQA_REQUIRE_DB_TESTS = "1"
 uv run --locked pytest
 ```
 
-测试库名须匹配 `test_*` 或 `*_test`，仅本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`），不得与生产目标或其它套件复用同一测试库；同套两连接指向同一测试库且账号不同，连接后核对 `current_database()`/`current_user`。`campusqa_app` 无 `TRUNCATE`/`DELETE`（`feedbacks` 本人撤票 DELETE 例外见 D-25；测试清理仍仅用迁移账号）、审计仅 `INSERT`；测试清理使用迁移账号独立 engine，破坏性 SQL/downgrade 前先通过护栏校验。管理端测试覆盖角色守卫、契约、A07 参数、A08 并发/事务/审计/幂等、迁移回退与文档/版本 API。本分支 PR #13 最新复跑（四套 D-24 测试库配对、`CAMPUSQA_REQUIRE_DB_TESTS=1` 下 `pytest -o addopts='' -q`）：管理端 **99 passed/0 skipped**、用户端 **259 passed/0 skipped**、平台 **96 passed/0 skipped**（均 Ruff 通过），前端 `pnpm test --pool=threads` **4 files/23 passed** 且 type-check/oxlint/eslint/build-only 通过，详见 [G4-A03 实施记录](../../docs/G4-A03-版本恢复与差异实施记录.md)。历史合并前记录（PR #6 的 79/173/96、G2-C 的 96/179 等）见 [G1-C 验收记录](../../docs/G1-C-验收记录.md) 与 [G2-C 实施记录](../../docs/G2-C-入库与发布实施记录.md)，非本分支当前数字；不得把 skip 写成全量通过。
+测试库名须匹配 `test_*` 或 `*_test`，仅本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`），不得与生产目标或其它套件复用同一测试库；同套两连接指向同一测试库且账号不同，连接后核对 `current_database()`/`current_user`。`campusqa_app` 无 `TRUNCATE`/`DELETE`（`feedbacks` 本人撤票 DELETE 例外见 D-25；测试清理仍仅用迁移账号）、审计仅 `INSERT`；测试清理使用迁移账号独立 engine，破坏性 SQL/downgrade 前先通过护栏校验。管理端测试覆盖角色守卫、契约、A07 参数、A08 并发/事务/审计/幂等、迁移回退与 G2-C 文档 API；PR #6 历史合并前树 `e00cb12` 隔离实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过；G2-C 本轮新增 `tests/test_documents_api.py` 2 项状态机/幂等回归，合并 PR #11 前置后的隔离实测管理端 98 passed/0 skipped、用户端 181 passed/0 skipped、平台 96 passed/17 subtests/0 skipped，详见 [G2-C 实施记录](../../docs/G2-C-入库与发布实施记录.md)，不得把 skip 写成全量通过。
 
 ## 代码地图
 
@@ -91,7 +90,7 @@ uv run --locked pytest
 | `app/modules/model_routes/` | FR-A08 API-075～078 已实现路由管理（schemas/service/router），含 D-22/D-23 语义 |
 | `app/db/session.py` | SQLAlchemy 异步会话工厂（惰性初始化）；G2-C 文档服务使用 asyncpg `_db` 连接运行角色并映射约束错误 |
 | `app/workers/document_worker.py` | 独立后台 Worker：消费 pending 及租约过期的 `document_versions` 任务，`FOR UPDATE SKIP LOCKED` + `run_id` 条件写回；可 `python -m app.workers.document_worker` 运行 |
-| `app/modules/documents/` | 已挂载 API-032～048 与 API-079（G2-C 16 项＋G4-A03 API-048/079 共 18 项）：解析/分块、候选/发布指针、If-Match、9 个 POST 幂等（idempotency.py）、知识块编辑/合并/拆分、版本恢复与差异（`VersionDiffOut`）；FAQ 联动/关联数待上游；API 状态仍 TODO |
+| `app/modules/documents/` | G2-C 已挂载 API-032～047：解析/分块、候选/发布指针、If-Match、8 个 POST 幂等（idempotency.py）、知识块编辑/合并/拆分、发布前元数据校验与审计；FAQ 联动待上游；API 状态仍 TODO |
 | `app/modules/governance/` | 问答审计、纠错、缺口、FAQ、审计与统计占位 |
 | `app/rag/indexing.py` | 解析→切片→向量化→索引→激活的处理骨架（均为 TODO） |
 | `app/schemas/rag_config.py` | A07 RAG 七键配置模式（`topK`、`similarityThreshold`、`rerankThreshold`、`rerankEnabled`、`faqHitThreshold`、`contextTurns`、`temperature`） |
