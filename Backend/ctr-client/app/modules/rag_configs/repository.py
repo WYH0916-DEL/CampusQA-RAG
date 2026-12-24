@@ -1,4 +1,4 @@
-"""A07 配置快照仓储端口与 PostgreSQL 实现（表锁串行化写、快照不可变、同事务审计）。"""
+"""A07 配置快照仓储端口与 PostgreSQL 实现（事务级咨询锁串行化写、快照不可变、同事务审计）。"""
 
 from __future__ import annotations
 
@@ -13,7 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.rag_config import RAG_CONFIG_KEYS, RagConfig
 
-_LOCK_TABLE_SQL = "LOCK TABLE public.rag_config_versions IN SHARE ROW EXCLUSIVE MODE"
+_ADVISORY_LOCK_SQL = (
+    "SELECT pg_catalog.pg_advisory_xact_lock("
+    "pg_catalog.hashtext('campusqa.rag_config_versions'), 1)"
+)
 
 _SELECT_ACTIVE_SQL = """
     SELECT id, version_no, CAST(config_snapshot AS text) AS config_snapshot,
@@ -129,7 +132,7 @@ class PostgresRagConfigRepository:
         )
         try:
             async with self._session.begin():
-                await self._session.execute(text(_LOCK_TABLE_SQL))
+                await self._session.execute(text(_ADVISORY_LOCK_SQL))
                 result = await self._session.execute(text(_SELECT_ACTIVE_SQL))
                 active = result.mappings().one_or_none()
                 if active is None:

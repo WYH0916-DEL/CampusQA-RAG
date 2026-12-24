@@ -487,8 +487,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            '并行合入，由梁展榕将 down_revision 串接为 0010_notifications 保证单 head（王祎豪复核字段）；PUT 必带集合级 If-Match（当前 '
            'version_no，支持裸数字或双引号，缺失/多值/非法 400、不符 409 REVISION_CONFLICT）与 {values, changeReason}（七键 strict '
            '精确键集合防默认值补齐、布尔拒串/整数、浮点拒非有限值、温度限 0～2 供应商区间、changeReason trim 后 1～300 字，缺/多键或越界 422 '
-           '整批拒绝零部分写入）；SHARE ROW EXCLUSIVE 表锁串行写不阻塞读，每次合法提交必生成新快照并同事务写 audit_logs '
-           'action=rag_config.update（含恢复默认/相同值，detail 记前后值与 changedKeys），不写 operation_keys 不要求 '
+           '整批拒绝零部分写入）；pg_advisory_xact_lock 事务级咨询锁串行写不阻塞读（无需表级 UPDATE 权限，兼容列级最小授权），每次合法提交必生成新快照并同事务写 '
+           'audit_logs action=rag_config.update（含恢复默认/相同值，detail 记前后值与 changedKeys），不写 operation_keys 不要求 '
            'Idempotency-Key；用户端 ask_repository.load_rag_config_snapshot 直接读激活行，实现 AC-A07-02 在途不变与 AC-A07-03 '
            '下轮生效，TC39 与 AC-A07-04 真库覆盖；证据 tests/test_rag_configs_api.py、test_rag_configs_postgres.py 与前端 '
            'AdminSettingsRagConfig.spec.ts；实测：【待测试模型回填实测数字】'},
@@ -509,8 +509,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            '并行合入，由梁展榕将 down_revision 串接为 0010_notifications 保证单 head（王祎豪复核字段）；PUT 必带集合级 If-Match（当前 '
            'version_no，支持裸数字或双引号，缺失/多值/非法 400、不符 409 REVISION_CONFLICT）与 {values, changeReason}（七键 strict '
            '精确键集合防默认值补齐、布尔拒串/整数、浮点拒非有限值、温度限 0～2 供应商区间、changeReason trim 后 1～300 字，缺/多键或越界 422 '
-           '整批拒绝零部分写入）；SHARE ROW EXCLUSIVE 表锁串行写不阻塞读，每次合法提交必生成新快照并同事务写 audit_logs '
-           'action=rag_config.update（含恢复默认/相同值，detail 记前后值与 changedKeys），不写 operation_keys 不要求 '
+           '整批拒绝零部分写入）；pg_advisory_xact_lock 事务级咨询锁串行写不阻塞读（无需表级 UPDATE 权限，兼容列级最小授权），每次合法提交必生成新快照并同事务写 '
+           'audit_logs action=rag_config.update（含恢复默认/相同值，detail 记前后值与 changedKeys），不写 operation_keys 不要求 '
            'Idempotency-Key；用户端 ask_repository.load_rag_config_snapshot 直接读激活行，实现 AC-A07-02 在途不变与 AC-A07-03 '
            '下轮生效，TC39 与 AC-A07-04 真库覆盖；证据 tests/test_rag_configs_api.py、test_rag_configs_postgres.py 与前端 '
            'AdminSettingsRagConfig.spec.ts；实测：【待测试模型回填实测数字】'},
