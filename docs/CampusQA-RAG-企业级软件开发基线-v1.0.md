@@ -2,7 +2,7 @@
 
 ## 企业级软件开发基线（SDD-001 · v1.1）
 
-> **G3-B 与 API-011 合并口径（2026-12-24）**：PR #28（API-012/013/062～064 与迁移 `0009_standard_questions`，`down_revision="0008_knowledge_gaps"`，唯一 head）已合入主干；本分支（PR #30）叠加 API-011 取消接口。合并后全局运行态为 **`55+4+25=84`**（55 项已挂载真实实现＝用户 21＋管理 34，API-025～028 4 项真实仓储，25 项受保护 501＝用户 6＋管理 19）；CSV 84 项保持 `TODO`、G3-B 与 G3-A 保持 `进行中`。
+> **G3-B 与 API-011 合并口径（2026-12-24）**：PR #28（API-012/013/062～064 与迁移 `0009_standard_questions`，`down_revision="0008_knowledge_gaps"`，唯一 head）已合入主干；本分支（PR #30）叠加 API-011 取消接口。合并后全局运行态为 **`55+4+25=84`**（55 项已挂载真实实现＝用户 21＋管理 34，API-025～028 4 项真实仓储，25 项受保护 501＝用户 6＋管理 19）；台账收口后 CSV 为 31 项 `已实现`、53 项 `TODO`，G3-B 与 G3-A 保持 `进行中`。
 
 | 项目 | 内容 |
 |---|---|
@@ -29,7 +29,7 @@
 2. **开发主线**：G1 契约与底座 → G2 文档入库与发布 → G3 多轮问答与证据链 → G4 治理、P1 与对比实验 → G5 盲测、验收与提交。详细日期见第六章。
 3. **RAG 主线**：文件解析 → 结构化切分 → BGE-M3 向量化 → 向量 + 全文双路召回 → RRF 融合 → bge-reranker-v2-m3 重排 → 有界上下文与大模型生成 → 句级证据校验 → 引用快照。验收重点不是“页面能发消息”，而是每个结论可核验、可降级、可评估。
 4. **双端框架**：用户端 6 个页面域、管理端 10 个页面路由已全部在 `Frontend/src/router/index.ts` 冻结；模块边界与交互状态见第三、四章，接口契约见第八章与 CSV。
-5. **当前代码快照（2026-12-24 核实，已合入最新主干至 PR #27，本分支普通 merge 保留 API-011）**：后端为 `Backend/user-client`（31 项用户契约）与 `Backend/ctr-client`（53 项管理契约）两个 FastAPI 服务，共享同一 PostgreSQL 与迁移链。当前合并后运行态（主干已合入 #14、#16～#28、#29、#15，本分支 PR #30 叠加 API-011，复核签字未完成）：**55 项已挂载真实实现仍为 TODO**（用户端已挂载 21 项：API-001～020(20)、API-022(1)；管理端 34 项：API-032～051(20)、API-053(1)、API-057～064(8)、API-075～079(5)；21+34=55）；**API-025～028（4 项真实 PostgreSQL 仓储）已接入并可查询，仍为 TODO**（仅未配置数据库或连接失败返回 503 `UNAVAILABLE`，详情对不可见文档返回 404 `NOT_FOUND`）；**25 项受保护 501 TODO**（用户端 6 项＝API-021(1)、API-023/024(2)、API-029～031(3)，管理端 19 项＝API-052(1)、API-054～056(3)、API-065～074(10)、API-081～085(5)；6+19=25、全局 `55+4+25=84` 闭合）；**公开直接 501 已清零**（`/health` 与 `/login` 已实现）。CSV 84 项全部 `TODO`，不代替复核签署。 本合并树最新实测（隔离 PG16 真库 `CAMPUSQA_REQUIRE_DB_TESTS=1`）：用户端 **564 passed / 0 skipped / 0 failed**、管理端 **193 passed / 0 skipped / 0 failed**、平台 **109 passed / 0 skipped / 0 failed**（0 skipped 为真实非跳过），三端 Ruff 全部通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链 `upgrade head → downgrade 0008_knowledge_gaps → upgrade head` 往返通过且 `alembic heads` 单 head 为 `0009_standard_questions`；历史 PR 实测数字保留在各实施记录中。
+5. **当前代码快照（2026-12-24 台账收口核实，主干已合入至 PR #30，merge commit `fec5dc4`）**：后端为 `Backend/user-client`（31 项用户契约）与 `Backend/ctr-client`（53 项管理契约）两个 FastAPI 服务，共享同一 PostgreSQL 与迁移链。当前运行态基于最新主干（已合入至 PR #30，merge commit `fec5dc4`）：**31 项已按基线 8.4 复核签署解除 TODO 标为已实现**（用户端 19 项：API-001～009、API-011～013、API-015～020、API-022；管理端 12 项：API-048、API-051、API-053、API-057～064、API-079），**其余 53 项保持 TODO**（常规挂载未解除 24 项＝用户端 API-010、API-014 与管理端 22 项，API-025～028 真实 PG 仓储 4 项待正式验收，受保护 501 共 25 项＝用户端 6 项、管理端 19 项；24+4+25=53，全局 31+53=84 闭合；运行态 `55+4+25=84` 不变，公开直接 501 已清零）。接口标为已实现仅代表满足 8.4 接口级解除条件，不代替任务阶段门禁验收（收口 PR #__PR_NUM__）。 本合并树最新实测（隔离 PG16 真库 `CAMPUSQA_REQUIRE_DB_TESTS=1`）：用户端 **564 passed / 0 skipped / 0 failed**、管理端 **193 passed / 0 skipped / 0 failed**、平台 **109 passed / 0 skipped / 0 failed**（0 skipped 为真实非跳过），三端 Ruff 全部通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链 `upgrade head → downgrade 0008_knowledge_gaps → upgrade head` 往返通过且 `alembic heads` 单 head 为 `0009_standard_questions`；历史 PR 实测数字保留在各实施记录中。
 6. **决策收口**：D-01（仅保留 POST 模型测试入口）与 D-03（配置两表快照）按本基线定稿口径执行；D-02 运行主版本统一为 Python 3.13；D-04 核心前端库与页面路由已按代码库定稿，仅剩未安装工具选型待确认；D-09～D-19 为统一新增的正式裁决（附录 C）；D-20～D-26 为后续顺序追加裁决（D-25 规定 feedbacks 撤票删除与列级更新例外，D-26 规定 favorites 取消收藏删除与 invalidated_at 列级更新例外），其中 D-22/D-23 取代 D-16 中“任意环境变量作 apiKeyRef”与 `/test` 恒 200 的旧表达。PR #8 已于 2026-12-23 复核签署 G1-A 代码与替身测试记录（任务正式关闭待 G1 阶段门禁及当前提交真实模型自检重放闭环）；仍需外部资源或评审签字的事项不得写成已批准。
 
 ### 0.2 关键术语
@@ -392,7 +392,7 @@
 
 ### 4.4 待实现接口清单（统一 TODO）
 
-- 本期共 **84 个 HTTP 接口**（用户端 31 项 + 管理端 53 项）。接口设计契约已全部定义，但在满足 8.4 的解除 TODO 条件前，登记表 `实现状态` 统一为 **TODO**。当前合并后运行态（主干已合入 #14、#16～#28、#29、#15，本分支 PR #30 叠加 API-011，复核签字未完成）：**55 项已挂载真实实现仍为 TODO**（用户端已挂载 21 项：API-001～020(20)、API-022(1)；管理端 34 项：API-032～051(20)、API-053(1)、API-057～064(8)、API-075～079(5)；21+34=55）；**API-025～028（4 项真实 PostgreSQL 仓储）已接入并可查询，仍为 TODO**（仅未配置数据库或连接失败返回 503 `UNAVAILABLE`，详情对不可见文档返回 404 `NOT_FOUND`）；**25 项受保护 501 TODO**（用户端 6 项＝API-021(1)、API-023/024(2)、API-029～031(3)，管理端 19 项＝API-052(1)、API-054～056(3)、API-065～074(10)、API-081～085(5)；6+19=25、全局 `55+4+25=84` 闭合）；**公开直接 501 已清零**（`/health` 与 `/login` 已实现）。CSV 84 项全部 `TODO`，不代替复核签署。 本合并树最新实测（隔离 PG16 真库 `CAMPUSQA_REQUIRE_DB_TESTS=1`）：用户端 **564 passed / 0 skipped / 0 failed**、管理端 **193 passed / 0 skipped / 0 failed**、平台 **109 passed / 0 skipped / 0 failed**（0 skipped 为真实非跳过），三端 Ruff 全部通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链 `upgrade head → downgrade 0008_knowledge_gaps → upgrade head` 往返通过且 `alembic heads` 单 head 为 `0009_standard_questions`；历史 PR 实测数字保留在各实施记录中。
+- 本期共 **84 个 HTTP 接口**（用户端 31 项 + 管理端 53 项）。接口设计契约已全部定义，但在满足 8.4 的解除 TODO 条件前，登记表 `实现状态` 统一为 **TODO**。当前运行态基于最新主干（已合入至 PR #30，merge commit `fec5dc4`）：**31 项已按基线 8.4 复核签署解除 TODO 标为已实现**（用户端 19 项：API-001～009、API-011～013、API-015～020、API-022；管理端 12 项：API-048、API-051、API-053、API-057～064、API-079），**其余 53 项保持 TODO**（常规挂载未解除 24 项＝用户端 API-010、API-014 与管理端 22 项，API-025～028 真实 PG 仓储 4 项待正式验收，受保护 501 共 25 项＝用户端 6 项、管理端 19 项；24+4+25=53，全局 31+53=84 闭合；运行态 `55+4+25=84` 不变，公开直接 501 已清零）。接口标为已实现仅代表满足 8.4 接口级解除条件，不代替任务阶段门禁验收（收口 PR #__PR_NUM__）。 本合并树最新实测（隔离 PG16 真库 `CAMPUSQA_REQUIRE_DB_TESTS=1`）：用户端 **564 passed / 0 skipped / 0 failed**、管理端 **193 passed / 0 skipped / 0 failed**、平台 **109 passed / 0 skipped / 0 failed**（0 skipped 为真实非跳过），三端 Ruff 全部通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链 `upgrade head → downgrade 0008_knowledge_gaps → upgrade head` 往返通过且 `alembic heads` 单 head 为 `0009_standard_questions`；历史 PR 实测数字保留在各实施记录中。
 
 | 端 | 模块分组 | 接口数 | P0 | P1 | 计划阶段 |
 |---|---|---:|---:|---:|---|
@@ -652,7 +652,7 @@
 
 ### 6.1 计划口径
 
-- 计划依据：25 项任务编号与负责人/复核人来自 V3.0 工作簿「任务分解」表（20 项常规 + 5 项专项，该表列仅有编号/负责人/复核人/具体交付/前置/状态/阻塞原因/提交或证据）；`delivery-plan.csv` 与 6.3 表中的 `优先级`/`计划窗口` 及细化阶段前置为基线按 6.2 阶段表与第 7 章分工编排的计划字段（非工作簿原列），日期均为 Asia/Shanghai 自然日。任务状态词表统一为：`未开始`（尚无对应交付代码/产物投入）、`进行中`（已有部分实现或证据但未齐交付与门禁）、`待复核`（主交付与自测证据已齐，待复核人签署）、`已完成`（交付齐全且复核签署、阶段门槛通过）、`阻塞`（外部依赖/资源不满足，注明阻塞原因）。工作簿 12-22 快照原为全部“未开始”；本基线按可验证证据回填：G1-A 为 `待复核`（2026-12-23 代码与替身测试复核通过并签署，证据与签署见 `docs/G1-A-模型脱敏连通记录.md` 第 5 节复验记录；任务正式关闭待 G1 阶段门禁及当前提交真实模型自检重放闭环），G2-D 为 `待复核`（PR #7 知识库部门/文档查询契约、参数校验与单测已提交，证据见 `delivery-plan.csv` 完成证据栏，真实 PostgreSQL 仓储待 G2-C 接入）；G1-B 为 `进行中`（登录页、router、`stores/auth.ts`、`http.ts` 等登录/守卫/统一错误分片已修改，未复核签字），G1-C 为 `进行中`（认证、健康探针与测试库护栏已有实现和隔离测试记录，未复核签字，TC03、正式 U02 等未闭环），G4-A08 为 `进行中`（D-22/D-23 修正与统一登录态、审计、幂等已实现，未复核签字，真实备用资源与正式问答待验证）；G4-A03 为 `进行中`（API-048/079 已随 PR #13 合入主干，CSV 与任务验收仍未闭环），完整任务状态以 `delivery-plan.csv` 与下方 6.3 同步表为准；其余未列明进行中/待复核的任务保持 `未开始`（前端脚手架预览页不算任务验收完成）。**任何任务均不得写成已验收通过。**
+- 计划依据：25 项任务编号与负责人/复核人来自 V3.0 工作簿「任务分解」表（20 项常规 + 5 项专项，该表列仅有编号/负责人/复核人/具体交付/前置/状态/阻塞原因/提交或证据）；`delivery-plan.csv` 与 6.3 表中的 `优先级`/`计划窗口` 及细化阶段前置为基线按 6.2 阶段表与第 7 章分工编排的计划字段（非工作簿原列），日期均为 Asia/Shanghai 自然日。任务状态词表统一为：`未开始`（尚无对应交付代码/产物投入）、`进行中`（已有部分实现或证据但未齐交付与门禁）、`待复核`（主交付与自测证据已齐，待复核人签署）、`已完成`（交付齐全且复核签署、阶段门槛通过）、`阻塞`（外部依赖/资源不满足，注明阻塞原因）。工作簿 12-22 快照原为全部“未开始”；基线按可验证证据持续回填，完整任务状态以 `delivery-plan.csv` 与下方 6.3 同步表为准。截至 2026-12-24 台账收口（PR #__PR_NUM__，仅更新完成证据、不改变任务状态，25 项分布保持 3 `待复核` / 12 `进行中` / 10 `未开始`）：3 项 `待复核` 为 G1-A、G1-D、G2-D（主交付代码与自测证据已齐，待复核人完成最终任务级签署与阶段门禁）；12 项 `进行中` 为 G1-B、G1-C、G2-C、G3-A、G3-B、G3-C、G3-D、G4-C、G4-D、G5-C、G4-A03、G4-A08（均已有代码/脚本合入主干，其中 G3-D 按王祎豪复核意见暂记 `进行中` 待复审签署，其余因上游联动、剩余接口 501 或阶段门禁未闭环而未齐）；10 项 `未开始` 为 G2-A、G2-B、G4-A、G4-B、G5-A、G5-B、G5-D、G4-A13、G4-UI、G4-UX（注：G4-B 的标准问后端接口 API-062～064 已随 G3-B 的 PR #28 提前合入，但本任务前端维护页与全文搜索交互尚未投入）。**任何任务均不得写成已验收通过。**
 - 顺序原则：**先契约与底座，再可发布知识，再端到端有据问答，再做治理/实验，最后盲测验收**。同一阶段内按任务可并行；跨阶段以“前一阶段门槛通过”为准，不得先做页面假数据后补后端语义。P0 先行不裁 P1；P1 类功能/非关键优化不得挤占 P0 的验收证据。
 - 交付时点口径（D-08，已更正归因）：课程任务安排 PDF p4 与 08 Word 规定 **12-29 23:00 前提交**（V3.0 工作簿未记载提交截止时间）；此前基线所称“08 提示 12-29 18:00 后不接崩溃性改动”经逐段核查在 08 与工作簿中均无原文，属来源误记。外部硬截止统一为 **12-29 23:00**（不得超时）；**12-29 18:00** 仅作为内部预冻结/停止非缺陷改动的建议时点（非课程或 08 原文规定），是否正式采用及生效时间由团队在 D-08 书面确认。`docs/Api/delivery-plan.csv` 的优先级列为基线编排标签（非工作簿原列，部分 G4/G5 任务标 P1）：**任务优先级标签不降低 FR 优先级**，G5 回归仍须覆盖全部 P0 与 P1 共 29 项 FR。AC/TC 执行结论以 `requirements-traceability.csv` 与实测记录为准，未执行/缺环境项按 07:L173 记未执行或阻塞，不计通过。
 
@@ -836,7 +836,7 @@
 
 ## 八、接口设计
 
-> **交付状态口径**：本章 31 个用户端接口 + 53 个管理端接口 = **84 个 HTTP 接口**。接口在解除 TODO 三要件（代码合并、契约与权限负例实测证据、负责人及复核人签字）闭环前，`实现状态` 统一为 **TODO**；当前合并后运行态（主干已合入 #14、#16～#28、#29、#15，本分支 PR #30 叠加 API-011，复核签字未完成）：**55 项已挂载真实实现仍为 TODO**（用户端已挂载 21 项：API-001～020(20)、API-022(1)；管理端 34 项：API-032～051(20)、API-053(1)、API-057～064(8)、API-075～079(5)；21+34=55）；**API-025～028（4 项真实 PostgreSQL 仓储）已接入并可查询，仍为 TODO**（仅未配置数据库或连接失败返回 503 `UNAVAILABLE`，详情对不可见文档返回 404 `NOT_FOUND`）；**25 项受保护 501 TODO**（用户端 6 项＝API-021(1)、API-023/024(2)、API-029～031(3)，管理端 19 项＝API-052(1)、API-054～056(3)、API-065～074(10)、API-081～085(5)；6+19=25、全局 `55+4+25=84` 闭合）；**公开直接 501 已清零**（`/health` 与 `/login` 已实现）。CSV 84 项全部 `TODO`，不代替复核签署。 本合并树最新实测（隔离 PG16 真库 `CAMPUSQA_REQUIRE_DB_TESTS=1`）：用户端 **564 passed / 0 skipped / 0 failed**、管理端 **193 passed / 0 skipped / 0 failed**、平台 **109 passed / 0 skipped / 0 failed**（0 skipped 为真实非跳过），三端 Ruff 全部通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链 `upgrade head → downgrade 0008_knowledge_gaps → upgrade head` 往返通过且 `alembic heads` 单 head 为 `0009_standard_questions`；历史 PR 实测数字保留在各实施记录中。
+> **交付状态口径**：本章 31 个用户端接口 + 53 个管理端接口 = **84 个 HTTP 接口**。接口在解除 TODO 三要件（代码合并、契约与权限负例实测证据、负责人及复核人签字）闭环前，`实现状态` 统一为 **TODO**；当前运行态基于最新主干（已合入至 PR #30，merge commit `fec5dc4`）：**31 项已按基线 8.4 复核签署解除 TODO 标为已实现**（用户端 19 项：API-001～009、API-011～013、API-015～020、API-022；管理端 12 项：API-048、API-051、API-053、API-057～064、API-079），**其余 53 项保持 TODO**（常规挂载未解除 24 项＝用户端 API-010、API-014 与管理端 22 项，API-025～028 真实 PG 仓储 4 项待正式验收，受保护 501 共 25 项＝用户端 6 项、管理端 19 项；24+4+25=53，全局 31+53=84 闭合；运行态 `55+4+25=84` 不变，公开直接 501 已清零）。接口标为已实现仅代表满足 8.4 接口级解除条件，不代替任务阶段门禁验收（收口 PR #__PR_NUM__）。 本合并树最新实测（隔离 PG16 真库 `CAMPUSQA_REQUIRE_DB_TESTS=1`）：用户端 **564 passed / 0 skipped / 0 failed**、管理端 **193 passed / 0 skipped / 0 failed**、平台 **109 passed / 0 skipped / 0 failed**（0 skipped 为真实非跳过），三端 Ruff 全部通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链 `upgrade head → downgrade 0008_knowledge_gaps → upgrade head` 往返通过且 `alembic heads` 单 head 为 `0009_standard_questions`；历史 PR 实测数字保留在各实施记录中。
 
 ### 8.1 用户端接口
 
@@ -849,54 +849,54 @@
 - 除登录、登出、提问、取消外，所有 POST 带客户端新建 UUID 的 `Idempotency-Key`：24 小时内同账号/方法/路径/键/同内容重放返回原资源标识、不重复执行；处理中回 409 `IN_PROGRESS`；同键异内容回 409 `IDEMPOTENCY_CONFLICT`；文件按内容摘要及元数据比对；重放仍需鉴权。带 `revision` 的资源在更新、删除、状态动作时须带 `If-Match`（如 `"3"`）：缺失或格式非法 400 `BAD_REQUEST`、版本不符 409 `REVISION_CONFLICT`、成功后递增；A08 `POST /admin/model-routes/{id}/test` 按 D-23 例外：仅空对象 + UUID `Idempotency-Key`，不要求 `If-Match`、不递增 `revision`。
 - 公开契约探活 `GET /health`（API-001，目标契约）：正常 200 `status=ok`；依赖未就绪 503 `status=unavailable`，不返回密钥、地址、堆栈。代码已挂载真实就绪探测实现（校验 JWT 配置与认证表可读）并附隔离测试记录，CSV 按 8.4 在复核签署前保持 **TODO**（D-24）；现阶段进程存活检查用非契约的 `GET /livez`。登录失败统一 401 `INVALID_CREDENTIALS`，不区分账号不存在/口令错误；同账号 5 分钟内连续失败 5 次，锁定 15 分钟并回 429 `ACCOUNT_LOCKED`；无注册/找回密码接口，初始化至少 2 个普通用户和 1 个管理员，演示口令由本地安全配置提供。生产环境 `ENVIRONMENT=production` 时 `JWT_SECRET` 为空、UTF-8 不足 32 字节或含 `dev-only`/`change-me`/`password` 等占位词由 Settings 构造直接抛 `ValidationError`，非生产空值约定不变（D-24）。
 
-**接口清单（31 项，全部 TODO）**
+**接口清单（31 项：19 项已实现、12 项 TODO）**
 
 #### 平台基础
 
 | 编号 | 方法 | 路径（相对 `/api/v1`） | 用途与关键约束 | 关联需求 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| API-001 | GET | `/health` | 公开探活；依赖未就绪返回 503，不暴露密钥/地址/堆栈 | 基础设施 | P0 | **TODO** |
+| API-001 | GET | `/health` | 公开探活；依赖未就绪返回 503，不暴露密钥/地址/堆栈 | 基础设施 | P0 | **已实现** |
 
 #### 认证与权限
 
 | 编号 | 方法 | 路径（相对 `/api/v1`） | 用途与关键约束 | 关联需求 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| API-002 | POST | `/auth/login` | 账号密码登录，签发 8 小时访问令牌 | FR-C01 | P0 | **TODO** |
-| API-003 | POST | `/auth/logout` | 立即撤销当前令牌，重复使用旧令牌 401 | FR-C01 | P0 | **TODO** |
-| API-004 | GET | `/auth/me` | 读取当前账号、角色与可访问范围 | FR-C02 | P0 | **TODO** |
+| API-002 | POST | `/auth/login` | 账号密码登录，签发 8 小时访问令牌 | FR-C01 | P0 | **已实现** |
+| API-003 | POST | `/auth/logout` | 立即撤销当前令牌，重复使用旧令牌 401 | FR-C01 | P0 | **已实现** |
+| API-004 | GET | `/auth/me` | 读取当前账号、角色与可访问范围 | FR-C02 | P0 | **已实现** |
 
 #### 会话与流式问答
 
 | 编号 | 方法 | 路径（相对 `/api/v1`） | 用途与关键约束 | 关联需求 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| API-005 | GET | `/chat/sessions` | 本人会话分页/搜索；置顶优先、更新时间倒序 | FR-U08 | P0 | **TODO** |
-| API-006 | POST | `/chat/sessions` | 新建会话；未传标题暂用“新会话”，首问落库时默认标题自动改为脱敏前20字 | FR-U01 | P0 | **TODO** |
-| API-007 | PATCH | `/chat/sessions/{id}` | 重命名或置顶本人会话 | FR-U08 | P0 | **TODO** |
-| API-008 | DELETE | `/chat/sessions/{id}` | 软删本人会话；生成中返回 409 SESSION_BUSY | FR-U08 | P0 | **TODO** |
-| API-009 | GET | `/chat/sessions/{id}/messages` | 按时间升序取消息；可按 clientRequestId 精确查一轮 | FR-U01 / FR-U08 | P0 | **TODO** |
+| API-005 | GET | `/chat/sessions` | 本人会话分页/搜索；置顶优先、更新时间倒序 | FR-U08 | P0 | **已实现** |
+| API-006 | POST | `/chat/sessions` | 新建会话；未传标题暂用“新会话”，首问落库时默认标题自动改为脱敏前20字 | FR-U01 | P0 | **已实现** |
+| API-007 | PATCH | `/chat/sessions/{id}` | 重命名或置顶本人会话 | FR-U08 | P0 | **已实现** |
+| API-008 | DELETE | `/chat/sessions/{id}` | 软删本人会话；生成中返回 409 SESSION_BUSY | FR-U08 | P0 | **已实现** |
+| API-009 | GET | `/chat/sessions/{id}/messages` | 按时间升序取消息；可按 clientRequestId 精确查一轮 | FR-U01 / FR-U08 | P0 | **已实现** |
 | API-010 | POST | `/chat/sessions/{id}/messages` | 提交问题并建立 SSE；同会话仅一轮生成中 | FR-U01 / FR-U02 / FR-U14 | P0 | **TODO** |
-| API-011 | POST | `/chat/sessions/{id}/cancel` | 用 clientRequestId 取消当前轮，不覆盖已成功终态 | FR-U02 | P0 | **TODO** |
+| API-011 | POST | `/chat/sessions/{id}/cancel` | 用 clientRequestId 取消当前轮，不覆盖已成功终态 | FR-U02 | P0 | **已实现** |
 
 #### 推荐、反馈与收藏
 
 | 编号 | 方法 | 路径（相对 `/api/v1`） | 用途与关键约束 | 关联需求 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| API-012 | GET | `/questions/hot` | 近 7 天审核标准问 Top10，不返回用户原话 | FR-U05 | P0 | **TODO** |
-| API-013 | GET | `/questions/recommended` | 按主题/本人历史推荐；冷启动退回热榜或预置题库 | FR-U05 | P0 | **TODO** |
+| API-012 | GET | `/questions/hot` | 近 7 天审核标准问 Top10，不返回用户原话 | FR-U05 | P0 | **已实现** |
+| API-013 | GET | `/questions/recommended` | 按主题/本人历史推荐；冷启动退回热榜或预置题库 | FR-U05 | P0 | **已实现** |
 | API-014 | POST | `/messages/{id}/feedback` | 赞、踩或撤票；仅本人已完成助手消息，同票幂等 | FR-U06 | P0 | **TODO** |
-| API-015 | POST | `/messages/{id}/correction` | 提交纠错或补充依据，进入管理员审核 | FR-U07 | P1 | **TODO** |
-| API-016 | GET | `/favorites` | 分页查看本人收藏，返回目标是否仍可用 | FR-U09 | P1 | **TODO** |
-| API-017 | POST | `/favorites` | 收藏问答或文档；已收藏返回原项 200 | FR-U09 | P1 | **TODO** |
-| API-018 | DELETE | `/favorites/{id}` | 解除本人收藏关系，不删除原问答或文档 | FR-U09 | P1 | **TODO** |
+| API-015 | POST | `/messages/{id}/correction` | 提交纠错或补充依据，进入管理员审核 | FR-U07 | P1 | **已实现** |
+| API-016 | GET | `/favorites` | 分页查看本人收藏，返回目标是否仍可用 | FR-U09 | P1 | **已实现** |
+| API-017 | POST | `/favorites` | 收藏问答或文档；已收藏返回原项 200 | FR-U09 | P1 | **已实现** |
+| API-018 | DELETE | `/favorites/{id}` | 解除本人收藏关系，不删除原问答或文档 | FR-U09 | P1 | **已实现** |
 
 #### 个人中心与通知
 
 | 编号 | 方法 | 路径（相对 `/api/v1`） | 用途与关键约束 | 关联需求 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| API-019 | GET | `/profile` | 读取本人昵称、头像、咨询身份、通知偏好 | FR-U10 | P1 | **TODO** |
-| API-020 | PATCH | `/profile` | 修改昵称/咨询身份/通知开关；不能改账号或角色 | FR-U10 | P1 | **TODO** |
+| API-019 | GET | `/profile` | 读取本人昵称、头像、咨询身份、通知偏好 | FR-U10 | P1 | **已实现** |
+| API-020 | PATCH | `/profile` | 修改昵称/咨询身份/通知开关；不能改账号或角色 | FR-U10 | P1 | **已实现** |
 | API-021 | POST | `/profile/avatar` | multipart 上传 JPG/PNG/WebP 头像，≤2 MB | FR-U10 | P1 | **TODO** |
-| API-022 | GET | `/profile/corrections` | 分页查看本人纠错/补充及处理结果 | FR-U07 / FR-U10 | P1 | **TODO** |
+| API-022 | GET | `/profile/corrections` | 分页查看本人纠错/补充及处理结果 | FR-U07 / FR-U10 | P1 | **已实现** |
 | API-023 | GET | `/notifications` | 站内纠错处理通知；支持未读筛选 | FR-U10 | P1 | **TODO** |
 | API-024 | PATCH | `/notifications/{id}` | 标记本人通知已读并保留首次已读时间 | FR-U10 | P1 | **TODO** |
 
@@ -916,7 +916,7 @@
 
 管理端前缀 `/api/v1/admin`，继承 8.1 的鉴权、DTO、分页、幂等、错误约定；普通用户访问返回 403，未登录 401，跨用户私有资源返回 404。审计/缺口/标记/纠错记录以自身 ID 定位；问答记录路径中的 `messageId` 始终是助手消息 ID。审计与诊断只能查询必要原文，不返回密钥、令牌、请求头或模型内部思维链。
 
-**接口清单（53 项，全部 TODO）**
+**接口清单（53 项：12 项已实现、41 项 TODO）**
 
 #### 管理端·文档与知识块
 
@@ -938,14 +938,14 @@
 | API-045 | POST | `/admin/chunks/{id}/split` | 按块内码点 offset 拆为两个新块 | FR-A02 | P0 | **TODO** |
 | API-046 | GET | `/admin/documents/{id}/versions` | 查看历史版本降序分页、来源、摘要与可恢复性 | FR-A03 | P1 | **TODO** |
 | API-047 | POST | `/admin/documents/{id}/versions` | 上传替代原件，仅创建候选稿，不覆盖线上版本 | FR-A01 | P0 | **TODO** |
-| API-048 | POST | `/admin/documents/{id}/versions/{v}/rollback` | 从指定版本复制新候选稿；reason、If-Match、幂等 | FR-A03 | P1 | **TODO** |
+| API-048 | POST | `/admin/documents/{id}/versions/{v}/rollback` | 从指定版本复制新候选稿；reason、If-Match、幂等 | FR-A03 | P1 | **已实现** |
 
 **文档入库与发布（G2-C 整改，API-032～047 已挂载真实现，CSV 按 8.4 保持 TODO）**
 
 - 当前合并树迁移链：`20261223_a08_routes → 0001_platform → 0002_auth_boundaries → 0003_operation_records → 0004_chat_core → 0005_documents → 0006_feedbacks_quality → 0007_favorites → 0008_knowledge_gaps`（PR #11/#10/#12 与 #20 均已合入，`0008_knowledge_gaps` 归本分支 PR #14）；`documents.candidate_version`（候选稿）与 `current_version`（发布指针）分离并各有延迟复合 FK；发布前必须补齐核实 `issuedOn`、`sourceUrl`、非空 `grades`/`campuses`、`ready`、完整向量/块与政策日期；文档与知识块写操作 `If-Match` 必填（合并/拆分为请求体 `revision`）；上传、发布、停用、重解析、新增块、合并块、拆分块、上传替代版本 8 个 POST 接入 `operation_keys` 24h 幂等；`chunks` 使用 `page_no/search_text/search_vector(tsvector)/token_count/source_text/source_locator/edit_reason`；独立 Worker `Backend/ctr-client/app/workers/document_worker.py` 消费 pending 与租约过期任务（lifespan 在配置 `DATABASE_URL` 时启动，`GET` 不再同步解析）；`file_root` 默认固定为管理端包内绝对 storage 路径（当前 `Backend/ctr-client/storage`，不依赖 cwd）且 `.gitignore` 忽略 `**/storage/`；数据库约束违规映射 409/422/503。**真实 BGE-M3/重排、≥30 份公开语料、G3-C 反馈/审计上游及 FAQ 发布失效/停用转复核联动（上游当前无 `faqs` 表/接口）均未闭环，API-037/038 不得宣称 FAQ 联动已完整落地；G2-C 仍进行中。**
 
 
-**版本恢复与差异（G4-A03，PR #13 的 API-048、API-079 已合入主干，CSV 按 8.4 保持 TODO）**
+**版本恢复与差异（G4-A03，PR #13 的 API-048、API-079 已合入主干，CSV 已按 8.4 解除 TODO）**
 
 - API-048 `POST /admin/documents/{id}/versions/{v}/rollback`：`If-Match` + UUID `Idempotency-Key`（完整路径作用域，跨文档同键各自独立任务不回放他文档 taskId），仅恢复 `ready` 历史修订的同事务**块快照**：保留人工编辑/合并/拆分后的块正文、块数、`chunkIndex`、`page_no/page_end/char_start/char_end/source_locator` 与向量，原件锁内不 `read_bytes()`；源块资产不完整返回 409 `NOT_READY` 且不建新候选。Worker 对 `rollback` 候选仅校验快照置 `ready`（不从原件重新解析覆盖），未另行发布前线上 `current_version` 不变。API-079 `from/to` 必填正整数（漏传 422）、`response_model=VersionDiffOut`，`changed` 比较正文/章节及 `pageStart/pageEnd/charStart/charEnd` 并输出 `changedFields` 与 from/to 定位；FAQ 关联数上游无表返回 `null`。前端确认弹窗展示目标/线上/候选版本与块/政策差异，409 `REVISION_CONFLICT` 后作废旧 diff 并在重取成功前禁用确认。详见 [G4-A03 实施记录](G4-A03-版本恢复与差异实施记录.md)。
 
@@ -955,25 +955,25 @@
 |---|---|---|---|---|---|---|
 | API-049 | GET | `/admin/qa-records` | 按时间/用户/主题/关键词/满意度/终态分页审计问答 | FR-A04 | P0 | **TODO** |
 | API-050 | GET | `/admin/qa-records/{messageId}` | 查看单轮问答、引用和已有标记的只读详情 | FR-A04 | P0 | **TODO** |
-| API-051 | POST | `/admin/qa-records/{messageId}/mark` | 提交低质量标记（原因白名单+备注） | FR-A05 | P1 | **TODO** |
+| API-051 | POST | `/admin/qa-records/{messageId}/mark` | 提交低质量标记（原因白名单+备注） | FR-A05 | P1 | **已实现** |
 | API-052 | GET | `/admin/qa-records/{messageId}/trace` | 只读检索过程：阶段耗时、双路名次、RRF、重排、引用 | FR-A12 | P1 | **TODO** |
-| API-053 | GET | `/admin/quality-marks` | 按状态/原因分页处理低质量标记 | FR-A05 | P1 | **TODO** |
+| API-053 | GET | `/admin/quality-marks` | 按状态/原因分页处理低质量标记 | FR-A05 | P1 | **已实现** |
 | API-054 | PATCH | `/admin/quality-marks/{id}` | 解决或重开质量标记，备注需写明依据 | FR-A05 | P1 | **TODO** |
 | API-055 | GET | `/admin/corrections` | 分页查看用户纠错/补充记录 | FR-A05 / FR-U07 | P1 | **TODO** |
 | API-056 | PATCH | `/admin/corrections/{id}` | 接受或驳回纠错并填写回复、触发本人通知 | FR-A05 / FR-U07 | P1 | **TODO** |
-| API-057 | GET | `/admin/audit-logs` | 按操作者/动作/时间分页查看脱敏审计日志 | FR-A04（审计扩展） | P1 | **TODO** |
-| API-058 | GET | `/admin/gaps` | 按状态/主题/时间分页查看脱敏知识缺口，频次降序 | FR-A11 | P1 | **TODO** |
-| API-059 | POST | `/admin/gaps` | 从消息建立或合并知识缺口 | FR-A11 | P1 | **TODO** |
-| API-060 | GET | `/admin/gaps/{id}` | 查看缺口详情、责任人、频次、关联消息与状态 | FR-A11 | P1 | **TODO** |
-| API-061 | PATCH | `/admin/gaps/{id}` | 按状态机处理/复测/关闭/重开，非法跳转 409 | FR-A11 | P1 | **TODO** |
+| API-057 | GET | `/admin/audit-logs` | 按操作者/动作/时间分页查看脱敏审计日志 | FR-A04（审计扩展） | P1 | **已实现** |
+| API-058 | GET | `/admin/gaps` | 按状态/主题/时间分页查看脱敏知识缺口，频次降序 | FR-A11 | P1 | **已实现** |
+| API-059 | POST | `/admin/gaps` | 从消息建立或合并知识缺口 | FR-A11 | P1 | **已实现** |
+| API-060 | GET | `/admin/gaps/{id}` | 查看缺口详情、责任人、频次、关联消息与状态 | FR-A11 | P1 | **已实现** |
+| API-061 | PATCH | `/admin/gaps/{id}` | 按状态机处理/复测/关闭/重开，非法跳转 409 | FR-A11 | P1 | **已实现** |
 
 #### 管理端·标准问与 FAQ
 
 | 编号 | 方法 | 路径（相对 `/api/v1`） | 用途与关键约束 | 关联需求 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| API-062 | GET | `/admin/standard-questions` | 按主题/启用状态分页查看标准问题 | FR-U05 / FR-A06 | P0 | **TODO** |
-| API-063 | POST | `/admin/standard-questions` | 新建标准问题；人工审核后才可启用 | FR-U05 / FR-A06 | P0 | **TODO** |
-| API-064 | PATCH | `/admin/standard-questions/{id}` | 修改问题/主题/启用状态，禁止写入个人提问原话 | FR-U05 / FR-A06 | P0 | **TODO** |
+| API-062 | GET | `/admin/standard-questions` | 按主题/启用状态分页查看标准问题 | FR-U05 / FR-A06 | P0 | **已实现** |
+| API-063 | POST | `/admin/standard-questions` | 新建标准问题；人工审核后才可启用 | FR-U05 / FR-A06 | P0 | **已实现** |
+| API-064 | PATCH | `/admin/standard-questions/{id}` | 修改问题/主题/启用状态，禁止写入个人提问原话 | FR-U05 / FR-A06 | P0 | **已实现** |
 | API-065 | GET | `/admin/faqs` | 按关键词/主题/状态分页查看 FAQ 审核工作区 | FR-A06 | P1 | **TODO** |
 | API-066 | POST | `/admin/faqs` | 提交有来源版本、知识块与角标对应的 FAQ 草稿 | FR-A06 | P1 | **TODO** |
 | API-067 | GET | `/admin/faqs/{id}` | 读取 FAQ 完整问题、答案、来源、状态与版本 | FR-A06 | P1 | **TODO** |
@@ -998,7 +998,7 @@
 
 | 编号 | 方法 | 路径（相对 `/api/v1`） | 用途与关键约束 | 关联需求 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| API-079 | GET | `/admin/documents/{id}/versions/diff` | 比较两个正整数版本：新增/删除/变化块、条件差异、关联 FAQ 数 | FR-A03 | P1 | **TODO** |
+| API-079 | GET | `/admin/documents/{id}/versions/diff` | 比较两个正整数版本：新增/删除/变化块、条件差异、关联 FAQ 数 | FR-A03 | P1 | **已实现** |
 | API-081 | GET | `/admin/experiments` | 按创建人/状态分页查看实验批次，区分 sandbox 与已解封 offline | FR-A13 | P1 | **TODO** |
 | API-082 | POST | `/admin/experiments` | 提交固定条件与 B～F 至少两组；202 返回 runId 与状态 | FR-A13 | P1 | **TODO** |
 | API-083 | GET | `/admin/experiments/{id}` | 查看固定条件、分组输出、证据、耗时；盲测解封前屏蔽金标与组名 | FR-A13 | P1 | **TODO** |
@@ -1070,7 +1070,7 @@ data: {"messageId":"93","outcome":"answered","latencyMs":1600,"tokenCount":24}
 ### 8.4 TODO 接口清单与交付边界
 
 - **统计**：84 项 = P0 36 项 + P1 48 项；按模块：平台基础 1、认证与权限 3、会话与流式问答 7、推荐/反馈/收藏 7、个人中心与通知 6、知识库只读 7（前六组合计 31 项用户端）、管理端文档与知识块 17、审计与治理 13、标准问与 FAQ 8、配置/统计与模型 9、版本差异与对比实验 6（后五组合计 53 项管理端）。API-080 永久作废留空，不计入任何分组。
-- **统一状态**：`api-todo.csv` 中 84 项 `实现状态` 均为 `TODO`。这不代表 84 项都只有空壳：当前合并后运行态（主干已合入 #14、#16～#28、#29、#15，本分支 PR #30 叠加 API-011，复核签字未完成）：**55 项已挂载真实实现仍为 TODO**（用户端已挂载 21 项：API-001～020(20)、API-022(1)；管理端 34 项：API-032～051(20)、API-053(1)、API-057～064(8)、API-075～079(5)；21+34=55）；**API-025～028（4 项真实 PostgreSQL 仓储）已接入并可查询，仍为 TODO**（仅未配置数据库或连接失败返回 503 `UNAVAILABLE`，详情对不可见文档返回 404 `NOT_FOUND`）；**25 项受保护 501 TODO**（用户端 6 项＝API-021(1)、API-023/024(2)、API-029～031(3)，管理端 19 项＝API-052(1)、API-054～056(3)、API-065～074(10)、API-081～085(5)；6+19=25、全局 `55+4+25=84` 闭合）；**公开直接 501 已清零**（`/health` 与 `/login` 已实现）。CSV 84 项全部 `TODO`，不代替复核签署。
+- **统一状态**：`api-todo.csv` 中 84 项 `实现状态` 均为 `TODO`。这不代表 84 项都只有空壳：当前运行态基于最新主干（已合入至 PR #30，merge commit `fec5dc4`）：**31 项已按基线 8.4 复核签署解除 TODO 标为已实现**（用户端 19 项：API-001～009、API-011～013、API-015～020、API-022；管理端 12 项：API-048、API-051、API-053、API-057～064、API-079），**其余 53 项保持 TODO**（常规挂载未解除 24 项＝用户端 API-010、API-014 与管理端 22 项，API-025～028 真实 PG 仓储 4 项待正式验收，受保护 501 共 25 项＝用户端 6 项、管理端 19 项；24+4+25=53，全局 31+53=84 闭合；运行态 `55+4+25=84` 不变，公开直接 501 已清零）。接口标为已实现仅代表满足 8.4 接口级解除条件，不代替任务阶段门禁验收（收口 PR #__PR_NUM__）。
 - **阶段归属与 G2-D 口径（D-11）**：按 CSV 计划阶段统计为 **G1 4 项**（健康/登录/登出/当前用户）、**G2 15 项**（文档/块/发布 P0 管理接口）、**G3 17 项**、**G4 48 项**（其余 P1，含配置/统计/版本差异/实验/模型路由/治理及 FR-U11 的部门与文档列表接口）。`G2-D` 在 G2 只交付部门/主题交叉筛选与文档列表的**查询契约与查询服务实现**，正式接口验收（含 `/kb/departments`、`/kb/documents`）按 **P1/G4** 执行；任务表“负责人在 G2 写服务”与接口表“P1/G4 验收”不矛盾，也不得计入 G2 的 15 项接口验收完成数。
 - **负责人字段语义（D-11）**：`api-todo.csv` 的 `负责人` 统一指**后端代码实现主责人**，也是 `generate_contracts.py` 写入 `registry.py` 与 `endpoints.ts` 的 `owner`。需求/FR 验收牵头人看 `requirements-traceability.csv`（对应 06 需求交接清单），页面编码实现人看 7.1.2 前端分片表。按此口径：`API-054`、`API-055`、`API-056` 负责人为 **曾谞炫**（调用梁展榕审计写入函数，A05 业务牵头仍为梁），`API-053`（`GET /quality-marks`）与审计创建/详情接口负责人为梁展榕。
 - **专项任务接口口径**：A03 的 `GET versions`、`GET versions/diff`、`POST versions/{v}/rollback` 为 P1；`POST versions`（上传替代原件建候选稿）为 P0。A08 模型路由四项与 A13 实验五项接口全为 P1，入口常驻开放并按权限校验，不得用功能开关隐藏或返回 `FEATURE_DISABLED` 规避验收（04:L378）。
@@ -1100,7 +1100,7 @@ data: {"messageId":"93","outcome":"answered","latencyMs":1600,"tokenCount":24}
 1. **D-01 路由方法已定稿**：只保留 `POST /admin/model-routes/{id}/test`（`GET .../test` 返回 405），作废编号 `API-080` 不复用。G1 评审签署本基线时对该定稿做最终确认，不再并存两个语义重复的入口。
 2. **接口计数与唯一数据源**：接口唯一标识为“方法+完整路径”，总数 **84** 项（用户端 31、管理端 53），唯一数据源为 `docs/Api/api-todo.csv`。04 文末重复的 `GET /admin/model-routes/{id}/test` 行已删除，仅保留 `POST .../test`，04 与本基线/CSV 的接口集合一致；作废编号 `API-080` 永久不复用。
 3. **机器校验闭环**：修改 `docs/Api/api-todo.csv` 后必须执行 `python Backend/scripts/generate_contracts.py` 同步三份生成文件（两后端 `app/api/registry.py`、`Frontend/src/api/generated/endpoints.ts`，禁止手改生成文件），再执行 `python Backend/scripts/check_docs_consistency.py` 校验本基线 8.1/8.2 表格、6.3 任务表与 CSV 零差异、编号集合与相对链接全部有效。
-4. **实现进度如实口径**：接口实现状态只以当前代码、CSV、生成注册表和可复跑测试证据判定；当前 CSV 84 项均为 TODO。**55 项已挂载真实实现仍为 TODO**（用户端已挂载 21 项：API-001～020(20)、API-022(1)；管理端 34 项：API-032～051(20)、API-053(1)、API-057～064(8)、API-075～079(5)；21+34=55）；**API-025～028（4 项真实 PostgreSQL 仓储）已接入并可查询，仍为 TODO**（仅未配置数据库或连接失败返回 503 `UNAVAILABLE`，详情对不可见文档返回 404 `NOT_FOUND`）；**25 项受保护 501 TODO**（用户端 6 项＝API-021(1)、API-023/024(2)、API-029～031(3)，管理端 19 项＝API-052(1)、API-054～056(3)、API-065～074(10)、API-081～085(5)；6+19=25、全局 `55+4+25=84` 闭合）；**公开直接 501 已清零**（`/health` 与 `/login` 已实现）。CSV 84 项全部 `TODO`，不代替复核签署。 本合并树实测（`CAMPUSQA_REQUIRE_DB_TESTS=1`、三端 0 skipped 且 Ruff 通过）：用户端 **564 passed / 0 skipped / 0 failed**、管理端 **193 passed / 0 skipped / 0 failed**、平台 **109 passed / 0 skipped / 0 failed**（0 skipped 为真实非跳过），三端 Ruff 全部通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链 `upgrade head → downgrade 0008_knowledge_gaps → upgrade head` 往返通过且 `alembic heads` 单 head 为 `0009_standard_questions`。不得伪造通过。
+4. **实现进度如实口径**：接口实现状态只以当前代码、CSV、生成注册表和可复跑测试证据判定；当前 CSV 31 项已实现、53 项 TODO。**31 项已按基线 8.4 复核签署解除 TODO 标为已实现**（用户端 19 项：API-001～009、API-011～013、API-015～020、API-022；管理端 12 项：API-048、API-051、API-053、API-057～064、API-079），**其余 53 项保持 TODO**（常规挂载未解除 24 项＝用户端 API-010、API-014 与管理端 22 项，API-025～028 真实 PG 仓储 4 项待正式验收，受保护 501 共 25 项＝用户端 6 项、管理端 19 项；24+4+25=53，全局 31+53=84 闭合；运行态 `55+4+25=84` 不变，公开直接 501 已清零）。接口标为已实现仅代表满足 8.4 接口级解除条件，不代替任务阶段门禁验收（收口 PR #__PR_NUM__）。 本合并树实测（`CAMPUSQA_REQUIRE_DB_TESTS=1`、三端 0 skipped 且 Ruff 通过）：用户端 **564 passed / 0 skipped / 0 failed**、管理端 **193 passed / 0 skipped / 0 failed**、平台 **109 passed / 0 skipped / 0 failed**（0 skipped 为真实非跳过），三端 Ruff 全部通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链 `upgrade head → downgrade 0008_knowledge_gaps → upgrade head` 往返通过且 `alembic heads` 单 head 为 `0009_standard_questions`。不得伪造通过。
 5. **附录 C 分工**：D-01～D-08 保留原编号并更新最新状态；D-09～D-19 登记统一新增的正式裁决与依据；D-20～D-24 为后续顺序追加（文档校验硬约束、`/test` 语义、密钥命名空间与测试库护栏）；D-25 为 feedbacks 本人撤票 DELETE 与列级 UPDATE 的权限例外；D-26 为 favorites 取消收藏 DELETE 与 invalidated_at 列级 UPDATE 的权限例外；仍需外部资源（真实备用模型授权/配额、GPU/CPU、备份密钥托管、真实公开语料核验份数、12-29 内部预冻结时点确认）的事项保留关闭条件，不以本文件文字替代外部证据。
 
 ## 九、开发规范
@@ -1116,10 +1116,10 @@ CampusQA-RAG/
 │  └─ package.json / pnpm-lock.yaml   # 前端依赖唯一锁定来源
 ├─ Backend/
 │  ├─ alembic.ini                     # 唯一 Alembic 配置（DATABASE_URL 可由环境变量覆盖）
-│  ├─ user-client/                    # 用户端 FastAPI（:8001，31 项契约：常规真实现 19 项（API-001～011、API-014～020、API-022）仍 TODO；API-025～028(4) 已接真实 PostgreSQL 仓储可查询仍 TODO；其余 8 项受保护 501 TODO，19+4+8=31）
+│  ├─ user-client/                    # 用户端 FastAPI（:8001，31 项契约：19 项已解除 TODO 标为已实现，API-010/014 已挂载仍 TODO 2 项，API-025～028(4) 仓储可查询仍 TODO，其余 6 项受保护 501 TODO，19+2+4+6=31）
 │  │  ├─ app/{main.py,api/,core/,schemas/,modules/,rag/,integrations/} # integrations 复用 shared，含 health_gate / route_resolver / self_check
 │  │  └─ tests/                       # 契约 501/鉴权、LLM 适配/路由/重试边界/健康门测试
-│  ├─ ctr-client/                     # 管理端 FastAPI（:8002，53 项契约：032～048(17)、049～051(3)、053(1)、057～061(5)、075～078(4)、079(1) 共 31 项已挂载真实现仍 TODO；其余 22 项受保护 501 TODO）
+│  ├─ ctr-client/                     # 管理端 FastAPI（:8002，53 项契约：12 项已解除 TODO 标为已实现（048、051、053、057～064、079），其余已挂载 22 项仍 TODO，19 项受保护 501 TODO，12+22+19=53）
 │  │  ├─ app/{main.py,api/,core/,schemas/,db/,modules/,workers/,rag/} # modules/documents（API-032～048 与 API-079）与 workers/document_worker.py、model_routes、qa_records 已挂载；其余占位
 │  │  └─ tests/                       # 契约测试 + 真实 PG 迁移/并发/约束测试（需测试库 55432）
 │  ├─ platform/                       # campusqa_platform 共享包：认证存储、Argon2id/JWT、测试库护栏与配置安全

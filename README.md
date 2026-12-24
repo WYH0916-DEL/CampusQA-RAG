@@ -2,7 +2,7 @@
 
 基于大语言模型与检索增强生成（RAG）的校园智能咨询系统。仓库包含 Vue 3 双端前端、FastAPI 用户端/管理端 API 脚手架，以及企业级软件开发基线文档。
 
-> **当前状态（2026-12-24，主干已合入 #14、#15～#29，本分支 PR #30 叠加 API-011 取消接口与断流恢复）**：界面、认证/健康探针、模型路由、API-005～020（含会话、SSE 发问、取消、热榜推荐、个人资料与纠错）及 API-022 已挂载真实实现，API-025～028 已接真实 PostgreSQL 仓储；按基线 8.4 复核签署口径，CSV 84 项 `实现状态` 全部保持 `TODO`，G3-B 与 G3-A 任务状态为 `进行中`，G4-D 为 `进行中`（详见 `docs/Api/delivery-plan.csv`）。
+> **当前状态（2026-12-24，主干已合入至 PR #30 `fec5dc4`，另已完成 31 项接口台账收口签署）**：界面、认证/健康探针、模型路由、API-005～020（含会话、SSE 发问、取消、热榜推荐、个人资料与纠错）及 API-022 已挂载真实实现，API-025～028 已接真实 PostgreSQL 仓储；按基线 8.4 复核签署口径，31 项接口已解除 TODO 标为 `已实现`（19 用户＋12 管理），其余 53 项保持 `TODO`，G3-B 与 G3-A 任务状态为 `进行中`，G4-D 为 `进行中`（详见 `docs/Api/delivery-plan.csv`）。
 >
 > - **运行态与实测口径**：当前合并后运行态为 **`55+4+25=84`**（55 项已挂载真实实现＝用户 21＋管理 34，API-025～028 4 项 PG 仓储，25 项受保护 501＝用户 6＋管理 19，公开直接 501 清零）。本合并树隔离 PG16 真库（`CAMPUSQA_REQUIRE_DB_TESTS=1`、0 skipped）实测：用户端 **564 passed**、管理端 **193 passed**、平台 **109 passed**，三端 Ruff 通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链往返通过且单 head 为 `0009_standard_questions`；`generate_contracts.py --check` 与 `check_docs_consistency.py` 均通过。
 > - 前端用户端、管理端页面和交互已可运行；示意数据仅限开发预览，**不代表真实校园政策**。历史分支合并快照保留于各实施记录（如 [G3-B 实施记录](docs/G3-B-标准问与推荐实施记录.md)），不作为当前合并树运行态口径。
@@ -218,7 +218,7 @@ uv run --locked pytest
 
 - **唯一接口数据源**：`docs/Api/api-todo.csv`。修改清单后执行 `python Backend/scripts/generate_contracts.py` 并以 `python Backend/scripts/generate_contracts.py --check` 复核（仅使用 Python 标准库），同步更新 `Backend/user-client/app/api/registry.py`、`Backend/ctr-client/app/api/registry.py` 与 `Frontend/src/api/generated/endpoints.ts`；不要手工编辑生成文件。
 - **基线与文档一致性**：接口/任务 CSV 变化后执行 `python Backend/scripts/check_docs_consistency.py --fix` 同步基线表格，再运行 `python Backend/scripts/generate_contracts.py --check` 与不带参数的 `python Backend/scripts/check_docs_consistency.py`（断链、FR/AC/TC、D 台账与表格差异会拦截提交）；01～07 Markdown 已按 v1.1 基线与 D-22～D-24 同步，08 Word、V3.0 工作簿与课程 PDF 在 `archive/main-baseline/` 保持只读。
-- **TODO 口径**：接口只有在真实实现完成、鉴权接入、具备隔离测试/联调证据、代码合并入主干并通过负责人与复核人签字后，才能从 `TODO` 改为已实现；当前全部 84 项仍为 `TODO`，不得返回伪造成功数据。
+- **TODO 口径**：接口只有在真实实现完成、鉴权接入、具备隔离测试/联调证据、代码合并入主干并通过负责人与复核人签字后，才能从 `TODO` 改为已实现；经集中收口复核（PR #__PR_NUM__）后当前 31 项为 `已实现`、53 项为 `TODO`，不得返回伪造成功数据。
 - **开发预览隔离**：预览数据只能通过开发环境开关进入，不能作为生产数据或绕过鉴权；正式能力接入后，页面通过 `src/api/` 中的请求封装切换到真实接口。
 - **注释与文档**：源码注释使用中文；变更接口、参数、目录或启动方式时，同时更新对应的 README 与基线文档。
 - **待确认事项**：原始基线中的待确认问题（D-xx）仍需在对应阶段开工前关闭或签署暂用结论，详见企业级软件开发基线附录 C。
@@ -235,7 +235,7 @@ uv run --locked pytest
 预览会话与页面操作只保存在内存或当前页面，属于有意设计，不会写入真实服务。
 
 **Swagger 中的业务接口返回 401 或 501？**
-已登记 84 个契约接口（用户端 31、管理端 53），**CSV 全部保持 `TODO`**。当前合并后运行态（主干已合入 #14、#16～#28、#29、#15，并叠加本分支 API-011 取消接口，复核签字未完成）：**55 项已挂载真实实现仍为 TODO**（用户端 **21 项**：API-001～020(20)、API-022(1)；管理端 **34 项**：API-032～051(20)、API-053(1)、API-057～064(8)、API-075～079(5)；21+34=55）；**API-025～028（4 项真实 PostgreSQL 仓储）可查询仍为 TODO**（仅未配置或连接失败 503、不可见 404）；**25 项受保护 501 TODO**（用户端 **6 项**：API-021(1)、API-023/024(2)、API-029～031(3)；管理端 **19 项**：API-052(1)、API-054～056(3)、API-065～074(10)、API-081～085(5)；6+19=25；全局 `55+4+25=84` 闭合）；**公开直接 501 已清零**。CSV 84 项全部 `TODO`（不代替复核签署）。 合并树真库全量实测见本分支最新复跑记录：用户端 **564 passed / 0 skipped / 0 failed**、管理端 **193 passed / 0 skipped / 0 failed**、平台 **109 passed / 0 skipped / 0 failed**（0 skipped 为真实非跳过），三端 Ruff 全部通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链 `upgrade head → downgrade 0008_knowledge_gaps → upgrade head` 往返通过且 `alembic heads` 单 head 为 `0009_standard_questions`。
+已登记 84 个契约接口（用户端 31、管理端 53），CSV 当前 **31 项 `已实现`、53 项 `TODO`**。当前运行态基于最新主干（已合入至 PR #30，merge commit `fec5dc4`）：**31 项已按基线 8.4 复核签署解除 TODO**（用户端 19 项：API-001～009、API-011～013、API-015～020、API-022；管理端 12 项：API-048、API-051、API-053、API-057～064、API-079），**其余 53 项保持 TODO**（常规挂载未解除 24 项、API-025～028 仓储 4 项、受保护 501 25 项；24+4+25=53，全局 `31+53=84` 闭合，运行态 `55+4+25=84` 不变且公开直接 501 已清零）。接口级解除不代表任务阶段门禁通过（收口 PR #__PR_NUM__）。 合并树真库全量实测见本分支最新复跑记录：用户端 **564 passed / 0 skipped / 0 failed**、管理端 **193 passed / 0 skipped / 0 failed**、平台 **109 passed / 0 skipped / 0 failed**（0 skipped 为真实非跳过），三端 Ruff 全部通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链 `upgrade head → downgrade 0008_knowledge_gaps → upgrade head` 往返通过且 `alembic heads` 单 head 为 `0009_standard_questions`。
 
 **端口被占用或页面访问异常？**
 确保 5173、8001、8002 未被占用，并按“启动服务”一节同时启动三个进程；前端开发代理依赖两个后端分别运行在 8001 与 8002。

@@ -4,9 +4,9 @@ CampusQA-RAG 用户端 FastAPI 服务，提供 `/api/v1` 前缀下的用户端�
 
 ## 当前状态
 
-- 已登记 31 个用户端契约接口，**全部保持 `TODO`**。当前合并后运行态（主干已合入 #14、#16～#28、#29、#15，并叠加本分支 API-011 取消接口，复核签字未完成）：**55 项已挂载真实实现仍为 TODO**（用户端 **21 项**：API-001～020(20)、API-022(1)；管理端 **34 项**：API-032～051(20)、API-053(1)、API-057～064(8)、API-075～079(5)；21+34=55）；**API-025～028（4 项真实 PostgreSQL 仓储）可查询仍为 TODO**（仅未配置或连接失败 503、不可见 404）；**25 项受保护 501 TODO**（用户端 **6 项**：API-021(1)、API-023/024(2)、API-029～031(3)；管理端 **19 项**：API-052(1)、API-054～056(3)、API-065～074(10)、API-081～085(5)；6+19=25；全局 `55+4+25=84` 闭合）；**公开直接 501 已清零**。CSV 84 项全部 `TODO`（不代替复核签署）。 本合并树最新真库全量实测（隔离 PG16、`CAMPUSQA_REQUIRE_DB_TESTS=1`、运行角色 `campusqa_app`，4 套测试库独立）：用户端 **564 passed / 0 skipped / 0 failed**、管理端 **193 passed / 0 skipped / 0 failed**、平台 **109 passed / 0 skipped / 0 failed**（0 skipped 为真实非跳过），三端 Ruff 全部通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链 `upgrade head → downgrade 0008_knowledge_gaps → upgrade head` 往返通过且 `alembic heads` 单 head 为 `0009_standard_questions`；Ruff 与契约生成/文档一致性检查通过。
+- 已登记 31 个用户端契约接口，其中 **19 项已按 8.4 解除 TODO 标为 `已实现`、12 项保持 `TODO`**（含 4 项仓储与 2 项挂载保留及 6 项 501，详见 `docs/Api/api-todo.csv`）。以下为分支合并时运行态快照：当前合并后运行态（主干已合入 #14、#16～#28、#29、#15，并叠加本分支 API-011 取消接口，复核签字未完成）：**快照时 55 项已挂载实现尚未解除 TODO**；现已经收口 PR #__PR_NUM__ 复核解除 31 项（用户端 19、管理端 12），其余 53 项保持 `TODO`（运行态仍为 `55+4+25=84`，公开直接 501 已清零）。 本合并树最新真库全量实测（隔离 PG16、`CAMPUSQA_REQUIRE_DB_TESTS=1`、运行角色 `campusqa_app`，4 套测试库独立）：用户端 **564 passed / 0 skipped / 0 failed**、管理端 **193 passed / 0 skipped / 0 failed**、平台 **109 passed / 0 skipped / 0 failed**（0 skipped 为真实非跳过），三端 Ruff 全部通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链 `upgrade head → downgrade 0008_knowledge_gaps → upgrade head` 往返通过且 `alembic heads` 单 head 为 `0009_standard_questions`；Ruff 与契约生成/文档一致性检查通过。
 - 用户端本分支与 #28 功能要点：API-011（本分支 `feat/chat-cancel-recovery`）为两段短事务取消（保留已生成片段与非破坏 CAS、不调用模型 provider），前端新增 `chatRecovery.ts` 断流/取消恢复轮询；API-012/013（#28 `app/modules/questions/`）为热榜 Top10 与主题/历史推荐（不足用启用标准问补足，不返回用户原话）；API-062～064（#28）为标准问分页、幂等新建与 `If-Match` 乐观锁修改。下方为历史 PR 快照对照。
-- `/livez` 仅检查进程存活；`GET /api/v1/health`（API-001）在 PR #6 已实现真实就绪探测：校验 `JWT_SECRET` 非空并读取认证相关表，就绪返回 200 `{"status":"ok"}`，依赖未就绪返回 503 `{"status":"unavailable"}`，不泄露密钥、地址或堆栈。CSV 按 8.4 保持 `TODO`，勿将 `/livez` 当作就绪探针。
+- `/livez` 仅检查进程存活；`GET /api/v1/health`（API-001）在 PR #6 已实现真实就绪探测：校验 `JWT_SECRET` 非空并读取认证相关表，就绪返回 200 `{"status":"ok"}`，依赖未就绪返回 503 `{"status":"unavailable"}`，不泄露密钥、地址或堆栈。CSV 已按 8.4 解除 `TODO`（收口 PR #__PR_NUM__），勿将 `/livez` 当作就绪探针。
 - 认证接口已接入 PostgreSQL：密码校验使用共享包 `campusqa_platform.passwords`（Argon2id 带盐哈希与等时占位校验），登录态/锁定/撤销使用 `campusqa_platform.auth` 与 `login_sessions`；用户端 `app/core/security.py` 只做令牌校验与错误映射，不承载密码散列实现。
 - 环境变量与模型密钥边界（D-22）：`Settings` 继承 `ModelRouteKeySettings`，统一声明并严格校验 `CAMPUSQA_MODEL_ROUTE_KEYS`；`apiKeyRef` 仅允许 `LLM_*` 或显式允许的 `DEEPSEEK_API_KEY`/`AGNES_API_KEY`，`JWT_SECRET`/`DATABASE_URL`/`CAMPUSQA_*`/`A08_*` 等硬黑名单绝不读取。密钥读取源由 `Settings` 统一合并 `.env` 与进程环境并以 `SecretStr` 保存，保存、启用探测、`/test` 与运行时共用同一逻辑，探测接收已解析密钥、不二次读 env。
 - `app/integrations/route_resolver.py` 提供 FR-A08 运行时路由组装：`DEEPSEEK_MODEL`/`DEEPSEEK_BASE_URL`/`DEEPSEEK_API_KEY` 定义主路由并固定 `priority=1`（不落表）；合并 DB 中 `enabled=true` 的备用路由（通过 Settings 提供的 `approved_map` 与 `secret_source` 校验配对并读取密钥，未登记/未配置或优先级冲突则跳过并记录脱敏原因码）；主模型未配置或主备均失败抛 `LlmConfigurationError` / `LlmError`（统一 `code=LLM_UNAVAILABLE`）。所有模型 HTTP 客户端设置 `follow_redirects=False`，3xx 直接失败、不跟随重定向。
@@ -34,7 +34,7 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8001 --reload
 - Swagger UI：<http://127.0.0.1:8001/docs>
 - OpenAPI：<http://127.0.0.1:8001/openapi.json>
 - 存活探针：<http://127.0.0.1:8001/livez>（`{"status":"alive","service":"user-client"}`）
-- 就绪探针：<http://127.0.0.1:8001/api/v1/health>（已挂载实现，CSV 状态待签署回填仍为 TODO）
+- 就绪探针：<http://127.0.0.1:8001/api/v1/health>（已挂载实现，CSV 已按 8.4 标为已实现）
 
 前端开发服务器将 `/api/v1/*`（`/api/v1/admin/*` 除外）代理到本服务。
 
