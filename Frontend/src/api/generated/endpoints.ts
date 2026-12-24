@@ -196,7 +196,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "type取up/down/null；撤票删投票行；仅本人status=done助手消息可投，否则409 MESSAGE_NOT_READY；已随 PR #12 合入主干（合并提交 23f5946）API：POST /messages/{id}/feedback，up/down/null 同票幂等/改票单行/撤票删行，仅本人未删会话 done 助手，409 MESSAGE_NOT_READY，422 校验；真实库测试2项，仍 TODO 待复核签字"
+    "notes": "type取up/down/null；撤票删投票行；仅本人status=done助手消息可投，否则409 MESSAGE_NOT_READY；已随 PR #12 合入主干（合并提交 23f5946）API：POST /messages/{id}/feedback，up/down/null 同票幂等/改票单行/撤票删行，仅本人未删会话 done 助手，409 MESSAGE_NOT_READY，422 校验；真实库测试2项，仍 TODO 待复核签字；feat/g4c-auto-gap-events（基于 main fec5dc4，待复核合入）补强：真实投票从非down改为down且发生变化时，自动以脱敏提问摘要归并 knowledge_gaps 并写 gap_occurrences(reason=down) 与 gap.create/contribute 审计（detail.source=auto）；up/撤票/同票重放不新增，历史发生事实只追加；自动旁路异常不阻断点踩主事务；CSV仍TODO待复核签字"
   },
   {
     "id": "API-015",
@@ -677,7 +677,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "PR #14分支已实现挂载 POST：UUID Idempotency-Key必填；reason四值白名单/note≤1000；仅未软删会话助手消息可标（否则404）；同消息同原因open冲突含并发唯一冲突统一409 MARK_EXISTS；写quality_mark.create审计。证据 docs/G4-C-知识缺口实施记录.md 与 tests/test_qa_records_api.py；实现状态仍TODO待复核签字"
+    "notes": "PR #14分支已实现挂载 POST：UUID Idempotency-Key必填；reason四值白名单/note≤1000；仅未软删会话助手消息可标（否则404）；同消息同原因open冲突含并发唯一冲突统一409 MARK_EXISTS；写quality_mark.create审计。证据 docs/G4-C-知识缺口实施记录.md 与 tests/test_qa_records_api.py；实现状态仍TODO待复核签字；feat/g4c-auto-gap-events（基于 main fec5dc4，待复核合入）补强：新建开放质量标记后自动将对应done回答（outcome answered/refused/partial、启用主题、脱敏提问摘要）归并进 knowledge_gaps 并写 gap_occurrences(reason=quality) 与 gap.create/contribute 审计；同回答多个质量原因只记一条quality occurrence且不重复递增revision；自动旁路保存点隔离不阻断标记事务；CSV仍TODO待复核签字"
   },
   {
     "id": "API-052",
@@ -781,7 +781,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "PR #14分支已实现挂载 POST：OpenAPI显式201新建与200合并响应模型、标题先校验并脱敏（手机号/学号/邮箱等脱敏占位，纯手机号422），UUID Idempotency-Key；拒绝clarify/unsupported返回422，answered须有点踩/纠错/开放质量标记信号；同主题规范化摘要合并、同消息同原因不重复计数；证据 docs/G4-C-知识缺口实施记录.md；实现状态仍TODO；同主题同归一键采用ON CONFLICT原子行锁并发自动归并（独立幂等键不抛409给客户端）"
+    "notes": "PR #14分支已实现挂载 POST：OpenAPI显式201新建与200合并响应模型、标题先校验并脱敏（手机号/学号/邮箱等脱敏占位，纯手机号422），UUID Idempotency-Key；拒绝clarify/unsupported返回422，answered须有点踩/纠错/开放质量标记信号；同主题规范化摘要合并、同消息同原因不重复计数；证据 docs/G4-C-知识缺口实施记录.md；实现状态仍TODO；同主题同归一键采用ON CONFLICT原子行锁并发自动归并（独立幂等键不抛409给客户端）；feat/g4c-auto-gap-events（基于 main fec5dc4，待复核合入）补强：真实拒答/partial终态（G3-A）、点踩down、管理员开放质量标记自动调用同一规范化脱敏归并逻辑写入knowledge_gaps/gap_occurrences；clarify/unsupported/error/cancel与待审纠错不自动登记；correction待API-055/056管理员裁决确认后接入；CSV仍TODO待复核签字"
   },
   {
     "id": "API-060",

@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import Any
 
 from campusqa_platform.db import Database
+from campusqa_platform.gap_events import record_auto_gap_event_safe
 
 from app.core.config import get_settings
 from app.core.errors import AppError
@@ -387,6 +388,13 @@ async def create_quality_mark(
                         {"requestId": request_id, "messageId": message_id, "reason": body.reason},
                         ensure_ascii=False,
                     ),
+                )
+                await record_auto_gap_event_safe(
+                    connection,
+                    assistant_message_id=message_id,
+                    reason="quality",
+                    actor_id=actor_id,
+                    request_id=request_id,
                 )
     except AppError as exc:
         if exc.code == "CONFLICT":
