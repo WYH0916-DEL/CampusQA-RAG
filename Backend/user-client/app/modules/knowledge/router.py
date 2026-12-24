@@ -5,9 +5,15 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
+from fastapi.responses import StreamingResponse
 
 from app.api.deps import get_current_principal
 from app.core.errors import AppError
+from app.modules.knowledge.preview import (
+    RangeNotSatisfiableError,
+    iter_preview_chunks,
+    parse_range_header,
+)
 from app.modules.knowledge.repository import KnowledgeRepository, get_knowledge_repository
 from app.modules.knowledge.schemas import (
     DepartmentItem,
@@ -20,10 +26,11 @@ from app.modules.knowledge.service import KnowledgeService
 from app.schemas.common import ErrorResponse
 
 # 已用真实实现替换 501 占位的用户端接口；登记表 api-todo.csv 不因此改写状态。
-IMPLEMENTED_USER_ENDPOINT_IDS = frozenset({"API-025", "API-026", "API-027", "API-028"})
+IMPLEMENTED_USER_ENDPOINT_IDS = frozenset({"API-025", "API-026", "API-027", "API-028", "API-029"})
 ALLOWED_DEPARTMENT_QUERY_PARAMS: frozenset[str] = frozenset()
 ALLOWED_TOPIC_QUERY_PARAMS: frozenset[str] = frozenset()
 ALLOWED_DOCUMENT_QUERY_PARAMS = frozenset({"deptId", "topicId", "page", "pageSize"})
+ALLOWED_PREVIEW_QUERY_PARAMS = frozenset({"versionNo"})
 
 router = APIRouter(tags=["知识库只读"])
 
@@ -103,6 +110,12 @@ def validate_document_detail_query(request: Request) -> None:
     """文档详情接口不接受任何查询参数。"""
 
     _reject_query_params(request, ALLOWED_DEPARTMENT_QUERY_PARAMS)
+
+
+def validate_preview_query(request: Request) -> None:
+    """文档预览只接受可选 versionNo 查询参数。"""
+
+    _reject_query_params(request, ALLOWED_PREVIEW_QUERY_PARAMS)
 
 
 @router.get(
@@ -216,3 +229,101 @@ async def get_document_detail(
 ) -> KbDocumentDetail:
     response.headers["Cache-Control"] = "no-store"
     return await service.get_document_detail(id)
+
+
+_PREVIEW_BASE_HEADERS = {
+    "Cache-Control": "private, no-store",
+    "Accept-Ranges": "bytes",
+    "X-Content-Type-Options": "nosniff",
+}
+
+_PREVIEW_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
+    404: {
+        "model": ErrorResponse,
+        "description": "NOT_FOUND：文档不存在、未发布、已停用、已删除、已过期或当前版本未就绪。",
+    },
+    409: {
+        "model": ErrorResponse,
+        "description": (
+            "VERSION_CHANGED：versionNo 与线上版本不一致；PREVIEW_UNAVAILABLE：无可用 PDF 预览。"
+        ),
+    },
+    416: {
+        "model": ErrorResponse,
+        "description": "RANGE_NOT_SATISFIABLE：Range 非单段 bytes、语法非法或超出文件范围。",
+    },
+}
+
+
+def _range_not_satisfiable_error(size: int) -> AppError:
+    return AppError(
+        416,
+        "RANGE_NOT_SATISFIABLE",
+        "请求的 Range 超出预览文件范围或格式不受支持",
+        headers={
+            "Content-Range": f"bytes */{size}",
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get(
+    "/kb/documents/{id}/preview",
+    operation_id="api_api_029_document_preview",
+    summary="GET /kb/documents/{id}/preview",
+    description=(
+        "鉴权返回当前可见线上版本的 PDF 预览流（application/pdf）。"
+        "原生 PDF 在无转换预览件时复用原件；Word/PPT 仅返回已生成的预览 PDF，"
+        "缺失时返回 409 PREVIEW_UNAVAILABLE。支持单段 bytes Range（206），"
+        "语法非法、多段或越界返回 416；versionNo 与当前线上版本不符返回 409 VERSION_CHANGED。"
+        "绝不暴露文件系统路径，每次请求重新校验可见性与有效期。"
+    ),
+    dependencies=[Depends(get_current_principal), Depends(validate_preview_query)],
+    responses={
+        200: {
+            "description": "完整 PDF 预览流",
+            "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}},
+        },
+        206: {
+            "description": "单段 Range 部分内容",
+            "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}},
+        },
+        **_AUTH_ERROR_RESPONSE,
+        **_VALIDATION_ERROR_RESPONSE,
+        **_PREVIEW_ERROR_RESPONSES,
+    },
+)
+async def get_document_preview(
+    request: Request,
+    service: Annotated[KnowledgeService, Depends(get_knowledge_service)],
+    id: Annotated[IdStr, Path(description="文档 ID（十进制正整数字符串）")],
+    version_no: Annotated[
+        int | None,
+        Query(alias="versionNo", ge=1, le=2_147_483_647, description="期望的线上版本号（可选）"),
+    ] = None,
+) -> StreamingResponse:
+    preview = await service.open_document_preview(id, version_no)
+    try:
+        range_values = request.headers.getlist("range")
+        if len(range_values) > 1:
+            raise RangeNotSatisfiableError("multiple Range headers")
+        byte_range = parse_range_header(range_values[0] if range_values else None, preview.size)
+    except RangeNotSatisfiableError:
+        preview.handle.close()
+        raise _range_not_satisfiable_error(preview.size) from None
+
+    headers = dict(_PREVIEW_BASE_HEADERS)
+    headers["Content-Disposition"] = f'inline; filename="document-{id}.pdf"'
+    headers["Content-Length"] = str(preview.size if byte_range is None else byte_range.length)
+    status_code = 200
+    if byte_range is not None:
+        status_code = 206
+        headers["Content-Range"] = f"bytes {byte_range.start}-{byte_range.end}/{preview.size}"
+    return StreamingResponse(
+        iter_preview_chunks(preview, byte_range),
+        status_code=status_code,
+        media_type="application/pdf",
+        headers=headers,
+    )
