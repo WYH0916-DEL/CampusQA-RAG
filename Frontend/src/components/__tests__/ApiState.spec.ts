@@ -1,12 +1,15 @@
-import { mount } from '@vue/test-utils'
-import { expect, test, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, expect, test, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
 
-import { ApiError } from '@/api/http'
+import { ApiError, apiGet } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import ErrorNotice from '@/components/ErrorNotice.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import TodoPanel from '@/components/TodoPanel.vue'
-import type { ApiViewState } from '@/composables/useApiData'
+import { useApiData, type ApiViewState } from '@/composables/useApiData'
+
+afterEach(() => vi.unstubAllGlobals())
 
 function makeState(overrides: Partial<ApiViewState> = {}): ApiViewState {
   return {
@@ -41,6 +44,32 @@ test('错误态统一由 ErrorNotice 渲染，503 可重试并透传 requestId �
   expect(alert.text()).toContain('code: UNAVAILABLE')
   await wrapper.get('button').trigger('click')
   expect(wrapper.emitted('retry')).toHaveLength(1)
+})
+
+test('HTTP 成功响应的 JSON 无法解析时可重试并恢复数据加载', async () => {
+  const fetchData = vi.fn()
+    .mockResolvedValueOnce(new Response('{invalid', { headers: { 'X-Request-Id': 'req-json' } }))
+    .mockResolvedValueOnce(Response.json({ name: '已加载' }))
+  vi.stubGlobal('fetch', fetchData)
+  const wrapper = mount(defineComponent({
+    setup() {
+      const { data, state, reload } = useApiData(() => apiGet<{ name: string }>('/topics', { auth: false }))
+      return () => h(ApiState, { state, apiIds: ['API-001'], onRetry: reload }, () => data.value?.name)
+    },
+  }))
+  await flushPromises()
+
+  const alert = wrapper.get('[role="alert"]')
+  expect(alert.text()).toContain('服务响应格式异常，请稍后重试。')
+  expect(alert.text()).toContain('code: INVALID_RESPONSE_JSON')
+  expect(alert.text()).toContain('requestId: req-json')
+  expect(alert.text()).not.toContain('{invalid')
+  await alert.get('button').trigger('click')
+  await flushPromises()
+
+  expect(fetchData).toHaveBeenCalledTimes(2)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(wrapper.text()).toBe('已加载')
 })
 
 test('422 字段错误经 ErrorNotice 展示字段级 details 且不显示重试按钮', () => {

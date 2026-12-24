@@ -274,6 +274,13 @@ const CODE_TEMPLATES: Record<string, ErrorTemplate> = {
     retryable: true,
     preserveInput: true,
   },
+  INVALID_RESPONSE_JSON: {
+    kind: 'server',
+    title: '服务响应异常',
+    message: '服务响应格式异常，请稍后重试。',
+    retryable: true,
+    preserveInput: true,
+  },
 }
 
 const TODO_CODES = new Set(['NOT_IMPLEMENTED', 'TODO'])
@@ -335,7 +342,7 @@ function defaultTemplateForStatus(status: number): ErrorTemplate {
   return {
     kind: 'unknown',
     title: '操作失败',
-    message: '操作未能完成，请稍后重试。',
+    message: '操作未能完成。',
     preserveInput: true,
   }
 }
@@ -360,7 +367,7 @@ export function normalizeApiError(error: unknown, action = '操作'): Normalized
       status: 0,
       code: '',
       title: '操作失败',
-      message: `「${action}」失败，请稍后重试。`,
+      message: `「${action}」失败。`,
       rawMessage,
       requestId: null,
       retryAfterSeconds: null,
