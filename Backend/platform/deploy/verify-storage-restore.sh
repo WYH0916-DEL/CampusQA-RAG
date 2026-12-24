@@ -64,9 +64,18 @@ def valid_relative(raw: object) -> str:
     path = PurePosixPath(raw)
     if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
         fail(f"清单包含路径穿越或绝对路径：{raw}", 3)
-    if "\\" in raw or "\x00" in raw:
+    if ":" in raw or "\\" in raw or "\x00" in raw:
         fail(f"清单包含非法路径字符：{raw!r}", 3)
     return raw
+
+
+def safe_restore_target(relative: str) -> Path:
+    """Windows 盘符/UNC 与任何解析后逃出恢复根目录的路径一律拒绝。"""
+
+    candidate = (restore_dir / relative).resolve()
+    if candidate == restore_dir or restore_dir not in candidate.parents:
+        fail(f"恢复目标越出恢复目录：{relative}", 3)
+    return candidate
 
 
 try:
@@ -151,10 +160,10 @@ with archive:
     try:
         restore_dir.mkdir(parents=True, exist_ok=True)
         for relative in declared_dirs:
-            (restore_dir / relative).mkdir(parents=True, exist_ok=True)
+            safe_restore_target(relative).mkdir(parents=True, exist_ok=True)
         for relative, item in declared_files.items():
             member = by_name[f"payload/{relative}"]
-            target = restore_dir / relative
+            target = safe_restore_target(relative)
             target.parent.mkdir(parents=True, exist_ok=True)
             source = archive.extractfile(member)
             if source is None:

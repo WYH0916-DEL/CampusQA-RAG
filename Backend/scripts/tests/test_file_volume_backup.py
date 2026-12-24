@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -95,8 +97,52 @@ def _tamper(source_archive: Path, target_archive: Path) -> None:
             outgoing.addfile(member, io.BytesIO(payload))
 
 
+def _inject_drive_path(source_archive: Path, target_archive: Path) -> None:
+    """构造带 Windows 盘符相对路径的对抗归档，确认恢复脚本在写文件前拒绝。"""
+
+    with tarfile.open(source_archive, "r:") as incoming:
+        members = incoming.getmembers()
+        manifest_member = next(m for m in members if m.name == "manifest.json")
+        manifest_handle = incoming.extractfile(manifest_member)
+        assert manifest_handle is not None
+        manifest = json.loads(manifest_handle.read())
+        payload = b"escape-probe"
+        relative = "D:/escape_marker.txt"
+        manifest["files"].append(
+            {
+                "path": relative,
+                "size": len(payload),
+                "mtimeNs": 0,
+                "sha256": hashlib.sha256(payload).hexdigest(),
+            }
+        )
+        manifest["fileCount"] = len(manifest["files"])
+        manifest["totalBytes"] = int(manifest["totalBytes"]) + len(payload)
+        manifest_bytes = json.dumps(manifest, ensure_ascii=False).encode("utf-8")
+        with tarfile.open(target_archive, "w") as outgoing:
+            for member in members:
+                if member.name == "manifest.json":
+                    continue
+                data = incoming.extractfile(member).read() if member.isfile() else None
+                if data is not None:
+                    member.size = len(data)
+                    outgoing.addfile(member, io.BytesIO(data))
+                else:
+                    outgoing.addfile(member)
+            manifest_info = tarfile.TarInfo(name="manifest.json")
+            manifest_info.size = len(manifest_bytes)
+            manifest_info.mode = 0o600
+            outgoing.addfile(manifest_info, io.BytesIO(manifest_bytes))
+            probe_info = tarfile.TarInfo(name=f"payload/{relative}")
+            probe_info.size = len(payload)
+            probe_info.mode = 0o600
+            outgoing.addfile(probe_info, io.BytesIO(payload))
+
+
 def main() -> int:
-    with tempfile.TemporaryDirectory(prefix="campusqa-g5c-files-") as temp:
+    with tempfile.TemporaryDirectory(
+        prefix="campusqa-g5c-files-", ignore_cleanup_errors=True
+    ) as temp:
         tmp = Path(temp)
         source = tmp / "storage"
         backup = tmp / "backups"
@@ -159,6 +205,18 @@ def main() -> int:
         )
         print("tampered_rc=", tampered_result.returncode)
         assert tampered_result.returncode == 3 and "SHA-256" in tampered_result.stderr
+
+        # Windows 盘符路径逃逸：必须在写文件前被拒绝，不得写到恢复目录外。
+        drive_archive = tmp / "drive-escape.tar"
+        _inject_drive_path(archive, drive_archive)
+        drive_result = _run(
+            "verify-storage-restore.sh",
+            [str(drive_archive), str(tmp / "restore-drive")],
+            env,
+        )
+        print("drive_escape_rc=", drive_result.returncode)
+        assert drive_result.returncode == 3 and "D:" in drive_result.stderr
+        assert not (tmp / "restore-drive" / "escape_marker.txt").exists()
 
         # 备份目录位于 FILE_ROOT 内时拒绝，避免把归档自身扫描进清单。
         inside = _run(

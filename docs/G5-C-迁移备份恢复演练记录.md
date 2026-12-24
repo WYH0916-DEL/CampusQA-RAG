@@ -158,10 +158,11 @@ test_exit=0
   - 说明：该脚本不提供应用写入暂停锁；若备份期间有上传/替换导致前后扫描不一致会失败并丢弃归档，生产演练仍需按维护窗口暂停写入后与 `backup-database.sh` 成对执行。
 - **`Backend/platform/deploy/verify-storage-restore.sh <archive> <restore-dir>`**：
   - 恢复目标必须不存在或为空目录，非空退出 7 且不覆盖；先校验归档/清单格式、路径穿越、重复条目、符号链接/特殊文件、额外未声明条目、文件数与总字节，再流式解包逐文件计算 SHA-256 与清单比对（不符退出 3），保留空目录。
+  - **Windows 盘符路径逃逸修复（PR #34 复核整改）**：`valid_relative()` 除拒绝 `..`、绝对路径、反斜杠、NUL 外，同时拒绝任何含 `:` 的相对路径（覆盖 `D:/...` 等盘符/ADS 形式）；写目录/文件前用 `safe_restore_target()` 校验 `(restore_dir / relative).resolve()` 必须位于已解析的 `restore_dir` 之内，双重阻断 Windows 下 `Path` 拼接覆盖恢复根前缀的逃逸。
   - 清单绑定数据库 dump 时必须提供 `DATABASE_DUMP` 并核对 SHA-256，不符退出 3；缺失环境退出 2。输出 `storage_restore_ok files=... bytes=... target=... archive_sha256=...` 与 `database_dump_verified ...`。
   - 失败时目标目录可能保留部分已写入文件；与数据库恢复脚本同口径，不原地重跑，需清空恢复目标后重试。
 - **自动化演练**：新增 `Backend/scripts/tests/test_file_volume_backup.py`（显式运行，不由默认 pytest 收集），在 Git Bash `sh.exe` + 平台 venv Python 下以合成存储树验证：
   - 备份 4 个文件/323 字节（含中文与空格文件名、空文件、空目录）→ `backup_rc=0`；`storage_backup_ok ... files=4 bytes=323`；同批次 synthetic dump 绑定输出 `database_dump_bound`；
   - 恢复至空目录 → `verify_rc=0`；`storage_restore_ok files=4 bytes=323`，逐文件字节/空目录一致，`database_dump_verified` 哈希一致；
-  - 非空恢复目标 `nonempty_rc=7` 且原文件未被覆盖；数据库 dump 哈希不符 `dump_mismatch_rc=3`；归档 payload 被篡改后恢复 `tampered_rc=3`（清单 SHA-256 拒绝）；备份目录位于 `FILE_ROOT` 内 `inside_backup_dir_rc=2`；最终 `file_volume_backup_test_ok`、进程退出码 0。
+  - 非空恢复目标 `nonempty_rc=7` 且原文件未被覆盖；数据库 dump 哈希不符 `dump_mismatch_rc=3`；归档 payload 被篡改后恢复 `tampered_rc=3`（清单 SHA-256 拒绝）；**对抗归档注入 `D:/escape_marker.txt` 时 `drive_escape_rc=3` 且恢复目录内外均未写出逃逸文件**；备份目录位于 `FILE_ROOT` 内 `inside_backup_dir_rc=2`；`TemporaryDirectory(ignore_cleanup_errors=True)` 修复 Windows 功能断言通过后清理时 `WinError 145` 导致退出码非零的问题；最终 `file_volume_backup_test_ok`、进程退出码 0。
 - **未闭环边界**：未使用真实业务 `storage/` 与生产规模文件做数据库+文件卷同批次停机演练，未验证 PDF 预览、缺失对象清单核对、定时/异地加密/保留周期与 PITR/RTO/RPO 压测；`G5-C` 仍 `进行中`、接口 CSV 仍 `TODO`，待负责人/复核人按 8.4 正式签署。
