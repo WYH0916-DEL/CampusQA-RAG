@@ -9,11 +9,22 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from pydantic import Field
 
-from app.schemas.common import IdStr, Page, Schema
+from app.schemas.common import IdStr, Page, Schema, Timestamp
 
-__all__ = ["DepartmentItem", "IdStr", "KbDocumentItem", "KbDocumentPage", "TopicItem"]
+__all__ = [
+    "DepartmentItem",
+    "DocumentChapterItem",
+    "IdStr",
+    "KbDocumentDetail",
+    "KbDocumentItem",
+    "KbDocumentPage",
+    "PolicyInfo",
+    "TopicItem",
+]
 
 
 class DepartmentItem(Schema):
@@ -40,3 +51,55 @@ class KbDocumentItem(Schema):
 
 class KbDocumentPage(Page[KbDocumentItem]):
     pass
+
+
+class PolicyInfo(Schema):
+    """政策适用条件与来源信息（04 契约 policy 结构）。"""
+
+    policy_no: str | None = Field(default=None, alias="policyNo")
+    issued_on: date | None = Field(default=None, alias="issuedOn")
+    valid_from: date | None = Field(default=None, alias="validFrom")
+    valid_to: date | None = Field(default=None, alias="validTo")
+    audiences: list[str] = Field(default_factory=list)
+    grades: list[int] = Field(default_factory=list)
+    campuses: list[str] = Field(default_factory=list)
+    source_url: str | None = Field(default=None, alias="sourceUrl")
+
+
+class DocumentChapterItem(Schema):
+    """文档章节定位项；无页码信息时回退为第 1 页，标题缺失回退文档标题。"""
+
+    title: str
+    page: int = Field(ge=1)
+
+
+class KbDocumentDetail(Schema):
+    """API-028 `GET /kb/documents/{id}` 详情 DTO。
+
+    包含 04 契约核心字段（摘要、policy、versionNo、previewAvailable、章节数组），
+    并附带阅读页直接渲染所需的只读派生字段（部门/主题名称、版本标签、有效期与统计），
+    客户端可忽略不需要的新增字段。
+    """
+
+    id: IdStr
+    title: str
+    summary: str | None = None
+    policy: PolicyInfo
+    version_no: int = Field(alias="versionNo", ge=1)
+    preview_available: bool = Field(alias="previewAvailable")
+    chapters: list[DocumentChapterItem] = Field(default_factory=list)
+
+    # 阅读页展示所需的只读派生字段
+    dept_id: IdStr = Field(alias="deptId")
+    dept_name: str = Field(alias="deptName")
+    topic_id: IdStr = Field(alias="topicId")
+    topic_name: str = Field(alias="topicName")
+    version_label: str = Field(alias="versionLabel")
+    issued_on: date | None = Field(default=None, alias="issuedOn")
+    valid_from: date | None = Field(default=None, alias="validFrom")
+    valid_to: date | None = Field(default=None, alias="validTo")
+    pages: int = Field(ge=0)
+    chunk_count: int = Field(alias="chunkCount", ge=0)
+    updated_at: Timestamp = Field(alias="updatedAt")
+    source: str | None = None
+    file_type: str = Field(alias="fileType")

@@ -4,17 +4,23 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 
 from app.api.deps import get_current_principal
 from app.core.errors import AppError
 from app.modules.knowledge.repository import KnowledgeRepository, get_knowledge_repository
-from app.modules.knowledge.schemas import DepartmentItem, IdStr, KbDocumentPage, TopicItem
+from app.modules.knowledge.schemas import (
+    DepartmentItem,
+    IdStr,
+    KbDocumentDetail,
+    KbDocumentPage,
+    TopicItem,
+)
 from app.modules.knowledge.service import KnowledgeService
 from app.schemas.common import ErrorResponse
 
 # 已用真实实现替换 501 占位的用户端接口；登记表 api-todo.csv 不因此改写状态。
-IMPLEMENTED_USER_ENDPOINT_IDS = frozenset({"API-025", "API-026", "API-027"})
+IMPLEMENTED_USER_ENDPOINT_IDS = frozenset({"API-025", "API-026", "API-027", "API-028"})
 ALLOWED_DEPARTMENT_QUERY_PARAMS: frozenset[str] = frozenset()
 ALLOWED_TOPIC_QUERY_PARAMS: frozenset[str] = frozenset()
 ALLOWED_DOCUMENT_QUERY_PARAMS = frozenset({"deptId", "topicId", "page", "pageSize"})
@@ -93,6 +99,12 @@ def validate_document_query(request: Request) -> None:
     _reject_query_params(request, ALLOWED_DOCUMENT_QUERY_PARAMS)
 
 
+def validate_document_detail_query(request: Request) -> None:
+    """文档详情接口不接受任何查询参数。"""
+
+    _reject_query_params(request, ALLOWED_DEPARTMENT_QUERY_PARAMS)
+
+
 @router.get(
     "/kb/departments",
     response_model=list[DepartmentItem],
@@ -167,3 +179,40 @@ async def list_documents(
         page=page,
         page_size=page_size,
     )
+
+
+_NOT_FOUND_RESPONSE: dict[int | str, dict[str, object]] = {
+    404: {
+        "model": ErrorResponse,
+        "description": (
+            "NOT_FOUND：文档不存在、未发布、已停用、已删除或不在有效期内（防探测统一 404）。"
+        ),
+    },
+}
+
+
+@router.get(
+    "/kb/documents/{id}",
+    response_model=KbDocumentDetail,
+    operation_id="api_api_028_document_detail",
+    summary="GET /kb/documents/{id}",
+    description=(
+        "返回当前已发布且可见文档的线上版本详情"
+        "（摘要、policy、versionNo、previewAvailable 与章节数组）。"
+        "草稿/未发布候选/停用/已删除/已过期/解析未就绪文档统一返回 404 NOT_FOUND，不泄露内容。"
+        "原件 PDF 预览流由 API-029 单独提供，本接口不接受任何查询参数。"
+    ),
+    dependencies=[Depends(get_current_principal), Depends(validate_document_detail_query)],
+    responses={
+        **_AUTH_ERROR_RESPONSE,
+        **_VALIDATION_ERROR_RESPONSE,
+        **_NOT_FOUND_RESPONSE,
+    },
+)
+async def get_document_detail(
+    response: Response,
+    service: Annotated[KnowledgeService, Depends(get_knowledge_service)],
+    id: Annotated[IdStr, Path(description="文档 ID（十进制正整数字符串）")],
+) -> KbDocumentDetail:
+    response.headers["Cache-Control"] = "no-store"
+    return await service.get_document_detail(id)
