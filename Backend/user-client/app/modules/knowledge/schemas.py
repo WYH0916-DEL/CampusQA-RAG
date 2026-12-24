@@ -13,10 +13,16 @@ from pydantic import Field
 
 from app.schemas.common import IdStr, Page, Schema
 
-__all__ = ["DepartmentItem", "IdStr", "KbDocumentItem", "KbDocumentPage"]
+__all__ = ["DepartmentItem", "IdStr", "KbDocumentItem", "KbDocumentPage", "TopicItem"]
 
 
 class DepartmentItem(Schema):
+    id: IdStr
+    name: str
+    sort_order: int = Field(alias="sortOrder", ge=0)
+
+
+class TopicItem(Schema):
     id: IdStr
     name: str
     sort_order: int = Field(alias="sortOrder", ge=0)

@@ -4,11 +4,12 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
+import { submitMessageFeedback } from '@/api/feedback'
 import { apiGet, apiPost, ApiError } from '@/api/http'
 import { isAbortError, streamSse } from '@/api/sse'
 import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
-import ErrorState from '@/components/ErrorState.vue'
+import ErrorNotice from '@/components/ErrorNotice.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import TodoPanel from '@/components/TodoPanel.vue'
@@ -105,6 +106,10 @@ async function loadSession(): Promise<ChatSession | null> {
 }
 
 const { state, data, reload } = useApiData<ChatSession | null>(loadSession)
+
+function handleRelogin(): void {
+  globalThis.dispatchEvent(new CustomEvent('campusqa:unauthorized'))
+}
 
 watch(data, (value) => {
   if (routeSessionId.value) session.value = value
@@ -310,7 +315,7 @@ async function createRealSession(question: string, signal: AbortSignal): Promise
     id,
     title: typeof record.title === 'string' ? record.title : '新会话',
     isPinned: false,
-    topicId: detectTopicId(question),
+    topicId: typeof record.topicId === 'string' ? record.topicId : null,
     createdAt: now,
     updatedAt: now,
     preview: question,
@@ -390,7 +395,8 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
     try {
       await streamSse({
         path: `/chat/sessions/${target.id}/messages`,
-        body: { content: question, topicId: target.topicId ?? undefined, clientRequestId: requestId },
+        // 页面没有显式主题选项，交由服务端推断本轮主题。
+        body: { content: question, clientRequestId: requestId },
         signal: controller.signal,
         onOpen: clearSentDraft,
         onEvent: (event) => {
@@ -534,7 +540,7 @@ async function toggleFeedback(message: ChatMessage, value: 'up' | 'down'): Promi
     return
   }
   try {
-    await apiPost(`/messages/${message.id}/feedback`, { value: next })
+    await submitMessageFeedback(message.id, next, newRequestId())
     message.feedback = next
     ElMessage.success(next ? '感谢反馈' : '已撤回反馈')
   } catch (error) {
@@ -651,12 +657,12 @@ onBeforeUnmount(() => {
       hint="历史消息与会话详情接口尚未接入；输入框不会向未实现的服务发送伪造回答。"
       @retry="reload"
     />
-    <ErrorState
+    <ErrorNotice
       v-else-if="routeSessionId && state.error"
-      :message="state.error"
-      :request-id="state.requestId"
-      :code="state.errorCode"
+      :error="state.rawError ?? state.error"
+      action="加载会话"
       @retry="reload"
+      @relogin="handleRelogin"
     />
     <div v-else-if="routeSessionId && !session" class="empty-block panel">
       <span class="empty-block__icon"><AppIcon name="chat" :size="24" /></span>

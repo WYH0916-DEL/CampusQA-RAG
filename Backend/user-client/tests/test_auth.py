@@ -73,9 +73,9 @@ def test_login_me_and_logout_are_bound_to_the_persisted_session(auth_api) -> Non
     assert client.get("/api/v1/auth/me?userId=2", headers=headers).json() == user
     store.resolve.assert_awaited_once_with(1, jti)
 
-    # 非认证的业务契约在通过真实登录态依赖后仍保留原有的 501 语义。
-    history = client.get("/api/v1/chat/sessions", headers=headers)
-    assert history.status_code == 501 and history.json()["code"] == "NOT_IMPLEMENTED"
+    # 其余未实现契约（如个人中心资料 API-019）仍保留 501 语义。
+    unimplemented = client.get("/api/v1/profile", headers=headers)
+    assert unimplemented.status_code == 501 and unimplemented.json()["code"] == "NOT_IMPLEMENTED"
     store.logout.return_value = True
     logout = client.post("/api/v1/auth/logout", headers=headers)
     assert logout.status_code == 204 and logout.content == b""

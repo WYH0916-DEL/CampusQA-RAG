@@ -86,7 +86,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'REPEATABLE READ 只读快照分页/标题与正文 ILIKE 搜索（转义反斜杠、百分号、下划线），置顶优先排序与 query 白名单，证据 '
+           'tests/test_chat_sessions_postgres.py PG-09/PG-10；分支 feat/chat-sessions-crud 已挂载真实实现（CSV 仍 '
+           'TODO，待合并与复核签署）；实测：无库用户端 334 passed/28 skipped，独立 PG16 容器迁移至 0006_feedbacks_quality 并以 '
+           'campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 362 passed/0 skipped'},
  {'id': 'API-006',
   'group': '会话与流式问答',
   'method': 'POST',
@@ -97,7 +100,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': '手动标题（1～80字）不被自动改名覆盖；默认标题规则见 04 会话节与基线 B.2'},
+  'notes': '手动标题（1～80字）不被自动改名覆盖；默认标题规则见 04 会话节与基线 B.2；operation_keys 同事务预留+result_ref 存会话 ID+同事务标 done（不写 '
+           'audit_logs），支持空体/默认新会话/201 回放/409 异体冲突/5 路并发只建 1 行，证据 PG-02～PG-04；分支 feat/chat-sessions-crud '
+           '已挂载真实实现（CSV 仍 TODO，待合并与复核签署）；实测：无库用户端 334 passed/28 skipped，独立 PG16 容器迁移至 0006_feedbacks_quality '
+           '并以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 362 passed/0 skipped'},
  {'id': 'API-007',
   'group': '会话与流式问答',
   'method': 'PATCH',
@@ -108,7 +114,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'If-Match（裸数字或引号）先 FOR UPDATE 锁会话行再校验 revision，只改 title/is_pinned 并由触发器刷新 updated_at，证据 '
+           'PG-06/PG-07；分支 feat/chat-sessions-crud 已挂载真实实现（CSV 仍 TODO，待合并与复核签署）；实测：无库用户端 334 passed/28 '
+           'skipped，独立 PG16 容器迁移至 0006_feedbacks_quality 并以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 '
+           '362 passed/0 skipped'},
  {'id': 'API-008',
   'group': '会话与流式问答',
   'method': 'DELETE',
@@ -119,7 +128,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'If-Match 乐观锁+锁内 streaming 忙碌检查 409 SESSION_BUSY+软删写 is_deleted/deleted_at 返回 204，重复删 404，证据 '
+           'PG-05/PG-08；分支 feat/chat-sessions-crud 已挂载真实实现（CSV 仍 TODO，待合并与复核签署）；实测：无库用户端 334 passed/28 '
+           'skipped，独立 PG16 容器迁移至 0006_feedbacks_quality 并以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 '
+           '362 passed/0 skipped'},
  {'id': 'API-009',
   'group': '会话与流式问答',
   'method': 'GET',
@@ -130,7 +142,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'seq_no 升序分页与 clientRequestId 整轮查询（助手行回填提问键）、引用批量一次 SQL 且 citationId 取引用 id、section 回退、清理后 '
+           'chunkId=null/excerpt 保留，证据 PG-11/PG-12；分支 feat/chat-sessions-crud 已挂载真实实现（CSV 仍 '
+           'TODO，待合并与复核签署）；实测：无库用户端 334 passed/28 skipped，独立 PG16 容器迁移至 0006_feedbacks_quality 并以 '
+           'campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 362 passed/0 skipped'},
  {'id': 'API-010',
   'group': '会话与流式问答',
   'method': 'POST',
@@ -141,7 +156,14 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': 'fetch POST SSE；仅连接失败/429/503有限重试；流中依据失效按5.6停止；重排无佐证故障记技术error（D-12）'},
+  'notes': 'fetch POST SSE；仅连接失败/429/503有限重试；流中依据失效按5.6停止；重排无佐证故障记技术error（D-12）；分支 feat/chat-sse-ask 已挂载真实 '
+           'SSE 实现（CSV 仍 TODO，待合并与复核签署）：两段短事务会话锁受理（先 404/查重/忙碌后模型准入预检再复查插两行）+ clientRequestId 部分唯一去重（同键同体 '
+           '409 DUPLICATE_REQUEST 带 details.messageId、异体 409 IDEMPOTENCY_CONFLICT、新键 busy 409 '
+           'SESSION_BUSY）；SSE 仅发已校验整句 token（方向/无据数字拦截与 rank 重编号），终态条件 UPDATE 与引用同事务提交 COMMIT 后再发 '
+           'citation/done；取消/断流走 shield 清理置 cancelled 直接关流不发 done/error（D-15）；D-12 重排无独立佐证记技术 error '
+           'UNAVAILABLE；A07 表未建前 to_regclass 回退默认七键，嵌入默认 local-hash-v1 如实入 trace（未接真实 '
+           'BGE-M3/reranker）；实测：无库用户端 367 passed/44 skipped（新增纯单测 33 项），独立 PG16 容器迁移至 0006_feedbacks_quality '
+           '以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 411 passed/0 skipped（新增真实 PG 集成测试 16 项）'},
  {'id': 'API-011',
   'group': '会话与流式问答',
   'method': 'POST',
@@ -209,7 +231,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G4',
   'owner': '廖沅恒',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'G3-D 已在 PR #20 挂载真实代码（favorites/router.py GET，D-26）：targetType/page/pageSize 参数校验与实时重鉴权；最小 5 '
+           '字段外补 createdAt/invalidatedAt/sessionId/summary（互斥与失效清空规则已经曾谞炫复核确认），响应 Cache-Control: no-store；真 '
+           'PG16 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 0 skip 通过；契约实现状态仍 TODO，正式接口验收归 P1/G4'},
  {'id': 'API-017',
   'group': '推荐、反馈与收藏',
   'method': 'POST',
@@ -220,7 +244,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G4',
   'owner': '廖沅恒',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'G3-D 已在 PR #20 挂载真实代码（favorites/router.py POST，D-26）：body {targetType,targetId}，须单个 UUID '
+           'Idempotency-Key；单事务原子幂等（预留键+favorites 写入+favorite.add 审计+极简回执同一事务提交，回执 detail 仅存 '
+           '{statusCode,favoriteId}，不含正文摘要），首次 201、重复同目标 200 '
+           '不取消；同键重放按当前归属与可见性实时组装原状态码与最新响应（失效目标回放为失效占位、原收藏已取消回放 404 NOT_FOUND，不新增收藏或审计）；message 非 done '
+           '或本人已删会话 409 MESSAGE_NOT_READY，越权/草稿/停用文档 404 NOT_FOUND；补 4 响应字段（D-26），Cache-Control: '
+           'no-store；契约实现状态仍 TODO，正式验收归 P1/G4'},
  {'id': 'API-018',
   'group': '推荐、反馈与收藏',
   'method': 'DELETE',
@@ -231,7 +260,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G4',
   'owner': '廖沅恒',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'G3-D 已在 PR #20 挂载真实代码（favorites/router.py DELETE，D-26）：204 空响应，仅物理删除本人 favorites '
+           '关系行（不删原问答/文档），他人或不存在 404 NOT_FOUND；campusqa_app 对 favorites 具 DELETE 与列级 '
+           'UPDATE(invalidated_at)、无 TRUNCATE（D-26）；响应 Cache-Control: no-store；契约实现状态仍 TODO，正式验收归 P1/G4'},
  {'id': 'API-019',
   'group': '个人中心与通知',
   'method': 'GET',
@@ -321,7 +352,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '曾谞炫',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'PR #16（feat/g3b-recommendations-faq-p0）已挂载真实 PostgreSQL '
+           '仓储（PostgresKnowledgeRepository.list_topics，仅 enabled=true 按 sort_order 与 id 升序，裸数组字段 '
+           'id/name/sortOrder 且 id 为十进制字符串）；鉴权后可用，未配置数据库或连接失败 503，未知/重复查询参数 422；保持 TODO（待复核签署与 G3/P0 '
+           '正式验收）；证据 tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py'},
  {'id': 'API-027',
   'group': '知识库只读',
   'method': 'GET',

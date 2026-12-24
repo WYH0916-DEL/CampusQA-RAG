@@ -2,7 +2,7 @@
 
 > 任务：G1-D「定义个人中心与纠错请求模型，准备两账号隔离样例」（负责人：廖沅恒；复核人：曾谞炫）。
 > 依据：《04 前后端接口契约》v3.0（FR-U07、FR-U10）、《01 需求规格说明书》AC-U07-01～04 / AC-U10-01～11、《05 数据库设计与数据字典》users / corrections / notifications 字段。
-> 状态：模型、样例与隔离测试已提交（PR #9），任务 `待复核`；不改变接口 `实现状态`（API-015、API-019～024 仍为 `TODO`，未登录返回 401，鉴权后返回 501 骨架）。
+> 状态：模型、样例与隔离测试已合入主干（PR #9，2026-12-24 09:33 合并，合并提交 `8cc146f`），复核人曾谞炫（`@AEngr-Koria`）就 `44004ec` 给出 Approve 意见并确认第 5 节 6 项口径；因 G1 阶段门禁尚未全部通过，任务状态按基线 6.1 保持 `待复核`（签署与合并记录见第 8 节）。不改变接口 `实现状态`（API-015、API-019～024 仍为 `TODO`，未登录返回 401，鉴权后返回 501 骨架）。
 
 ## 1. 本轮交付范围
 
@@ -96,6 +96,8 @@
 
 ## 5. 待复核确认项（曾谞炫）
 
+> 确认状态（2026-12-24 更新）：以下 6 项已由曾谞炫在 PR #9 复核意见中逐项回复「确认」，并附 G4-D 非阻塞备忘（见第 8 节）；本节保留作为冻结口径存档。
+
 1. `ProfileOut` / `ProfileUpdate` 字段与别名（`avatarUrl`、`identity`、`notifyEnabled`）是否符合前端个人中心页与 `ProfileView.vue` 预期；
 2. `reply`、`correctionId` 可空，`summary` 上限 300 字，`updatedAt` 取「已办结=办结时间、未办结=提交时间」的口径；
 3. `NotificationPatch` 仅接受 `{"read": true}`，对 `read=false` 返回 422 而不是 400 的口径；
@@ -120,3 +122,15 @@
 - 样例：`docs/mock/profile.json`、`profile-patch.json`、`avatar.json`、`correction-create.json`、`correction-created.json`、`corrections-page.json`、`notifications-page.json`、`notification-patch.json`、`notification-item.json`
 - 测试：`Backend/user-client/tests/test_profile_models.py`、`Backend/user-client/tests/test_two_account_isolation.py`
 - 证据登记：[交付任务表](Api/delivery-plan.csv) · [API TODO 登记表](Api/api-todo.csv) · [第四册接口契约](../archive/main-baseline/Markdown/04%20前后端接口契约.md) · [第五册数据库设计](../archive/main-baseline/Markdown/05%20数据库设计与数据字典.md)
+
+## 8. PR #9 复核签署与合并记录（2026-12-24）
+
+- **复核签署**：指定复核人曾谞炫（`@AEngr-Koria`）于 2026-12-24 在 PR #9 对 `44004ec` 给出 Approve 意见，当前 GitHub 将该评审标为 `DISMISSED`。此处保留[原评审意见](https://github.com/WYH0916-DEL/CampusQA-RAG/pull/9#pullrequestreview-6489465584)作为历史复核证据。
+- **签署基线与合并**：签署基于提交 `44004ec`（该提交已合入当时 `main` 的 PR #11 `d6932a9`，且 G1-D 相关文件与 `9885262` 逐字未变）；PR #9 随后于 `2026-12-24T09:33:29+08:00` 合并进 `main`，合并提交 `8cc146f23ae2179636a00b6cfad0ea46f288d0ed`（已核实 `44004ec` 在主干祖先链中）。
+- **6 项口径结论**：第 5 节 6 项口径逐项确认通过（`avatarUrl`/`identity`/`notifyEnabled` 别名与 `identity` 不改变 `role`；`reply`/`correctionId` 可空、`summary` 1～300 字、`updatedAt` 取值与北京时间 RFC 3339 且拒绝无时区时间；`NotificationPatch` 仅接受 `{"read": true}` 且 `read=false`/未知字段返回 422；头像魔数与 ≤2 MB、413/415 及契约地址形态；API-021 的 `Idempotency-Key` 24h 回放；本轮不挂真实路由、7 个接口保持 501 骨架、收藏模型留 G3-D）。
+- **复核验证证据**：复核方本地 `check_docs_consistency.py`、`generate_contracts.py --check`、`ruff check app tests` 通过；无库 `pytest` 为 user-client `244 passed / 11 skipped`、ctr-client `65 passed / 20 skipped`；结合 PR 内隔离真实 PostgreSQL 16.16 复跑记录，user-client 全量为 **`255 passed / 0 skipped`**（含 5 项两账号真实 PG 隔离用例）。
+- **非阻塞备忘（移交 G4-D / 前端对接）**：
+  1. `ProfileUpdate` 落库写库使用 `model_dump(by_alias=True, exclude_unset=True)`，避免未提交字段以 `None` 覆盖库内值。
+  2. `CorrectionCreated.status` 当前复用 `CorrectionStatus`（OpenAPI 枚举含 accepted/rejected），G4-D 实现路由时收紧为 `Literal["pending"]`。
+  3. 当前 `ProfileView.vue` 仍使用脚手架预览字段 `identityLabel` / `notifications`，G4-D 接入真实接口时切换到本 DTO 的 `identity` / `notifyEnabled`；头像落盘前须完整解码校验，并明确媒体读取端的鉴权与接口登记及换头像后的缓存失效策略（不得静默新增公开路径）。
+- **任务状态口径**：按基线 6.1「`已完成` = 交付齐全且复核签署、阶段门槛通过」，本任务已交付且有历史复核意见，因 G1 阶段门禁（G1-A/B/C 尚未全部完成）未通过，任务继续保持 `待复核`；`api-todo.csv` 84 项继续保持 `TODO`（API-015、API-019～024 正式接口验收归 G4）。
