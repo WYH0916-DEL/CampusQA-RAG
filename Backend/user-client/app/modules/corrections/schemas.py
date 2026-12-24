@@ -56,7 +56,9 @@ class CorrectionCreated(Schema):
     """提交成功回执：纠错 ID 与初始状态 pending。"""
 
     id: IdStr = Field(description="纠错记录 ID")
-    status: CorrectionStatus = Field(default="pending", description="固定为 pending，待管理员审核")
+    status: Literal["pending"] = Field(
+        default="pending", description="固定为 pending，待管理员审核"
+    )
 
 
 class CorrectionItem(Schema):

@@ -5,10 +5,9 @@
 - 甲退出只失效甲当前会话，不影响甲的其它会话与乙的会话；
 - 停用/改密只撤销被操作账号的会话，另一账号不受影响；
 - 登录请求附带 ``role`` 等未约定字段被拒绝；
-- 个人中心与纠错接口未实现前，两账号调用都只得到 501 骨架，不泄露任何一方数据。
-
-业务资源（收藏、纠错、通知）落库后的跨账号 404 用例见
-``docs/G1-D-个人中心与纠错契约及隔离样例.md`` 第 4 节，待 G3-D/G4-D 实现时转为集成测试。
+- 已实现个人资料与纠错查询接口按登录账号隔离本人数据；未实现的站内通知仍为 501 骨架且
+  不泄露任何一方数据。
+- 业务资源（纠错、收藏）落库后的跨账号 404 用例见 ``test_profile_corrections_postgres.py``。
 """
 
 from __future__ import annotations
@@ -73,6 +72,19 @@ def _bearer(token: str) -> dict[str, str]:
 
 
 async def _cleanup(connection: asyncpg.Connection) -> None:
+    user_ids = "SELECT id FROM public.users WHERE username LIKE $1"
+    await connection.execute(
+        f"DELETE FROM public.audit_logs WHERE actor_id IN ({user_ids})",  # noqa: S608
+        f"{_USERNAME_PREFIX}%",
+    )
+    await connection.execute(
+        f"DELETE FROM public.operation_keys WHERE actor_id IN ({user_ids})",  # noqa: S608
+        f"{_USERNAME_PREFIX}%",
+    )
+    await connection.execute(
+        f"DELETE FROM public.corrections WHERE user_id IN ({user_ids})",  # noqa: S608
+        f"{_USERNAME_PREFIX}%",
+    )
     await connection.execute(
         """
         DELETE FROM public.login_sessions
@@ -91,6 +103,7 @@ async def isolation(
 ) -> AsyncIterator[IsolationContext]:
     suite = migrated_user_database
     monkeypatch.setenv("JWT_SECRET", secrets.token_hex(32))
+    monkeypatch.setenv("DATABASE_URL", suite.runtime_url)
     get_settings.cache_clear()
 
     suffix = uuid4().hex[:10]
@@ -99,9 +112,7 @@ async def isolation(
         ("yi", "user", "乙同学", "graduate"),
         ("admin", "admin", "演示管理员", "unset"),
     )
-    connection = await asyncpg.connect(
-        normalize_database_url(suite.migration_url), timeout=10
-    )
+    connection = await asyncpg.connect(normalize_database_url(suite.migration_url), timeout=10)
     try:
         await _cleanup(connection)
         accounts: dict[str, Account] = {}
@@ -255,24 +266,31 @@ async def test_password_and_role_change_impact_only_the_target_account(
     assert isolation.me(yi_token).status_code == 200
 
 
-async def test_private_endpoints_leak_no_data_before_implementation(
+async def test_profile_endpoints_isolate_data_and_notifications_remain_501(
     isolation: IsolationContext,
 ) -> None:
     jia_token = isolation.login("jia")
     yi_token = isolation.login("yi")
     jia, yi = isolation.accounts["jia"], isolation.accounts["yi"]
-    paths = (
-        ("get", "/profile"),
-        ("get", "/profile/corrections"),
-        ("get", "/notifications"),
+    expected_profiles = (
+        (jia_token, jia, yi),
+        (yi_token, yi, jia),
     )
-    for token in (jia_token, yi_token):
+    for token, own, other in expected_profiles:
         headers = _bearer(token)
-        for method, path in paths:
-            response = getattr(isolation.client, method)(f"{API}{path}", headers=headers)
-            assert response.status_code == 501, response.text
-            assert response.json()["code"] == "NOT_IMPLEMENTED"
-            assert jia.nickname not in response.text
-            assert yi.nickname not in response.text
-            assert jia.username not in response.text
-            assert yi.username not in response.text
+        profile = isolation.client.get(f"{API}/profile", headers=headers)
+        assert profile.status_code == 200, profile.text
+        assert profile.json()["id"] == str(own.id)
+        assert profile.json()["nickname"] == own.nickname
+        assert other.nickname not in profile.text and other.username not in profile.text
+
+        corrections = isolation.client.get(f"{API}/profile/corrections", headers=headers)
+        assert corrections.status_code == 200, corrections.text
+        assert corrections.json()["items"] == []
+
+        # 未实现的通知接口仍保持 501 且不泄露任何账号信息。
+        response = isolation.client.get(f"{API}/notifications", headers=headers)
+        assert response.status_code == 501, response.text
+        assert response.json()["code"] == "NOT_IMPLEMENTED"
+        assert jia.nickname not in response.text and yi.nickname not in response.text
+        assert jia.username not in response.text and yi.username not in response.text
