@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 
 import { clearStoredAuth } from '@/api/http'
+import { PREVIEW_DOCUMENTS } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
 import KbView from '@/views/user/KbView.vue'
 
@@ -491,5 +492,68 @@ test('文档卡片挂载 FavoriteButton：deferred 挂起期防连点、不冒�
     expect(calledPaths.filter((p) => p === '/api/v1/favorites')).toHaveLength(1)
   } finally {
     wrapper.unmount()
+  }
+})
+
+
+test('预览模式主题 slug 深链、胶囊点击与部门筛选正常生效且不发起真实 API 请求', async () => {
+  vi.stubEnv('VITE_SCAFFOLD_PREVIEW', 'true')
+  vi.resetModules()
+  sessionStorage.setItem('campusqa.preview.role', 'user')
+  const fetchMock = vi.fn()
+  vi.stubGlobal('fetch', fetchMock)
+  try {
+    const [{ default: PreviewKbView }] = await Promise.all([
+      import('@/views/user/KbView.vue'),
+    ])
+    const pinia = createPinia()
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/kb', name: 'kb', component: PreviewKbView },
+        { path: '/kb/:documentId', name: 'kb-document', component: { template: '<div />' } },
+        { path: '/chat', name: 'chat', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/kb?topicId=academic')
+    await router.isReady()
+    const wrapper = mount(PreviewKbView, { global: { plugins: [pinia, router] } })
+    try {
+      await flushPromises()
+      const expectedAcademic = PREVIEW_DOCUMENTS.filter(
+        (doc) => doc.publishStatus === 'published' && doc.topicId === 'academic',
+      )
+      expect(wrapper.findAll('.topic-chip.is-active').map((item) => item.text())).toEqual(['教务教学'])
+      expect(wrapper.findAll('.kb-card').map((item) => item.text()).length).toBe(expectedAcademic.length)
+      expect(wrapper.findAll('.kb-card').every((item) => expectedAcademic.some((doc) => item.text().includes(doc.title)))).toBe(true)
+      expect(fetchMock).not.toHaveBeenCalled()
+
+      // 点击胶囊切换为奖助评优（scholarship slug）
+      await findButton(wrapper, '奖助评优').trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.query.topicId).toBe('scholarship')
+      expect(wrapper.findAll('.topic-chip.is-active').map((item) => item.text())).toEqual(['奖助评优'])
+      const expectedScholarship = PREVIEW_DOCUMENTS.filter(
+        (doc) => doc.publishStatus === 'published' && doc.topicId === 'scholarship',
+      )
+      expect(wrapper.findAll('.kb-card').length).toBe(expectedScholarship.length)
+
+      // 切回教务教学并叠加预览部门筛选，主题 slug 不被清掉
+      await findButton(wrapper, '教务教学').trigger('click')
+      await flushPromises()
+      const deptName = expectedAcademic[0].department
+      await wrapper.get('select[aria-label="责任部门"]').setValue(deptName)
+      await flushPromises()
+      const expectedDeptFiltered = expectedAcademic.filter((doc) => doc.department === deptName)
+      expect(router.currentRoute.value.query.topicId).toBe('academic')
+      expect(wrapper.findAll('.topic-chip.is-active').map((item) => item.text())).toEqual(['教务教学'])
+      expect(wrapper.findAll('.kb-card').length).toBe(expectedDeptFiltered.length)
+      expect(fetchMock).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
+  } finally {
+    sessionStorage.removeItem('campusqa.preview.role')
+    vi.unstubAllEnvs()
   }
 })

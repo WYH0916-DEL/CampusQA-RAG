@@ -59,7 +59,8 @@ const departmentId = computed<string>({
   set: (value) => updateFilters(value, topicId.value),
 })
 const topicId = computed<string>({
-  get: () => sanitizeKbIdQuery(route.query.topicId),
+  get: () =>
+    auth.isPreview ? firstQueryValue(route.query.topicId) : sanitizeKbIdQuery(route.query.topicId),
   set: (value) => updateFilters(departmentId.value, value),
 })
 const currentPage = computed(() => sanitizePageQuery(route.query.page))
