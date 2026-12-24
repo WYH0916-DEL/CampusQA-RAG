@@ -8,7 +8,7 @@ import { apiGet, apiPost, ApiError } from '@/api/http'
 import { isAbortError, streamSse } from '@/api/sse'
 import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
-import ErrorState from '@/components/ErrorState.vue'
+import ErrorNotice from '@/components/ErrorNotice.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import TodoPanel from '@/components/TodoPanel.vue'
@@ -105,6 +105,10 @@ async function loadSession(): Promise<ChatSession | null> {
 }
 
 const { state, data, reload } = useApiData<ChatSession | null>(loadSession)
+
+function handleRelogin(): void {
+  globalThis.dispatchEvent(new CustomEvent('campusqa:unauthorized'))
+}
 
 watch(data, (value) => {
   if (routeSessionId.value) session.value = value
@@ -652,12 +656,12 @@ onBeforeUnmount(() => {
       hint="历史消息与会话详情接口尚未接入；输入框不会向未实现的服务发送伪造回答。"
       @retry="reload"
     />
-    <ErrorState
+    <ErrorNotice
       v-else-if="routeSessionId && state.error"
-      :message="state.error"
-      :request-id="state.requestId"
-      :code="state.errorCode"
+      :error="state.rawError ?? state.error"
+      action="加载会话"
       @retry="reload"
+      @relogin="handleRelogin"
     />
     <div v-else-if="routeSessionId && !session" class="empty-block panel">
       <span class="empty-block__icon"><AppIcon name="chat" :size="24" /></span>

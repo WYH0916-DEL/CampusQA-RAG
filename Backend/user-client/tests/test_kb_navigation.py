@@ -19,9 +19,9 @@ from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.main import app
-from app.modules.knowledge.repository import DepartmentRow, DocumentRow
+from app.modules.knowledge.repository import DepartmentRow, DocumentRow, TopicRow
 from app.modules.knowledge.router import get_knowledge_service
-from app.modules.knowledge.schemas import DepartmentItem, KbDocumentPage
+from app.modules.knowledge.schemas import DepartmentItem, KbDocumentPage, TopicItem
 from app.modules.knowledge.service import KnowledgeService
 from app.modules.knowledge.visibility import DocumentVisibilityState, is_visible
 
@@ -121,6 +121,15 @@ class FakeKnowledgeRepository:
         return [
             DepartmentRow(id=item.id, name=item.name, sort_order=item.sort_order)
             for item in rows
+        ]
+
+    async def list_topics(self) -> list[TopicRow]:
+        rows = sorted(
+            (item for item in self._topics if item.enabled),
+            key=lambda item: (item.sort_order, item.id),
+        )
+        return [
+            TopicRow(id=item.id, name=item.name, sort_order=item.sort_order) for item in rows
         ]
 
     async def list_visible_documents(
@@ -245,6 +254,7 @@ def _build_fixture() -> tuple[
         FakeTopic(id=1, name="学籍与考务", sort_order=10),
         FakeTopic(id=2, name="奖助评优", sort_order=20),
         FakeTopic(id=3, name="停用主题", sort_order=5, enabled=False),
+        FakeTopic(id=4, name="图书馆", sort_order=10),
     )
 
     # 候选稿版本（112 的 v2）解析失败，但线上 v1 仍应可见。
@@ -334,7 +344,7 @@ def kb_client(kb_repo: FakeKnowledgeRepository) -> Any:
 
 
 def test_kb_read_endpoints_require_bearer_token() -> None:
-    for path in ("/api/v1/kb/departments", "/api/v1/kb/documents"):
+    for path in ("/api/v1/kb/departments", "/api/v1/kb/topics", "/api/v1/kb/documents"):
         response = client.get(path)
         assert response.status_code == 401
         assert response.json()["code"] == "AUTH_EXPIRED"
@@ -342,21 +352,13 @@ def test_kb_read_endpoints_require_bearer_token() -> None:
 
 
 def test_kb_read_endpoints_return_503_when_store_not_ready() -> None:
-    for path in ("/api/v1/kb/departments", "/api/v1/kb/documents"):
+    for path in ("/api/v1/kb/departments", "/api/v1/kb/topics", "/api/v1/kb/documents"):
         response = client.get(path, headers=_auth_headers())
         assert response.status_code == 503
         body = response.json()
         assert body["code"] == "UNAVAILABLE"
         assert body["requestId"] == response.headers["X-Request-Id"]
         assert "items" not in body
-
-
-def test_unimplemented_kb_topics_keeps_placeholder_501() -> None:
-    response = client.get("/api/v1/kb/topics", headers=_auth_headers())
-    assert response.status_code == 501
-    body = response.json()
-    assert body["code"] == "NOT_IMPLEMENTED"
-    assert body["details"]["apiId"] == "API-026"
 
 
 def test_contract_registration_skips_implemented_endpoints() -> None:
@@ -367,7 +369,7 @@ def test_contract_registration_skips_implemented_endpoints() -> None:
     from app.api.routes import register_contract_routes
     from app.modules.knowledge.router import IMPLEMENTED_USER_ENDPOINT_IDS
 
-    assert IMPLEMENTED_USER_ENDPOINT_IDS == frozenset({"API-025", "API-027"})
+    assert IMPLEMENTED_USER_ENDPOINT_IDS == frozenset({"API-025", "API-026", "API-027"})
     probe = FastAPI()
     register_contract_routes(
         probe,
@@ -383,7 +385,7 @@ def test_contract_registration_skips_implemented_endpoints() -> None:
     assert len(registered) == len(ENDPOINTS) - len(IMPLEMENTED_USER_ENDPOINT_IDS)
     assert "/api/v1/kb/departments" not in registered
     assert "/api/v1/kb/documents" not in registered
-    assert "/api/v1/kb/topics" in registered
+    assert "/api/v1/kb/topics" not in registered
 
 
 # ---------------------------------------------------------------- 部门选项
@@ -401,6 +403,25 @@ def test_departments_returns_enabled_items_sorted_by_sort_order_then_id(
     assert [item["sortOrder"] for item in body] == [10, 10, 20]
     assert all(set(item) == {"id", "name", "sortOrder"} for item in body)
     assert all(isinstance(item["id"], str) for item in body)
+
+
+def test_topics_returns_enabled_items_sorted_by_sort_order_then_id(
+    kb_client: TestClient,
+) -> None:
+    response = kb_client.get("/api/v1/kb/topics", headers=_auth_headers())
+    assert response.status_code == 200
+    body = response.json()
+    assert isinstance(body, list)
+    assert [item["id"] for item in body] == ["1", "4", "2"]
+    assert [item["name"] for item in body] == ["学籍与考务", "图书馆", "奖助评优"]
+    assert [item["sortOrder"] for item in body] == [10, 10, 20]
+    assert all(set(item) == {"id", "name", "sortOrder"} for item in body)
+    assert all(isinstance(item["id"], str) for item in body)
+
+
+def test_topics_does_not_leak_disabled_items(kb_client: TestClient) -> None:
+    body = kb_client.get("/api/v1/kb/topics", headers=_auth_headers()).json()
+    assert all(item["name"] != "停用主题" for item in body)
 
 
 # ---------------------------------------------------------------- 文档列表可见性
@@ -570,6 +591,21 @@ def test_departments_rejects_unknown_and_duplicate_query_parameters(
     )
 
 
+@pytest.mark.parametrize("query", ["foo=1", "topicId=1", "page=1", "foo=1&foo=2"])
+def test_topics_rejects_unknown_and_duplicate_query_parameters(
+    kb_client: TestClient, query: str
+) -> None:
+    response = kb_client.get(f"/api/v1/kb/topics?{query}", headers=_auth_headers())
+    assert response.status_code == 422
+    body = response.json()
+    assert body["code"] == "VALIDATION_ERROR"
+    assert body["requestId"] == response.headers["X-Request-Id"]
+    expected_name = "foo" if query.startswith("foo") else query.split("=")[0]
+    assert any(
+        detail["loc"] == ["query", expected_name] for detail in body["details"]
+    )
+
+
 def test_document_query_uses_beijing_business_date(kb_client: TestClient, kb_repo: Any) -> None:
     response = kb_client.get("/api/v1/kb/documents", headers=_auth_headers())
     assert response.status_code == 200
@@ -616,6 +652,20 @@ def test_department_service_returns_bare_items_in_order() -> None:
     ]
 
 
+def test_topic_service_returns_bare_items_in_order() -> None:
+    departments, topics, documents = _build_fixture()
+    repo = FakeKnowledgeRepository(departments, topics, documents)
+    service = KnowledgeService(repo, today_provider=lambda: TODAY)
+    result = asyncio.run(service.list_topics())
+    payload = [item.model_dump(by_alias=True) for item in result]
+    assert payload == [
+        {"id": "1", "name": "学籍与考务", "sortOrder": 10},
+        {"id": "4", "name": "图书馆", "sortOrder": 10},
+        {"id": "2", "name": "奖助评优", "sortOrder": 20},
+    ]
+    assert all(isinstance(item, TopicItem) for item in result)
+
+
 def test_kb_document_page_accepts_empty_items() -> None:
     page = KbDocumentPage(items=[], page=1, page_size=20, total=0)
     assert page.model_dump(by_alias=True) == {
@@ -632,6 +682,7 @@ def test_implemented_operation_ids_stay_compatible_with_contract() -> None:
         "api_api_025_departments"
     )
     assert spec["paths"]["/api/v1/kb/documents"]["get"]["operationId"] == "api_api_027_documents"
+    assert spec["paths"]["/api/v1/kb/topics"]["get"]["operationId"] == "api_api_026_topics"
 
 
 MOCK_DIR = Path(__file__).resolve().parents[3] / "docs" / "mock"
