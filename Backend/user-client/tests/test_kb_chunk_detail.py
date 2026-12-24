@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 from datetime import UTC, date, datetime, timedelta
 from itertools import product
@@ -195,17 +196,18 @@ def test_openapi_mounted_api_030_and_other_scaffolds_keep_501() -> None:
     for code in ("200", "401", "404", "422", "503"):
         assert code in chunk_op["responses"]
 
-    scaffold_get_paths = sorted(
-        p
-        for p, item in paths.items()
-        if "{" not in p
-        and "get" in item
-        and "501" in item["get"].get("responses", {})
-    )
-    assert scaffold_get_paths, "至少应保留一个未实现的静态 GET 脚手架契约"
-    scaffold_resp = TestClient(app).get(scaffold_get_paths[0], headers=_headers())
-    assert scaffold_resp.status_code == 501
-    assert scaffold_resp.json()["code"] == "NOT_IMPLEMENTED"
+    scaffold_ops = [
+        (method, p)
+        for p, item in sorted(paths.items())
+        for method in ("get", "post", "patch", "put", "delete")
+        if method in item and "501" in item[method].get("responses", {})
+    ]
+    client = TestClient(app)
+    for method, path in scaffold_ops:
+        url = re.sub(r"\{[^}]+\}", "1", path)
+        scaffold_resp = client.request(method, url, headers=_headers())
+        assert scaffold_resp.status_code == 501
+        assert scaffold_resp.json()["code"] == "NOT_IMPLEMENTED"
 
 
 def test_requires_auth_401() -> None:

@@ -21,16 +21,20 @@ from app.modules.knowledge.schemas import (
     IdStr,
     KbDocumentDetail,
     KbDocumentPage,
+    KbSearchPage,
     TopicItem,
 )
 from app.modules.knowledge.service import KnowledgeService
 from app.schemas.common import ErrorResponse
 
 # 已用真实实现替换 501 占位的用户端接口；登记表 api-todo.csv 不因此改写状态。
-IMPLEMENTED_USER_ENDPOINT_IDS = frozenset({"API-025", "API-026", "API-027", "API-028", "API-029", "API-030"})
+IMPLEMENTED_USER_ENDPOINT_IDS = frozenset(
+    {"API-025", "API-026", "API-027", "API-028", "API-029", "API-030", "API-031"}
+)
 ALLOWED_DEPARTMENT_QUERY_PARAMS: frozenset[str] = frozenset()
 ALLOWED_TOPIC_QUERY_PARAMS: frozenset[str] = frozenset()
 ALLOWED_DOCUMENT_QUERY_PARAMS = frozenset({"deptId", "topicId", "page", "pageSize"})
+ALLOWED_SEARCH_QUERY_PARAMS = frozenset({"q", "deptId", "topicId", "page", "pageSize"})
 ALLOWED_PREVIEW_QUERY_PARAMS = frozenset({"versionNo"})
 ALLOWED_CHUNK_DETAIL_QUERY_PARAMS = frozenset({"citationId"})
 
@@ -114,6 +118,12 @@ def validate_document_detail_query(request: Request) -> None:
     _reject_query_params(request, ALLOWED_DEPARTMENT_QUERY_PARAMS)
 
 
+def validate_search_query(request: Request) -> None:
+    """全文检索只接受 q/deptId/topicId/page/pageSize。"""
+
+    _reject_query_params(request, ALLOWED_SEARCH_QUERY_PARAMS)
+
+
 def validate_preview_query(request: Request) -> None:
     """文档预览只接受可选 versionNo 查询参数。"""
 
@@ -189,6 +199,48 @@ async def list_documents(
     ] = 20,
 ) -> KbDocumentPage:
     return await service.list_documents(
+        dept_id=dept_id,
+        topic_id=topic_id,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get(
+    "/kb/search",
+    response_model=KbSearchPage,
+    operation_id="api_api_031_kb_search",
+    summary="GET /kb/search",
+    description=(
+        "全文检索当前可见的已发布且有效文档知识块。q 去除首尾空白后 2～100 字，"
+        "可叠加 deptId/topicId 与分页（pageSize 1～20、结果总数上限 20 条）；"
+        "按相关度倒序、chunkId 升序稳定排序，返回纯文本命中片段与片段内从零起"
+        "的码点半开高亮区间，不返回或执行任何 HTML。"
+    ),
+    dependencies=[Depends(get_current_principal), Depends(validate_search_query)],
+    responses={**_AUTH_ERROR_RESPONSE, **_VALIDATION_ERROR_RESPONSE},
+)
+async def search_documents(
+    response: Response,
+    service: Annotated[KnowledgeService, Depends(get_knowledge_service)],
+    q: Annotated[str, Query(min_length=1, max_length=200, description="搜索关键词，至少 2 字")],
+    dept_id: Annotated[
+        IdStr | None,
+        Query(alias="deptId", description="部门 ID（十进制正整数字符串）"),
+    ] = None,
+    topic_id: Annotated[
+        IdStr | None,
+        Query(alias="topicId", description="主题 ID（十进制正整数字符串）"),
+    ] = None,
+    page: Annotated[int, Query(ge=1, description="页码，从 1 起")] = 1,
+    page_size: Annotated[
+        int,
+        Query(alias="pageSize", ge=1, le=20, description="每页条数，默认 20，上限 20"),
+    ] = 20,
+) -> KbSearchPage:
+    response.headers["Cache-Control"] = "no-store"
+    return await service.search_documents(
+        q=q,
         dept_id=dept_id,
         topic_id=topic_id,
         page=page,

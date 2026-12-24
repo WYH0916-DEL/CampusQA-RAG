@@ -79,6 +79,17 @@ class DocumentRow:
 
 
 @dataclass(frozen=True, slots=True)
+class SearchChunkRow:
+    chunk_id: int
+    document_id: int
+    title: str
+    section: str
+    page_no: int | None
+    page_end: int | None
+    content: str
+
+
+@dataclass(frozen=True, slots=True)
 class ChapterRow:
     title: str
     page: int
@@ -205,6 +216,20 @@ class KnowledgeRepository(Protocol):
         """在同一 REPEATABLE READ READ ONLY 事务内读取本人引用快照与目标块行。"""
         ...
 
+    async def search_visible_chunks(
+        self,
+        *,
+        tokens: Sequence[str],
+        dept_id: int | None,
+        topic_id: int | None,
+        page: int,
+        page_size: int,
+        today: date,
+        max_results: int,
+    ) -> tuple[Sequence[SearchChunkRow], int]:
+        """按相关性搜索当前可见线上版本的全文索引，返回一页与权限过滤后总数。"""
+        ...
+
 
 class UnavailableKnowledgeRepository:
     """数据库未接入时的默认实现：每个查询都明确报告存储不可用。"""
@@ -241,6 +266,19 @@ class UnavailableKnowledgeRepository:
         citation_id: int | None,
         user_id: int,
     ) -> tuple[CitationSnapshotRow | None, ChunkSourceRow | None]:
+        raise KnowledgeStoreUnavailable("知识库存储尚未就绪")
+
+    async def search_visible_chunks(
+        self,
+        *,
+        tokens: Sequence[str],
+        dept_id: int | None,
+        topic_id: int | None,
+        page: int,
+        page_size: int,
+        today: date,
+        max_results: int,
+    ) -> tuple[Sequence[SearchChunkRow], int]:
         raise KnowledgeStoreUnavailable("知识库存储尚未就绪")
 
 
@@ -469,6 +507,88 @@ class PostgresKnowledgeRepository:
                 for c in chapter_rows
             ),
         )
+
+    async def search_visible_chunks(
+        self,
+        *,
+        tokens: Sequence[str],
+        dept_id: int | None,
+        topic_id: int | None,
+        page: int,
+        page_size: int,
+        today: date,
+        max_results: int,
+    ) -> tuple[Sequence[SearchChunkRow], int]:
+        if not tokens or max_results <= 0:
+            return [], 0
+        tsquery = " | ".join(f"'{token}'" for token in tokens)
+        offset = (page - 1) * page_size
+        limit = min(page_size, max(0, max_results - offset))
+        filters = """
+            FROM public.chunks AS c
+            JOIN public.documents AS d ON d.id = c.document_id
+            JOIN public.document_versions AS v
+              ON v.document_id = d.id AND v.version_no = d.current_version
+            CROSS JOIN q
+            WHERE d.publish_status = 'published'
+              AND d.current_version IS NOT NULL
+              AND v.status = 'ready'
+              AND v.chunk_count > 0
+              AND c.version_no = v.version_no
+              AND c.is_deleted = false
+              AND (v.valid_from IS NULL OR v.valid_from <= $2::date)
+              AND (v.valid_to IS NULL OR v.valid_to >= $2::date)
+              AND ($3::bigint IS NULL OR d.dept_id = $3::bigint)
+              AND ($4::bigint IS NULL OR d.topic_id = $4::bigint)
+              AND c.search_vector @@ q.query
+        """
+        count_sql = f"""
+            WITH q AS (SELECT to_tsquery('simple', $1::text) AS query)
+            SELECT count(*) {filters}
+        """
+        rows_sql = f"""
+            WITH q AS (SELECT to_tsquery('simple', $1::text) AS query)
+            SELECT c.id AS chunk_id, c.document_id, v.title,
+                   COALESCE(NULLIF(btrim(c.section_title), ''), v.title) AS section,
+                   c.page_no, c.page_end, c.content,
+                   ts_rank_cd(c.search_vector, q.query, 32) AS rank
+            {filters}
+            ORDER BY rank DESC, c.id ASC
+            LIMIT $5 OFFSET $6
+        """
+        try:
+            connection = await self._connect()
+            try:
+                async with connection.transaction(isolation="repeatable_read", readonly=True):
+                    total_matches = int(
+                        await connection.fetchval(count_sql, tsquery, today, dept_id, topic_id)
+                    )
+                    total = min(total_matches, max_results)
+                    if total == 0 or limit <= 0:
+                        rows = []
+                    else:
+                        rows = await connection.fetch(
+                            rows_sql, tsquery, today, dept_id, topic_id, limit, offset
+                        )
+            finally:
+                await connection.close()
+        except KnowledgeStoreUnavailable:
+            raise
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
+            raise KnowledgeStoreUnavailable("知识库存储暂不可用") from None
+        items = [
+            SearchChunkRow(
+                chunk_id=int(row["chunk_id"]),
+                document_id=int(row["document_id"]),
+                title=str(row["title"]),
+                section=str(row["section"]),
+                page_no=int(row["page_no"]) if row["page_no"] is not None else None,
+                page_end=int(row["page_end"]) if row["page_end"] is not None else None,
+                content=str(row["content"]),
+            )
+            for row in rows
+        ]
+        return items, total
 
 
     async def get_chunk_read_context(

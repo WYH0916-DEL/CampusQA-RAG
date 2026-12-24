@@ -2,7 +2,7 @@
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
-import { apiGet, apiPut } from '@/api/http'
+import { ApiError, apiGet, apiPut } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -14,8 +14,10 @@ import { notifyApiError } from '@/utils/feedback'
 
 type ConfigValue = number | boolean
 
+const DEFAULT_CHANGE_REASON = '调整 RAG 运行参数'
 const auth = useAuthStore()
 const revision = ref('')
+const changeReason = ref(DEFAULT_CHANGE_REASON)
 const saving = ref(false)
 const saved = reactive<Record<string, ConfigValue>>({})
 const draft = reactive<Record<string, ConfigValue>>({})
@@ -58,7 +60,7 @@ const configResult = useApiData<Record<string, ConfigValue>>(async () => {
   }
   const payload = await apiGet<unknown>('/admin/rag-configs')
   const raw = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>
-  revision.value = String(raw.revision ?? raw.version ?? '')
+  revision.value = String(raw.versionNo ?? raw.revision ?? raw.version ?? '')
   const values = readSnapshot(payload)
   assignValues(saved, values)
   assignValues(draft, values)
@@ -104,14 +106,21 @@ function revert(): void {
 
 function restoreDefaults(): void {
   assignValues(draft, defaultValues())
-  ElMessage.info('已填入默认值，确认无误后请保存为新快照')
+  changeReason.value = '恢复默认参数'
+  ElMessage.info('已填入默认值，确认无误后请保存为新快照（会写入审计）')
 }
 
 async function save(): Promise<void> {
-  if (saving.value || !dirty.value) return
+  // 契约规定每次合法整组提交（含相同值或恢复默认）都生成新快照并留审计，故不按 dirty 拦截。
+  if (saving.value) return
   const message = validate()
   if (message) {
     ElMessage.warning(message)
+    return
+  }
+  const reason = changeReason.value.trim()
+  if (!reason || reason.length > 300) {
+    ElMessage.warning('请填写变更原因（去除首尾空白后 1～300 字）')
     return
   }
   const values = Object.fromEntries(RAG_CONFIG_ROWS.map((row) => [row.key, draft[row.key]]))
@@ -119,16 +128,22 @@ async function save(): Promise<void> {
     assignValues(saved, { ...draft })
     configResult.data.value = { ...saved }
     revision.value = `preview-${Number(revision.value.split('-').pop() ?? 0) + 1}`
+    changeReason.value = DEFAULT_CHANGE_REASON
     ElMessage.success('本地预览：已保存为新的配置快照（不会写入真实服务）')
     return
   }
   saving.value = true
   try {
-    await apiPut('/admin/rag-configs', { values }, { headers: { 'If-Match': revision.value } })
+    await apiPut('/admin/rag-configs', { values, changeReason: reason }, { headers: { 'If-Match': revision.value } })
+    changeReason.value = DEFAULT_CHANGE_REASON
     ElMessage.success('配置已整组保存并生成新快照')
     await configResult.reload()
   } catch (error) {
-    notifyApiError(error, '保存 RAG 配置')
+    if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') {
+      ElMessage.warning('当前配置已被其他管理员更新，本地草稿已保留，请刷新对比后再提交')
+    } else {
+      notifyApiError(error, '保存 RAG 配置')
+    }
   } finally {
     saving.value = false
   }
@@ -151,7 +166,7 @@ async function save(): Promise<void> {
           <AppIcon name="sliders" :size="15" />
           填入默认值
         </button>
-        <button type="button" class="btn btn-primary btn-sm" :disabled="!dirty || saving" @click="save">
+        <button type="button" class="btn btn-primary btn-sm" :disabled="saving || configResult.state.loading" @click="save">
           <AppIcon name="check" :size="15" />
           {{ saving ? '保存中…' : '保存新快照' }}
         </button>
@@ -168,7 +183,7 @@ async function save(): Promise<void> {
           <span class="ap-count">当前快照 {{ activeRevision }}</span>
         </div>
 
-        <ApiState :state="configResult.state" :api-ids="['API-070', 'API-071']" hint="读取与保存 RAG 配置的接口尚未实现。" :rows="7" @retry="configResult.reload">
+        <ApiState :state="configResult.state" :api-ids="['API-070', 'API-071']" hint="请确认管理端数据库已执行最新迁移且连接正常。" :rows="7" @retry="configResult.reload">
           <form class="cf-form" @submit.prevent="save">
             <div class="cf-rows">
               <div v-for="row in RAG_CONFIG_ROWS" :key="row.key" class="cf-row">
@@ -202,13 +217,25 @@ async function save(): Promise<void> {
                 </div>
               </div>
             </div>
+            <div class="cf-reason">
+              <label for="cfg-change-reason">变更原因</label>
+              <input
+                id="cfg-change-reason"
+                v-model="changeReason"
+                class="input"
+                type="text"
+                maxlength="300"
+                placeholder="说明本次调整原因（必填，1～300 字）"
+              />
+              <small>恢复默认值或重复提交相同值也会作为一次整组快照提交并写入审计。</small>
+            </div>
             <div class="cf-actions">
               <span class="cf-dirty">
                 <AppIcon :name="dirty ? 'alert-circle' : 'check-circle'" :size="15" />
                 {{ dirty ? '存在未保存的修改' : '当前草稿与生效快照一致' }}
               </span>
               <button type="button" class="btn btn-ghost btn-sm" :disabled="!dirty || saving" @click="revert">撤销修改</button>
-              <button type="submit" class="btn btn-primary btn-sm" :disabled="!dirty || saving">
+              <button type="submit" class="btn btn-primary btn-sm" :disabled="saving || configResult.state.loading">
                 {{ saving ? '保存中…' : '保存整组配置' }}
               </button>
             </div>
@@ -223,13 +250,13 @@ async function save(): Promise<void> {
             <li>提交必须携带当前集合级 revision；版本冲突会拒绝保存，请刷新后重新比较。</li>
             <li>缺键、未知键、类型错误或数值越界会整组返回 422，不会部分生效。</li>
             <li>调整 <code>topK</code>、<code>similarityThreshold</code> 或 <code>rerankEnabled</code> 前，先确认对召回与引用覆盖的影响。</li>
-            <li>保存成功会写入配置审计；回滚或切换仍需通过后续发布流程完成。</li>
+            <li>保存成功会写入配置审计（含恢复默认）；回滚或切换仍需通过提交新版本完成。</li>
           </ul>
         </section>
         <section class="ap-panel">
           <h2>本页接口</h2>
-          <div class="cf-api"><span>API-070</span><code>GET /admin/rag-configs</code><StatusChip label="TODO" tone="warn" /></div>
-          <div class="cf-api"><span>API-071</span><code>PUT /admin/rag-configs</code><StatusChip label="TODO" tone="warn" /></div>
+          <div class="cf-api"><span>API-070</span><code>GET /admin/rag-configs</code><StatusChip label="已挂载 · 待签署" tone="warn" /></div>
+          <div class="cf-api"><span>API-071</span><code>PUT /admin/rag-configs</code><StatusChip label="已挂载 · 待签署" tone="warn" /></div>
         </section>
       </aside>
     </div>
@@ -242,6 +269,22 @@ async function save(): Promise<void> {
 </template>
 
 <style scoped>
+.cf-reason {
+  display: grid;
+  gap: 0.4rem;
+  padding-top: 0.85rem;
+}
+
+.cf-reason label {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.cf-reason small {
+  color: var(--muted, #667);
+  font-size: 0.74rem;
+}
+
 .cf-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 18rem;
