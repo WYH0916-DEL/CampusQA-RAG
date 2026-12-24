@@ -22,13 +22,42 @@ interface NotificationItem {
   read: boolean
 }
 
+type ProfileIdentity = 'undergraduate' | 'graduate' | 'staff' | 'unset'
+
+interface ProfileViewModel extends PreviewProfile {
+  identity: ProfileIdentity
+}
+
 interface CorrectionRecord {
   id: string
-  type: string
-  content: string
-  status: string
-  createdAt: string
-  reply?: string
+  messageId: string
+  statusRaw: string
+  statusLabel: string
+  updatedAt: string
+  reply: string | null
+}
+
+const IDENTITY_LABELS: Record<ProfileIdentity, string> = {
+  undergraduate: '本科生',
+  graduate: '研究生',
+  staff: '教职工',
+  unset: '其他',
+}
+const identityOptions: Array<{ value: ProfileIdentity; label: string }> = (
+  ['undergraduate', 'graduate', 'staff', 'unset'] as const
+).map((value) => ({ value, label: IDENTITY_LABELS[value] }))
+const CORRECTION_STATUS_LABELS: Record<string, string> = {
+  pending: '待审核',
+  accepted: '已采纳',
+  rejected: '已驳回',
+}
+
+function normalizeIdentity(raw: unknown): ProfileIdentity {
+  return raw === 'undergraduate' || raw === 'graduate' || raw === 'staff' || raw === 'unset' ? raw : 'unset'
+}
+
+function formatMinute(iso: string): string {
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(iso) ? `${iso.slice(0, 10)} ${iso.slice(11, 16)}` : iso
 }
 
 const auth = useAuthStore()
@@ -40,11 +69,11 @@ const markBusyId = ref<string | null>(null)
 const previewCorrections: CorrectionRecord[] = [
   {
     id: 'corr-preview-01',
-    type: '补充依据',
-    content: '示例：补充所在学院关于缓考申请材料清单的通知链接。',
-    status: '已受理',
-    createdAt: '2026-12-20 14:20',
-    reply: '感谢补充，工作人员将核对当年通知后更新知识库。',
+    messageId: '88001',
+    statusRaw: 'pending',
+    statusLabel: '待审核',
+    updatedAt: '2026-12-20 14:20',
+    reply: null,
   },
 ]
 const previewNotifications: NotificationItem[] = [
@@ -57,18 +86,20 @@ const previewNotifications: NotificationItem[] = [
   },
 ]
 
-const profileData = useApiData<PreviewProfile>(async () => {
-  if (auth.isPreview) return { ...PREVIEW_PROFILE }
+const profileData = useApiData<ProfileViewModel>(async () => {
+  if (auth.isPreview) return { ...PREVIEW_PROFILE, identity: 'undergraduate' }
   const payload = await apiGet<unknown>('/profile')
   const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+  const identity = normalizeIdentity(record.identity)
   return {
-    nickname: typeof record.nickname === 'string' ? record.nickname : auth.user?.nickname ?? '',
-    username: typeof record.username === 'string' ? record.username : auth.user?.username ?? '',
-    identityLabel: typeof record.identityLabel === 'string' ? record.identityLabel : '本科生',
-    studentNo: typeof record.studentNo === 'string' ? record.studentNo : '—',
-    department: typeof record.department === 'string' ? record.department : '—',
-    email: typeof record.email === 'string' ? record.email : '—',
-    notifications: record.notifications !== false,
+    nickname: typeof record.nickname === 'string' ? record.nickname : (auth.user?.nickname ?? ''),
+    username: typeof record.username === 'string' ? record.username : (auth.user?.username ?? ''),
+    identity,
+    identityLabel: IDENTITY_LABELS[identity],
+    studentNo: '—',
+    department: '—',
+    email: '—',
+    notifications: record.notifyEnabled !== false,
   }
 })
 
@@ -76,7 +107,18 @@ const { state, data, reload } = profileData
 
 const correctionsData = useApiData<CorrectionRecord[]>(async () => {
   if (auth.isPreview) return previewCorrections
-  return extractItems<CorrectionRecord>(await apiGet('/profile/corrections'))
+  const rawItems = extractItems<Record<string, unknown>>(await apiGet('/profile/corrections'))
+  return rawItems.map((item) => {
+    const statusRaw = typeof item.status === 'string' ? item.status : 'pending'
+    return {
+      id: String(item.id ?? ''),
+      messageId: String(item.messageId ?? ''),
+      statusRaw,
+      statusLabel: CORRECTION_STATUS_LABELS[statusRaw] ?? statusRaw,
+      updatedAt: formatMinute(String(item.updatedAt ?? '')),
+      reply: typeof item.reply === 'string' && item.reply.trim() ? item.reply : null,
+    }
+  })
 })
 
 const notificationsData = useApiData<NotificationItem[]>(async () => {
@@ -91,19 +133,22 @@ const notificationsData = useApiData<NotificationItem[]>(async () => {
   }))
 })
 
-const form = reactive({
+const form = reactive<{
+  nickname: string
+  identity: ProfileIdentity
+  notifications: boolean
+}>({
   nickname: '',
-  identityLabel: '本科生',
+  identity: 'unset',
   notifications: true,
 })
-const identities = ['本科生', '研究生', '教职工', '其他']
 
 watch(
   data,
   (value) => {
     if (!value) return
     form.nickname = value.nickname
-    form.identityLabel = value.identityLabel
+    form.identity = value.identity
     form.notifications = value.notifications
   },
   { immediate: true },
@@ -112,39 +157,51 @@ watch(
 const isDirty = computed(() => {
   const current = data.value
   return current
-    ? form.nickname.trim() !== current.nickname || form.identityLabel !== current.identityLabel || form.notifications !== current.notifications
+    ? form.nickname.trim() !== current.nickname ||
+        form.identity !== current.identity ||
+        form.notifications !== current.notifications
     : false
 })
+
+const nicknameCodePointLength = computed(() => Array.from(form.nickname.trim()).length)
 
 const avatarInitial = computed(() => (data.value?.nickname || '同').trim().slice(0, 1) || '同')
 
 function resetForm(): void {
   if (!data.value) return
   form.nickname = data.value.nickname
-  form.identityLabel = data.value.identityLabel
+  form.identity = data.value.identity
   form.notifications = data.value.notifications
 }
 
 async function saveProfile(): Promise<void> {
   if (!data.value || saving.value) return
   const nickname = form.nickname.trim()
-  if (!nickname) {
-    ElMessage.warning('昵称不能为空')
+  const nicknameLength = Array.from(nickname).length
+  if (nicknameLength < 2 || nicknameLength > 20) {
+    ElMessage.warning('昵称长度需为 2～20 字')
     return
   }
-  if (nickname.length > 30) {
-    ElMessage.warning('昵称不能超过 30 个字符')
-    return
-  }
-  const snapshot = { nickname, identityLabel: form.identityLabel, notifications: form.notifications }
+  const identity = form.identity
   if (auth.isPreview) {
-    data.value = { ...data.value, ...snapshot }
+    data.value = {
+      ...data.value,
+      nickname,
+      identity,
+      identityLabel: IDENTITY_LABELS[identity],
+      notifications: form.notifications,
+    }
     ElMessage.success('个人资料已在本地预览中更新')
     return
   }
+  const changes: Partial<{ nickname: string; identity: ProfileIdentity; notifyEnabled: boolean }> = {}
+  if (nickname !== data.value.nickname) changes.nickname = nickname
+  if (identity !== data.value.identity) changes.identity = identity
+  if (form.notifications !== data.value.notifications) changes.notifyEnabled = form.notifications
+  if (Object.keys(changes).length === 0) return
   saving.value = true
   try {
-    await apiPatch('/profile', snapshot)
+    await apiPatch('/profile', changes)
     await reload()
     ElMessage.success('个人资料已保存')
   } catch (error) {
@@ -268,12 +325,13 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
             <form class="form-grid profile-form" @submit.prevent="saveProfile">
               <label class="field">
                 <span>昵称</span>
-                <input v-model="form.nickname" class="input" type="text" maxlength="30" placeholder="怎么称呼你" />
+                <input v-model="form.nickname" class="input" type="text" placeholder="2～20 字称呼" />
+                <small>按字符计 2～20 字（支持 emoji，不计首尾空格），当前 {{ nicknameCodePointLength }} 字。</small>
               </label>
               <label class="field">
                 <span>咨询身份</span>
-                <select v-model="form.identityLabel" class="select">
-                  <option v-for="identity in identities" :key="identity" :value="identity">{{ identity }}</option>
+                <select v-model="form.identity" class="select" aria-label="咨询身份">
+                  <option v-for="identity in identityOptions" :key="identity.value" :value="identity.value">{{ identity.label }}</option>
                 </select>
                 <small>身份只影响可咨询范围，不代表账号权限。</small>
               </label>
@@ -365,11 +423,11 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
               <ul v-if="correctionsData.data.value?.length" class="record-list">
                 <li v-for="item in correctionsData.data.value" :key="item.id" class="correction-item">
                   <div class="correction-head">
-                    <StatusChip :label="item.type || '纠错'" tone="neutral" />
-                    <StatusChip :label="item.status || '待审核'" :tone="correctionTone(item.status || '')" />
-                    <time>{{ item.createdAt }}</time>
+                    <StatusChip :label="item.messageId ? `关联消息 #${item.messageId}` : '纠错记录'" tone="neutral" />
+                    <StatusChip :label="item.statusLabel" :tone="correctionTone(item.statusLabel)" />
+                    <time>{{ item.updatedAt }}</time>
                   </div>
-                  <p>{{ item.content }}</p>
+                  <p v-if="!item.reply" class="correction-pending-note">正在等待工作人员核对，处理回复会更新在这里。</p>
                   <div v-if="item.reply" class="correction-reply">
                     <strong>处理回复</strong>
                     <span>{{ item.reply }}</span>

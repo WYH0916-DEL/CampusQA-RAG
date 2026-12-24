@@ -1,9 +1,10 @@
 """G1-D 个人中心与纠错契约测试：请求/响应模型、mock 样例与骨架占位。
 
 范围：API-015、API-019～024（FR-U07、FR-U10）。
-本阶段只冻结 DTO 与校验口径，不实现业务路由：未登录返回 401 AUTH_EXPIRED，
-已登录仍进入 501 NOT_IMPLEMENTED 骨架（不返回伪造数据）；跨账号隔离见
-``test_two_account_isolation.py`` 与 ``docs/G1-D-个人中心与纠错契约及隔离样例.md``。
+当前 API-015、API-019、API-020、API-022 已挂载真实业务实现（另见离线单测与真 PG 测试），
+未登录统一返回 401 AUTH_EXPIRED；API-021、API-023、API-024 仍为 501 TODO 骨架。
+跨账号隔离见 ``test_two_account_isolation.py`` 与
+``docs/G1-D-个人中心与纠错契约及隔离样例.md``。
 """
 
 from __future__ import annotations
@@ -48,12 +49,8 @@ MOCK_DIR = Path(__file__).resolve().parents[3] / "docs" / "mock"
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 _TEST_USER = User(id=21, username="profile-demo", role="user", nickname="青禾")
 _TEST_JTI = uuid4()
-_ENDPOINTS = [
-    ("post", "/api/v1/messages/80/correction", {"json": {"kind": "correction", "content": "示例"}}),
-    ("get", "/api/v1/profile", {}),
-    ("patch", "/api/v1/profile", {"json": {"nickname": "青禾"}}),
+_REMAINING_TODO_ENDPOINTS = [
     ("post", "/api/v1/profile/avatar", {"files": {"file": ("a.png", PNG_BYTES, "image/png")}}),
-    ("get", "/api/v1/profile/corrections", {}),
     ("get", "/api/v1/notifications", {}),
     ("patch", "/api/v1/notifications/301", {"json": {"read": True}}),
 ]
@@ -100,8 +97,18 @@ def _error_code(response: Any) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 契约接口：未登录 401，已登录仍为 501 TODO 骨架（不返回伪造数据）
+# 契约接口：未登录全部 401；未挂载的 3 个接口已登录仍为 501 TODO 骨架
 # ---------------------------------------------------------------------------
+
+_ENDPOINTS = [
+    ("post", "/api/v1/messages/80/correction", {"json": {"kind": "correction", "content": "示例"}}),
+    ("get", "/api/v1/profile", {}),
+    ("patch", "/api/v1/profile", {"json": {"nickname": "青禾"}}),
+    ("post", "/api/v1/profile/avatar", {"files": {"file": ("a.png", PNG_BYTES, "image/png")}}),
+    ("get", "/api/v1/profile/corrections", {}),
+    ("get", "/api/v1/notifications", {}),
+    ("patch", "/api/v1/notifications/301", {"json": {"read": True}}),
+]
 
 
 @pytest.mark.parametrize(("method", "path", "kwargs"), _ENDPOINTS)
@@ -113,7 +120,7 @@ def test_profile_endpoints_require_login(
     assert _error_code(response) == "AUTH_EXPIRED"
 
 
-@pytest.mark.parametrize(("method", "path", "kwargs"), _ENDPOINTS)
+@pytest.mark.parametrize(("method", "path", "kwargs"), _REMAINING_TODO_ENDPOINTS)
 def test_profile_endpoints_remain_todo_skeletons_after_login(
     authed_client: TestClient,
     auth_headers: dict[str, str],
@@ -190,9 +197,7 @@ def test_profile_update_openapi_fields_are_optional_but_not_nullable() -> None:
 
 
 def test_profile_out_serializes_contract_camel_case_without_role() -> None:
-    profile = ProfileOut(
-        id="21", nickname="青禾", identity="undergraduate", notify_enabled=True
-    )
+    profile = ProfileOut(id="21", nickname="青禾", identity="undergraduate", notify_enabled=True)
     assert profile.model_dump(mode="json", by_alias=True) == {
         "id": "21",
         "nickname": "青禾",
@@ -344,8 +349,9 @@ def test_correction_content_allows_one_to_500_code_points_after_strip() -> None:
 def test_correction_created_defaults_to_pending_and_rejects_unknown_status() -> None:
     created = CorrectionCreated(id="76")
     assert created.model_dump(mode="json", by_alias=True) == {"id": "76", "status": "pending"}
-    with pytest.raises(ValidationError):
-        CorrectionCreated(id="76", status="done")
+    for invalid_status in ("done", "accepted", "rejected"):
+        with pytest.raises(ValidationError):
+            CorrectionCreated(id="76", status=invalid_status)
 
 
 def test_correction_item_and_page_serialize_contract_fields() -> None:

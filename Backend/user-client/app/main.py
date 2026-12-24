@@ -24,12 +24,16 @@ from app.modules.chat.router import (
     CHAT_STREAM_ENDPOINT_IDS,
 )
 from app.modules.chat.router import router as chat_router
+from app.modules.corrections.router import CORRECTIONS_ENDPOINT_IDS
+from app.modules.corrections.router import router as corrections_router
 from app.modules.favorites.router import FAVORITES_ENDPOINT_IDS
 from app.modules.favorites.router import router as favorites_router
 from app.modules.feedback.router import FEEDBACK_ENDPOINT_IDS
 from app.modules.feedback.router import router as feedback_router
 from app.modules.knowledge.router import IMPLEMENTED_USER_ENDPOINT_IDS
 from app.modules.knowledge.router import router as knowledge_router
+from app.modules.profile.router import PROFILE_ENDPOINT_IDS
+from app.modules.profile.router import router as profile_router
 
 _AUTH_READINESS = """
     SELECT u.recent_failed_at, s.login_request_digest, b.recent_failed_at
@@ -119,6 +123,8 @@ def create_app() -> FastAPI:
     app.include_router(knowledge_router, prefix=settings.api_v1_prefix)
     app.include_router(feedback_router, prefix=prefix)
     app.include_router(favorites_router, prefix=prefix)
+    app.include_router(profile_router, prefix=prefix)
+    app.include_router(corrections_router, prefix=prefix)
     register_contract_routes(
         app,
         ENDPOINTS,
@@ -131,6 +137,8 @@ def create_app() -> FastAPI:
         | IMPLEMENTED_USER_ENDPOINT_IDS
         | FEEDBACK_ENDPOINT_IDS
         | FAVORITES_ENDPOINT_IDS
+        | PROFILE_ENDPOINT_IDS
+        | CORRECTIONS_ENDPOINT_IDS
         | {"API-001"},
     )
     return app
