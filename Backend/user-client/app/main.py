@@ -18,7 +18,11 @@ from app.core.errors import register_exception_handlers
 from app.core.middleware import RequestIdMiddleware
 from app.modules.auth.router import AUTH_ENDPOINT_IDS
 from app.modules.auth.router import router as auth_router
-from app.modules.chat.router import CHAT_SESSION_ENDPOINT_IDS, CHAT_STREAM_ENDPOINT_IDS
+from app.modules.chat.router import (
+    CHAT_CANCEL_ENDPOINT_IDS,
+    CHAT_SESSION_ENDPOINT_IDS,
+    CHAT_STREAM_ENDPOINT_IDS,
+)
 from app.modules.chat.router import router as chat_router
 from app.modules.corrections.router import CORRECTIONS_ENDPOINT_IDS
 from app.modules.corrections.router import router as corrections_router
@@ -30,6 +34,8 @@ from app.modules.knowledge.router import IMPLEMENTED_USER_ENDPOINT_IDS
 from app.modules.knowledge.router import router as knowledge_router
 from app.modules.profile.router import PROFILE_ENDPOINT_IDS
 from app.modules.profile.router import router as profile_router
+from app.modules.questions.router import QUESTIONS_ENDPOINT_IDS
+from app.modules.questions.router import router as questions_router
 
 _AUTH_READINESS = """
     SELECT u.recent_failed_at, s.login_request_digest, b.recent_failed_at
@@ -47,9 +53,8 @@ def create_app() -> FastAPI:
         version="0.1.0",
         description=(
             "CampusQA-RAG 用户端 API。已登记 31 项契约；登录、退出、当前账号与就绪探测已接入"
-            "统一认证基础设施；API-005～010（会话管理、历史消息与 SSE 发问）"
-            "已挂载真实 PostgreSQL 实现"
-            "（CSV 仍 TODO）；API-025～028、030 已接入真实 PostgreSQL 仓储"
+            "统一认证基础设施；API-005～013（会话管理、历史消息、SSE 发问、取消与热榜推荐）"
+            "已挂载真实实现（CSV 仍 TODO）；API-025～028、030 已接入真实 PostgreSQL 仓储"
             "（未配置数据库或连接失败返回 503 UNAVAILABLE）；"
             "其余未实现业务接口为 TODO，调用返回 501 NOT_IMPLEMENTED，不返回伪造的业务数据。"
         ),
@@ -81,8 +86,8 @@ def create_app() -> FastAPI:
             "openapi": "/openapi.json",
             "liveness": "/livez",
             "note": (
-                "认证与就绪接口已接入；API-005～010 会话管理、历史消息与 SSE 发问已挂载"
-                "真实实现（仍 TODO）；API-025～028、030 已接真实 DB 仓储；"
+                "认证与就绪接口已接入；API-005～011 会话、历史、SSE 发问与取消，以及 "
+                "API-012/013 热榜推荐与 API-025～028、030 知识库接口均已挂载真实实现（仍 TODO）；"
                 "其余未实现业务接口为 TODO。"
             ),
         }
@@ -122,6 +127,7 @@ def create_app() -> FastAPI:
     app.include_router(favorites_router, prefix=prefix)
     app.include_router(profile_router, prefix=prefix)
     app.include_router(corrections_router, prefix=prefix)
+    app.include_router(questions_router, prefix=prefix)
     register_contract_routes(
         app,
         ENDPOINTS,
@@ -130,11 +136,13 @@ def create_app() -> FastAPI:
         skip_ids=AUTH_ENDPOINT_IDS
         | CHAT_SESSION_ENDPOINT_IDS
         | CHAT_STREAM_ENDPOINT_IDS
+        | CHAT_CANCEL_ENDPOINT_IDS
         | IMPLEMENTED_USER_ENDPOINT_IDS
         | FEEDBACK_ENDPOINT_IDS
         | FAVORITES_ENDPOINT_IDS
         | PROFILE_ENDPOINT_IDS
         | CORRECTIONS_ENDPOINT_IDS
+        | QUESTIONS_ENDPOINT_IDS
         | {"API-001"},
     )
     return app

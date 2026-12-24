@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -154,21 +155,46 @@ def test_openapi_keeps_31_operations_and_fixed_chat_operation_ids() -> None:
     )
 
 
-def test_api_011_keeps_501_semantics_for_authenticated_user() -> None:
-    # API-010 已在 api_api_010_messages 路由实现，API-011（取消）仍为脚手架 501。
+def test_api_011_mounted_and_scaffold_501_semantics_preserved() -> None:
+    # API-011 已实现并从 skip_ids 移除，其余未实现契约保持 501。
+    # 动态从 OpenAPI 挑选仍声明 501 响应的静态 GET 路径，避免其他接口
+    # （如 /profile）挂载真实实现后硬编码路径失效。
+    from app.modules.chat.ask_schemas import CancelTurnResponse
     from app.modules.chat.ask_service import get_chat_ask_service
 
     app = create_app()
+    spec = app.openapi()
+    cancel_op = spec["paths"]["/api/v1/chat/sessions/{id}/cancel"]["post"]
+    assert "501" not in cancel_op["responses"]
+
+    scaffold_get_paths = sorted(
+        path
+        for path, item in spec["paths"].items()
+        if "{" not in path
+        and "get" in item
+        and "501" in item["get"].get("responses", {})
+    )
+    assert scaffold_get_paths, "预期仍存在至少一个脚手架占位 GET 契约"
+
     app.dependency_overrides[get_current_principal] = lambda: Principal(
         subject="42", role="user", jti=str(uuid4()), exp=9999999999
     )
-    ask_stub = SimpleStubAskService()
-    app.dependency_overrides[get_chat_ask_service] = lambda: ask_stub
+    stub = SimpleNamespace(
+        cancel_turn=AsyncMock(
+            return_value=CancelTurnResponse(message_id="93", status="cancelled")
+        )
+    )
+    app.dependency_overrides[get_chat_ask_service] = lambda: stub
     with TestClient(app) as client:
-        cancel = client.post("/api/v1/chat/sessions/1/cancel", json={"clientRequestId": "k"})
-        detail = client.get("/api/v1/chat/sessions/1")
-    assert cancel.status_code == 501 and cancel.json()["code"] == "NOT_IMPLEMENTED"
-    assert detail.status_code == 405
+        cancel = client.post(
+            "/api/v1/chat/sessions/1/cancel",
+            json={"clientRequestId": "k"},
+        )
+        scaffold = client.get(scaffold_get_paths[0])
+    assert cancel.status_code == 200
+    assert cancel.json() == {"messageId": "93", "status": "cancelled"}
+    assert cancel.headers["Cache-Control"] == "no-store"
+    assert scaffold.status_code == 501 and scaffold.json()["code"] == "NOT_IMPLEMENTED"
 
 
 class SimpleStubAskService:

@@ -138,11 +138,20 @@ FINALIZE_ERROR_SQL = """
 
 FINALIZE_CANCELLED_SQL = """
     UPDATE public.chat_messages
-    SET status = 'cancelled', content = $2, outcome = NULL, error_code = NULL,
-        latency_ms = $3, first_token_ms = $4,
-        finished_at = statement_timestamp(), trace = $5::jsonb
+    SET status = 'cancelled',
+        content = CASE WHEN $2 <> '' THEN $2 ELSE content END,
+        outcome = NULL,
+        error_code = NULL,
+        latency_ms = CASE WHEN $3 > 0 THEN $3 ELSE latency_ms END,
+        first_token_ms = COALESCE($4, first_token_ms),
+        finished_at = statement_timestamp(),
+        trace = trace || $5::jsonb
     WHERE id = $1 AND session_id = $6 AND status = 'streaming'
     RETURNING id
+"""
+
+GET_MESSAGE_STATUS_SQL = """
+    SELECT status FROM public.chat_messages WHERE id = $1 AND session_id = $2
 """
 
 INSERT_CITATION_SQL = """
@@ -368,6 +377,13 @@ async def finalize_cancelled(
         session_id,
     )
     return row is not None
+
+
+async def get_message_status(
+    conn: asyncpg.Connection, *, message_id: int, session_id: int
+) -> str | None:
+    val = await conn.fetchval(GET_MESSAGE_STATUS_SQL, message_id, session_id)
+    return str(val) if val is not None else None
 
 
 async def insert_citation(

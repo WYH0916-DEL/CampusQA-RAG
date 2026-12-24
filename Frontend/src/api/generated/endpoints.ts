@@ -157,7 +157,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "取消置cancelled（error_code=NULL），关闭SSE不再发done（D-15）"
+    "notes": "取消置cancelled（error_code=NULL），关闭SSE不再发done（D-15）；分支 feat/chat-cancel-recovery 已挂载真实取消实现（CSV 仍 TODO，待合并与复核签署）：两段短事务+会话行锁归属校验，本进程 ActiveTurnRegistry 信号优先+1.5s 有界等待让流侧自写已验证片段，跨进程/超时走非破坏式 CAS 兜底（content/latency CASE 保留、first_token_ms COALESCE、trace 字段合并保留旧字段，不持 DB 连接等待）；已终态幂等返回真实 done/error/cancelled 不改写不发信号，响应 status 类型排除 streaming；取消不调用模型 provider/健康门，未登录 401、越权/软删/不存在键 404；前端新增 api/chatRecovery.ts 纯函数有界可中止轮询与权威快照字段合并（取消/断流强制 citations=[] 与清 outcome/errorCode、DUPLICATE_REQUEST 查原轮），ChatView.vue 接入取消收敛/提前 EOF/传输异常恢复与手动刷新状态按钮，绝不自动重发模型 POST；测试文件 tests/test_chat_cancel_contract.py（纯单测）、tests/test_chat_cancel_postgres.py（真实 PG）与前端 chatRecovery.spec.ts、ChatView.spec.ts；另修复 test_chat_ask_postgres 主题字典清理与主干 FavoritesAndButton.spec 的 3 处 oxlint 告警；合并主干前旧记录（提交 73bc6f9，仅作历史对照）：用户端无库全量 416 passed/61 skipped、独立 PG16 全量 477 passed/0 skipped/0 failed、管理端无库 74 passed/29 skipped/0 failed、前端 Vitest 17 files/113 passed；旧记录（提交 9f376cf，仅作历史参考）：用户端无库 441 passed, 64 skipped, 0 failed、真库严格 505 passed, 0 skipped, 0 failed（当时迁移 0007_favorites）、管理端无库 74 passed, 29 skipped, 0 failed、前端 Vitest 19 files / 128 tests passed；本轮最新实测：本轮实测（提交 c7ff724，2026-12-24）：用户端无库 472 passed, 68 skipped, 0 failed（68 条均为缺 A08_USER 测试库 DSN 的预期跳过）；独立 PG16 容器 campusqa-cancel-verify（端口 55497，库 test_cancel_chat，实测 alembic_version=0008_knowledge_gaps，运行角色 campusqa_app，实测 current_user=campusqa_app）下 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 540 passed, 0 skipped, 0 failed（含 API-011 14 项纯单测与 14 项真 PG 测试，以及主干 API-028、资料纠错等新增测试）；用户端与管理端 Ruff 0 错误，管理端 ctr-client 无库 74 passed, 34 skipped, 0 failed；前端 Node v24.22.3 Vitest 21 files / 140 tests passed（guards.spec.ts 全量并行 189ms），vue-tsc、oxlint、eslint、vite build 四项门禁全部通过。CSV 84 项实现状态仍全为 TODO，不代表已上线或通过验收。"
   },
   {
     "id": "API-012",
@@ -170,7 +170,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "G3-B 本分支挂载真实 PostgreSQL 读仓储（questions/repository.py）：统计近 7 天未软删会话中用户提问且对应助手回复 done/outcome 为 answered/partial 的 standard_question_id 次数，按次数降序、sort_order/id 升序取 Top10；不足由 enabled 且主题 enabled 的标准问以 source=preset 补足，有匹配为 hot；仅回 id/question/topicId/source，不返回用户原话；不接受任何 query 参数（未知/重复 422），未登录 401，未配置或连接失败 503；CSV 保持 TODO 待复核签署与 G3 验收"
   },
   {
     "id": "API-013",
@@ -183,7 +183,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "G3-B 本分支挂载真实 PostgreSQL 读仓储：topicId 可选（十进制 bigint 字符串）；显式 topicId 仅返回该启用主题的 enabled 标准问，source=topic；未传时按本人未软删会话的历史提问主题频次/最近时间取候选（source=topic），不足按 hot 顺序去重补入 hot/preset 至最多 10 条；冷启动退回 hot/preset，不返回用户原话；未知/重复 query 与非法 topicId 422，未登录 401，未配置或连接失败 503；CSV 保持 TODO 待复核签署与 G3 验收"
   },
   {
     "id": "API-014",
@@ -404,7 +404,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "分支 feat/kb-chunk-detail 已挂载真实 PostgreSQL 实现（CSV 仍 TODO，待合并与复核签署）：默认返回当前线上可用块原文 content（publish_status=published、current_version=version_no、ready、未软删、有效期按 Asia/Shanghai 当天含首尾，不读 documents.status 候选任务态），snapshot=false 且附线上版本 policy；带 citationId 时校验本人未软删会话归属、assistant done 且 outcome 为 answered/partial、原块与路径块 ID 匹配（FK 置空后防跨文档错配）及 365 天保留期 SQL 硬过滤，失效/停用/版本更新/软删/物理清理时降级返回引用快照 excerpt （snapshot=true、stale=true、staleReason、policy=null、保留历史 versionNo 不改跳新版）；无合法引用或越权/错配统一 404 NOT_FOUND，未知/重复查询参数或非法 ID 422，无库/连接异常 503 UNAVAILABLE；响应 Cache-Control: no-store，不写 audit_logs，零新增迁移；证据 tests/test_kb_chunk_detail.py、test_kb_chunk_detail_postgres.py 与前端 ChunkDetailApi030.spec.ts；实测：763423e 实测：user 无库 514 passed, 63 skipped, 0 failed，user 真库严格 577 passed, 0 skipped, 0 failed，ctr 无库 74 passed, 34 skipped, 0 failed；前端 Vitest 22 files / 135 tests passed（含 ChunkDetailApi030.spec.ts 3 passed）与 vue-tsc/oxlint/eslint/vite build 四项门禁全过；独立 PG16 容器 campusqa-chunk-verify（端口 55496）实测 alembic_version=0008_knowledge_gaps，角色 campusqa_app/campusqa_migrate；Ruff 与契约/文档校验通过"
+    "notes": "分支 feat/kb-chunk-detail 已挂载真实 PostgreSQL 实现（CSV 仍 TODO，待合并与复核签署）：默认返回当前线上可用块原文 content（publish_status=published、current_version=version_no、ready、未软删、有效期按 Asia/Shanghai 当天含首尾，不读 documents.status 候选任务态），snapshot=false 且附线上版本 policy；带 citationId 时校验本人未软删会话归属、assistant done 且 outcome 为 answered/partial、原块与路径块 ID 匹配（FK 置空后防跨文档错配）及 365 天保留期 SQL 硬过滤，失效/停用/版本更新/软删/物理清理时降级返回引用快照 excerpt （snapshot=true、stale=true、staleReason、policy=null、保留历史 versionNo 不改跳新版）；无合法引用或越权/错配统一 404 NOT_FOUND，未知/重复查询参数或非法 ID 422，无库/连接异常 503 UNAVAILABLE；响应 Cache-Control: no-store，不写 audit_logs，零新增迁移；证据 tests/test_kb_chunk_detail.py、test_kb_chunk_detail_postgres.py 与前端 ChunkDetailApi030.spec.ts；实测（当前值为旧合并前记录，最新合并树实测：【待测试模型回填实测数字】）"
   },
   {
     "id": "API-031",
@@ -820,7 +820,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "G3-B 本分支挂载真实 PostgreSQL（standard_questions/service.py）：仅管理员（未登录 401、普通用户 403）；支持 topicId/enabled/page/pageSize（未知/重复/越界 422），回 id/question/topicId/enabled/revision 与 page/pageSize/total，按 sort_order/id 升序；未配置或连接失败 503；CSV 保持 TODO 待复核签署"
   },
   {
     "id": "API-063",
@@ -833,7 +833,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "G3-B 本分支挂载真实 PostgreSQL：仅管理员；Idempotency-Key 必填 UUID（缺失/非法/重复头 400），24h 同键同体回放原 201 回执、异体 409 IDEMPOTENCY_CONFLICT；body question（trim 1～500 字、拒绝手机号/身份证号/邮箱等个人信息）+ topicId（主题须存在且 enabled，否则 422）+ enabled（默认 false 的严格布尔）；启用时记录当前管理员 reviewed_by，normalized_key（统一空白/非关键标点/大小写并保留否定/数字比较符）唯一冲突 409 CONFLICT；同事务写 standard_question.create 审计；CSV 保持 TODO 待复核签署"
   },
   {
     "id": "API-064",
@@ -846,7 +846,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "G3-B 本分支挂载真实 PostgreSQL：仅管理员；If-Match 必填正整数 revision（缺失/非法/重复头 400），行锁校验不符 409 REVISION_CONFLICT；body 至少提交 question/topicId/enabled 一项且拒绝 null/未知字段（422），问题规范化与个人信息拦截、主题须 enabled、启用记录管理员 reviewed_by；禁止写入用户提问原文；成功 revision+1 并写 standard_question.update 审计；未配置/连接失败 503；CSV 保持 TODO 待复核签署"
   },
   {
     "id": "API-065",
