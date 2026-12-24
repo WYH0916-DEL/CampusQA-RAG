@@ -154,18 +154,26 @@ def test_openapi_keeps_31_operations_and_fixed_chat_operation_ids() -> None:
     )
 
 
-def test_api_010_and_011_keep_501_semantics_for_authenticated_user() -> None:
+def test_api_011_keeps_501_semantics_for_authenticated_user() -> None:
+    # API-010 已在 api_api_010_messages 路由实现，API-011（取消）仍为脚手架 501。
+    from app.modules.chat.ask_service import get_chat_ask_service
+
     app = create_app()
     app.dependency_overrides[get_current_principal] = lambda: Principal(
         subject="42", role="user", jti=str(uuid4()), exp=9999999999
     )
+    ask_stub = SimpleStubAskService()
+    app.dependency_overrides[get_chat_ask_service] = lambda: ask_stub
     with TestClient(app) as client:
-        ask = client.post("/api/v1/chat/sessions/1/messages", json={"content": "缓考怎么办"})
         cancel = client.post("/api/v1/chat/sessions/1/cancel", json={"clientRequestId": "k"})
         detail = client.get("/api/v1/chat/sessions/1")
-    assert ask.status_code == 501 and ask.json()["code"] == "NOT_IMPLEMENTED"
     assert cancel.status_code == 501 and cancel.json()["code"] == "NOT_IMPLEMENTED"
     assert detail.status_code == 405
+
+
+class SimpleStubAskService:
+    async def register_turn(self, **kwargs: Any) -> Any:
+        raise AssertionError("not expected in this test")
 
 
 @pytest.mark.parametrize(

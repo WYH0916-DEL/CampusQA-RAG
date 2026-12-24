@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
+import { listFavorites, type FavoriteViewRecord } from '@/api/favorites'
 import { apiGet } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import FavoriteButton from '@/components/FavoriteButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
@@ -83,6 +85,58 @@ const chunkData = useApiData<Record<string, unknown> | null>(async () => {
 })
 
 const currentDocument = computed(() => documentData.data.value)
+/** 收藏回执与所属文档绑定，绝不把 A 或 B 的 favoriteId 挂到未匹配当前路由的旧详情上。 */
+const docFavorite = ref<{ id: string; docId: string } | null>(null)
+const favoriteLoadingSeq = ref(0)
+
+/** 仅当详情已就绪且详情 ID 与当前路由 ID 一致时返回路由文档 ID，否则为空串（不渲染按钮）。 */
+const matchedDocumentId = computed(() => {
+  const doc = currentDocument.value
+  const routeId = documentId.value
+  if (!doc || !routeId || String(doc.id) !== routeId) return ''
+  return routeId
+})
+
+const matchedDocFavoriteId = computed(() => {
+  const fav = docFavorite.value
+  if (!matchedDocumentId.value || !fav || fav.docId !== matchedDocumentId.value) return undefined
+  return fav.id
+})
+
+async function loadDocFavorite(): Promise<void> {
+  const targetDocId = documentId.value
+  const loadSeq = ++favoriteLoadingSeq.value
+  docFavorite.value = null
+  if (auth.isPreview || !targetDocId) return
+  try {
+    const pageSize = 100
+    let page = 1
+    for (;;) {
+      const result = await listFavorites({ targetType: 'document', page, pageSize })
+      // 只有当前仍停留在同一目标文档、且该项确属目标文档时才回写
+      if (documentId.value !== targetDocId || loadSeq !== favoriteLoadingSeq.value) return
+      const found = result.items.find((item) => item.targetId === targetDocId)
+      if (found) {
+        docFavorite.value = { id: found.id, docId: targetDocId }
+        return
+      }
+      if (result.items.length === 0 || page * pageSize >= result.total) return
+      page += 1
+    }
+  } catch {
+    // 初始收藏态查询失败不阻塞正文阅读，按钮仍按未收藏态可用
+  }
+}
+
+function onDocFavoriteSaved(item: FavoriteViewRecord): void {
+  if (item.type === 'document' && item.targetId === matchedDocumentId.value) {
+    docFavorite.value = { id: item.id, docId: item.targetId }
+  }
+}
+
+function onDocFavoriteRemoved(favoriteId: string): void {
+  if (docFavorite.value?.id === favoriteId) docFavorite.value = null
+}
 const pages = computed(() => pagesData.data.value ?? [])
 const topic = computed(() => findTopic(currentDocument.value?.topicId))
 const chapterList = computed<DocumentChapter[]>(() => currentDocument.value?.chapters ?? [])
@@ -133,11 +187,16 @@ watch(
   () => route.params.documentId,
   () => {
     currentPage.value = 1
+    void loadDocFavorite()
     documentData.reload()
     pagesData.reload()
     chunkData.reload()
   },
 )
+
+onMounted(() => {
+  void loadDocFavorite()
+})
 
 watch(
   () => route.query.page,
@@ -173,6 +232,16 @@ watch(
       :description="currentDocument ? `${currentDocument.department} · ${currentDocument.versionLabel}` : '核对原文依据、版本与引用页码。'"
     >
       <template #actions>
+        <FavoriteButton
+          v-if="matchedDocumentId"
+          :key="`document-${matchedDocumentId}`"
+          target-type="document"
+          :target-id="matchedDocumentId"
+          :favorite-id="matchedDocFavoriteId"
+          :initially-saved="Boolean(matchedDocFavoriteId)"
+          @saved="onDocFavoriteSaved"
+          @removed="onDocFavoriteRemoved"
+        />
         <button type="button" class="btn btn-ghost btn-sm" @click="copyLink">
           <AppIcon name="link" :size="15" />
           复制链接

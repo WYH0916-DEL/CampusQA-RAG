@@ -18,7 +18,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait
 | `campusqa_migrate` | `CAMPUSQA_DB_MIGRATION_PASSWORD` | 所有业务表的迁移、初始化和受控维护 |
 | `campusqa_app` | `CAMPUSQA_DB_RUNTIME_PASSWORD` | 统一运行账号：读取认证与字典数据、写入登录态/节流/资料、撤销会话、追加审计（仅 `INSERT`）、读取/新增/更新模型路由 |
 
-`campusqa_app` 是唯一应用运行账号：不具备 `TRUNCATE`/`DELETE` 权限，审计记录只允许 `INSERT` 追加；日志与接口均不返回口令、哈希或密钥。新数据卷初始化时读取口令。已有数据库的密码轮换通过数据库管理操作生效，然后同步部署配置及对应连接串。其他 PostgreSQL 16 环境可使用已安装 `pgvector` 和 `pg_trgm` 的服务端，由数据库管理员在空的应用库执行同一个 `psql` 脚本。脚本从 `POSTGRES_PASSWORD`、`CAMPUSQA_DB_MIGRATION_PASSWORD`、`CAMPUSQA_DB_RUNTIME_PASSWORD` 读取口令。
+`campusqa_app` 是唯一应用运行账号：不具备 `TRUNCATE` 权限，仅 `feedbacks` 撤票（D-25）与 `favorites` 取消收藏（D-26）开放业务 DELETE 例外、其余表无 `DELETE` 权限，审计记录只允许 `INSERT` 追加；日志与接口均不返回口令、哈希或密钥。新数据卷初始化时读取口令。已有数据库的密码轮换通过数据库管理操作生效，然后同步部署配置及对应连接串。其他 PostgreSQL 16 环境可使用已安装 `pgvector` 和 `pg_trgm` 的服务端，由数据库管理员在空的应用库执行同一个 `psql` 脚本。脚本从 `POSTGRES_PASSWORD`、`CAMPUSQA_DB_MIGRATION_PASSWORD`、`CAMPUSQA_DB_RUNTIME_PASSWORD` 读取口令。
 
 ## 执行迁移和种子
 
@@ -83,7 +83,7 @@ psql -X -w --file deploy/prune-operation-keys.sql
 - 执行破坏性 SQL 或 `alembic downgrade` 前验证测试库 URL：库名须匹配 `test_*` 或 `*_test`；主机仅允许本机回环地址，或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 中逐项列明的精确主机/主机端口白名单（禁止通配符 `*`）；不得与生产目标 `DATABASE_URL`/`CAMPUSQA_MIGRATION_DATABASE_URL` 指向同一 host/port/db。
 - 四套测试库 DSN 目标两两互斥（不得多套复用同一数据库）；同一套的迁移/清理连接与运行连接必须指向同一测试库、账号不同（迁移/清理账号不得为 `campusqa_app`，运行账号必须为 `campusqa_app`）。
 - 建立连接后核对 `current_database()` 与 `current_user`，确认实际连接与已验证目标/角色一致后再执行 SQL。
-- 运行角色 `campusqa_app` 无 `TRUNCATE`/`DELETE` 权限（`feedbacks` 本人撤票 DELETE 例外见 D-25；测试清理仍仅用迁移账号），审计表仅允许 `INSERT`；测试清理使用迁移账号的独立 engine 执行 `TRUNCATE`/删除，不复用运行角色会话。
+- 运行角色 `campusqa_app` 无 `TRUNCATE`/`DELETE` 权限（`feedbacks` 本人撤票 DELETE 例外见 D-25、`favorites` 取消收藏 DELETE 与 `invalidated_at` 列级更新例外见 D-26；测试清理仍仅用迁移账号），审计表仅允许 `INSERT`；测试清理使用迁移账号的独立 engine 执行 `TRUNCATE`/删除，不复用运行角色会话。
 
 从各自服务目录执行（最新隔离实测（合并 main 7e48b42..22a6f9c，含 PR #7/PR #8 与 G1-A 复核）见 [G1-C 验收记录](../../docs/G1-C-验收记录.md)：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过）：
 

@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { ElMessageBox } from 'element-plus'
 import { createPinia } from 'pinia'
+import { nextTick } from 'vue'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
@@ -474,6 +475,663 @@ test('表单编辑 grades/campuses/audiences 校验后提交真实数组并在�
       audiences: ['graduate', 'staff'], grades: [2024], campuses: ['松山湖', '莞城'],
       supersedesId: '88',
     })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+function versionOut(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'v1',
+    documentId: '101',
+    versionNo: 1,
+    changeType: 'upload',
+    summary: '历史修订',
+    status: 'ready',
+    stage: 'done',
+    progress: 100,
+    chunkCount: 2,
+    fileName: 'policy.pdf',
+    fileType: 'pdf',
+    fileSize: 1024,
+    createdAt: '2026-12-20T10:00:00+08:00',
+    publishedAt: null,
+    ...overrides,
+  }
+}
+
+function rollbackDiffPayload(overrides: Record<string, unknown> = {}) {
+  return {
+    documentId: '101',
+    fromVersionNo: 2,
+    toVersionNo: 1,
+    added: [{
+      id: 'ca', chunkIndex: 3, sectionTitle: '恢复新增', pageStart: 1, pageEnd: 1,
+      charStart: 0, charEnd: 6, content: '恢复后新增正文', revision: 1,
+    }],
+    removed: [{
+      id: 'cr', chunkIndex: 2, sectionTitle: '恢复删除', pageStart: 1, pageEnd: 1,
+      charStart: 0, charEnd: 6, content: '恢复后删除正文', revision: 1,
+    }],
+    changed: [{
+      chunkIndex: 1,
+      from: { id: 'cf1', chunkIndex: 1, sectionTitle: '章节', content: '当前正文', revision: 1 },
+      to: { id: 'ct1', chunkIndex: 1, sectionTitle: '章节', content: '目标正文', revision: 1 },
+    }],
+    policyDiff: {
+      grades: { from: [2026], to: [2025] },
+      campuses: { from: ['莞城校区'], to: ['松山湖校区'] },
+    },
+    relatedFaqCount: null,
+    faqComparisonAvailable: false,
+    faqUnavailableReason: 'UPSTREAM_FAQS_NOT_AVAILABLE',
+    ...overrides,
+  }
+}
+
+test('真实版本列表区分解析状态，点击对比请求正确 from/to 并展示截断差异与 FAQ 占位', async () => {
+  const diffCalls: string[] = []
+  let diffFail = false
+  const longContent = '超长新增正文'.repeat(160)
+  const sourceUrl = 'https://www.dgut.edu.cn/policy.pdf'
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/admin/documents/101/chunks') return Response.json({ items: [] })
+    if (url.pathname === '/api/v1/admin/documents/101/versions' && method === 'GET') {
+      return Response.json({
+        items: [
+          versionOut({ id: 'v2', versionNo: 2, summary: '当前候选', status: 'ready', publishedAt: null }),
+          versionOut({ id: 'v1', versionNo: 1, summary: '历史版本', status: 'ready', publishedAt: '2026-12-21T10:00:00+08:00' }),
+        ],
+        page: 1,
+        pageSize: 20,
+        total: 2,
+      })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101/versions/diff' && method === 'GET') {
+      diffCalls.push(`${url.pathname}${url.search}`)
+      if (diffFail) {
+        return Response.json({ code: 'NOT_FOUND', message: '待比较的版本不存在' }, { status: 404 })
+      }
+      return Response.json({
+        documentId: '101',
+        fromVersionNo: 1,
+        toVersionNo: 2,
+        added: [{
+          id: 'c3', chunkIndex: 3, sectionTitle: '新增章节', pageStart: 2, pageEnd: 2,
+          charStart: 0, charEnd: longContent.length, content: longContent, revision: 1,
+        }],
+        removed: [{
+          id: 'c0', chunkIndex: 0, sectionTitle: '删除章节', pageStart: 1, pageEnd: 1,
+          charStart: 0, charEnd: 4, content: '旧内容', revision: 1,
+        }],
+        changed: [{
+          chunkIndex: 1,
+          from: {
+            id: 'c1', chunkIndex: 1, sectionTitle: '变更章节', content: '变化前内容', revision: 1,
+            pageStart: 1, pageEnd: 1, charStart: 10, charEnd: 30,
+          },
+          to: {
+            id: 'c2', chunkIndex: 1, sectionTitle: '变更章节', content: '变化后内容', revision: 2,
+            pageStart: 2, pageEnd: 3, charStart: 20, charEnd: 40,
+          },
+          changedFields: ['content', 'pageStart', 'pageEnd', 'charStart', 'charEnd'],
+        }],
+        policyDiff: {
+          title: { from: '旧标题', to: '新标题' },
+          audiences: { from: ['undergraduate'], to: ['undergraduate', 'staff'] },
+        },
+        relatedFaqCount: null,
+        faqComparisonAvailable: false,
+        faqUnavailableReason: 'UPSTREAM_FAQS_NOT_AVAILABLE',
+      })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101' && method === 'GET') {
+      return Response.json({
+        id: '101', title: '政策文档', deptId: '7', topicId: '3', uploadedBy: '2',
+        status: 'ready', publishStatus: 'draft', versionNo: 2, publishedVersionNo: null,
+        revision: 6, createdAt: '2026-12-20T10:00:00+08:00', updatedAt: '2026-12-22T11:00:00+08:00',
+        fileName: 'policy.pdf', fileType: 'pdf', fileSize: 1024, progress: 100, step: 'done',
+        errorCode: null, errorMsg: null,
+        policy: { validFrom: null, validTo: null, audiences: [], grades: [2024], campuses: ['松山湖'], supersedesId: null },
+        policyNo: null, sourceUrl, issuedOn: '2026-08-20', chunkCount: 2,
+      })
+    }
+    throw new Error(`unexpected request ${method} ${url.pathname}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const router = makeRouter()
+  await router.push('/admin/docs/101')
+  const wrapper = mount(AdminDocDetailView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    const versionsTab = wrapper.findAll('button').find((button) => button.text().includes('版本历史'))
+    await versionsTab?.trigger('click')
+    await flushPromises()
+    const rows = wrapper.findAll('.versions-panel tbody tr')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.findAll('.chip')[0]?.text()).toBe('解析就绪')
+    expect(rows[0]!.text()).not.toContain('已发布记录')
+    expect(rows[1]!.findAll('.chip')[0]?.text()).toBe('解析就绪')
+    expect(rows[1]!.text()).toContain('已发布记录：2026-12-21T10:00:00+08:00')
+
+    await rows[1]!.findAll('button').find((button) => button.text() === '对比')?.trigger('click')
+    await flushPromises()
+    expect(diffCalls[0]).toBe('/api/v1/admin/documents/101/versions/diff?from=1&to=2')
+    const diffPanel = wrapper.get('[data-testid="version-diff"]')
+    expect(diffPanel.text()).toContain('新增 1')
+    expect(diffPanel.text()).toContain('删除 1')
+    expect(diffPanel.text()).toContain('变化 1')
+    expect(diffPanel.text()).toContain('新增章节')
+    expect(diffPanel.text()).toContain('已截断，原长 960 字')
+    expect(diffPanel.text()).not.toContain(longContent)
+    await diffPanel.find('[data-testid="diff-added"] button').trigger('click')
+    expect(diffPanel.text()).toContain('已截断，原长 960 字')
+    expect(diffPanel.text()).not.toContain(longContent)
+    expect(wrapper.get('[data-testid="diff-removed"]').text()).toContain('删除章节')
+    expect(wrapper.get('[data-testid="diff-removed"]').text()).toContain('旧内容')
+    expect(wrapper.get('[data-testid="diff-changed"]').text()).toContain('变化前内容')
+    expect(wrapper.get('[data-testid="diff-changed"]').text()).toContain('变化后内容')
+    expect(wrapper.get('[data-testid="diff-changed"]').text()).toContain('变更字段')
+    expect(wrapper.get('[data-testid="diff-changed"]').text()).toContain('结束页')
+    const positionDiff = wrapper.get('[data-testid="diff-position-change"]').text()
+    expect(positionDiff).toContain('起始页 1 → 2')
+    expect(positionDiff).toContain('结束页 1 → 3')
+    expect(positionDiff).toContain('起始字符偏移 10 → 20')
+    expect(positionDiff).toContain('结束字符偏移 30 → 40')
+    const policy = wrapper.get('[data-testid="diff-policy"]')
+    expect(policy.text()).toContain('标题')
+    expect(policy.text()).toContain('旧标题 → 新标题')
+    expect(policy.text()).toContain('适用对象')
+    expect(policy.text()).toContain('本科生 → 本科生、教职工')
+    const faq = wrapper.get('[data-testid="diff-faq"]').text()
+    expect(faq).toContain('FAQ关联数待上游表/接口，当前不可用')
+    expect(faq).not.toContain('0')
+
+    diffFail = true
+    await wrapper.findAll('.version-compare-bar button').find((button) => button.text().includes('加载差异'))?.trigger('click')
+    await flushPromises()
+    expect(diffCalls).toHaveLength(2)
+    expect(diffPanel.get('[role="alert"]').text()).toContain('待比较的版本不存在')
+    expect(wrapper.findAll('.versions-panel tbody tr')).toHaveLength(2)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('真实版本回滚仅 ready 可用，携带 If-Match 与重试复用幂等键并刷新三组数据', async () => {
+  let rolledBack = false
+  let rollbackAttempts = 0
+  const diffCalls: string[] = []
+  const rollbackCalls: Array<{ url: string; body: Record<string, unknown>; ifMatch: string | null; key: string | null }> = []
+  const reloadCounts = { detail: 0, versions: 0, chunks: 0 }
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/admin/documents/101/versions/diff' && method === 'GET') {
+      diffCalls.push(`${url.pathname}${url.search}`)
+      return Response.json(rollbackDiffPayload())
+    }
+    if (url.pathname === '/api/v1/admin/documents/101/chunks' && method === 'GET') {
+      reloadCounts.chunks += 1
+      return Response.json({ items: [] })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101/versions' && method === 'GET') {
+      reloadCounts.versions += 1
+      const items = [
+        versionOut({ id: 'v2', versionNo: 2, summary: '当前候选', status: 'ready' }),
+        versionOut({ id: 'v1', versionNo: 1, summary: '历史可用', status: 'ready' }),
+        versionOut({ id: 'v3', versionNo: 3, summary: '解析失败版本', status: 'failed' }),
+      ]
+      if (rolledBack) {
+        items.unshift(versionOut({ id: 'v4', versionNo: 4, summary: '回滚恢复', status: 'pending', changeType: 'rollback' }))
+      }
+      return Response.json({ items, page: 1, pageSize: 20, total: items.length })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101' && method === 'GET') {
+      reloadCounts.detail += 1
+      return Response.json({
+        id: '101', title: '政策文档', deptId: '7', topicId: '3', uploadedBy: '2',
+        status: rolledBack ? 'pending' : 'ready', publishStatus: 'draft',
+        versionNo: rolledBack ? 4 : 2, publishedVersionNo: null,
+        revision: rolledBack ? 7 : 6, createdAt: '2026-12-20T10:00:00+08:00',
+        updatedAt: '2026-12-22T11:00:00+08:00', fileName: 'policy.pdf', fileType: 'pdf',
+        fileSize: 1024, progress: 100, step: 'done', errorCode: null, errorMsg: null,
+        policy: { validFrom: null, validTo: null, audiences: [], grades: [2024], campuses: ['松山湖'], supersedesId: null },
+        policyNo: null, sourceUrl: 'https://www.dgut.edu.cn/policy.pdf', issuedOn: '2026-08-20', chunkCount: 2,
+      })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101/versions/1/rollback' && method === 'POST') {
+      rollbackAttempts += 1
+      rollbackCalls.push({
+        url: `${url.pathname}${url.search}`,
+        body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+        ifMatch: new Headers(init?.headers).get('If-Match'),
+        key: new Headers(init?.headers).get('Idempotency-Key'),
+      })
+      if (rollbackAttempts === 1) {
+        return Response.json({ code: 'UNAVAILABLE', message: '服务暂时不可用' }, { status: 503 })
+      }
+      rolledBack = true
+      return Response.json({
+        taskId: 'task-rollback-1',
+        documentId: '101',
+        versionNo: 4,
+        sourceVersionNo: 1,
+        status: 'pending',
+      }, { status: 202 })
+    }
+    throw new Error(`unexpected request ${method} ${url.pathname}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const router = makeRouter()
+  await router.push('/admin/docs/101')
+  const wrapper = mount(AdminDocDetailView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text().includes('版本历史'))?.trigger('click')
+    await flushPromises()
+    const rows = wrapper.findAll('.versions-panel tbody tr')
+    expect(rows).toHaveLength(3)
+    const rowsByText = (text: string) => {
+      const row = wrapper.findAll('.versions-panel tbody tr').find((item) => item.text().includes(text))
+      if (!row) throw new Error(`missing version row ${text}`)
+      return row
+    }
+    const currentRow = rowsByText('当前候选')
+    expect(currentRow.get('button[title*="当前候选版本"]').attributes('title')).toContain('更大版本号')
+    const failedRow = rowsByText('解析失败版本')
+    const failedButton = failedRow.findAll('button').find((button) => button.text().includes('恢复为新候选'))
+    expect(failedButton?.attributes('disabled')).toBeDefined()
+    expect(failedRow.text()).toContain('仅 ready 可恢复')
+    const readyRow = rowsByText('历史可用')
+    const readyButton = readyRow.findAll('button').find((button) => button.text().includes('恢复为新候选'))
+    expect(readyButton?.attributes('disabled')).toBeUndefined()
+
+    await readyButton?.trigger('click')
+    await flushPromises()
+    expect(rollbackCalls).toHaveLength(0)
+    expect(diffCalls).toEqual(['/api/v1/admin/documents/101/versions/diff?from=2&to=1'])
+    const dialog = () => wrapper.get('[data-testid="rollback-dialog"]')
+    expect(dialog().get('[data-testid="rollback-versions"]').text()).toContain('目标版本')
+    expect(dialog().get('[data-testid="rollback-versions"]').text()).toContain('v1')
+    expect(dialog().get('[data-testid="rollback-versions"]').text()).toContain('当前线上版本')
+    expect(dialog().get('[data-testid="rollback-versions"]').text()).toContain('当前候选版本')
+    expect(dialog().get('[data-testid="rollback-versions"]').text()).toContain('v2')
+    expect(dialog().get('[data-testid="rollback-diff-direction"]').text()).toContain('v2（当前候选版本）→')
+    expect(dialog().get('[data-testid="rollback-diff-direction"]').text()).toContain('v1（目标版本）')
+    const counts = dialog().get('[data-testid="rollback-diff-counts"]').text()
+    expect(counts).toContain('新增块数：1')
+    expect(counts).toContain('删除块数：1')
+    expect(counts).toContain('改动块数：1')
+    const policy = dialog().get('[data-testid="rollback-policy-diff"]').text()
+    expect(policy).toContain('适用年级')
+    expect(policy).toContain('2026 → 2025')
+    expect(policy).toContain('适用校区')
+    expect(policy).toContain('莞城校区 → 松山湖校区')
+    expect(dialog().get('[data-testid="rollback-faq"]').text()).toBe(
+      'FAQ 关联数暂不可用（上游 FAQ 表/接口未接入）',
+    )
+    expect(dialog().get('[data-testid="rollback-faq"]').text()).not.toContain('0')
+
+    const reasonInput = () => dialog().get('textarea[aria-label="恢复原因"]')
+    await reasonInput().setValue('历史版本更符合现行政策')
+    await dialog().get('[data-testid="rollback-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(rollbackCalls).toHaveLength(1)
+    expect(rollbackCalls[0]).toMatchObject({
+      url: '/api/v1/admin/documents/101/versions/1/rollback',
+      body: { reason: '历史版本更符合现行政策' },
+      ifMatch: '6',
+    })
+    expect(rollbackCalls[0]?.key).toMatch(/^[0-9a-f-]{36}$/)
+    expect(wrapper.find('[data-testid="rollback-dialog"]').exists()).toBe(true)
+    expect((reasonInput().element as HTMLTextAreaElement).value).toBe('历史版本更符合现行政策')
+    expect(dialog().get('[data-testid="rollback-error"]').attributes('role')).toBe('alert')
+    expect(dialog().get('[data-testid="rollback-error"]').text()).toContain('服务暂时不可用')
+    expect(dialog().get('[data-testid="rollback-submit"]').text()).toContain('重试')
+
+    const beforeDetail = reloadCounts.detail
+    const beforeVersions = reloadCounts.versions
+    const beforeChunks = reloadCounts.chunks
+    await dialog().get('[data-testid="rollback-submit"]').trigger('click')
+    await flushPromises()
+    expect(rollbackCalls).toHaveLength(2)
+    expect(rollbackCalls[1]?.key).toBe(rollbackCalls[0]?.key)
+    expect(rollbackCalls[1]?.body).toEqual({ reason: '历史版本更符合现行政策' })
+    expect(rollbackCalls[1]?.ifMatch).toBe('6')
+    expect(wrapper.find('[data-testid="rollback-dialog"]').exists()).toBe(false)
+    expect(document.body.textContent).toContain('已生成新候选版本 v4')
+    expect(document.body.textContent).toContain('task-rollback-1')
+    expect(document.body.textContent).toContain('未直接发布')
+    expect(document.body.textContent).toContain('线上版本保持不变')
+    expect(reloadCounts.detail).toBeGreaterThan(beforeDetail)
+    expect(reloadCounts.versions).toBeGreaterThan(beforeVersions)
+    expect(reloadCounts.chunks).toBeGreaterThan(beforeChunks)
+    await flushPromises()
+    expect(wrapper.findAll('.versions-panel tbody tr').some((row) => row.text().includes('v4'))).toBe(true)
+
+    await rowsByText('历史可用').findAll('button').find((button) => button.text().includes('恢复为新候选'))?.trigger('click')
+    await flushPromises()
+    expect((wrapper.get('textarea[aria-label="恢复原因"]').element as HTMLTextAreaElement).value).toBe('')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('真实版本回滚 409 REVISION_CONFLICT 作废旧 diff 禁用确认，重取成功后用新 revision 重试', async () => {
+  let conflict = true
+  let rolledBack = false
+  let diffCalls = 0
+  let resolveSecondDiff: ((response: Response) => void) | undefined
+  const reloadCounts = { detail: 0, versions: 0, chunks: 0 }
+  const rollbackCalls: Array<{ ifMatch: string | null; key: string | null; body: Record<string, unknown> }> = []
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/admin/documents/101/versions/diff' && method === 'GET') {
+      diffCalls += 1
+      if (diffCalls === 1) return Response.json(rollbackDiffPayload())
+      if (diffCalls === 2) {
+        return new Promise<Response>((resolve) => {
+          resolveSecondDiff = resolve
+        })
+      }
+      return Response.json(rollbackDiffPayload({
+        policyDiff: { title: { from: '重取后线上标题', to: '目标恢复标题' } },
+      }))
+    }
+    if (url.pathname === '/api/v1/admin/documents/101/chunks' && method === 'GET') {
+      reloadCounts.chunks += 1
+      return Response.json({ items: [] })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101/versions' && method === 'GET') {
+      reloadCounts.versions += 1
+      const items = [
+        versionOut({ id: 'v2', versionNo: 2, summary: '当前线上候选', status: 'ready' }),
+        versionOut({ id: 'v1', versionNo: 1, summary: '待恢复历史版', status: 'ready' }),
+      ]
+      if (rolledBack) items.unshift(versionOut({ id: 'v3', versionNo: 3, summary: '回滚恢复', status: 'pending' }))
+      return Response.json({ items, page: 1, pageSize: 20, total: items.length })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101' && method === 'GET') {
+      reloadCounts.detail += 1
+      return Response.json({
+        id: '101', title: '政策文档', deptId: '7', topicId: '3', uploadedBy: '2',
+        status: rolledBack ? 'pending' : 'ready', publishStatus: 'published',
+        versionNo: rolledBack ? 3 : 2, publishedVersionNo: 2,
+        revision: rolledBack ? 8 : (conflict ? 6 : 7), createdAt: '2026-12-20T10:00:00+08:00',
+        updatedAt: '2026-12-22T11:00:00+08:00', fileName: 'policy.pdf', fileType: 'pdf',
+        fileSize: 1024, progress: 100, step: 'done', errorCode: null, errorMsg: null,
+        policy: { validFrom: null, validTo: null, audiences: [], grades: [2024], campuses: ['松山湖'], supersedesId: null },
+        policyNo: null, sourceUrl: 'https://www.dgut.edu.cn/policy.pdf', issuedOn: '2026-08-20', chunkCount: 2,
+      })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101/versions/1/rollback' && method === 'POST') {
+      const headers = new Headers(init?.headers)
+      rollbackCalls.push({
+        ifMatch: headers.get('If-Match'),
+        key: headers.get('Idempotency-Key'),
+        body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+      })
+      if (rollbackCalls.length === 1) {
+        conflict = false
+        return Response.json({ code: 'REVISION_CONFLICT', message: '资源版本已变化，请刷新后重试' }, { status: 409 })
+      }
+      rolledBack = true
+      return Response.json({
+        taskId: 'task-conflict-retry', documentId: '101', versionNo: 3, sourceVersionNo: 1, status: 'pending',
+      }, { status: 202 })
+    }
+    throw new Error(`unexpected request ${method} ${url.pathname}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const router = makeRouter()
+  await router.push('/admin/docs/101')
+  const wrapper = mount(AdminDocDetailView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text().includes('版本历史'))?.trigger('click')
+    await flushPromises()
+    const beforeDetail = reloadCounts.detail
+    const beforeVersions = reloadCounts.versions
+    const beforeChunks = reloadCounts.chunks
+    const targetRow = wrapper.findAll('.versions-panel tbody tr').find((row) => row.text().includes('待恢复历史版'))
+    await targetRow?.findAll('button').find((button) => button.text().includes('恢复为新候选'))?.trigger('click')
+    await flushPromises()
+
+    const dialog = () => wrapper.get('[data-testid="rollback-dialog"]')
+    const submitButton = () => dialog().get('[data-testid="rollback-submit"]')
+    expect(dialog().get('[data-testid="rollback-versions"]').text()).toContain('当前线上版本')
+    expect(dialog().get('[data-testid="rollback-versions"]').text()).toContain('当前候选版本')
+    expect(dialog().get('[data-testid="rollback-diff-counts"]').text()).toContain('新增块数：1')
+    await dialog().get('textarea[aria-label="恢复原因"]').setValue('恢复旧版')
+    expect(submitButton().attributes('disabled')).toBeUndefined()
+    await submitButton().trigger('click')
+    await flushPromises()
+
+    // 409 后 revision 已刷新到 7，但第二次 diff 请求仍在途：旧 diff 作废、确认禁用、原因保留
+    expect(diffCalls).toBe(2)
+    expect(reloadCounts.detail).toBeGreaterThan(beforeDetail)
+    expect(reloadCounts.versions).toBeGreaterThan(beforeVersions)
+    expect(reloadCounts.chunks).toBeGreaterThan(beforeChunks)
+    expect(wrapper.find('[data-testid="rollback-dialog"]').exists()).toBe(true)
+    expect((dialog().get('textarea[aria-label="恢复原因"]').element as HTMLTextAreaElement).value).toBe('恢复旧版')
+    const alert = dialog().get('[data-testid="rollback-error"]')
+    expect(alert.attributes('role')).toBe('alert')
+    expect(alert.text()).toContain('REVISION_CONFLICT')
+    expect(alert.text()).toContain('重取差异对比')
+    expect(dialog().get('[data-testid="rollback-diff-stale"]').text()).toContain('旧差异摘要已失效')
+    expect(dialog().get('[data-testid="rollback-diff-stale"]').text()).toContain('正在重新获取差异对比')
+    expect(dialog().find('[data-testid="rollback-diff-counts"]').exists()).toBe(false)
+    expect(submitButton().attributes('disabled')).toBeDefined()
+    await submitButton().trigger('click')
+    await flushPromises()
+    expect(rollbackCalls).toHaveLength(1)
+
+    // 新 diff 首次重取失败时确认仍保持禁用，可点“重新加载差异”重试
+    resolveSecondDiff?.(Response.json({ code: 'UNAVAILABLE', message: '差异重取暂不可用' }, { status: 503 }))
+    await flushPromises()
+    expect(submitButton().attributes('disabled')).toBeDefined()
+    expect(dialog().get('[data-testid="rollback-diff-error"]').text()).toContain('差异重取暂不可用')
+    expect(dialog().get('[data-testid="rollback-diff-stale"]').text()).toContain('确认已禁用')
+
+    const reloadDiffBtn = dialog().findAll('button').find((button) => button.text().includes('重新加载差异'))
+    await reloadDiffBtn?.trigger('click')
+    await flushPromises()
+    expect(diffCalls).toBe(3)
+    expect(dialog().get('[data-testid="rollback-policy-diff"]').text()).toContain('重取后线上标题 → 目标恢复标题')
+    expect(dialog().find('[data-testid="rollback-diff-stale"]').exists()).toBe(false)
+    expect(submitButton().attributes('disabled')).toBeUndefined()
+
+    await submitButton().trigger('click')
+    await flushPromises()
+
+    expect(rollbackCalls).toHaveLength(2)
+    expect(rollbackCalls[0]).toMatchObject({ ifMatch: '6', body: { reason: '恢复旧版' } })
+    expect(rollbackCalls[1]).toMatchObject({ ifMatch: '7', body: { reason: '恢复旧版' } })
+    expect(rollbackCalls[1]?.key).toBe(rollbackCalls[0]?.key)
+    expect(wrapper.find('[data-testid="rollback-dialog"]').exists()).toBe(false)
+    expect(document.body.textContent).toContain('已生成新候选版本 v3')
+    expect(document.body.textContent).toContain('task-conflict-retry')
+    expect(wrapper.findAll('.versions-panel tbody tr')).toHaveLength(3)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('回滚弹窗差异加载中/失败如实提示不伪造 0，重载后可展示真实 FAQ 条数', async () => {
+  let diffAttempts = 0
+  let resolveSecondDiff: ((response: Response) => void) | undefined
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/admin/documents/101/chunks') return Response.json({ items: [] })
+    if (url.pathname === '/api/v1/admin/documents/101/versions' && method === 'GET') {
+      return Response.json({
+        items: [
+          versionOut({ id: 'v2', versionNo: 2, summary: '当前候选' }),
+          versionOut({ id: 'v1', versionNo: 1, summary: '历史版本' }),
+        ],
+        page: 1, pageSize: 20, total: 2,
+      })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101' && method === 'GET') {
+      return Response.json({
+        id: '101', title: '政策文档', deptId: '7', topicId: '3', uploadedBy: '2',
+        status: 'ready', publishStatus: 'published', versionNo: 2, publishedVersionNo: 2, revision: 6,
+        createdAt: '2026-12-20T10:00:00+08:00', updatedAt: '2026-12-22T11:00:00+08:00',
+        fileName: 'policy.pdf', fileType: 'pdf', fileSize: 1024, progress: 100, step: 'done',
+        errorCode: null, errorMsg: null,
+        policy: { validFrom: null, validTo: null, audiences: [], grades: [2024], campuses: ['松山湖'], supersedesId: null },
+        policyNo: null, sourceUrl: 'https://www.dgut.edu.cn/policy.pdf', issuedOn: '2026-08-20', chunkCount: 2,
+      })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101/versions/diff' && method === 'GET') {
+      diffAttempts += 1
+      if (diffAttempts === 1) {
+        return Response.json({ code: 'UNAVAILABLE', message: '差异服务暂不可用' }, { status: 503 })
+      }
+      return new Promise<Response>((resolve) => {
+        resolveSecondDiff = resolve
+      })
+    }
+    throw new Error(`unexpected request ${method} ${url.pathname}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const router = makeRouter()
+  await router.push('/admin/docs/101')
+  const wrapper = mount(AdminDocDetailView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text().includes('版本历史'))?.trigger('click')
+    await flushPromises()
+    const targetRow = wrapper.findAll('.versions-panel tbody tr').find((row) => row.text().includes('历史版本'))
+    await targetRow?.findAll('button').find((button) => button.text().includes('恢复为新候选'))?.trigger('click')
+    await flushPromises()
+
+    const diffBox = () => wrapper.get('[data-testid="rollback-diff"]')
+    expect(diffBox().get('[data-testid="rollback-diff-error"]').text()).toContain(
+      '差异摘要暂不可用（UNAVAILABLE：差异服务暂不可用）',
+    )
+    expect(wrapper.find('[data-testid="rollback-diff-counts"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="rollback-faq"]').text()).toContain('FAQ 关联数暂不可用')
+
+    const reloadDiffButton = diffBox().findAll('button').find((button) => button.text().includes('重新加载差异'))
+    await reloadDiffButton?.trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="rollback-diff-loading"]').text()).toContain('差异摘要加载中')
+    expect(wrapper.find('[data-testid="rollback-diff-counts"]').exists()).toBe(false)
+
+    resolveSecondDiff?.(Response.json(rollbackDiffPayload({
+      added: [],
+      removed: [],
+      changed: [],
+      policyDiff: {},
+      relatedFaqCount: 3,
+      faqComparisonAvailable: true,
+      faqUnavailableReason: '',
+    })))
+    await flushPromises()
+    expect(wrapper.get('[data-testid="rollback-diff-counts"]').text()).toContain('新增块数：0')
+    expect(wrapper.get('[data-testid="rollback-policy-diff"]').text()).toContain('适用范围/政策字段无差异')
+    expect(wrapper.get('[data-testid="rollback-faq"]').text()).toContain('受影响 FAQ 条数：3 条')
+    expect(diffAttempts).toBe(2)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('回滚 409 NOT_READY 与 500 失败保留原因并弹窗内提示，修改原因换幂等键、同内容重试复用键', async () => {
+  const rollbackCalls: Array<{ key: string | null; body: Record<string, unknown> }> = []
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/admin/documents/101/chunks') return Response.json({ items: [] })
+    if (url.pathname === '/api/v1/admin/documents/101/versions' && method === 'GET') {
+      return Response.json({
+        items: [versionOut({ id: 'v1', versionNo: 1, summary: '历史可用版本' })],
+        page: 1, pageSize: 20, total: 1,
+      })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101' && method === 'GET') {
+      return Response.json({
+        id: '101', title: '政策文档', deptId: '7', topicId: '3', uploadedBy: '2',
+        status: 'ready', publishStatus: 'draft', versionNo: 1, publishedVersionNo: null, revision: 6,
+        createdAt: '2026-12-20T10:00:00+08:00', updatedAt: '2026-12-22T11:00:00+08:00',
+        fileName: 'policy.pdf', fileType: 'pdf', fileSize: 1024, progress: 100, step: 'done',
+        errorCode: null, errorMsg: null,
+        policy: { validFrom: null, validTo: null, audiences: [], grades: [2024], campuses: ['松山湖'], supersedesId: null },
+        policyNo: null, sourceUrl: 'https://www.dgut.edu.cn/policy.pdf', issuedOn: '2026-08-20', chunkCount: 2,
+      })
+    }
+    if (url.pathname === '/api/v1/admin/documents/101/versions/diff' && method === 'GET') {
+      return Response.json(rollbackDiffPayload({ fromVersionNo: 1, toVersionNo: 1 }))
+    }
+    if (url.pathname === '/api/v1/admin/documents/101/versions/1/rollback' && method === 'POST') {
+      rollbackCalls.push({
+        key: new Headers(init?.headers).get('Idempotency-Key'),
+        body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+      })
+      if (rollbackCalls.length === 1) {
+        return Response.json({ code: 'NOT_READY', message: '目标修订原件不可用，无法恢复' }, { status: 409 })
+      }
+      if (rollbackCalls.length === 2) {
+        return Response.json({ code: 'INTERNAL', message: '服务器内部错误' }, { status: 500 })
+      }
+      return Response.json({
+        taskId: 'task-not-ready-retry', documentId: '101', versionNo: 2, sourceVersionNo: 1, status: 'pending',
+      }, { status: 202 })
+    }
+    throw new Error(`unexpected request ${method} ${url.pathname}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const router = makeRouter()
+  await router.push('/admin/docs/101')
+  const wrapper = mount(AdminDocDetailView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text().includes('版本历史'))?.trigger('click')
+    await flushPromises()
+    const targetRow = wrapper.findAll('.versions-panel tbody tr').find((row) => row.text().includes('历史可用版本'))
+    await targetRow?.findAll('button').find((button) => button.text().includes('恢复为新候选'))?.trigger('click')
+    await flushPromises()
+
+    const dialog = () => wrapper.get('[data-testid="rollback-dialog"]')
+    const reasonInput = () => dialog().get('textarea[aria-label="恢复原因"]')
+    await reasonInput().setValue('恢复缺失原件历史版本')
+    await dialog().get('[data-testid="rollback-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="rollback-dialog"]').exists()).toBe(true)
+    expect((reasonInput().element as HTMLTextAreaElement).value).toBe('恢复缺失原件历史版本')
+    expect(dialog().get('[data-testid="rollback-error"]').text()).toContain('NOT_READY')
+    expect(dialog().get('[data-testid="rollback-error"]').text()).toContain('目标修订原件不可用')
+
+    await reasonInput().setValue('已核实原件恢复情况，更换恢复原因')
+    await dialog().get('[data-testid="rollback-submit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="rollback-dialog"]').exists()).toBe(true)
+    expect((reasonInput().element as HTMLTextAreaElement).value).toBe('已核实原件恢复情况，更换恢复原因')
+    expect(dialog().get('[data-testid="rollback-error"]').text()).toContain('服务器内部错误')
+
+    await dialog().get('[data-testid="rollback-submit"]').trigger('click')
+    await flushPromises()
+    expect(rollbackCalls).toHaveLength(3)
+    expect(rollbackCalls[0]?.key).toMatch(/^[0-9a-f-]{36}$/)
+    expect(rollbackCalls[1]?.key).toBeTruthy()
+    expect(rollbackCalls[1]?.key).not.toBe(rollbackCalls[0]?.key)
+    expect(rollbackCalls[2]?.key).toBe(rollbackCalls[1]?.key)
+    expect(rollbackCalls[2]?.body).toEqual({ reason: '已核实原件恢复情况，更换恢复原因' })
+    expect(wrapper.find('[data-testid="rollback-dialog"]').exists()).toBe(false)
+    expect(document.body.textContent).toContain('task-not-ready-retry')
   } finally {
     wrapper.unmount()
   }

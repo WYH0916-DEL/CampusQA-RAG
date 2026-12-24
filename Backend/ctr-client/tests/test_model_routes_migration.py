@@ -392,6 +392,34 @@ async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> N
                 is False
             )
 
+        # D-26：仅 favorites 额外开放 DELETE 与列级 UPDATE(invalidated_at)，仍无 TRUNCATE。
+        assert (
+            await runtime.fetchval(
+                "SELECT has_table_privilege('campusqa_app', 'public.favorites', 'DELETE')"
+            )
+            is True
+        )
+        assert (
+            await runtime.fetchval(
+                "SELECT has_table_privilege('campusqa_app', 'public.favorites', 'TRUNCATE')"
+            )
+            is False
+        )
+        assert (
+            await runtime.fetchval(
+                "SELECT has_column_privilege('campusqa_app', 'public.favorites', "
+                "'invalidated_at', 'UPDATE')"
+            )
+            is True
+        )
+        assert (
+            await runtime.fetchval(
+                "SELECT has_column_privilege('campusqa_app', 'public.favorites', "
+                "'user_id', 'UPDATE')"
+            )
+            is False
+        )
+
         await asyncio.to_thread(run_alembic, migration_url, "downgrade", _OPERATION_REVISION)
         await _assert_schema(
             owner,

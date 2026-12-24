@@ -1,0 +1,1099 @@
+"""API-010 SSE 发问业务编排：受理、流式生成、终态原子提交与取消/断流收敛。"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from contextlib import aclosing
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Annotated, Any
+
+import anyio
+import httpx
+from campusqa_platform.db import normalize_database_url
+from campusqa_shared.llm.llm_errors import LlmConfigurationError, LlmError
+from campusqa_shared.llm.llm_router import LlmRouter
+from campusqa_shared.llm.llm_types import LlmStreamEvent, LlmStreamEventType
+from fastapi import Depends, Request
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from app.core.config import Settings, get_settings
+from app.core.errors import AppError
+from app.integrations.health_gate import ConsecutiveHealthGate, probe_routes_for_admission
+from app.integrations.route_resolver import (
+    build_model_attempts_trace,
+    resolve_runtime_routes,
+    serialize_model_attempts,
+)
+from app.modules.chat import ask_repository, repository
+from app.modules.chat.ask_schemas import (
+    SSE_DB_HEARTBEAT_TOUCH_SECONDS,
+    SSE_HEARTBEAT_INTERVAL_SECONDS,
+    STALE_STREAM_TIMEOUT_SECONDS,
+    AskRequest,
+)
+from app.modules.chat.repository import citation_from_row, make_auto_title
+from app.modules.chat.sse import (
+    SentenceBuffer,
+    encode_sse_comment,
+    encode_sse_event,
+    relabel_sentence,
+)
+from app.rag.turn.context import build_context_window
+from app.rag.turn.contracts import (
+    EmbeddingPort,
+    EvidenceCandidate,
+    Outcome,
+    PolicyJudgePort,
+    RagConfigSnapshot,
+    RerankPort,
+    SemanticFrame,
+)
+from app.rag.turn.embeddings import LocalHashEmbedding, tokenize_lexical
+from app.rag.turn.frame import (
+    DEFAULT_TOPIC_NAME,
+    FrameResolver,
+    classify_topic_name,
+    decide_clarification,
+    parse_raw_frame,
+)
+from app.rag.turn.generate import PROMPT_VERSION, build_prompt_messages
+from app.rag.turn.policy import BasicPolicyJudge, classify_scope_question
+from app.rag.turn.rerank import (
+    RerankDegradedFailure,
+    UnavailableReranker,
+    apply_rerank,
+)
+from app.rag.turn.retrieve import fulltext_search, rrf_fuse, vector_search
+from app.rag.turn.verify import GroundingVerifier, decide_final_outcome
+from app.schemas.common import BEIJING_TZ
+
+logger = logging.getLogger(__name__)
+
+NO_EVIDENCE_REPLY = (
+    "未在现行已发布的政策资料中找到足以支撑该问题的依据，建议补充对象或事项条件后再咨询。"
+)
+UNSUPPORTED_REPLY = (
+    "该问题涉及个人学业等私人信息查询，超出校园公开规则咨询范围，请前往对应校内业务系统查询。"
+)
+ERROR_LLM_MESSAGE = "模型生成服务暂不可用，本次回答未完成。"
+ERROR_TECH_MESSAGE = "问答服务依赖暂时异常，本次回答未完成，请稍后重试。"
+MODEL_UNAVAILABLE_MESSAGE = "模型生成服务暂不可用"
+
+
+class ActiveTurnRegistry:
+    """进程内活跃轮次取消信号与完成事件注册表（供断流与未来 API-011 复用）。"""
+
+    def __init__(self) -> None:
+        self._cancel_events: dict[int, asyncio.Event] = {}
+        self._done_events: dict[int, asyncio.Event] = {}
+
+    def register(self, assistant_id: int) -> asyncio.Event:
+        cancel_ev = asyncio.Event()
+        self._cancel_events[assistant_id] = cancel_ev
+        self._done_events[assistant_id] = asyncio.Event()
+        return cancel_ev
+
+    def done_event(self, assistant_id: int) -> asyncio.Event | None:
+        return self._done_events.get(assistant_id)
+
+    def request_cancel(self, assistant_id: int) -> bool:
+        ev = self._cancel_events.get(assistant_id)
+        if ev is None:
+            return False
+        ev.set()
+        return True
+
+    def complete(self, assistant_id: int) -> None:
+        done_ev = self._done_events.get(assistant_id)
+        if done_ev is not None:
+            done_ev.set()
+
+    def unregister(self, assistant_id: int) -> None:
+        self._cancel_events.pop(assistant_id, None)
+        self._done_events.pop(assistant_id, None)
+
+
+@dataclass(slots=True)
+class RegisteredTurn:
+    session_id: int
+    user_id: int
+    assistant_id: int
+    user_message_id: int
+    client_request_id: str
+    content: str
+    explicit_topic_id: int | None
+    as_of: date | None
+    clarifies_message_id: int | None
+    user_identity: str | None
+    router: LlmRouter
+    config_snapshot: RagConfigSnapshot
+
+
+@dataclass(slots=True)
+class _StreamState:
+    start_monotonic: float
+    last_touch_monotonic: float
+    verified_parts: list[str] = field(default_factory=list)
+    ordered_chunks: list[EvidenceCandidate] = field(default_factory=list)
+    chunk_rank_map: dict[int, int] = field(default_factory=dict)
+    first_token_ms: int | None = None
+    sent_unit_count: int = 0
+    blocked_count: int = 0
+    blocked_reasons: dict[str, int] = field(default_factory=dict)
+    verify_stage_emitted: bool = False
+    terminal_db_written: bool = False
+    finished_event: LlmStreamEvent | None = None
+    trace_parts: dict[str, Any] = field(default_factory=dict)
+
+
+def _opt_int(value: Any) -> int | None:
+    return int(value) if value is not None else None
+
+
+def _validation_error(field_name: str, msg: str) -> AppError:
+    return AppError(
+        422,
+        "VALIDATION_ERROR",
+        "请求参数校验失败",
+        [{"loc": ["body", field_name], "msg": msg, "type": "value_error"}],
+    )
+
+
+async def _close_router_quietly(router: Any) -> None:
+    close = getattr(router, "aclose", None)
+    if close is None:
+        return
+    try:
+        with anyio.CancelScope(shield=True):
+            async with asyncio.timeout(3.0):
+                await close()
+    except Exception:
+        logger.warning("chat ask router close failed")
+
+
+class RuntimeModelProvider:
+    """默认模型运行时端口：DB 路由解析 + 连续健康门准入 + LlmRouter 组装。"""
+
+    def __init__(
+        self,
+        settings: Settings,
+        health_gate: ConsecutiveHealthGate,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._settings = settings
+        self._health_gate = health_gate
+        self._transport = transport
+
+    async def acquire_router(self) -> tuple[LlmRouter | None, str | None]:
+        raw_dsn = normalize_database_url(self._settings.database_url.get_secret_value().strip())
+        if not raw_dsn.startswith(("postgresql://", "postgres://")):
+            raise AppError(503, "UNAVAILABLE", "会话服务暂不可用")
+        if raw_dsn.startswith("postgresql://"):
+            sa_url = "postgresql+asyncpg://" + raw_dsn[len("postgresql://") :]
+        else:
+            sa_url = "postgresql+asyncpg://" + raw_dsn[len("postgres://") :]
+
+        engine = create_async_engine(sa_url, poolclass=NullPool)
+        try:
+            async with AsyncSession(engine) as session:
+                resolution = await resolve_runtime_routes(session, settings=self._settings)
+        except LlmConfigurationError:
+            return None, "llm_config_unavailable"
+        except SQLAlchemyError:
+            raise AppError(503, "UNAVAILABLE", "会话服务暂不可用") from None
+        finally:
+            await engine.dispose()
+
+        admitted = [
+            r
+            for r in resolution.routes
+            if self._health_gate.admits_route(r, resolution.revisions.get(r.name))
+        ]
+        if not admitted:
+            # 仅在当前快照未准入时触发真实上游探测；已准入路由不在每次发问前重复探测拖慢首帧。
+            try:
+                await probe_routes_for_admission(
+                    resolution.routes,
+                    self._health_gate,
+                    revisions=resolution.revisions,
+                    timeout_seconds=self._settings.llm_self_check_timeout_seconds,
+                    connect_timeout_seconds=self._settings.llm_connect_timeout_seconds,
+                    transport=self._transport,
+                )
+            except (LlmError, RuntimeError):
+                logger.warning("chat ask health probe failed")
+            admitted = [
+                r
+                for r in resolution.routes
+                if self._health_gate.admits_route(r, resolution.revisions.get(r.name))
+            ]
+        if not admitted:
+            return None, "health_pending"
+
+        cfg = self._settings
+        return (
+            LlmRouter(
+                admitted,
+                connect_timeout=cfg.llm_connect_timeout_seconds,
+                read_timeout=cfg.llm_read_timeout_seconds,
+                max_retries=cfg.llm_max_retries,
+                retry_backoff=cfg.llm_retry_backoff_seconds,
+                default_max_tokens=cfg.llm_max_tokens,
+                transport=self._transport,
+            ),
+            None,
+        )
+
+
+async def _pull_next(
+    next_task: asyncio.Task[LlmStreamEvent],
+    cancel_task: asyncio.Task[bool],
+    timeout_seconds: float,
+) -> tuple[str, Any]:
+    """等待上游事件或取消信号，心跳超时后由调用方继续等待同一次拉取。"""
+
+    done, _ = await asyncio.wait(
+        {next_task, cancel_task}, timeout=timeout_seconds, return_when=asyncio.FIRST_COMPLETED
+    )
+    if cancel_task in done:
+        return "cancel", None
+    if next_task not in done:
+        return "heartbeat", None
+    try:
+        return "event", next_task.result()
+    except StopAsyncIteration:
+        return "eof", None
+
+
+class ChatAskService:
+    """API-010 业务服务：开流前短事务受理，流内模型生成与句级校验，终态一次原子提交。"""
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        model_provider: Any | None = None,
+        health_gate: ConsecutiveHealthGate | None = None,
+        llm_transport: httpx.AsyncBaseTransport | None = None,
+        embedding_port: EmbeddingPort | None = None,
+        rerank_port: RerankPort | None = None,
+        policy_judge: PolicyJudgePort | None = None,
+        registry: ActiveTurnRegistry | None = None,
+    ) -> None:
+        self._settings = settings
+        if model_provider is not None:
+            self._models = model_provider
+        else:
+            gate = health_gate or ConsecutiveHealthGate()
+            self._models = RuntimeModelProvider(settings, gate, transport=llm_transport)
+        self._embedder = embedding_port or LocalHashEmbedding()
+        self._reranker = rerank_port or UnavailableReranker()
+        self._policy_judge = policy_judge or BasicPolicyJudge()
+        self._registry = registry or ActiveTurnRegistry()
+        self._frame_resolver = FrameResolver()
+        self._verifier = GroundingVerifier()
+
+    async def register_turn(
+        self, *, session_id: int, user_id: int, data: AskRequest
+    ) -> RegisteredTurn:
+        """两段短事务受理：先锁内 404/去重/忙碌/引用校验，再事务外模型预检，最后复查插入。"""
+
+        # 第一段短事务（纯 DB，事务内零外部 HTTP）：先暴露正确的 404/409/422，保护 IDOR。
+        async with repository._chat_db(self._settings) as conn:
+            pre = await self._register_checks_and_optional_insert(
+                conn,
+                session_id=session_id,
+                user_id=user_id,
+                data=data,
+                do_insert=False,
+            )
+
+        # 模型预检放在 DB 事务外执行，避免持会话行锁做健康探测 HTTP 调用。
+        router, _reason = await self._models.acquire_router()
+        if router is None:
+            raise AppError(503, "LLM_UNAVAILABLE", MODEL_UNAVAILABLE_MESSAGE)
+        try:
+            async with repository._chat_db(self._settings) as conn:
+                rows = await self._register_checks_and_optional_insert(
+                    conn,
+                    session_id=session_id,
+                    user_id=user_id,
+                    data=data,
+                    do_insert=True,
+                )
+        except BaseException:
+            await _close_router_quietly(router)
+            raise
+
+        a_row = rows["a_row"]
+        return RegisteredTurn(
+            session_id=session_id,
+            user_id=user_id,
+            assistant_id=int(a_row["id"]),
+            user_message_id=int(rows["u_row"]["id"]),
+            client_request_id=data.client_request_id,
+            content=data.content,
+            explicit_topic_id=pre["explicit_tid"],
+            as_of=data.as_of,
+            clarifies_message_id=pre["clarifies_id"],
+            user_identity=pre["user_identity"],
+            router=router,
+            config_snapshot=pre["cfg_snap"],
+        )
+
+    async def _register_checks_and_optional_insert(
+        self,
+        conn: Any,
+        *,
+        session_id: int,
+        user_id: int,
+        data: AskRequest,
+        do_insert: bool,
+    ) -> dict[str, Any]:
+        locked = await repository.lock_owned_session(conn, session_id=session_id, user_id=user_id)
+        if locked is None:
+            raise AppError(404, "NOT_FOUND", "会话不存在")
+
+        cfg_snap = await ask_repository.load_rag_config_snapshot(conn)
+        user_identity = await ask_repository.load_user_identity(conn, user_id=user_id)
+
+        explicit_tid = int(data.topic_id) if data.topic_id is not None else None
+        if explicit_tid is not None:
+            topic_row = await ask_repository.get_enabled_topic(conn, topic_id=explicit_tid)
+            if topic_row is None:
+                raise _validation_error("topicId", "主题不存在或已停用")
+            tid = explicit_tid
+        else:
+            topic_name = classify_topic_name(data.content)
+            tid = await ask_repository.get_topic_id_by_name(conn, name=topic_name)
+            if tid is None:
+                tid = await ask_repository.get_topic_id_by_name(conn, name=DEFAULT_TOPIC_NAME)
+
+        clarifies_id = (
+            int(data.clarifies_message_id) if data.clarifies_message_id is not None else None
+        )
+        existing = await ask_repository.find_by_client_request(
+            conn, session_id=session_id, client_request_id=data.client_request_id
+        )
+        if existing is not None:
+            same = (
+                str(existing["content"]) == data.content
+                and _opt_int(existing["topic_id"]) == tid
+                and existing["as_of"] == data.as_of
+                and _opt_int(existing["clarifies_message_id"]) == clarifies_id
+            )
+            if same:
+                raise AppError(
+                    409,
+                    "DUPLICATE_REQUEST",
+                    "该提问已受理，请勿重复提交",
+                    {
+                        "messageId": str(existing["assistant_id"]),
+                        "status": str(existing["assistant_status"]),
+                    },
+                )
+            raise AppError(
+                409,
+                "IDEMPOTENCY_CONFLICT",
+                "该 clientRequestId 已用于不同提问内容",
+            )
+
+        streaming = await ask_repository.find_streaming_message(conn, session_id=session_id)
+        if streaming is not None:
+            age = float(streaming["age_seconds"])
+            if age >= STALE_STREAM_TIMEOUT_SECONDS:
+                await ask_repository.reap_stale_message(conn, message_id=int(streaming["id"]))
+            else:
+                raise AppError(
+                    409,
+                    "SESSION_BUSY",
+                    "会话正在生成其他回答，请等待原轮结束后再提问",
+                )
+
+        if clarifies_id is not None:
+            ok = await ask_repository.is_valid_clarify_target(
+                conn, session_id=session_id, target_id=clarifies_id
+            )
+            if not ok:
+                raise _validation_error(
+                    "clarifiesMessageId", "澄清目标必须是本会话已完成的澄清回答"
+                )
+
+        if not do_insert:
+            return {
+                "tid": tid,
+                "explicit_tid": explicit_tid,
+                "clarifies_id": clarifies_id,
+                "user_identity": user_identity,
+                "cfg_snap": cfg_snap,
+            }
+
+        raw_frame = parse_raw_frame(
+            content=data.content,
+            topic_id=tid,
+            explicit_topic_id=explicit_tid,
+            as_of=data.as_of,
+        )
+        max_seq = await ask_repository.get_max_seq_no(conn, session_id=session_id)
+        u_row = await ask_repository.insert_user_message(
+            conn,
+            session_id=session_id,
+            seq_no=max_seq + 1,
+            client_request_id=data.client_request_id,
+            content=data.content,
+            topic_id=tid,
+            as_of=data.as_of,
+            clarifies_message_id=clarifies_id,
+            frame=raw_frame.to_dict(),
+        )
+        a_row = await ask_repository.insert_assistant_placeholder(
+            conn,
+            session_id=session_id,
+            seq_no=max_seq + 2,
+            reply_to=int(u_row["id"]),
+        )
+        auto_title = make_auto_title(data.content) if max_seq == 0 else None
+        await repository.touch_session_for_turn(conn, session_id=session_id, auto_title=auto_title)
+        return {"u_row": u_row, "a_row": a_row}
+
+    def request_cancel_turn(self, assistant_id: int) -> bool:
+        """进程内取消加速信号（供断流与未来 API-011 调用）。"""
+
+        return self._registry.request_cancel(assistant_id)
+
+    async def cancel_by_client_request(
+        self, *, session_id: int, user_id: int, client_request_id: str
+    ) -> dict[str, Any] | None:
+        """内部取消协作方法（API-011 下期可直接包装为 HTTP 路由）。"""
+
+        async with repository._chat_db(self._settings) as conn:
+            locked = await repository.lock_owned_session(
+                conn, session_id=session_id, user_id=user_id
+            )
+            if locked is None:
+                return None
+            row = await ask_repository.find_by_client_request(
+                conn, session_id=session_id, client_request_id=client_request_id
+            )
+            if row is None or row["assistant_id"] is None:
+                return {"status": "not_found", "messageId": None}
+
+        aid = int(row["assistant_id"])
+        done_ev = self._registry.done_event(aid)
+        self._registry.request_cancel(aid)
+        if done_ev is not None:
+            try:
+                async with asyncio.timeout(3.0):
+                    await done_ev.wait()
+            except TimeoutError:
+                pass
+
+        async with repository._chat_db(self._settings) as conn:
+            # 若流生成器未及时完成收尾，这里兜底条件 UPDATE；已是终态则 UPDATE 0 行不覆盖。
+            await ask_repository.finalize_cancelled(
+                conn,
+                message_id=aid,
+                session_id=session_id,
+                content="",
+                latency_ms=0,
+                first_token_ms=None,
+                trace={"cancelReason": "user_cancel_fallback"},
+            )
+            status_val = await conn.fetchval(
+                "SELECT status FROM public.chat_messages WHERE id = $1", aid
+            )
+        return {"messageId": str(aid), "status": str(status_val)}
+
+    async def stream_turn(self, reg: RegisteredTurn, *, request_id: str) -> AsyncGenerator[bytes]:
+        cancel_event = self._registry.register(reg.assistant_id)
+        now = time.monotonic()
+        state = _StreamState(start_monotonic=now, last_touch_monotonic=now)
+        try:
+            async with aclosing(self._iterate_turn(reg, state, cancel_event, request_id)) as turn:
+                async for chunk in turn:
+                    yield chunk
+        except (asyncio.CancelledError, GeneratorExit):
+            raise
+        except Exception as exc:
+            logger.warning("chat ask unexpected stream failure type=%s", type(exc).__name__)
+            if not state.terminal_db_written:
+                async for frame in self._finalize_error_frames(
+                    reg,
+                    state,
+                    code="UNAVAILABLE",
+                    message=ERROR_TECH_MESSAGE,
+                    request_id=request_id,
+                    extra_trace={},
+                ):
+                    yield frame
+        finally:
+            self._registry.complete(reg.assistant_id)
+            if not state.terminal_db_written:
+                await self._shield_cancel_cleanup(reg, state)
+            await _close_router_quietly(reg.router)
+            self._registry.unregister(reg.assistant_id)
+
+    async def _iterate_turn(
+        self,
+        reg: RegisteredTurn,
+        state: _StreamState,
+        cancel_event: asyncio.Event,
+        request_id: str,
+    ) -> AsyncGenerator[bytes]:
+        config = reg.config_snapshot.config
+        yield encode_sse_event("stage", {"stage": "rewrite", "ts": int(time.time())})
+
+        async with repository._chat_db(
+            self._settings, isolation="repeatable read", readonly=True
+        ) as conn:
+            base_row = await ask_repository.load_base_frame_row(
+                conn,
+                session_id=reg.session_id,
+                current_assistant_id=reg.assistant_id,
+                clarifies_message_id=reg.clarifies_message_id,
+            )
+            context_rows = await ask_repository.load_recent_context_rows(
+                conn,
+                session_id=reg.session_id,
+                current_assistant_id=reg.assistant_id,
+                limit=max(config.context_turns * 2, 2),
+            )
+
+        base_frame = (
+            SemanticFrame.from_dict(base_row["frame_effective"])
+            if base_row is not None and base_row["frame_effective"] is not None
+            else None
+        )
+        effective_frame, rewritten_query = self._frame_resolver.resolve_turn(
+            content=reg.content,
+            explicit_topic_id=reg.explicit_topic_id,
+            effective_topic_id=reg.explicit_topic_id,
+            explicit_as_of=reg.as_of,
+            user_identity=reg.user_identity,
+            base_frame=base_frame,
+        )
+
+        context_window = build_context_window(context_rows, context_turns=config.context_turns)
+        state.trace_parts["context"] = {
+            "usedTurnSeqs": context_window.used_turn_seqs,
+            "droppedTurnSeqs": context_window.dropped_turn_seqs,
+            "rewrittenQuery": rewritten_query,
+            "baseAssistantMessageId": (str(base_row["id"]) if base_row is not None else None),
+            "contextTurns": config.context_turns,
+        }
+
+        scope_outcome = classify_scope_question(reg.content)
+        if scope_outcome == "unsupported":
+            async for frame in self._emit_controlled_token(state, UNSUPPORTED_REPLY):
+                yield frame
+            async for frame in self._finalize_done_frames(
+                reg, state, outcome=Outcome.UNSUPPORTED, choices=None, frame=effective_frame
+            ):
+                yield frame
+            return
+
+        yield encode_sse_event("stage", {"stage": "retrieve", "ts": int(time.time())})
+        effective_date = (
+            date.fromisoformat(effective_frame.as_of)
+            if effective_frame.as_of is not None
+            else datetime.now(BEIJING_TZ).date()
+        )
+
+        async def _vector_route() -> list[EvidenceCandidate]:
+            # 嵌入计算不占用 DB 连接，算完再开短只读事务查向量。
+            query_vec = await self._embedder.embed_query(rewritten_query)
+            async with repository._chat_db(
+                self._settings, isolation="repeatable read", readonly=True
+            ) as vconn:
+                return await vector_search(
+                    vconn,
+                    query_vector=query_vec,
+                    model_id=self._embedder.model_id,
+                    similarity_threshold=config.similarity_threshold,
+                    effective_date=effective_date,
+                    explicit_topic_id=reg.explicit_topic_id,
+                    audience=effective_frame.audience,
+                    grade=effective_frame.grade,
+                    campus=effective_frame.campus,
+                )
+
+        async def _fulltext_route() -> list[EvidenceCandidate]:
+            async with repository._chat_db(
+                self._settings, isolation="repeatable read", readonly=True
+            ) as fconn:
+                return await fulltext_search(
+                    fconn,
+                    query_text=rewritten_query,
+                    effective_date=effective_date,
+                    explicit_topic_id=reg.explicit_topic_id,
+                    audience=effective_frame.audience,
+                    grade=effective_frame.grade,
+                    campus=effective_frame.campus,
+                )
+
+        vec_res, ft_res = await asyncio.gather(
+            _vector_route(), _fulltext_route(), return_exceptions=True
+        )
+        for result in (vec_res, ft_res):
+            if isinstance(result, asyncio.CancelledError):
+                raise result
+
+        vec_ok = not isinstance(vec_res, BaseException)
+        ft_ok = not isinstance(ft_res, BaseException)
+        state.trace_parts["retrieval"] = {
+            "vectorCount": len(vec_res) if vec_ok and isinstance(vec_res, list) else 0,
+            "fulltextCount": len(ft_res) if ft_ok and isinstance(ft_res, list) else 0,
+            "vectorDegraded": not vec_ok,
+            "fulltextDegraded": not ft_ok,
+            "vectorErrorCategory": (
+                type(vec_res).__name__ if isinstance(vec_res, BaseException) else None
+            ),
+            "fulltextErrorCategory": (
+                type(ft_res).__name__ if isinstance(ft_res, BaseException) else None
+            ),
+            "embeddingModelId": self._embedder.model_id,
+        }
+        if not vec_ok and not ft_ok:
+            async for frame in self._finalize_error_frames(
+                reg,
+                state,
+                code="UNAVAILABLE",
+                message=ERROR_TECH_MESSAGE,
+                request_id=request_id,
+                extra_trace={},
+            ):
+                yield frame
+            return
+
+        vec_hits = vec_res if isinstance(vec_res, list) else []
+        ft_hits = ft_res if isinstance(ft_res, list) else []
+        fused_raw = rrf_fuse(vec_hits, ft_hits)
+        fused = [
+            c
+            for c in fused_raw
+            if self._policy_judge.check_policy_conditions(
+                meta={
+                    "audiences": c.audiences,
+                    "grades": c.grades,
+                    "campuses": c.campuses,
+                },
+                frame=effective_frame,
+                on_date=effective_date,
+            ).allowed
+        ]
+        state.trace_parts["retrieval"]["rrfTopCount"] = len(fused)
+
+        clarify_info = decide_clarification(effective_frame, fused)
+        if clarify_info is not None:
+            key, choices, text = clarify_info
+            if key not in effective_frame.pending:
+                effective_frame.pending.append(key)
+            async for frame in self._emit_controlled_token(state, text):
+                yield frame
+            async for frame in self._finalize_done_frames(
+                reg,
+                state,
+                outcome=Outcome.CLARIFY,
+                choices=choices,
+                frame=effective_frame,
+            ):
+                yield frame
+            return
+
+        if not fused:
+            async for frame in self._emit_controlled_token(state, NO_EVIDENCE_REPLY):
+                yield frame
+            async for frame in self._finalize_done_frames(
+                reg, state, outcome=Outcome.REFUSED, choices=None, frame=effective_frame
+            ):
+                yield frame
+            return
+
+        if config.rerank_enabled:
+            yield encode_sse_event("stage", {"stage": "rerank", "ts": int(time.time())})
+        try:
+            rr = await apply_rerank(
+                rewritten_query,
+                fused,
+                config=config,
+                reranker=self._reranker,
+            )
+        except RerankDegradedFailure as exc:
+            state.trace_parts["rerank"] = {
+                "degraded": True,
+                "rerankSkippedDueToError": True,
+                "reason": exc.reason,
+            }
+            async for frame in self._finalize_error_frames(
+                reg,
+                state,
+                code="UNAVAILABLE",
+                message=ERROR_TECH_MESSAGE,
+                request_id=request_id,
+                extra_trace={},
+            ):
+                yield frame
+            return
+
+        state.trace_parts["rerank"] = {
+            "degraded": rr.degraded,
+            "rerankSkippedDueToError": rr.rerank_skipped_due_to_error,
+            "rerankSkippedByConfig": rr.rerank_skipped_by_config,
+            "scoreSource": rr.score_source,
+            "selectedCount": len(rr.candidates),
+        }
+        if not rr.candidates:
+            async for frame in self._emit_controlled_token(state, NO_EVIDENCE_REPLY):
+                yield frame
+            async for frame in self._finalize_done_frames(
+                reg, state, outcome=Outcome.REFUSED, choices=None, frame=effective_frame
+            ):
+                yield frame
+            return
+
+        yield encode_sse_event("stage", {"stage": "generate", "ts": int(time.time())})
+        messages = build_prompt_messages(
+            question=reg.content,
+            frame=effective_frame,
+            evidence=rr.candidates,
+            context_turns=context_window.turns,
+        )
+        buffer = SentenceBuffer()
+        stream_gen = reg.router.stream_events(
+            messages=messages,
+            temperature=config.temperature,
+            request_id=request_id,
+        )
+        stream_error: LlmError | None = None
+        cancel_reason: str | None = None
+        next_task = asyncio.create_task(anext(stream_gen))
+        cancel_task = asyncio.create_task(cancel_event.wait())
+        try:
+            while True:
+                kind, payload = await _pull_next(
+                    next_task, cancel_task, SSE_HEARTBEAT_INTERVAL_SECONDS
+                )
+                if kind == "heartbeat":
+                    yield encode_sse_comment(f"ping {int(time.time())}")
+                    now_mono = time.monotonic()
+                    if now_mono - state.last_touch_monotonic >= SSE_DB_HEARTBEAT_TOUCH_SECONDS:
+                        await self._touch_heartbeat(reg.assistant_id, state)
+                        state.last_touch_monotonic = now_mono
+                    continue
+                if kind == "cancel":
+                    cancel_reason = "user_cancel"
+                    break
+                if kind == "eof":
+                    break
+
+                ev: LlmStreamEvent = payload
+                if ev.type is LlmStreamEventType.FINISHED:
+                    state.finished_event = ev
+                    units = buffer.flush()
+                else:
+                    units = buffer.feed(ev.delta)
+
+                if units and not state.verify_stage_emitted:
+                    state.verify_stage_emitted = True
+                    yield encode_sse_event("stage", {"stage": "verify", "ts": int(time.time())})
+                for unit in units:
+                    if cancel_event.is_set():
+                        break
+                    token_frame = self._verify_one_unit(state, unit, rr.candidates)
+                    if token_frame is not None:
+                        yield token_frame
+                if cancel_event.is_set():
+                    cancel_reason = "user_cancel"
+                    break
+                if ev.type is LlmStreamEventType.FINISHED:
+                    break
+                next_task = asyncio.create_task(anext(stream_gen))
+        except LlmError as exc:
+            if cancel_event.is_set():
+                cancel_reason = "cancel_during_error"
+            else:
+                stream_error = exc
+        finally:
+            for task in (next_task, cancel_task):
+                if not task.done():
+                    task.cancel()
+            with anyio.CancelScope(shield=True):
+                await asyncio.gather(next_task, cancel_task, return_exceptions=True)
+                aclose_gen = getattr(stream_gen, "aclose", None)
+                if aclose_gen is not None:
+                    try:
+                        async with asyncio.timeout(3.0):
+                            await aclose_gen()
+                    except Exception:
+                        pass
+
+        if cancel_reason is not None:
+            await self._commit_cancelled(reg, state, reason=cancel_reason)
+            return
+
+        if stream_error is not None:
+            attempts_trace = build_model_attempts_trace(stream_error.attempts or ())
+            async for frame in self._finalize_error_frames(
+                reg,
+                state,
+                code="LLM_UNAVAILABLE",
+                message=ERROR_LLM_MESSAGE,
+                request_id=request_id,
+                extra_trace=attempts_trace,
+            ):
+                yield frame
+            return
+
+        outcome = decide_final_outcome(
+            emitted_sentence_count=state.sent_unit_count,
+            used_citation_count=len(state.ordered_chunks),
+            blocked_sentence_count=state.blocked_count,
+        )
+        if outcome is Outcome.REFUSED and not state.verified_parts:
+            async for frame in self._emit_controlled_token(state, NO_EVIDENCE_REPLY):
+                yield frame
+            outcome = Outcome.REFUSED
+
+        async for frame in self._finalize_done_frames(
+            reg, state, outcome=outcome, choices=None, frame=effective_frame
+        ):
+            yield frame
+
+    async def _emit_controlled_token(self, state: _StreamState, text: str) -> AsyncIterator[bytes]:
+        now_mono = time.monotonic()
+        if state.first_token_ms is None:
+            state.first_token_ms = max(0, int((now_mono - state.start_monotonic) * 1000))
+        state.verified_parts.append(text)
+        yield encode_sse_event("token", {"delta": text})
+
+    def _verify_one_unit(
+        self,
+        state: _StreamState,
+        unit: str,
+        evidence: Sequence[EvidenceCandidate],
+    ) -> bytes | None:
+        ver = self._verifier.verify_unit(unit, evidence)
+        if not ver.ok:
+            state.blocked_count += 1
+            state.blocked_reasons[ver.reason] = state.blocked_reasons.get(ver.reason, 0) + 1
+            return None
+
+        def _rank_of(evidence_idx: int) -> int:
+            cand = evidence[evidence_idx - 1]
+            cid = cand.chunk_id
+            if cid not in state.chunk_rank_map:
+                state.ordered_chunks.append(cand)
+                state.chunk_rank_map[cid] = len(state.ordered_chunks)
+            return state.chunk_rank_map[cid]
+
+        final_sentence = relabel_sentence(unit, _rank_of)
+        now_mono = time.monotonic()
+        if state.first_token_ms is None:
+            state.first_token_ms = max(0, int((now_mono - state.start_monotonic) * 1000))
+        state.verified_parts.append(final_sentence)
+        state.sent_unit_count += 1
+        return encode_sse_event("token", {"delta": final_sentence})
+
+    async def _touch_heartbeat(self, assistant_id: int, state: _StreamState) -> None:
+        elapsed_ms = max(0, int((time.monotonic() - state.start_monotonic) * 1000))
+        try:
+            async with repository._chat_db(self._settings) as conn:
+                await ask_repository.touch_streaming_latency(
+                    conn, message_id=assistant_id, latency_ms=elapsed_ms
+                )
+        except AppError as exc:
+            logger.warning("chat ask heartbeat touch failed status=%s", exc.status_code)
+
+    def _build_trace(
+        self, state: _StreamState, reg: RegisteredTurn, extra: dict[str, Any]
+    ) -> dict[str, Any]:
+        finish = state.finished_event
+        if finish is not None:
+            attempts = finish.attempts
+            upstream_usage = {
+                "promptTokens": finish.usage.prompt_tokens if finish.usage else None,
+                "completionTokens": (finish.usage.completion_tokens if finish.usage else None),
+                "totalTokens": finish.usage.total_tokens if finish.usage else None,
+            }
+        else:
+            attempts = ()
+            upstream_usage = {}
+        trace: dict[str, Any] = {
+            "promptVersion": PROMPT_VERSION,
+            "configVersionNo": reg.config_snapshot.version_no,
+            "configSource": reg.config_snapshot.source,
+            "configSnapshot": reg.config_snapshot.config.model_dump(by_alias=True),
+            "verify": {
+                "passedCount": state.sent_unit_count,
+                "blockedCount": state.blocked_count,
+                "blockedReasons": dict(state.blocked_reasons),
+            },
+            "upstreamUsage": upstream_usage,
+        }
+        trace.update(state.trace_parts)
+        for key, val in extra.items():
+            if key == "modelAttempts":
+                trace[key] = val
+            else:
+                trace[key] = val
+        trace.setdefault("modelAttempts", serialize_model_attempts(attempts))
+        return trace
+
+    async def _finalize_done_frames(
+        self,
+        reg: RegisteredTurn,
+        state: _StreamState,
+        *,
+        outcome: Outcome,
+        choices: list[str] | None,
+        frame: SemanticFrame,
+    ) -> AsyncIterator[bytes]:
+        content = "".join(state.verified_parts)
+        if outcome in (Outcome.ANSWERED, Outcome.PARTIAL) and (
+            not content.strip() or not state.ordered_chunks
+        ):
+            outcome = Outcome.REFUSED
+        latency_ms = max(0, int((time.monotonic() - state.start_monotonic) * 1000))
+        token_count = len(tokenize_lexical(content)) if content.strip() else 0
+        frame_effective = frame.to_dict(with_rule_version=True)
+        trace = self._build_trace(state, reg, {})
+        trace["frame_effective"] = frame_effective
+        trace["clarifyRuleVersion"] = frame_effective["clarifyRuleVersion"]
+
+        citation_rows: list[Any] = []
+        done_row: Any = None
+        async with repository._chat_db(self._settings) as conn:
+            await ask_repository.lock_session_row_by_id(conn, session_id=reg.session_id)
+            done_row = await ask_repository.finalize_done(
+                conn,
+                message_id=reg.assistant_id,
+                session_id=reg.session_id,
+                content=content,
+                outcome=outcome.value,
+                latency_ms=latency_ms,
+                first_token_ms=state.first_token_ms,
+                trace=trace,
+                frame_effective=frame_effective,
+            )
+            if done_row is not None and outcome in (Outcome.ANSWERED, Outcome.PARTIAL):
+                for rank, chunk in enumerate(state.ordered_chunks, start=1):
+                    row = await ask_repository.insert_citation(
+                        conn,
+                        message_id=reg.assistant_id,
+                        chunk_id=chunk.chunk_id,
+                        document_id=chunk.document_id,
+                        version_no=chunk.version_no,
+                        doc_title=chunk.doc_title,
+                        section_title=chunk.section_title,
+                        page_no=chunk.page_no,
+                        page_end=chunk.page_end,
+                        excerpt=chunk.excerpt(),
+                        rank=rank,
+                        score=chunk.rerank_score,
+                    )
+                    citation_rows.append(row)
+
+        # 关键：先退出事务完成 COMMIT，再置位并下发 citation / done，绝不在事务内 yield。
+        state.terminal_db_written = True
+        if done_row is None:
+            return
+
+        for row in citation_rows:
+            payload = citation_from_row(row).model_dump(mode="json", by_alias=True)
+            yield encode_sse_event("citation", payload)
+
+        done_payload: dict[str, Any] = {
+            "messageId": str(reg.assistant_id),
+            "outcome": outcome.value,
+            "latencyMs": latency_ms,
+            "tokenCount": token_count,
+        }
+        if outcome is Outcome.CLARIFY and choices:
+            done_payload["choices"] = list(choices)
+        yield encode_sse_event("done", done_payload)
+
+    async def _finalize_error_frames(
+        self,
+        reg: RegisteredTurn,
+        state: _StreamState,
+        *,
+        code: str,
+        message: str,
+        request_id: str,
+        extra_trace: dict[str, Any],
+    ) -> AsyncIterator[bytes]:
+        latency_ms = max(0, int((time.monotonic() - state.start_monotonic) * 1000))
+        trace = self._build_trace(state, reg, extra_trace)
+        trace["partialContent"] = bool(state.verified_parts)
+        async with repository._chat_db(self._settings) as conn:
+            ok = await ask_repository.finalize_error(
+                conn,
+                message_id=reg.assistant_id,
+                session_id=reg.session_id,
+                content="".join(state.verified_parts),
+                error_code=code,
+                latency_ms=latency_ms,
+                first_token_ms=state.first_token_ms,
+                trace=trace,
+            )
+        state.terminal_db_written = True
+        if not ok:
+            return
+        yield encode_sse_event(
+            "error",
+            {
+                "code": code,
+                "message": message,
+                "requestId": request_id,
+                "messageId": str(reg.assistant_id),
+            },
+        )
+
+    async def _commit_cancelled(
+        self, reg: RegisteredTurn, state: _StreamState, *, reason: str
+    ) -> None:
+        latency_ms = max(0, int((time.monotonic() - state.start_monotonic) * 1000))
+        trace = self._build_trace(state, reg, {"cancelReason": reason})
+        async with repository._chat_db(self._settings) as conn:
+            await ask_repository.finalize_cancelled(
+                conn,
+                message_id=reg.assistant_id,
+                session_id=reg.session_id,
+                content="".join(state.verified_parts),
+                latency_ms=latency_ms,
+                first_token_ms=state.first_token_ms,
+                trace=trace,
+            )
+        state.terminal_db_written = True
+
+    async def _shield_cancel_cleanup(self, reg: RegisteredTurn, state: _StreamState) -> None:
+        try:
+            with anyio.CancelScope(shield=True):
+                async with asyncio.timeout(5.0):
+                    await self._commit_cancelled(reg, state, reason="client_disconnect")
+        except Exception:
+            logger.warning("chat ask disconnect cancel cleanup timed out/failed")
+
+
+def get_chat_ask_service(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ChatAskService:
+    """FastAPI 依赖：提供共享健康门与活跃轮次注册表的 ChatAskService。"""
+
+    gate = getattr(request.app.state, "llm_health_gate", None)
+    if gate is None:
+        gate = ConsecutiveHealthGate()
+        request.app.state.llm_health_gate = gate
+    registry = getattr(request.app.state, "chat_active_turns", None)
+    if registry is None:
+        registry = ActiveTurnRegistry()
+        request.app.state.chat_active_turns = registry
+    return ChatAskService(settings, health_gate=gate, registry=registry)

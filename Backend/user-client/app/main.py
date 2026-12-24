@@ -18,8 +18,10 @@ from app.core.errors import register_exception_handlers
 from app.core.middleware import RequestIdMiddleware
 from app.modules.auth.router import AUTH_ENDPOINT_IDS
 from app.modules.auth.router import router as auth_router
-from app.modules.chat.router import CHAT_SESSION_ENDPOINT_IDS
+from app.modules.chat.router import CHAT_SESSION_ENDPOINT_IDS, CHAT_STREAM_ENDPOINT_IDS
 from app.modules.chat.router import router as chat_router
+from app.modules.favorites.router import FAVORITES_ENDPOINT_IDS
+from app.modules.favorites.router import router as favorites_router
 from app.modules.feedback.router import FEEDBACK_ENDPOINT_IDS
 from app.modules.feedback.router import router as feedback_router
 from app.modules.knowledge.router import IMPLEMENTED_USER_ENDPOINT_IDS
@@ -41,8 +43,9 @@ def create_app() -> FastAPI:
         version="0.1.0",
         description=(
             "CampusQA-RAG 用户端 API。已登记 31 项契约；登录、退出、当前账号与就绪探测已接入"
-            "统一认证基础设施；API-005～009（会话管理与历史消息）已挂载真实 PostgreSQL 实现"
-            "（CSV 仍 TODO）；API-025、API-027 已接入真实 PostgreSQL 仓储"
+            "统一认证基础设施；API-005～010（会话管理、历史消息与 SSE 发问）"
+            "已挂载真实 PostgreSQL 实现"
+            "（CSV 仍 TODO）；API-025～027 已接入真实 PostgreSQL 仓储"
             "（未配置数据库或连接失败返回 503 UNAVAILABLE）；"
             "其余未实现业务接口为 TODO，调用返回 501 NOT_IMPLEMENTED，不返回伪造的业务数据。"
         ),
@@ -74,8 +77,8 @@ def create_app() -> FastAPI:
             "openapi": "/openapi.json",
             "liveness": "/livez",
             "note": (
-                "认证、就绪接口与模型路由管理已接入；API-005～009 会话管理与历史消息已挂载"
-                "真实实现（仍 TODO）；API-025、API-027 已接真实 DB 仓储；"
+                "认证与就绪接口已接入；API-005～010 会话管理、历史消息与 SSE 发问已挂载"
+                "真实实现（仍 TODO）；API-025～027 已接真实 DB 仓储；"
                 "其余未实现业务接口为 TODO。"
             ),
         }
@@ -112,6 +115,7 @@ def create_app() -> FastAPI:
     app.include_router(chat_router, prefix=prefix)
     app.include_router(knowledge_router, prefix=settings.api_v1_prefix)
     app.include_router(feedback_router, prefix=prefix)
+    app.include_router(favorites_router, prefix=prefix)
     register_contract_routes(
         app,
         ENDPOINTS,
@@ -119,8 +123,10 @@ def create_app() -> FastAPI:
         public_ids=PUBLIC_USER_ENDPOINT_IDS,
         skip_ids=AUTH_ENDPOINT_IDS
         | CHAT_SESSION_ENDPOINT_IDS
+        | CHAT_STREAM_ENDPOINT_IDS
         | IMPLEMENTED_USER_ENDPOINT_IDS
         | FEEDBACK_ENDPOINT_IDS
+        | FAVORITES_ENDPOINT_IDS
         | {"API-001"},
     )
     return app
