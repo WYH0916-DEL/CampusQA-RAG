@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 import time
 import zipfile
@@ -30,7 +31,7 @@ _JTI = uuid4()
 _MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
-def _docx(prefix: str = "") -> bytes:
+def _docx(prefix: str = "", count: int = 29) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr(
@@ -40,7 +41,7 @@ def _docx(prefix: str = "") -> bytes:
                 "<w:body>"
                 + "".join(
                     f"<w:p><w:r><w:t>{prefix}第{i}条 本科生缓考与奖学金申请说明。</w:t></w:r></w:p>"
-                    for i in range(1, 30)
+                    for i in range(1, count + 1)
                 )
                 + "</w:body></w:document>"
             ),
@@ -161,6 +162,98 @@ def _force_processing(actor_id: int, path: str, key: str) -> None:
             await connection.close()
 
     asyncio.run(run())
+
+
+def _owner_execute(sql: str, *args: object) -> None:
+    async def run() -> None:
+        connection = await asyncpg.connect(
+            normalize_database_url(os.environ["A08_CTR_DATABASE_URL"]), timeout=10
+        )
+        try:
+            await connection.execute(sql, *args)
+        finally:
+            await connection.close()
+
+    asyncio.run(run())
+
+
+def _owner_fetch(sql: str, *args: object) -> list[dict]:
+    async def run() -> list[dict]:
+        connection = await asyncpg.connect(
+            normalize_database_url(os.environ["A08_CTR_DATABASE_URL"]), timeout=10
+        )
+        try:
+            rows = await connection.fetch(sql, *args)
+            return [dict(row.items()) for row in rows]
+        finally:
+            await connection.close()
+
+    return asyncio.run(run())
+
+
+def _chunk_full_rows(document_id: str, version_no: int) -> list[dict]:
+    rows = _owner_fetch(
+        "SELECT chunk_index, section_title, page_no, page_end, char_start, char_end, "
+        "content, source_text, search_text, token_count, revision, "
+        "embedding::text AS embedding_text, embedding_model, "
+        "CAST(source_locator AS text) AS locator_text, edit_reason "
+        "FROM public.chunks WHERE document_id=$1 AND version_no=$2 "
+        "AND NOT is_deleted ORDER BY chunk_index ASC",
+        int(document_id),
+        version_no,
+    )
+    return [
+        {
+            "chunkIndex": row["chunk_index"],
+            "sectionTitle": row["section_title"],
+            "pageStart": row["page_no"],
+            "pageEnd": row["page_end"],
+            "charStart": row["char_start"],
+            "charEnd": row["char_end"],
+            "content": row["content"],
+            "sourceText": row["source_text"],
+            "searchText": row["search_text"],
+            "tokenCount": row["token_count"],
+            "embedding": row["embedding_text"],
+            "embeddingModel": row["embedding_model"],
+            "sourceLocator": (
+                json.loads(row["locator_text"]) if row["locator_text"] else None
+            ),
+            "editReason": row["edit_reason"],
+        }
+        for row in rows
+    ]
+
+
+def _publish_ready_version(
+    client: TestClient,
+    document_id: str,
+    version_no: int,
+    auth: dict[str, str],
+    title: str | None = None,
+) -> dict:
+    doc = _ready_detail(client, document_id, auth)
+    assert doc["versionNo"] == version_no and doc["status"] == "ready"
+    revision = doc["revision"]
+    if title is not None:
+        patched = client.patch(
+            f"/api/v1/admin/documents/{document_id}",
+            json={"title": title},
+            headers={**auth, "If-Match": str(revision)},
+        )
+        assert patched.status_code == 200, patched.text
+        revision = patched.json()["revision"]
+    published = client.post(
+        f"/api/v1/admin/documents/{document_id}/publish",
+        json={"versionNo": version_no},
+        headers={
+            **auth,
+            "If-Match": str(revision),
+            "Idempotency-Key": str(uuid4()),
+        },
+    )
+    assert published.status_code == 200, published.text
+    return published.json()
 
 
 @pytest.fixture
@@ -647,7 +740,7 @@ def test_version_diff_and_rollback_creates_new_candidate_without_rewriting_histo
     assert diff["fromVersionNo"] == 1 and diff["toVersionNo"] == 2
     assert diff["added"] == [] and diff["removed"] == []
     assert len(diff["changed"]) >= 1
-    assert set(diff["changed"][0]) == {"chunkIndex", "from", "to"}
+    assert set(diff["changed"][0]) == {"chunkIndex", "from", "to", "changedFields"}
     assert set(diff["changed"][0]["from"]) == {
         "id",
         "chunkIndex",
@@ -758,3 +851,530 @@ def test_version_diff_and_rollback_creates_new_candidate_without_rewriting_histo
     final_candidate = _ready_detail(client, document_id, auth)
     assert final_candidate["versionNo"] == 4 and final_candidate["status"] == "ready"
     assert _published_title(document_id) == "版本一"
+
+
+def test_rollback_preserves_human_edited_chunks_snapshot_through_worker(
+    documents_client: tuple[TestClient, dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, auth = documents_client
+    upload_url = "/api/v1/admin/documents/upload"
+    accepted = _post(
+        client,
+        upload_url,
+        auth,
+        key=str(uuid4()),
+        files=[("files", ("policy.docx", _docx(count=120), _MIME))],
+        data={"deptId": "1", "topicId": "1"},
+    )
+    assert accepted.status_code == 202, accepted.text
+    document_id = accepted.json()["items"][0]["documentId"]
+    doc = _ready_detail(client, document_id, auth)
+    metadata = {
+        "title": "人工校对历史版",
+        "policy": {
+            "validFrom": "2026-01-01",
+            "validTo": "2028-12-31",
+            "audiences": ["undergraduate"],
+            "grades": [2025],
+            "campuses": ["松山湖"],
+        },
+        "sourceUrl": "https://www.dgut.edu.cn/policy/manual-v1",
+        "issuedOn": "2026-01-15",
+    }
+    patched = client.patch(
+        f"/api/v1/admin/documents/{document_id}",
+        json=metadata,
+        headers={**auth, "If-Match": str(doc["revision"])},
+    )
+    assert patched.status_code == 200, patched.text
+
+    chunks_url = f"/api/v1/admin/documents/{document_id}/chunks?page=1&pageSize=100"
+    listed = client.get(chunks_url, headers=auth).json()
+    original_count = int(listed["total"])
+    assert original_count >= 2
+
+    # 1) 真实 API 合并前两块（块数 -1）
+    merged = _post(
+        client,
+        "/api/v1/admin/chunks/merge",
+        auth,
+        key=str(uuid4()),
+        json={
+            "chunkIds": [listed["items"][0]["id"], listed["items"][1]["id"]],
+            "revision": listed["revision"],
+            "reason": "人工合并相邻条款",
+        },
+    )
+    assert merged.status_code == 200, merged.text
+    after_merge = client.get(chunks_url, headers=auth).json()
+    assert after_merge["total"] == original_count - 1
+
+    # 2) 真实 PATCH 修改合并块正文与章节名
+    first_chunk = after_merge["items"][0]
+    edited = client.patch(
+        f"/api/v1/admin/chunks/{first_chunk['id']}",
+        json={
+            "content": first_chunk["content"] + "（人工校订定稿）",
+            "sectionTitle": "人工校订定稿章节",
+            "reason": "对照原件人工校订",
+        },
+        headers={**auth, "If-Match": str(first_chunk["revision"])},
+    )
+    assert edited.status_code == 200, edited.text
+
+    # 3) 真实 API 拆分另一块（块数 +1）
+    after_edit = client.get(chunks_url, headers=auth).json()
+    split_source = next(
+        item
+        for item in reversed(after_edit["items"])
+        if len(str(item["content"])) > 10
+        and int(item["charStart"]) + 4 < int(item["charEnd"])
+    )
+    split = _post(
+        client,
+        f"/api/v1/admin/chunks/{split_source['id']}/split",
+        auth,
+        key=str(uuid4()),
+        json={
+            "offset": 4,
+            "revision": after_edit["revision"],
+            "reason": "人工拆分长段",
+        },
+    )
+    assert split.status_code == 200, split.text
+
+    # 4) 真实 DELETE 删除末尾块并重编号（净块数为 original_count - 1）
+    before_delete = client.get(chunks_url, headers=auth).json()
+    last_chunk = before_delete["items"][-1]
+    deleted = client.delete(
+        f"/api/v1/admin/chunks/{last_chunk['id']}",
+        headers={**auth, "If-Match": str(last_chunk["revision"])},
+    )
+    assert deleted.status_code == 204, deleted.text
+    calibrated = client.get(chunks_url, headers=auth).json()
+    assert calibrated["total"] == original_count - 1
+    assert [item["chunkIndex"] for item in calibrated["items"]] == list(
+        range(1, original_count)
+    )
+
+    # 5) 通过 SQL 校准页码与字符偏移定位（模拟位置校对）与 source_locator
+    position_target = calibrated["items"][1]
+    _owner_execute(
+        "UPDATE public.chunks SET page_no=3, page_end=5, char_start=42, char_end=58, "
+        "source_locator=$2::jsonb WHERE id=$1",
+        int(position_target["id"]),
+        json.dumps(
+            [{"pageNo": 3, "charStart": 42, "charEnd": 58, "humanVerified": True}],
+            ensure_ascii=False,
+        ),
+    )
+
+    _publish_ready_version(client, document_id, 1, auth)
+    source_v1_snapshot = _chunk_full_rows(document_id, 1)
+    assert len(source_v1_snapshot) == original_count - 1
+    assert any(row["sectionTitle"] == "人工校订定稿章节" for row in source_v1_snapshot)
+    assert any(row["pageEnd"] == 5 for row in source_v1_snapshot)
+    assert any("人工校订定稿" in row["content"] for row in source_v1_snapshot)
+
+    # 发布另一个线上 v2，使人工校对的 v1 成为历史版本
+    second = client.post(
+        f"/api/v1/admin/documents/{document_id}/versions",
+        headers={
+            **auth,
+            "Idempotency-Key": str(uuid4()),
+            "If-Match": str(
+                client.get(f"/api/v1/admin/documents/{document_id}", headers=auth).json()[
+                    "revision"
+                ]
+            ),
+        },
+        files={"file": ("online-v2.docx", _docx("线上第二版"), _MIME)},
+        data={"summary": "线上第二版"},
+    )
+    assert second.status_code == 202, second.text
+    _publish_ready_version(client, document_id, 2, auth, title="线上第二版标题")
+    assert _published_title(document_id) == "线上第二版标题"
+
+    reparse_calls: list[str] = []
+
+    def forbid_reparse(file_type: str, data: bytes) -> object:
+        reparse_calls.append(file_type)
+        raise AssertionError("回滚候选不得重新解析原件覆盖快照块")
+
+    monkeypatch.setattr(service, "parse_document", forbid_reparse)
+
+    current_doc = client.get(f"/api/v1/admin/documents/{document_id}", headers=auth).json()
+    rolled = client.post(
+        f"/api/v1/admin/documents/{document_id}/versions/1/rollback",
+        json={"reason": "恢复人工校对后的 v1 块快照"},
+        headers={
+            **auth,
+            "If-Match": str(current_doc["revision"]),
+            "Idempotency-Key": str(uuid4()),
+        },
+    )
+    assert rolled.status_code == 202, rolled.text
+    task = rolled.json()
+    assert task["versionNo"] == 3 and task["sourceVersionNo"] == 1
+    assert task["status"] == "pending"
+    assert _published_title(document_id) == "线上第二版标题"
+
+    # 直接驱动真实 Worker 任务函数（后台 Worker 并发由 run_id/SKIP LOCKED 护栏保护）
+    deadline = time.monotonic() + 15
+    candidate_detail: dict = {}
+    while time.monotonic() < deadline:
+        asyncio.run(service.process_next_pending_document())
+        candidate_detail = client.get(
+            f"/api/v1/admin/documents/{document_id}", headers=auth
+        ).json()
+        if candidate_detail["versionNo"] == 3 and candidate_detail["status"] in {
+            "ready",
+            "failed",
+        }:
+            break
+        time.sleep(0.05)
+    assert candidate_detail.get("status") == "ready", candidate_detail
+    assert candidate_detail["versionNo"] == 3 and candidate_detail["publishedVersionNo"] == 2
+    assert reparse_calls == []
+
+    rolled_chunks = _chunk_full_rows(document_id, 3)
+    assert rolled_chunks == source_v1_snapshot
+    assert _chunk_full_rows(document_id, 1) == source_v1_snapshot
+    api_chunks = client.get(
+        f"/api/v1/admin/documents/{document_id}/chunks?versionNo=3&page=1&pageSize=100",
+        headers=auth,
+    ).json()
+    assert api_chunks["total"] == len(source_v1_snapshot)
+    assert [item["content"] for item in api_chunks["items"]] == [
+        row["content"] for row in source_v1_snapshot
+    ]
+    api_positions = [
+        (item["pageStart"], item["pageEnd"], item["charStart"], item["charEnd"])
+        for item in api_chunks["items"]
+    ]
+    expected_positions = [
+        (row["pageStart"], row["pageEnd"], row["charStart"], row["charEnd"])
+        for row in source_v1_snapshot
+    ]
+    assert api_positions == expected_positions
+    # 新候选 ready 仍未直接发布，线上仍是 v2；另行发布后切到含人工校对块的新候选。
+    assert _published_title(document_id) == "线上第二版标题"
+    fresh_doc = client.get(f"/api/v1/admin/documents/{document_id}", headers=auth).json()
+    publish_rollback = client.post(
+        f"/api/v1/admin/documents/{document_id}/publish",
+        json={"versionNo": 3},
+        headers={
+            **auth,
+            "If-Match": str(fresh_doc["revision"]),
+            "Idempotency-Key": str(uuid4()),
+        },
+    )
+    assert publish_rollback.status_code == 200, publish_rollback.text
+    assert _published_title(document_id) == "人工校对历史版"
+    assert _chunk_full_rows(document_id, 3) == source_v1_snapshot
+
+
+def test_rollback_rejects_incomplete_chunk_assets_without_new_candidate(
+    documents_client: tuple[TestClient, dict[str, str]],
+) -> None:
+    client, auth = documents_client
+    accepted = _post(
+        client,
+        "/api/v1/admin/documents/upload",
+        auth,
+        key=str(uuid4()),
+        files=[("files", ("policy.docx", _docx(), _MIME))],
+        data={"deptId": "1", "topicId": "1"},
+    )
+    assert accepted.status_code == 202, accepted.text
+    document_id = accepted.json()["items"][0]["documentId"]
+    _ready_detail(client, document_id, auth)
+    metadata = {
+        "title": "资产完整性测试版",
+        "policy": {
+            "validFrom": "2026-01-01",
+            "validTo": "2028-12-31",
+            "audiences": ["undergraduate"],
+            "grades": [2025],
+            "campuses": ["松山湖"],
+        },
+        "sourceUrl": "https://www.dgut.edu.cn/policy/asset-check",
+        "issuedOn": "2026-01-15",
+    }
+    doc = client.get(f"/api/v1/admin/documents/{document_id}", headers=auth).json()
+    assert (
+        client.patch(
+            f"/api/v1/admin/documents/{document_id}",
+            json=metadata,
+            headers={**auth, "If-Match": str(doc["revision"])},
+        ).status_code
+        == 200
+    )
+    _publish_ready_version(client, document_id, 1, auth)
+    rollback_url = f"/api/v1/admin/documents/{document_id}/versions/1/rollback"
+
+    def attempt_rollback() -> object:
+        current = client.get(f"/api/v1/admin/documents/{document_id}", headers=auth).json()
+        return client.post(
+            rollback_url,
+            json={"reason": "尝试恢复资产不完整的历史版本"},
+            headers={
+                **auth,
+                "If-Match": str(current["revision"]),
+                "Idempotency-Key": str(uuid4()),
+            },
+        )
+
+    # 情形 1：块向量缺失（DDL 允许 embedding 为 NULL）
+    first_two = _owner_fetch(
+        "SELECT id FROM public.chunks WHERE document_id=$1 AND version_no=1 "
+        "AND NOT is_deleted ORDER BY chunk_index LIMIT 2",
+        int(document_id),
+    )
+    _owner_execute("UPDATE public.chunks SET embedding=NULL WHERE id=$1", first_two[0]["id"])
+    missing_embedding = attempt_rollback()
+    assert missing_embedding.status_code == 409, missing_embedding.text
+    assert missing_embedding.json()["code"] == "NOT_READY"
+
+    # 情形 2：源版本活动块被清空（版本行仍为 ready 且 chunk_count>0）
+    _owner_execute(
+        "UPDATE public.chunks SET is_deleted=true WHERE document_id=$1 AND version_no=1",
+        int(document_id),
+    )
+    empty_active = attempt_rollback()
+    assert empty_active.status_code == 409 and empty_active.json()["code"] == "NOT_READY"
+
+    # 情形 3：活动块数与版本 chunk_count 计数不一致
+    _owner_execute(
+        "UPDATE public.chunks SET is_deleted=false, "
+        "embedding=(SELECT embedding FROM public.chunks WHERE document_id=$1 AND version_no=1 "
+        "AND embedding IS NOT NULL LIMIT 1) WHERE document_id=$1 AND version_no=1",
+        int(document_id),
+    )
+    _owner_execute(
+        "UPDATE public.document_versions SET chunk_count=chunk_count+1 "
+        "WHERE document_id=$1 AND version_no=1",
+        int(document_id),
+    )
+    count_mismatch = attempt_rollback()
+    assert count_mismatch.status_code == 409 and count_mismatch.json()["code"] == "NOT_READY"
+
+    versions = client.get(
+        f"/api/v1/admin/documents/{document_id}/versions?page=1&pageSize=20", headers=auth
+    ).json()
+    assert versions["total"] == 1 and [v["versionNo"] for v in versions["items"]] == [1]
+    final_doc = client.get(f"/api/v1/admin/documents/{document_id}", headers=auth).json()
+    assert final_doc["versionNo"] == 1 and final_doc["publishedVersionNo"] == 1
+    assert _published_title(document_id) == "资产完整性测试版"
+
+
+def test_diff_reports_position_only_changes_with_from_to(
+    documents_client: tuple[TestClient, dict[str, str]],
+) -> None:
+    client, auth = documents_client
+    accepted = _post(
+        client,
+        "/api/v1/admin/documents/upload",
+        auth,
+        key=str(uuid4()),
+        files=[("files", ("policy.docx", _docx(), _MIME))],
+        data={"deptId": "1", "topicId": "1"},
+    )
+    assert accepted.status_code == 202, accepted.text
+    document_id = accepted.json()["items"][0]["documentId"]
+    _ready_detail(client, document_id, auth)
+    doc = client.get(f"/api/v1/admin/documents/{document_id}", headers=auth).json()
+    patched = client.patch(
+        f"/api/v1/admin/documents/{document_id}",
+        json={
+            "title": "位置对比基准版",
+            "policy": {
+                "validFrom": "2026-01-01",
+                "validTo": "2028-12-31",
+                "audiences": ["undergraduate"],
+                "grades": [2025],
+                "campuses": ["松山湖"],
+            },
+            "sourceUrl": "https://www.dgut.edu.cn/policy/pos-diff",
+            "issuedOn": "2026-01-15",
+        },
+        headers={**auth, "If-Match": str(doc["revision"])},
+    )
+    assert patched.status_code == 200, patched.text
+    _publish_ready_version(client, document_id, 1, auth)
+    rev1 = client.get(f"/api/v1/admin/documents/{document_id}", headers=auth).json()[
+        "revision"
+    ]
+    second = client.post(
+        f"/api/v1/admin/documents/{document_id}/versions",
+        headers={
+            **auth,
+            "If-Match": str(rev1),
+            "Idempotency-Key": str(uuid4()),
+        },
+        files={"file": ("same-text-v2.docx", _docx() + b"\n", _MIME)},
+    )
+    assert second.status_code == 202, second.text
+    _ready_detail(client, document_id, auth)
+    # DOCX 流式解析默认页码为空，先将两版页码统一置为同一基线，确保后续差异仅来自被测位置字段
+    _owner_execute(
+        "UPDATE public.chunks SET page_no=1, page_end=1 "
+        "WHERE document_id=$1 AND version_no IN (1,2)",
+        int(document_id),
+    )
+
+    rows = _owner_fetch(
+        "SELECT id, chunk_index, page_no, page_end, char_start, char_end "
+        "FROM public.chunks WHERE document_id=$1 AND version_no=2 AND NOT is_deleted "
+        "ORDER BY chunk_index LIMIT 2",
+        int(document_id),
+    )
+    assert len(rows) == 2
+    page_row, char_row = rows
+    old_page_end = int(page_row["page_end"])
+    _owner_execute(
+        "UPDATE public.chunks SET page_end=$2 WHERE id=$1",
+        page_row["id"],
+        old_page_end + 2,
+    )
+    _owner_execute(
+        "UPDATE public.chunks SET char_start=char_start+3, char_end=char_end+9 WHERE id=$1",
+        char_row["id"],
+    )
+
+    diff_resp = client.get(
+        f"/api/v1/admin/documents/{document_id}/versions/diff",
+        params={"from": 1, "to": 2},
+        headers=auth,
+    )
+    assert diff_resp.status_code == 200, diff_resp.text
+    diff = diff_resp.json()
+    assert diff["added"] == [] and diff["removed"] == []
+    assert diff["policyDiff"] == {}
+    assert len(diff["changed"]) == 2
+    by_index = {item["chunkIndex"]: item for item in diff["changed"]}
+    page_change = by_index[page_row["chunk_index"]]
+    assert page_change["changedFields"] == ["pageEnd"]
+    assert page_change["from"]["content"] == page_change["to"]["content"]
+    assert page_change["from"]["pageEnd"] + 2 == page_change["to"]["pageEnd"]
+    assert page_change["from"]["charStart"] == page_change["to"]["charStart"]
+
+    char_change = by_index[char_row["chunk_index"]]
+    assert char_change["changedFields"] == ["charStart", "charEnd"]
+    assert char_change["from"]["content"] == char_change["to"]["content"]
+    assert char_change["from"]["charStart"] + 3 == char_change["to"]["charStart"]
+    assert char_change["from"]["charEnd"] + 9 == char_change["to"]["charEnd"]
+
+
+def test_rollback_same_idempotency_key_across_documents_never_replays_other_task(
+    documents_client: tuple[TestClient, dict[str, str]],
+) -> None:
+    client, auth = documents_client
+    document_ids: list[str] = []
+    for name, prefix in (("doc-a.docx", "文档A"), ("doc-b.docx", "文档B")):
+        accepted = _post(
+            client,
+            "/api/v1/admin/documents/upload",
+            auth,
+            key=str(uuid4()),
+            files=[("files", (name, _docx(prefix), _MIME))],
+            data={"deptId": "1", "topicId": "1"},
+        )
+        assert accepted.status_code == 202, accepted.text
+        document_id = accepted.json()["items"][0]["documentId"]
+        doc = _ready_detail(client, document_id, auth)
+        patched = client.patch(
+            f"/api/v1/admin/documents/{document_id}",
+            json={
+                "title": f"{prefix}政策标题",
+                "policy": {
+                    "validFrom": "2026-01-01",
+                    "validTo": "2028-12-31",
+                    "audiences": ["undergraduate"],
+                    "grades": [2025],
+                    "campuses": ["松山湖"],
+                },
+                "sourceUrl": f"https://www.dgut.edu.cn/policy/{prefix}",
+                "issuedOn": "2026-01-15",
+            },
+            headers={**auth, "If-Match": str(doc["revision"])},
+        )
+        assert patched.status_code == 200, patched.text
+        published = _publish_ready_version(client, document_id, 1, auth)
+        assert published["revision"] >= 1
+        document_ids.append(document_id)
+
+    doc_a, doc_b = document_ids
+    shared_key = str(uuid4())
+    body = {"reason": "相同请求体的跨文档恢复原因"}
+    path_a = f"/api/v1/admin/documents/{doc_a}/versions/1/rollback"
+    path_b = f"/api/v1/admin/documents/{doc_b}/versions/1/rollback"
+
+    rev_a = client.get(f"/api/v1/admin/documents/{doc_a}", headers=auth).json()["revision"]
+    first_a = client.post(
+        path_a,
+        json=body,
+        headers={**auth, "If-Match": str(rev_a), "Idempotency-Key": shared_key},
+    )
+    assert first_a.status_code == 202, first_a.text
+    task_a = first_a.json()
+    assert task_a["documentId"] == str(doc_a) and task_a["sourceVersionNo"] == 1
+
+    # 基线 8.3 与表唯一约束 uq_operation_keys_scope 均为 (actor_id, method, path, request_key)，
+    # path 含完整 documentId，跨文档同键属于不同路径作用域，各自独立预留执行而非回放 A 的 taskId。
+    rev_b = client.get(f"/api/v1/admin/documents/{doc_b}", headers=auth).json()["revision"]
+    first_b = client.post(
+        path_b,
+        json=body,
+        headers={**auth, "If-Match": str(rev_b), "Idempotency-Key": shared_key},
+    )
+    assert first_b.status_code == 202, first_b.text
+    task_b = first_b.json()
+    assert task_b["documentId"] == str(doc_b) and task_b["sourceVersionNo"] == 1
+    assert task_b["taskId"] != task_a["taskId"]
+
+    replay_a = client.post(
+        path_a,
+        json=body,
+        headers={**auth, "If-Match": str(rev_a), "Idempotency-Key": shared_key},
+    )
+    replay_b = client.post(
+        path_b,
+        json=body,
+        headers={**auth, "If-Match": str(rev_b), "Idempotency-Key": shared_key},
+    )
+    assert replay_a.status_code == 202 and replay_a.json() == task_a
+    assert replay_b.status_code == 202 and replay_b.json() == task_b
+
+    conflict_same_path = client.post(
+        path_a,
+        json={"reason": "同路径同键但不同请求体"},
+        headers={**auth, "If-Match": str(rev_a), "Idempotency-Key": shared_key},
+    )
+    assert conflict_same_path.status_code == 409
+    assert conflict_same_path.json()["code"] == "IDEMPOTENCY_CONFLICT"
+
+    keys = _owner_fetch(
+        "SELECT path, status FROM public.operation_keys "
+        "WHERE actor_id=$1 AND method='POST' AND request_key=$2 ORDER BY path",
+        _ADMIN.id,
+        shared_key,
+    )
+    assert {row["path"] for row in keys} == {path_a, path_b} and len(keys) == 2
+    assert all(row["status"] == "done" for row in keys)
+    version_rows = _owner_fetch(
+        "SELECT id, document_id, version_no FROM public.document_versions "
+        "WHERE document_id = ANY($1::bigint[]) ORDER BY document_id, version_no",
+        [int(doc_a), int(doc_b)],
+    )
+    nos_a = [
+        int(r["version_no"]) for r in version_rows if int(r["document_id"]) == int(doc_a)
+    ]
+    nos_b = [
+        int(r["version_no"]) for r in version_rows if int(r["document_id"]) == int(doc_b)
+    ]
+    assert nos_a == [1, 2] and nos_b == [1, 2]
+    by_id = {str(r["id"]): str(r["document_id"]) for r in version_rows}
+    assert by_id[task_a["taskId"]] == str(doc_a)
+    assert by_id[task_b["taskId"]] == str(doc_b)

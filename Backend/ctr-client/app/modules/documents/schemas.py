@@ -249,6 +249,7 @@ class ChunkDiffChange(Schema):
     chunk_index: int = Field(alias="chunkIndex")
     from_chunk: ChunkDiffEntry = Field(alias="from")
     to_chunk: ChunkDiffEntry = Field(alias="to")
+    changed_fields: list[str] = Field(default_factory=list, alias="changedFields")
 
 
 class PolicyDiffEntry(Schema):

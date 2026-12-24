@@ -103,6 +103,7 @@ interface DiffChangedItem {
   chunkIndex: number | null
   from: DiffChunkItem | null
   to: DiffChunkItem | null
+  changedFields: string[]
 }
 
 interface VersionDiff {
@@ -275,6 +276,8 @@ const rollbackError = ref('')
 const rollbackDiff = ref<VersionDiff | null>(null)
 const rollbackDiffLoading = ref(false)
 const rollbackDiffError = ref('')
+const rollbackDiffKey = ref('')
+const rollbackDiffNotice = ref('')
 let rollbackDiffSequence = 0
 const diffFromNo = ref('')
 const diffToNo = ref('')
@@ -304,6 +307,15 @@ const CHANGE_TYPE_LABELS: Record<string, string> = {
   alternative: '替代原件',
   reprocess: '重新处理',
   rollback: '回滚恢复',
+}
+
+const CHUNK_DIFF_FIELD_LABELS: Record<string, string> = {
+  content: '正文',
+  sectionTitle: '章节标题',
+  pageStart: '起始页',
+  pageEnd: '结束页',
+  charStart: '起始字符偏移',
+  charEnd: '结束字符偏移',
 }
 
 const DIFF_COLLAPSED_LIMIT = 120
@@ -446,11 +458,25 @@ function mapVersionDiff(payload: unknown, fromFallback: number, toFallback: numb
     ? record.removed.map(mapDiffChunk).filter((item): item is DiffChunkItem => item !== null)
     : []
   const changed: DiffChangedItem[] = Array.isArray(record.changed)
-    ? record.changed.filter(isRecordValue).map((item) => ({
-        chunkIndex: nullableInt(item.chunkIndex),
-        from: mapDiffChunk(item.from),
-        to: mapDiffChunk(item.to),
-      }))
+    ? record.changed.filter(isRecordValue).map((item) => {
+        const from = mapDiffChunk(item.from)
+        const to = mapDiffChunk(item.to)
+        const explicit = Array.isArray(item.changedFields)
+          ? item.changedFields.filter((field): field is string => typeof field === 'string')
+          : []
+        const inferred =
+          from && to
+            ? (
+                ['content', 'sectionTitle', 'pageStart', 'pageEnd', 'charStart', 'charEnd'] as const
+              ).filter((key) => from[key] !== to[key])
+            : []
+        return {
+          chunkIndex: nullableInt(item.chunkIndex),
+          from,
+          to,
+          changedFields: explicit.length ? explicit : inferred,
+        }
+      })
     : []
   const policyDiff: Record<string, { from: unknown; to: unknown }> = {}
   if (isRecordValue(record.policyDiff)) {
@@ -486,6 +512,23 @@ function policyDiffEntries(
 
 function policyFieldLabel(field: string): string {
   return POLICY_FIELD_LABELS[field] ?? field
+}
+
+function chunkDiffFieldLabel(field: string): string {
+  return CHUNK_DIFF_FIELD_LABELS[field] ?? field
+}
+
+function positionChangeText(change: DiffChangedItem): string {
+  const fields = [
+    ['pageStart', '起始页'],
+    ['pageEnd', '结束页'],
+    ['charStart', '起始字符偏移'],
+    ['charEnd', '结束字符偏移'],
+  ] as const
+  return fields
+    .filter(([key]) => (change.from?.[key] ?? null) !== (change.to?.[key] ?? null))
+    .map(([key, label]) => `${label} ${change.from?.[key] ?? '—'} → ${change.to?.[key] ?? '—'}`)
+    .join('；')
 }
 
 function formatPolicyValue(field: string, value: unknown): string {
@@ -786,29 +829,60 @@ const rollbackCompareInfo = computed(() => {
   return { fromNo: target.versionNo, toNo: target.versionNo, sourceLabel: '目标版本' }
 })
 
+const rollbackContextKey = computed(() => {
+  const current = document.value
+  const info = rollbackCompareInfo.value
+  if (!current || !info || current.revision == null) return ''
+  return JSON.stringify([current.id, current.revision, info.fromNo, info.toNo])
+})
+
+const rollbackDiffStale = computed(
+  () =>
+    !rollbackDiff.value ||
+    rollbackDiffLoading.value ||
+    !rollbackContextKey.value ||
+    rollbackDiffKey.value !== rollbackContextKey.value,
+)
+
 function rollbackErrorText(error: unknown, fallback: string): string {
   if (error instanceof ApiError) return `${error.code}：${error.message}`
   if (error instanceof Error && error.message) return error.message
   return fallback
 }
 
+function clearRollbackDiffSnapshot(notice = ''): void {
+  rollbackDiff.value = null
+  rollbackDiffKey.value = ''
+  rollbackDiffNotice.value = notice
+  rollbackDiffSequence += 1
+  rollbackDiffLoading.value = false
+}
+
 async function loadRollbackDiff(): Promise<void> {
   const info = rollbackCompareInfo.value
-  if (!info || !documentId.value) return
+  const contextKey = rollbackContextKey.value
+  if (!info || !contextKey || !documentId.value) return
   const sequence = ++rollbackDiffSequence
   rollbackDiffLoading.value = true
   rollbackDiffError.value = ''
   rollbackDiff.value = null
+  rollbackDiffKey.value = ''
   try {
     const payload = await apiGet<unknown>(
       `/admin/documents/${encodeURIComponent(documentId.value)}/versions/diff?from=${info.fromNo}&to=${info.toNo}`,
     )
     if (sequence !== rollbackDiffSequence || !rollbackDialogOpen.value) return
     rollbackDiff.value = mapVersionDiff(payload, info.fromNo, info.toNo)
+    rollbackDiffKey.value = contextKey
+    rollbackDiffNotice.value = ''
   } catch (error) {
     if (sequence !== rollbackDiffSequence || !rollbackDialogOpen.value) return
     rollbackDiff.value = null
+    rollbackDiffKey.value = ''
     rollbackDiffError.value = rollbackErrorText(error, '版本差异加载失败')
+    if (rollbackDiffNotice.value) {
+      rollbackDiffNotice.value = '差异摘要重取失败，确认已禁用；请点击“重新加载差异”重试'
+    }
   } finally {
     if (sequence === rollbackDiffSequence) rollbackDiffLoading.value = false
   }
@@ -825,6 +899,8 @@ function rollbackVersion(version: VersionRow): void {
   rollbackReason.value = ''
   rollbackError.value = ''
   rollbackDiff.value = null
+  rollbackDiffKey.value = ''
+  rollbackDiffNotice.value = ''
   rollbackDiffError.value = ''
   rollbackDialogOpen.value = true
   void loadRollbackDiff()
@@ -834,14 +910,14 @@ function closeRollbackDialog(): void {
   if (rollingBackNo.value != null) return
   rollbackDialogOpen.value = false
   rollbackError.value = ''
-  rollbackDiffSequence += 1
-  rollbackDiffLoading.value = false
+  rollbackTargetVersion.value = null
+  clearRollbackDiffSnapshot()
 }
 
 async function submitRollback(): Promise<void> {
   const current = document.value
   const target = rollbackTargetVersion.value
-  if (!current || !target || rollingBackNo.value != null) return
+  if (!current || !target || rollingBackNo.value != null || rollbackDiffStale.value) return
   if (target.status !== 'ready') {
     rollbackError.value = '仅解析就绪（ready）的版本可恢复为新候选，请重新选择版本'
     return
@@ -886,6 +962,8 @@ async function submitRollback(): Promise<void> {
     rollbackError.value = ''
     rollbackTargetVersion.value = null
     rollbackDiff.value = null
+    rollbackDiffKey.value = ''
+    rollbackDiffNotice.value = ''
     rollbackDiffSequence += 1
     invalidateDiff()
     ElMessage.success(
@@ -898,12 +976,16 @@ async function submitRollback(): Promise<void> {
     ])
   } catch (error) {
     if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') {
-      rollbackError.value = `${rollbackErrorText(error, 'REVISION_CONFLICT：资源版本已变化')}：已刷新文档修订号与版本列表，已填原因保留，可直接点击重试`
+      clearRollbackDiffSnapshot('旧差异摘要已失效，版本已变化，正在重新获取差异对比…')
+      rollbackError.value = `${rollbackErrorText(error, 'REVISION_CONFLICT：资源版本已变化')}：已填原因保留；正在刷新修订号并重取差异对比，差异加载成功后可点击重试`
       await Promise.allSettled([
         documentResult.reload(),
         versionsResult.reload(),
         chunksResult.reload(),
       ])
+      if (rollbackDialogOpen.value && rollbackTargetVersion.value?.versionNo === target.versionNo) {
+        await loadRollbackDiff()
+      }
     } else {
       rollbackError.value = `${rollbackErrorText(error, '恢复历史版本为新候选失败')}（已填原因保留，可直接点击重试或修改原因后重试）`
     }
@@ -955,6 +1037,12 @@ watch(
   { immediate: true },
 )
 
+watch(rollbackContextKey, (next, prev) => {
+  if (!rollbackDialogOpen.value || !prev || !next || next === prev) return
+  clearRollbackDiffSnapshot('旧差异摘要已失效，版本修订号或对比范围已变化，正在重新获取差异对比…')
+  if (rollingBackNo.value == null) void loadRollbackDiff()
+})
+
 watch(
   () => route.params.id,
   () => {
@@ -967,6 +1055,8 @@ watch(
     rollbackReason.value = ''
     rollbackError.value = ''
     rollbackDiff.value = null
+    rollbackDiffKey.value = ''
+    rollbackDiffNotice.value = ''
     rollbackDiffSequence += 1
     pendingRollback = undefined
     documentResult.reload()
@@ -1729,6 +1819,16 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                     <strong>#{{ change.chunkIndex ?? index + 1 }}</strong>
                     <span>变化前 → 变化后</span>
                   </div>
+                  <p v-if="change.changedFields.length" class="version-hint">
+                    变更字段：{{ change.changedFields.map(chunkDiffFieldLabel).join('、') }}
+                  </p>
+                  <p
+                    v-if="positionChangeText(change)"
+                    class="version-hint diff-position-change"
+                    data-testid="diff-position-change"
+                  >
+                    位置差异：{{ positionChangeText(change) }}
+                  </p>
                   <div class="diff-side">
                     <small>变化前</small>
                     <p>{{ change.from ? diffText(`changed-${index}-from`, change.from.content) : '（无）' }}</p>
@@ -1852,6 +1952,14 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
               v{{ rollbackCompareInfo.toNo }}（目标版本）
             </span>
           </div>
+          <p
+            v-if="rollbackDiffNotice && rollbackDiffStale"
+            class="rollback-stale-hint"
+            role="status"
+            data-testid="rollback-diff-stale"
+          >
+            {{ rollbackDiffNotice }}
+          </p>
           <p v-if="rollbackDiffLoading" role="status" data-testid="rollback-diff-loading">差异摘要加载中…</p>
           <div v-else-if="rollbackDiffError" class="diff-error" data-testid="rollback-diff-error">
             <p>差异摘要暂不可用（{{ rollbackDiffError }}）</p>
@@ -1915,7 +2023,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
           ></textarea>
           <small>{{ rollbackReason.length }}/500；提交失败不会关闭窗口或清空已填原因</small>
         </label>
-        <p class="version-hint">确认后仅创建新候选稿并交由后台重新解析，线上发布指针不变，恢复后仍需另行确认发布。</p>
+        <p class="version-hint">确认后复制目标历史版本的知识块快照生成新候选稿（保留人工校订正文与定位，后台校验收尾而非重切原件），线上发布指针不变，恢复后仍需另行确认发布。</p>
 
         <div class="form-actions">
           <button
@@ -1930,7 +2038,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
             type="button"
             class="btn btn-primary btn-sm"
             data-testid="rollback-submit"
-            :disabled="rollingBackNo != null"
+            :disabled="rollingBackNo != null || rollbackDiffStale"
             @click="submitRollback"
           >
             {{ rollingBackNo != null ? '提交中…' : (rollbackError ? '重试恢复' : '确认恢复为新候选') }}
@@ -2428,6 +2536,17 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
   margin: 0.6rem 0 0;
   color: var(--ink-soft);
   font-size: 0.68rem;
+  line-height: 1.6;
+}
+
+.rollback-stale-hint {
+  margin: 0 0 0.6rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink-soft);
+  background: var(--surface-soft);
+  font-size: 0.66rem;
   line-height: 1.6;
 }
 

@@ -569,8 +569,15 @@ test('真实版本列表区分解析状态，点击对比请求正确 from/to �
         }],
         changed: [{
           chunkIndex: 1,
-          from: { id: 'c1', chunkIndex: 1, sectionTitle: '变更章节', content: '变化前内容', revision: 1 },
-          to: { id: 'c2', chunkIndex: 1, sectionTitle: '变更章节', content: '变化后内容', revision: 2 },
+          from: {
+            id: 'c1', chunkIndex: 1, sectionTitle: '变更章节', content: '变化前内容', revision: 1,
+            pageStart: 1, pageEnd: 1, charStart: 10, charEnd: 30,
+          },
+          to: {
+            id: 'c2', chunkIndex: 1, sectionTitle: '变更章节', content: '变化后内容', revision: 2,
+            pageStart: 2, pageEnd: 3, charStart: 20, charEnd: 40,
+          },
+          changedFields: ['content', 'pageStart', 'pageEnd', 'charStart', 'charEnd'],
         }],
         policyDiff: {
           title: { from: '旧标题', to: '新标题' },
@@ -627,6 +634,13 @@ test('真实版本列表区分解析状态，点击对比请求正确 from/to �
     expect(wrapper.get('[data-testid="diff-removed"]').text()).toContain('旧内容')
     expect(wrapper.get('[data-testid="diff-changed"]').text()).toContain('变化前内容')
     expect(wrapper.get('[data-testid="diff-changed"]').text()).toContain('变化后内容')
+    expect(wrapper.get('[data-testid="diff-changed"]').text()).toContain('变更字段')
+    expect(wrapper.get('[data-testid="diff-changed"]').text()).toContain('结束页')
+    const positionDiff = wrapper.get('[data-testid="diff-position-change"]').text()
+    expect(positionDiff).toContain('起始页 1 → 2')
+    expect(positionDiff).toContain('结束页 1 → 3')
+    expect(positionDiff).toContain('起始字符偏移 10 → 20')
+    expect(positionDiff).toContain('结束字符偏移 30 → 40')
     const policy = wrapper.get('[data-testid="diff-policy"]')
     expect(policy.text()).toContain('标题')
     expect(policy.text()).toContain('旧标题 → 新标题')
@@ -809,9 +823,11 @@ test('真实版本回滚仅 ready 可用，携带 If-Match 与重试复用幂等
   }
 })
 
-test('真实版本回滚 409 REVISION_CONFLICT 保留弹窗与原因，刷新修订号后重试成功', async () => {
+test('真实版本回滚 409 REVISION_CONFLICT 作废旧 diff 禁用确认，重取成功后用新 revision 重试', async () => {
   let conflict = true
   let rolledBack = false
+  let diffCalls = 0
+  let resolveSecondDiff: ((response: Response) => void) | undefined
   const reloadCounts = { detail: 0, versions: 0, chunks: 0 }
   const rollbackCalls: Array<{ ifMatch: string | null; key: string | null; body: Record<string, unknown> }> = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -819,7 +835,16 @@ test('真实版本回滚 409 REVISION_CONFLICT 保留弹窗与原因，刷新修
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
     if (url.pathname === '/api/v1/admin/documents/101/versions/diff' && method === 'GET') {
-      return Response.json(rollbackDiffPayload())
+      diffCalls += 1
+      if (diffCalls === 1) return Response.json(rollbackDiffPayload())
+      if (diffCalls === 2) {
+        return new Promise<Response>((resolve) => {
+          resolveSecondDiff = resolve
+        })
+      }
+      return Response.json(rollbackDiffPayload({
+        policyDiff: { title: { from: '重取后线上标题', to: '目标恢复标题' } },
+      }))
     }
     if (url.pathname === '/api/v1/admin/documents/101/chunks' && method === 'GET') {
       reloadCounts.chunks += 1
@@ -881,24 +906,50 @@ test('真实版本回滚 409 REVISION_CONFLICT 保留弹窗与原因，刷新修
     await flushPromises()
 
     const dialog = () => wrapper.get('[data-testid="rollback-dialog"]')
+    const submitButton = () => dialog().get('[data-testid="rollback-submit"]')
     expect(dialog().get('[data-testid="rollback-versions"]').text()).toContain('当前线上版本')
     expect(dialog().get('[data-testid="rollback-versions"]').text()).toContain('当前候选版本')
+    expect(dialog().get('[data-testid="rollback-diff-counts"]').text()).toContain('新增块数：1')
     await dialog().get('textarea[aria-label="恢复原因"]').setValue('恢复旧版')
-    await dialog().get('[data-testid="rollback-submit"]').trigger('click')
+    expect(submitButton().attributes('disabled')).toBeUndefined()
+    await submitButton().trigger('click')
     await flushPromises()
 
+    // 409 后 revision 已刷新到 7，但第二次 diff 请求仍在途：旧 diff 作废、确认禁用、原因保留
+    expect(diffCalls).toBe(2)
+    expect(reloadCounts.detail).toBeGreaterThan(beforeDetail)
+    expect(reloadCounts.versions).toBeGreaterThan(beforeVersions)
+    expect(reloadCounts.chunks).toBeGreaterThan(beforeChunks)
     expect(wrapper.find('[data-testid="rollback-dialog"]').exists()).toBe(true)
     expect((dialog().get('textarea[aria-label="恢复原因"]').element as HTMLTextAreaElement).value).toBe('恢复旧版')
     const alert = dialog().get('[data-testid="rollback-error"]')
     expect(alert.attributes('role')).toBe('alert')
     expect(alert.text()).toContain('REVISION_CONFLICT')
-    expect(alert.text()).toContain('刷新')
-    expect(alert.text()).toContain('重试')
-    expect(reloadCounts.detail).toBeGreaterThan(beforeDetail)
-    expect(reloadCounts.versions).toBeGreaterThan(beforeVersions)
-    expect(reloadCounts.chunks).toBeGreaterThan(beforeChunks)
+    expect(alert.text()).toContain('重取差异对比')
+    expect(dialog().get('[data-testid="rollback-diff-stale"]').text()).toContain('旧差异摘要已失效')
+    expect(dialog().get('[data-testid="rollback-diff-stale"]').text()).toContain('正在重新获取差异对比')
+    expect(dialog().find('[data-testid="rollback-diff-counts"]').exists()).toBe(false)
+    expect(submitButton().attributes('disabled')).toBeDefined()
+    await submitButton().trigger('click')
+    await flushPromises()
+    expect(rollbackCalls).toHaveLength(1)
 
-    await dialog().get('[data-testid="rollback-submit"]').trigger('click')
+    // 新 diff 首次重取失败时确认仍保持禁用，可点“重新加载差异”重试
+    resolveSecondDiff?.(Response.json({ code: 'UNAVAILABLE', message: '差异重取暂不可用' }, { status: 503 }))
+    await flushPromises()
+    expect(submitButton().attributes('disabled')).toBeDefined()
+    expect(dialog().get('[data-testid="rollback-diff-error"]').text()).toContain('差异重取暂不可用')
+    expect(dialog().get('[data-testid="rollback-diff-stale"]').text()).toContain('确认已禁用')
+
+    const reloadDiffBtn = dialog().findAll('button').find((button) => button.text().includes('重新加载差异'))
+    await reloadDiffBtn?.trigger('click')
+    await flushPromises()
+    expect(diffCalls).toBe(3)
+    expect(dialog().get('[data-testid="rollback-policy-diff"]').text()).toContain('重取后线上标题 → 目标恢复标题')
+    expect(dialog().find('[data-testid="rollback-diff-stale"]').exists()).toBe(false)
+    expect(submitButton().attributes('disabled')).toBeUndefined()
+
+    await submitButton().trigger('click')
     await flushPromises()
 
     expect(rollbackCalls).toHaveLength(2)
