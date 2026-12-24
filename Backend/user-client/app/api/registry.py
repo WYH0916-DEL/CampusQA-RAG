@@ -409,7 +409,11 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            '（snapshot=true、stale=true、staleReason、policy=null、保留历史 versionNo 不改跳新版）；无合法引用或越权/错配统一 404 '
            'NOT_FOUND，未知/重复查询参数或非法 ID 422，无库/连接异常 503 UNAVAILABLE；响应 Cache-Control: no-store，不写 '
            'audit_logs，零新增迁移；证据 tests/test_kb_chunk_detail.py、test_kb_chunk_detail_postgres.py 与前端 '
-           'ChunkDetailApi030.spec.ts；实测：【待测试模型回填实测数字】'},
+           'ChunkDetailApi030.spec.ts；实测：763423e 实测：user 无库 514 passed, 63 skipped, 0 failed，user 真库严格 577 '
+           'passed, 0 skipped, 0 failed，ctr 无库 74 passed, 34 skipped, 0 failed；前端 Vitest 22 files / 135 '
+           'tests passed（含 ChunkDetailApi030.spec.ts 3 passed）与 vue-tsc/oxlint/eslint/vite build 四项门禁全过；独立 '
+           'PG16 容器 campusqa-chunk-verify（端口 55496）实测 alembic_version=0008_knowledge_gaps，角色 '
+           'campusqa_app/campusqa_migrate；Ruff 与契约/文档校验通过'},
  {'id': 'API-031',
   'group': '知识库只读',
   'method': 'GET',
