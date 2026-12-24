@@ -2,8 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
-import { extractItems } from '@/api/adapters'
-import { apiDelete, apiGet } from '@/api/http'
+import { cancelFavorite, listFavorites } from '@/api/favorites'
+import { ApiError } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -22,7 +22,8 @@ const removingId = ref<string | null>(null)
 
 const { state, data, reload } = useApiData<FavoriteItem[]>(async () => {
   if (auth.isPreview) return PREVIEW_FAVORITES.map((item) => ({ ...item }))
-  return extractItems<FavoriteItem>(await apiGet('/favorites'))
+  const page = await listFavorites({ page: 1, pageSize: 100 })
+  return page.items
 })
 
 watch(
@@ -45,7 +46,7 @@ const filtered = computed(() => {
 function targetRoute(item: FavoriteItem): string {
   if (!item.valid) return '#'
   if (item.type === 'document') return item.documentId ? `/kb/${item.documentId}` : '/kb'
-  return '/history'
+  return item.sessionId ? `/chat/${item.sessionId}` : '/chat'
 }
 
 async function remove(item: FavoriteItem): Promise<void> {
@@ -58,10 +59,15 @@ async function remove(item: FavoriteItem): Promise<void> {
     return
   }
   try {
-    await apiDelete(`/favorites/${item.id}`)
+    await cancelFavorite(item.id)
     await reload()
     ElMessage.success('已取消收藏')
   } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      await reload()
+      ElMessage.info('该收藏已不存在，列表已刷新')
+      return
+    }
     notifyApiError(error, '取消收藏')
   } finally {
     removingId.value = null
@@ -84,7 +90,7 @@ async function remove(item: FavoriteItem): Promise<void> {
       </template>
     </PageHeader>
 
-    <ApiState :state="state" :api-ids="['API-016']" :hint="'收藏列表接口尚未接入。'" @retry="reload">
+    <ApiState :state="state" :api-ids="['API-016']" :hint="'收藏列表加载失败，请检查后端服务后重试。'" @retry="reload">
       <div class="favorites-toolbar panel">
         <div class="search-box">
           <AppIcon name="search" :size="18" class="search-box__icon" />

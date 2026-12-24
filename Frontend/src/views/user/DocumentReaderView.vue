@@ -7,6 +7,7 @@ import { extractItems } from '@/api/adapters'
 import { apiGet } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import FavoriteButton from '@/components/FavoriteButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
@@ -173,6 +174,11 @@ watch(
       :description="currentDocument ? `${currentDocument.department} · ${currentDocument.versionLabel}` : '核对原文依据、版本与引用页码。'"
     >
       <template #actions>
+        <FavoriteButton
+          v-if="currentDocument"
+          target-type="document"
+          :target-id="currentDocument.id"
+        />
         <button type="button" class="btn btn-ghost btn-sm" @click="copyLink">
           <AppIcon name="link" :size="15" />
           复制链接

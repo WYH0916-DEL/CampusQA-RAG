@@ -18,6 +18,8 @@ from app.core.errors import register_exception_handlers
 from app.core.middleware import RequestIdMiddleware
 from app.modules.auth.router import AUTH_ENDPOINT_IDS
 from app.modules.auth.router import router as auth_router
+from app.modules.favorites.router import FAVORITES_ENDPOINT_IDS
+from app.modules.favorites.router import router as favorites_router
 from app.modules.feedback.router import FEEDBACK_ENDPOINT_IDS
 from app.modules.feedback.router import router as feedback_router
 from app.modules.knowledge.router import IMPLEMENTED_USER_ENDPOINT_IDS
@@ -107,6 +109,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router, prefix=prefix)
     app.include_router(knowledge_router, prefix=settings.api_v1_prefix)
     app.include_router(feedback_router, prefix=prefix)
+    app.include_router(favorites_router, prefix=prefix)
     register_contract_routes(
         app,
         ENDPOINTS,
@@ -115,6 +118,7 @@ def create_app() -> FastAPI:
         skip_ids=AUTH_ENDPOINT_IDS
         | IMPLEMENTED_USER_ENDPOINT_IDS
         | FEEDBACK_ENDPOINT_IDS
+        | FAVORITES_ENDPOINT_IDS
         | {"API-001"},
     )
     return app
