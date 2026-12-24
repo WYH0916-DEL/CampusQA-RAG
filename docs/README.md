@@ -18,6 +18,7 @@
 | 会话与消息表迁移设计 | [会话消息表迁移工程设计](会话消息表迁移工程设计.md) | `0004_chat_core`（`chat_sessions/chat_messages/message_citations`）字段/约束/触发器/列级权限/并发事务与跨表 FK 分期补建设计说明；规则 SSOT 仍为基线 B.2/B.3/8.3 |
 | 项目运行与启动说明 | [根 README.md](../README.md) | 本地依赖安装、开发预览、三个进程启动命令、质量检查命令与四套测试库配置 |
 | 历史资料归档 | [archive/main-baseline/](../archive/main-baseline/) | 01～07 Markdown（`Markdown/` 子目录，已按 v1.1 基线与 D-22～D-24 同步相关条款）；08 Word、V3.0 工作簿与课程要求 PDF **只读保留**；开发统一以基线与 CSV 为准 |
+| G5-C 迁移备份恢复演练 | [G5-C-迁移备份恢复演练记录](G5-C-迁移备份恢复演练记录.md) | PostgreSQL custom 备份/SHA-256/四表行数清单/独立空白库单事务恢复校验；实测 head 0006、18 表 62 索引 165 约束、行数与 1024 维向量核对、扩展与运行角色权限；文件卷、人工抽样引用、金标与生产 RPO 未完成 |
 
 ## 2. 按角色的阅读顺序
 
@@ -82,5 +83,3 @@ CAMPUSQA_REQUIRE_DB_TESTS=1 uv run --locked pytest
 - 生成文件（两份 `app/api/registry.py`、`Frontend/src/api/generated/endpoints.ts`）**禁止手工编辑**。
 - `archive/main-baseline/` 的 08 Word、V3.0 工作簿与课程 PDF **禁止修改**；01～07 Markdown 已按 D-22～D-24 同步密钥命名空间、`/test` 语义与测试库/安全条款。后续改变规则时在本基线正文修改并在附录 C 顺序追加下一个 `D-xx`（当前已用到 D-25，下一个为 D-26），写明原条款与影响的 AC/TC，并同步清理分册旧字面。编号 `API-080` 永久作废不复用。
 - 不得提交 `.env`、密钥、个人数据、盲题金标、文件卷产物或临时脚本；`CAMPUSQA_MODEL_ROUTE_KEYS` 与模型密钥只经 Settings 严格校验读取，`apiKeyRef` 仅允许 `LLM_*` 或显式 `DEEPSEEK_API_KEY`/`AGNES_API_KEY`，硬黑名单 `JWT_SECRET`/`DATABASE_URL`/`CAMPUSQA_*`/`A08_*` 绝不读取，所有模型 HTTP 客户端 `follow_redirects=False`。
-
-| G5-C 迁移备份恢复演练 | [G5-C-迁移备份恢复演练记录](G5-C-迁移备份恢复演练记录.md) | PostgreSQL custom备份/SHA-256/独立空白库单事务恢复校验；实测 head 0006、18表62索引165约束、扩展与运行角色权限；金标/生产RPO未完成 |

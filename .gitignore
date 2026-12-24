@@ -21,6 +21,13 @@
 **/.env.local
 **/.env.*.local
 
+# 数据库备份及其清单元数据（可能含个人数据）
+/backups/
+*.dump
+*.dump.list
+*.dump.sha256
+*.dump.counts
+
 # 编辑器与系统文件
 **/.idea/
 .DS_Store
