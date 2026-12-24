@@ -1,6 +1,6 @@
 # G5-C 迁移、备份与恢复演练记录
 
-> 状态：**进行中**。本记录只证明本地隔离 PostgreSQL 16 上的逻辑备份、同快照计数清单、隔离恢复和清理护栏行为，不等同生产 RPO/RTO、文件卷可恢复性或正式验收签字；盲测金标复核仍待提供正式标注集。
+> 状态：**进行中**。PR #15 已合入（merge `622d037`），证明本地隔离 PostgreSQL 16 上的逻辑备份、同快照计数清单、隔离恢复和清理护栏行为；后续文件卷备份/恢复补强在独立分支 `feat/g5c-storage-backup`（基于 `main` `fec5dc4`，待复核合入）。均不等同生产 RPO/RTO、真实附件预览可用性或正式验收签字；盲测金标复核仍待提供正式标注集。
 
 ## 1. 当前实现与连接口径
 
@@ -106,7 +106,7 @@ existing_target_cleanup_rc=1 elapsed_seconds=65.5
 
 ## 4. 尚未完成与边界
 
-- **未包含文件卷同批次备份与恢复验证**：custom dump 不覆盖 `storage/` 中的原件与预览 PDF，未做数据库与文件卷同批次一致性、缺失对象核对或恢复后预览可用性验证（对应 05 L524、02 L375 的文件卷要求）。不得把数据库恢复成功解释为附件也可恢复、可预览。
+- **PR #15 的数据库备份不包含文件卷**：custom dump 不覆盖 `storage/` 中的原件与预览 PDF；文件卷逻辑备份、清单 SHA-256 校验、空目录恢复与数据库 dump 绑定核对已由后续分支 `feat/g5c-storage-backup` 补强（见第 6 节，待复核合入），但仍未做真实业务附件的数据库+文件卷同批次停机演练、缺失对象核对或恢复后真实预览可用性验证（对应 05 L524、02 L375）。不得把数据库恢复成功解释为附件也可恢复、可预览。
 - 虽自动核对四表行数、同快照清单一致性与 1024 维向量，**未完成人工抽样引用内容比对**，未逐条核验引用快照、原文与预览定位，不满足 01 NF05 的“抽样引用”要求。
 - 未在生产/准生产独立主机执行定时备份、异地加密存储、保留周期、PITR/WAL 或 RTO/RPO 压测；并发测试仅证明数据库快照内 dump 与四表清单一致，不替代生产窗口与性能验证。
 - 恢复依赖同版本 `pg_dump/pg_restore/psql`、目标空白库已由 DBA 创建，且集群含相同角色与扩展安装文件；恢复后应用启动与真实问答回归仍需部署环境执行。
@@ -146,3 +146,22 @@ test_exit=0
   3. 删除后立刻查询 `SELECT datname FROM pg_database WHERE datname LIKE 'campusqa_restore_%'` 返回 0 行；源库 `campusqa_g5c_src_test` 仍保留供复核（仅专用演练库，不是业务库），其余验证隔离库可正常清理。
   4. **评审点①“正常 PG16 环境跑通备份→恢复→核验→真实 DROP 清理并贴记录”至此闭环。**
 - 依然保留的边界（未完成，不虚报）：文件卷与数据库同批次备份/恢复与预览可用性、人工抽样引用内容比对（完整 NF05）、生产定时/异地加密/PITR/RTO/RPO 压测、盲测金标复核与签字；这些不在本轮评审点①范围内，继续如实披露。
+
+## 6. 文件存储卷备份与恢复核验补强（`feat/g5c-storage-backup`，基于 `main` `fec5dc4`，待复核合入）
+
+- **范围**：补上 PR #15 记录中“文件卷未包含”的独立缺口，不修改已合入的数据库备份/恢复/清理脚本与迁移。
+- **`Backend/platform/deploy/backup-storage.sh <backup-dir>`**：
+  - 必需 `FILE_ROOT`；拒绝 `BACKUP_DIR` 位于 `FILE_ROOT` 内，拒绝符号链接目录/文件及非常规文件；空目录与空文件可备份。
+  - 扫描文件生成 `campusqa-storage-manifest-v1` 清单：相对路径、字节数、mtimeNs、SHA-256、目录列表、文件数/总字节；归档结构为 `manifest.json` + `payload/<相对路径>`，只包含清单声明条目。
+  - 可选 `DATABASE_DUMP`：若设置则要求为普通文件，将同批次数据库 dump 的名称与 SHA-256 写入清单并在归档发布前复核未变化，实现数据库备份与文件卷清单的成对绑定。
+  - 归档先写同目录临时文件，全部成功并二次扫描确认源存储与数据库 dump 未变化后才 `os.replace` 发布；失败删除临时文件，非零退出（2 参数/目录错误、3 不支持条目、4 备份期间变化）。
+  - 说明：该脚本不提供应用写入暂停锁；若备份期间有上传/替换导致前后扫描不一致会失败并丢弃归档，生产演练仍需按维护窗口暂停写入后与 `backup-database.sh` 成对执行。
+- **`Backend/platform/deploy/verify-storage-restore.sh <archive> <restore-dir>`**：
+  - 恢复目标必须不存在或为空目录，非空退出 7 且不覆盖；先校验归档/清单格式、路径穿越、重复条目、符号链接/特殊文件、额外未声明条目、文件数与总字节，再流式解包逐文件计算 SHA-256 与清单比对（不符退出 3），保留空目录。
+  - 清单绑定数据库 dump 时必须提供 `DATABASE_DUMP` 并核对 SHA-256，不符退出 3；缺失环境退出 2。输出 `storage_restore_ok files=... bytes=... target=... archive_sha256=...` 与 `database_dump_verified ...`。
+  - 失败时目标目录可能保留部分已写入文件；与数据库恢复脚本同口径，不原地重跑，需清空恢复目标后重试。
+- **自动化演练**：新增 `Backend/scripts/tests/test_file_volume_backup.py`（显式运行，不由默认 pytest 收集），在 Git Bash `sh.exe` + 平台 venv Python 下以合成存储树验证：
+  - 备份 4 个文件/323 字节（含中文与空格文件名、空文件、空目录）→ `backup_rc=0`；`storage_backup_ok ... files=4 bytes=323`；同批次 synthetic dump 绑定输出 `database_dump_bound`；
+  - 恢复至空目录 → `verify_rc=0`；`storage_restore_ok files=4 bytes=323`，逐文件字节/空目录一致，`database_dump_verified` 哈希一致；
+  - 非空恢复目标 `nonempty_rc=7` 且原文件未被覆盖；数据库 dump 哈希不符 `dump_mismatch_rc=3`；归档 payload 被篡改后恢复 `tampered_rc=3`（清单 SHA-256 拒绝）；备份目录位于 `FILE_ROOT` 内 `inside_backup_dir_rc=2`；最终 `file_volume_backup_test_ok`、进程退出码 0。
+- **未闭环边界**：未使用真实业务 `storage/` 与生产规模文件做数据库+文件卷同批次停机演练，未验证 PDF 预览、缺失对象清单核对、定时/异地加密/保留周期与 PITR/RTO/RPO 压测；`G5-C` 仍 `进行中`、接口 CSV 仍 `TODO`，待负责人/复核人按 8.4 正式签署。
