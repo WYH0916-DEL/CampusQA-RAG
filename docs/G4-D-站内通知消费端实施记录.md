@@ -47,14 +47,14 @@
 
 - Alembic：`alembic heads` 单行输出 `0010_notifications (head)`；在独立干净库实测 `upgrade head` → `downgrade 0009_standard_questions`（`notifications` 表删除、`standard_questions` 表保留，`version_num=0009_standard_questions`）→ `upgrade head` 全部 `rc=0`。
 - 真 PostgreSQL 全套（0 skipped）：
-  - 合并树基础：PR #28 已合入 `main`（merge commit `28b5ec7`），本分支 merge 最新 `origin/main`（`28b5ec7`）后测试；验证树与推送 commit 的 tree 完全一致（commit SHA 见 PR 描述）。
-- user-client：**567 passed / 0 skipped**（含新增 `tests/test_notifications_postgres.py` 6 项：排序分页与 `unreadOnly`、关闭通知开关账号仍可查本人通知、双向跨账号 PATCH 404 且目标 `read_at` 不变、ISO-17 重复已读 `readAt` 不变、删除纠错后 `correctionId` 置 null 摘要保留、`campusqa_app` 列级权限与 `event_key` 唯一；并同步更新 `test_two_account_isolation.py` 为 `/notifications` 返回 200 且互不含对方摘要）。测后 `notifications` 表 0 行、测试种子用户 0 残留。
+  - 合并树基础：PR #28（merge commit `28b5ec7`）与 PR #30（merge commit `fec5dc4`）均已合入 `main`，本分支 merge 最新 `origin/main`（`fec5dc4`）后测试；验证树与推送 commit 的 tree 完全一致（commit SHA 见 PR 描述）。
+- user-client：**595 passed / 0 skipped**（含 #30 API-011 取消真 PG 用例，以及新增 `tests/test_notifications_postgres.py` 6 项：排序分页与 `unreadOnly`、关闭通知开关账号仍可查本人通知、双向跨账号 PATCH 404 且目标 `read_at` 不变、ISO-17 重复已读 `readAt` 不变、删除纠错后 `correctionId` 置 null 摘要保留、`campusqa_app` 列级权限与 `event_key` 唯一；并同步更新 `test_two_account_isolation.py` 为 `/notifications` 返回 200 且互不含对方摘要）。测后 `notifications` 表 0 行、测试种子用户 0 残留。
   - ctr-client：**193 passed / 0 skipped**（`test_model_routes_migration.py` 与 `test_chat_core_migration.py` 的全库升降级断言合并保留 `standard_questions` 与 `notifications` 两表集合，最终 head 版本断言统一为 `0010_notifications`）。
   - platform：**109 passed / 0 skipped**。
-- user-client 离线（未配置 PG 环境变量）：**507 passed / 60 skipped**（跳过均为需真实 PG 的用例）。改动后端文件 Ruff `check` 与 `format --check` 通过。
+- user-client 离线（未配置 PG 环境变量）：**521 passed / 74 skipped**（跳过均为需真实 PG 的用例）。改动后端文件 Ruff `check` 与 `format --check` 通过。
 - 离线 pytest 与 lint：
   - user-client 离线（不配 PG 环境）：**483 passed / 60 skipped**；新增 `tests/test_notifications_api.py` 覆盖契约字段/时间格式/查询参数与 body 负例/ID 404/503/401 与 0010 迁移 SQL 权限断言。后端改动与新增文件 Ruff `check` 与 `format --check` 全通过。
-- 前端：`pnpm test` **21 files / 136 passed**（`ProfileView.spec.ts` 11 passed，原有 7 项保持通过，新增 4 项：真实 DTO 与 AC-U10-09 本人纠错区定位不跳管理端、标已读 deferred 挂起防重复且传 `{ read: true }` body 回填服务端 `readAt`、`unreadOnly` 切换 deferred 乱序丢弃过期慢响应、仅看未读下标记已读后刷新列表）；`type-check`、改动文件 `eslint` 与 `build-only` 通过。
+- 前端：`pnpm test` **23 files / 152 passed**（`ProfileView.spec.ts` 11 passed，原有 7 项保持通过，新增 4 项：真实 DTO 与 AC-U10-09 本人纠错区定位不跳管理端、标已读 deferred 挂起防重复且传 `{ read: true }` body 回填服务端 `readAt`、`unreadOnly` 切换 deferred 乱序丢弃过期慢响应、仅看未读下标记已读后刷新列表）；`type-check`、改动文件 `eslint` 与 `build-only` 通过。
 
 ## 5. 与 PR #28 的迁移链合并结果与运行态重算（已按 #28 先合执行）
 
@@ -64,3 +64,12 @@ PR #28（G3-B 标准问）已合入 `main`（merge commit `28b5ec7`，含 `0009_
 - 迁移 head 断言同步更新为 `0010_notifications`，同时保留 #28 新增的 `standard_questions` 表与外键断言：`test_chat_core_schema.py`（`chain[-11:]` 含 `0009` 与 `0010`）、`test_chat_core_migration.py`、`test_model_routes_migration.py`（`all_tables` 同时含 `*_STANDARD_QUESTION_TABLES` 与 `*_NOTIFICATION_TABLES`）、`test_favorites_postgres.py`、`test_notifications_api.py`。
 - `docs/Api/api-todo.csv` 合并后保留双方契约备注（API-012/013 与 API-023/024），84 行 `实现状态` 全部保持 `TODO`；3 份注册表经 `generate_contracts.py` 机器生成（未手改）。`delivery-plan.csv` 与 `origin/main` 零差异（保留主干 G4-D `进行中` 口径）。
 - 运行态口径按合并后 `app.main` 实际挂载代码核对：用户挂载非仓储 **22 项**（`API-001～010` 10 项 + `API-012～020` 9 项 + `API-022～024` 3 项）+ 仓储可查询 **4 项** + 用户受保护 501 **5 项**（`API-011、API-021、API-029～031`，由 `main.py` 的 `skip_ids` 计算得出）= 31；管理端挂载 **34 项** + 受保护 501 **19 项** = 53。全局为 **`56+4+24=84`**（王祎豪评论括号中估的 `57+4+23` 系把仍处 501 的 `API-011` 计入 `API-001～020`，已在评论中以代码集合佐证说明）。
+
+## 5.1 与 PR #30（API-011 取消）合入后的二次主干同步
+
+PR #30 随后合入主干（merge commit `fec5dc4`），其携带 API-011 取消路由挂载与前端 `chatRecovery` 恢复逻辑。本分支再次 merge 最新 `origin/main`（`fec5dc4`）：
+
+- 冲突范围：仅 5 份文档运行态段落（根 README、docs/README、user/ctr README 与基线文档，共 11 处冲突块）；`Backend/user-client/app/main.py` 与 `api-todo.csv` 自动合并，`profile_router`（含 `API-023/024`）与 API-011 取消路由均在 `skip_ids` 中正确排除脚手架 501 并真实挂载。
+- 迁移链：#30 无新增迁移，`0010_notifications` 仍顺接 `0009_standard_questions`，`alembic heads` 单 head 为 `0010_notifications`，`upgrade head → downgrade 0009_standard_questions → upgrade head` 往返全部通过。
+- 台账与生成物：`delivery-plan.csv` 与 `origin/main` 零差异；`api-todo.csv` 保留 API-011、API-012/013 与 API-023/024 双方契约备注，84 行 `实现状态` 仍全为 `TODO`；`registry.py` 与 `endpoints.ts` 由 `generate_contracts.py` 机器重生成。
+- 最新运行态终态：用户端挂载非仓储 **23 项**（`API-001～020` 20 项 + `API-022～024` 3 项）+ PG 仓储 **4 项** + 受保护 501 **4 项**（`API-021`、`API-029～031`）= 31；管理端挂载 **34 项** + 501 **19 项** = 53。全局 **`57+4+23=84`**（`API-011` 挂载后用户 501 由 5 项减为 4 项、全局 501 由 24 项减为 23 项，与组长 2026-12-24 20:45 评论一致）。第 5 节中的 `56+4+24=84` 与 `567` 为 #30 合入前那一轮合并树的历史快照（PR 页面描述仍显示上一轮数字），最新口径与实测数字以本节及 PR 最新评论为准。

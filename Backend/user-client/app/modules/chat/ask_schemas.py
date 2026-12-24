@@ -1,4 +1,4 @@
-"""API-010 SSE 发问请求 DTO 与事件载荷模型。"""
+"""API-010 发问与 API-011 取消的请求/响应 DTO 与事件载荷模型。"""
 
 from __future__ import annotations
 
@@ -63,6 +63,30 @@ class StageEvent(Schema):
 
 class TokenEvent(Schema):
     delta: str
+
+
+CancelTurnTerminalStatus = Literal["done", "error", "cancelled"]
+
+
+class CancelTurnRequest(Schema):
+    """API-011 取消请求体：按 clientRequestId 定位本会话一轮提问。"""
+
+    client_request_id: str = Field(alias="clientRequestId")
+
+    @field_validator("client_request_id")
+    @classmethod
+    def check_client_request_id(cls, value: str) -> str:
+        stripped = value.strip() if isinstance(value, str) else ""
+        if not 1 <= len(stripped) <= 128:
+            raise ValueError("clientRequestId 去空白后长度须为 1～128 个字符")
+        return stripped
+
+
+class CancelTurnResponse(Schema):
+    """取消响应：状态保证为数据库已收敛的三终态之一。"""
+
+    message_id: IdStr = Field(alias="messageId")
+    status: CancelTurnTerminalStatus
 
 
 class DoneEvent(Schema):

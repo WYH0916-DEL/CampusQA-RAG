@@ -503,9 +503,7 @@ test('预览模式主题 slug 深链、胶囊点击与部门筛选正常生效�
   const fetchMock = vi.fn()
   vi.stubGlobal('fetch', fetchMock)
   try {
-    const [{ default: PreviewKbView }] = await Promise.all([
-      import('@/views/user/KbView.vue'),
-    ])
+    const { default: PreviewKbView } = await import('@/views/user/KbView.vue')
     const pinia = createPinia()
     const router = createRouter({
       history: createMemoryHistory(),
