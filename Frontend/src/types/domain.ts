@@ -18,6 +18,28 @@ export interface Citation {
   excerpt?: string | null
 }
 
+/**
+ * 引用证据抽屉的政策适用信息（03 L88-96）。
+ * API-009/SSE 引用快照仅含文档/版本/页/摘录，政策字段由页面接入方按文档元数据传入；
+ * 未传时抽屉不展示政策区，绝不猜测或补造适用对象/有效期。
+ */
+export interface EvidencePolicyInfo {
+  department?: string | null
+  audiences?: string[]
+  validFrom?: string | null
+  validTo?: string | null
+}
+
+/** EvidenceDrawer `preview` 事件载荷：始终携带引用时点的 versionNo，防止把历史快照当当前版。 */
+export interface EvidencePreviewJump {
+  citationId: string
+  documentId: string
+  versionNo: number
+  page: number | null
+  pageEnd: number | null
+  chunkId: string | null
+}
+
 export type StageKey = 'rewrite' | 'retrieve' | 'rerank' | 'generate' | 'verify'
 export type StageState = 'pending' | 'active' | 'done' | 'skipped'
 

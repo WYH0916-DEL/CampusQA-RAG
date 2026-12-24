@@ -86,6 +86,17 @@ test('QuestionRecommendations 处理加载、空状态与错误重试', async ()
   expect(failed.emitted('retry')).toHaveLength(1)
 })
 
+test('QuestionRecommendations 普通 Error 无 status 时默认允许重试', async () => {
+  const failed = mount(QuestionRecommendations, {
+    props: { title: '热门问题', items: [], error: new Error('network down') },
+  })
+  expect(failed.text()).toContain('network down')
+  const button = failed.get('button')
+  expect(button.text()).toContain('重试')
+  await button.trigger('click')
+  expect(failed.emitted('retry')).toHaveLength(1)
+})
+
 test('EmptyState 展示标题说明与可选操作', async () => {
   const wrapper = mount(EmptyState, {
     props: { title: '还没有会话', description: '提交第一个问题开始咨询', actionLabel: '开始提问' },
@@ -166,5 +177,79 @@ test('EvidenceDrawer 无页码/片段时降级展示，Esc 关闭，空引用显
 
   await wrapper.setProps({ citation: null })
   expect(wrapper.text()).toContain('当前没有可查看的引用证据')
+  wrapper.unmount()
+})
+
+test('EvidenceDrawer 展示政策适用信息并在有可靠页码时发出带版本的 preview 事件', async () => {
+  const wrapper = mount(EvidenceDrawer, {
+    props: {
+      open: true,
+      citation: CITATION,
+      policy: {
+        department: '教务处',
+        audiences: ['本科生', '研究生'],
+        validFrom: '2026-09-01',
+        validTo: '2027-08-31',
+      },
+    },
+    attachTo: document.body,
+  })
+  await nextTick()
+  const text = wrapper.text()
+  expect(text).toContain('政策适用')
+  expect(text).toContain('教务处')
+  expect(text).toContain('本科生、研究生')
+  expect(text).toContain('2026-09-01 至 2027-08-31')
+
+  const previewButton = wrapper
+    .findAll('button')
+    .find((button) => button.text().includes('查看原文预览'))
+  expect(previewButton).toBeTruthy()
+  await previewButton!.trigger('click')
+  expect(wrapper.emitted('preview')).toEqual([
+    [
+      {
+        citationId: 'c-1',
+        documentId: 'd-1',
+        versionNo: 2,
+        page: 2,
+        pageEnd: 3,
+        chunkId: 'chunk-1',
+      },
+    ],
+  ])
+  wrapper.unmount()
+})
+
+test('EvidenceDrawer 旧版/历史快照提示；无政策信息不展示政策区，无页码隐藏预览跳转', async () => {
+  const wrapper = mount(EvidenceDrawer, {
+    props: {
+      open: true,
+      citation: { ...CITATION, page: null, pageEnd: null },
+      stale: true,
+      isHistorical: true,
+      queriedAsOf: '2025-10-01',
+    },
+    attachTo: document.body,
+  })
+  await nextTick()
+  const text = wrapper.text()
+  expect(text).toContain('旧版或已失效快照')
+  expect(text).toContain('按 2025-10-01 的历史时点查询')
+  expect(text).not.toContain('政策适用')
+  expect(wrapper.findAll('button').some((button) => button.text().includes('预览'))).toBe(false)
+  expect(wrapper.emitted('preview')).toBeUndefined()
+
+  await wrapper.setProps({ citation: CITATION })
+  const historyPreview = wrapper
+    .findAll('button')
+    .find((button) => button.text().includes('查看历史版本预览'))
+  expect(historyPreview).toBeTruthy()
+  await historyPreview!.trigger('click')
+  expect(wrapper.emitted('preview')?.[0]?.[0]).toMatchObject({
+    documentId: 'd-1',
+    versionNo: 2,
+    page: 2,
+  })
   wrapper.unmount()
 })

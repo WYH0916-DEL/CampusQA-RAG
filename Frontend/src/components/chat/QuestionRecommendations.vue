@@ -52,9 +52,11 @@ const errorMessage = computed(() => {
 
 const errorRetryable = computed(() => {
   const error = props.error
-  if (!(error instanceof Error)) return false
-  const status = (error as { status?: unknown }).status
-  return typeof status === 'number' && (status === 0 || status >= 500)
+  if (!error) return false
+  const status = error instanceof Error ? (error as { status?: unknown }).status : undefined
+  if (typeof status === 'number') return status === 0 || status >= 500
+  // 非 ApiError 的普通异常（断网/运行时错误）默认允许用户重试。
+  return true
 })
 </script>
 
