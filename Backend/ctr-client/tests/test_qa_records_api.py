@@ -589,6 +589,16 @@ def test_quality_mark_create_idempotency_conflict_and_list_filters(
     assert auto_gap["topic_id"] == _TOPIC_B and auto_gap["revision"] == 1
     # 同一回答的多个开放质量标记只贡献一次质量事件，不扩张 occurrence 或 revision。
     assert auto_gap["occurrences"] == 1 and auto_gap["source"] == "auto"
+    listed_gaps = client.get("/api/v1/admin/gaps", headers=admin).json()
+    assert listed_gaps["total"] == 1 and listed_gaps["items"][0]["count"] == 1
+    gap_detail = client.get(f"/api/v1/admin/gaps/{auto_gap['id']}", headers=admin).json()
+    assert gap_detail["title"] == "可以申请海外交流奖学金吗?"
+    assert gap_detail["count"] == 1 and gap_detail["messageIds"] == [str(ids["a2"])]
+    auto_history = [
+        item for item in gap_detail["history"] if item["detail"].get("source") == "auto"
+    ]
+    assert len(auto_history) == 1 and auto_history[0]["action"] == "gap.create"
+    assert auto_history[0]["detail"]["reason"] == "quality"
     assert (
         client.post(
             f"/api/v1/admin/qa-records/{ids['q1']}/mark",
@@ -656,7 +666,7 @@ async def _auto_quality_gap(message_id: int) -> dict[str, Any] | None:
     connection = await asyncpg.connect(_OWNER_DSN, timeout=10)
     try:
         row = await connection.fetchrow(
-            "SELECT g.summary, g.topic_id, g.revision, "
+            "SELECT g.id, g.summary, g.topic_id, g.revision, "
             "(SELECT count(*) FROM public.gap_occurrences o "
             " WHERE o.gap_id = g.id AND o.message_id = $1 "
             "   AND o.reason = 'quality') AS occurrences, "
