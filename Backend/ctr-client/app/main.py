@@ -17,7 +17,11 @@ from app.api.routes import register_contract_routes
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.middleware import RequestIdMiddleware
+from app.modules.audit_logs.router import AUDIT_LOG_ENDPOINT_IDS
+from app.modules.audit_logs.router import router as audit_logs_router
 from app.modules.documents.router import router as documents_router
+from app.modules.gaps.router import GAP_ENDPOINT_IDS
+from app.modules.gaps.router import router as gaps_router
 from app.modules.model_routes.router import router as model_routes_router
 from app.modules.qa_records.router import QA_RECORD_ENDPOINT_IDS
 from app.modules.qa_records.router import router as qa_records_router
@@ -29,7 +33,11 @@ DOCUMENT_IMPLEMENTED_IDS = frozenset(f"API-{number:03d}" for number in range(32,
     "API-079",
 }
 IMPLEMENTED_ADMIN_ENDPOINT_IDS = (
-    MODEL_ROUTE_IMPLEMENTED_IDS | DOCUMENT_IMPLEMENTED_IDS | QA_RECORD_ENDPOINT_IDS
+    MODEL_ROUTE_IMPLEMENTED_IDS
+    | DOCUMENT_IMPLEMENTED_IDS
+    | QA_RECORD_ENDPOINT_IDS
+    | AUDIT_LOG_ENDPOINT_IDS
+    | GAP_ENDPOINT_IDS
 )
 
 
@@ -105,6 +113,8 @@ def create_app() -> FastAPI:
     app.include_router(model_routes_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
     app.include_router(documents_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
     app.include_router(qa_records_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
+    app.include_router(audit_logs_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
+    app.include_router(gaps_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
     return app
 
 

@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
-import { apiGet, apiPatch, apiPost } from '@/api/http'
+import { apiGet, apiPost } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -15,11 +15,84 @@ import {
   PREVIEW_TRACE_CANDIDATES,
   PREVIEW_TRACE_STAGES,
   type AdminAnswerRecord,
-  type QualityFlag,
 } from '@/data/adminFixtures'
 import { TOPICS, topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
 import { notifyApiError } from '@/utils/feedback'
+
+type MarkReason = 'inaccurate' | 'incomplete' | 'off_topic' | 'bad_citation'
+type ChipTone = 'ok' | 'warn' | 'danger' | 'info' | 'neutral'
+
+interface ReviewRecord {
+  id: string
+  questionId: string
+  userId: string
+  question: string
+  answer: string
+  topicId: string | null
+  outcome: string | null
+  status: string
+  satisfaction: 'up' | 'down' | null
+  sessionDeleted: boolean
+  createdAt: string
+  userLabel: string
+  citationCount?: number
+  latencyMs?: number
+  flagged?: boolean
+  stages?: Record<string, number>
+}
+
+interface ReviewFlag {
+  id: string
+  messageId: string
+  adminId: string
+  reason: string
+  note: string | null
+  status: string
+  resolvedBy: string | null
+  resolvedAt: string | null
+  createdAt: string
+  updatedAt: string
+  revision: number | null
+  question: string
+}
+
+interface ReviewCitation {
+  id: string
+  messageId: string
+  chunkId: string | null
+  documentId: string
+  versionNo: number | null
+  docTitle: string
+  sectionTitle: string | null
+  pageStart: number | null
+  pageEnd: number | null
+  excerpt: string
+  rank: number | null
+  score: number | null
+  createdAt: string
+}
+
+interface ReviewCorrection {
+  id: string
+  messageId: string
+  userId: string
+  kind: string
+  content: string
+  status: string
+  handledBy: string | null
+  handledAt: string | null
+  resolution: string | null
+  createdAt: string
+  updatedAt: string
+  revision: number | null
+}
+
+interface ReviewDetail extends ReviewRecord {
+  citations: ReviewCitation[]
+  qualityMarks: ReviewFlag[]
+  corrections: ReviewCorrection[]
+}
 
 interface TraceStage {
   key: string
@@ -53,13 +126,15 @@ const satisfaction = ref('')
 const topicId = ref('')
 const page = ref(1)
 const pageSize = 8
-const selected = ref<AdminAnswerRecord | null>(null)
+const selected = ref<ReviewRecord | null>(null)
 const selectedTab = ref<'trace' | 'answer'>('trace')
 const markDialogOpen = ref(false)
 const marking = ref(false)
-const markReason = ref<QualityFlag['reason']>('unsupported')
+const markReason = ref<MarkReason>('inaccurate')
 const markNote = ref('')
 const resolvingId = ref('')
+const selectedMarkId = ref('')
+let markAttempt: { signature: string; key: string } | undefined
 
 const OUTCOME_LABELS: Record<string, string> = {
   answered: '已回答',
@@ -69,7 +144,7 @@ const OUTCOME_LABELS: Record<string, string> = {
   unsupported: '证据不足',
 }
 
-const OUTCOME_TONES: Record<string, 'ok' | 'warn' | 'danger' | 'info' | 'neutral'> = {
+const OUTCOME_TONES: Record<string, ChipTone> = {
   answered: 'ok',
   partial: 'warn',
   clarify: 'info',
@@ -77,11 +152,20 @@ const OUTCOME_TONES: Record<string, 'ok' | 'warn' | 'danger' | 'info' | 'neutral
   unsupported: 'danger',
 }
 
-const REASON_LABELS: Record<QualityFlag['reason'], string> = {
-  unsupported: '缺少依据',
+const MARK_REASON_OPTIONS: Array<{ value: MarkReason; label: string }> = [
+  { value: 'inaccurate', label: '内容不准确' },
+  { value: 'incomplete', label: '回答不完整' },
+  { value: 'off_topic', label: '偏离主题' },
+  { value: 'bad_citation', label: '引用不当' },
+]
+
+const REASON_LABELS: Record<string, string> = {
   inaccurate: '内容不准确',
-  outdated: '信息已过期',
   incomplete: '回答不完整',
+  off_topic: '偏离主题',
+  bad_citation: '引用不当',
+  unsupported: '缺少依据',
+  outdated: '信息已过期',
   other: '其他',
 }
 
@@ -91,60 +175,146 @@ function toRecord(payload: unknown): Record<string, unknown> {
   return payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
 }
 
-function normalizeOutcome(value: unknown): AdminAnswerRecord['outcome'] {
-  const candidate = String(value ?? '')
-  return ['answered', 'partial', 'clarify', 'refused', 'unsupported'].includes(candidate)
-    ? (candidate as AdminAnswerRecord['outcome'])
-    : 'partial'
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function normalizeRecord(item: Record<string, unknown>, index: number): AdminAnswerRecord {
-  const rawStages = toRecord(item.stages)
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function nullableInt(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : null
+}
+
+function nullableText(value: unknown): string | null {
+  return typeof value === 'string' && value ? value : null
+}
+
+function normalizeOutcome(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+function mapRealRecord(item: Record<string, unknown>, index: number): ReviewRecord {
+  const messageId = text(item.messageId) || String(item.id ?? `record-${index + 1}`)
+  const userId = text(item.userId) || String(item.userId ?? '')
+  const satisfaction = item.satisfaction === 'up' || item.satisfaction === 'down' ? item.satisfaction : null
   return {
-    id: String(item.id ?? item.messageId ?? `record-${index + 1}`),
-    question: String(item.question ?? ''),
-    answer: String(item.answer ?? ''),
-    userLabel: String(item.userLabel ?? item.username ?? '匿名用户'),
-    topicId: String(item.topicId ?? 'other'),
+    id: messageId,
+    questionId: text(item.questionId),
+    userId,
+    question: text(item.question),
+    answer: text(item.answer),
+    topicId: nullableText(item.topicId),
     outcome: normalizeOutcome(item.outcome),
-    satisfaction: item.satisfaction === 'up' || item.satisfaction === 'down' ? item.satisfaction : null,
-    citationCount: Number(item.citationCount ?? 0),
-    latencyMs: Number(item.latencyMs ?? 0),
-    createdAt: String(item.createdAt ?? ''),
-    flagged: Boolean(item.flagged),
-    stages: {
-      rewrite: Number(rawStages.rewrite ?? 0),
-      retrieve: Number(rawStages.retrieve ?? 0),
-      rerank: Number(rawStages.rerank ?? 0),
-      generate: Number(rawStages.generate ?? 0),
-      verify: Number(rawStages.verify ?? 0),
-    },
+    status: text(item.status),
+    satisfaction,
+    sessionDeleted: item.sessionDeleted === true,
+    createdAt: text(item.createdAt),
+    userLabel: `用户 #${userId || '—'}`,
   }
 }
 
-function normalizeFlag(item: Record<string, unknown>, index: number): QualityFlag {
-  const rawReason = String(item.reason ?? 'other')
-  const reasons: QualityFlag['reason'][] = ['unsupported', 'inaccurate', 'outdated', 'incomplete', 'other']
+function mapPreviewRecord(item: AdminAnswerRecord, index: number): ReviewRecord {
+  const raw = item as unknown as Record<string, unknown>
+  return {
+    id: String(raw.id ?? `record-${index + 1}`),
+    questionId: '',
+    userId: '',
+    question: text(raw.question),
+    answer: text(raw.answer),
+    topicId: nullableText(raw.topicId),
+    outcome: normalizeOutcome(raw.outcome),
+    status: 'done',
+    satisfaction: raw.satisfaction === 'up' || raw.satisfaction === 'down' ? raw.satisfaction : null,
+    sessionDeleted: false,
+    createdAt: text(raw.createdAt),
+    userLabel: text(raw.userLabel) || '预览用户',
+    citationCount: Number(raw.citationCount ?? 0),
+    latencyMs: Number(raw.latencyMs ?? 0),
+    flagged: Boolean(raw.flagged),
+    stages: toRecord(raw.stages) as Record<string, number>,
+  }
+}
+
+function mapRealFlag(item: Record<string, unknown>, index: number): ReviewFlag {
   return {
     id: String(item.id ?? `mark-${index + 1}`),
-    messageId: String(item.messageId ?? item.qaRecordId ?? ''),
-    question: String(item.question ?? ''),
-    reason: reasons.includes(rawReason as QualityFlag['reason']) ? (rawReason as QualityFlag['reason']) : 'other',
-    note: String(item.note ?? item.description ?? ''),
-    status: item.status === 'resolved' ? 'resolved' : 'open',
-    createdAt: String(item.createdAt ?? ''),
+    messageId: text(item.messageId),
+    adminId: text(item.adminId),
+    reason: text(item.reason),
+    note: nullableText(item.note),
+    status: text(item.status),
+    resolvedBy: nullableText(item.resolvedBy),
+    resolvedAt: nullableText(item.resolvedAt),
+    createdAt: text(item.createdAt),
+    updatedAt: text(item.updatedAt),
+    revision: nullableInt(item.revision),
+    question: '',
   }
 }
 
-const recordsResult = useApiData<{ items: AdminAnswerRecord[]; total: number }>(async () => {
+function mapPreviewFlag(item: Record<string, unknown>, index: number): ReviewFlag {
+  return {
+    id: String(item.id ?? `mark-${index + 1}`),
+    messageId: text(item.messageId),
+    adminId: '',
+    reason: text(item.reason),
+    note: nullableText(item.note) ?? nullableText(item.description),
+    status: item.status === 'resolved' ? 'resolved' : 'open',
+    resolvedBy: null,
+    resolvedAt: null,
+    createdAt: text(item.createdAt),
+    updatedAt: text(item.updatedAt),
+    revision: null,
+    question: text(item.question),
+  }
+}
+
+function mapCitation(item: Record<string, unknown>, index: number): ReviewCitation {
+  return {
+    id: String(item.id ?? `citation-${index + 1}`),
+    messageId: text(item.messageId),
+    chunkId: nullableText(item.chunkId),
+    documentId: text(item.documentId),
+    versionNo: nullableInt(item.versionNo),
+    docTitle: text(item.docTitle),
+    sectionTitle: nullableText(item.sectionTitle),
+    pageStart: nullableInt(item.pageStart),
+    pageEnd: nullableInt(item.pageEnd),
+    excerpt: text(item.excerpt),
+    rank: nullableInt(item.rank),
+    score: typeof item.score === 'number' && Number.isFinite(item.score) ? item.score : null,
+    createdAt: text(item.createdAt),
+  }
+}
+
+function mapCorrection(item: Record<string, unknown>, index: number): ReviewCorrection {
+  return {
+    id: String(item.id ?? `correction-${index + 1}`),
+    messageId: text(item.messageId),
+    userId: text(item.userId),
+    kind: text(item.kind),
+    content: text(item.content),
+    status: text(item.status),
+    handledBy: nullableText(item.handledBy),
+    handledAt: nullableText(item.handledAt),
+    resolution: nullableText(item.resolution),
+    createdAt: text(item.createdAt),
+    updatedAt: text(item.updatedAt),
+    revision: nullableInt(item.revision),
+  }
+}
+
+const recordsResult = useApiData<{ items: ReviewRecord[]; total: number }>(async () => {
   if (auth.isPreview) {
     const query = appliedKeyword.value.toLowerCase()
-    let rows = PREVIEW_QA_RECORDS.map((record, index) => normalizeRecord(record as unknown as Record<string, unknown>, index))
+    let rows = PREVIEW_QA_RECORDS.map((record, index) => mapPreviewRecord(record, index))
     rows = rows.filter(
       (record) =>
         (!query || record.question.toLowerCase().includes(query) || record.userLabel.toLowerCase().includes(query) || record.id.includes(query)) &&
         (!outcome.value || record.outcome === outcome.value) &&
-        (!satisfaction.value || record.satisfaction === satisfaction.value) &&
+        (!satisfaction.value || (satisfaction.value === 'none' ? record.satisfaction === null : record.satisfaction === satisfaction.value)) &&
         (!topicId.value || record.topicId === topicId.value),
     )
     const start = (page.value - 1) * pageSize
@@ -154,70 +324,103 @@ const recordsResult = useApiData<{ items: AdminAnswerRecord[]; total: number }>(
   if (appliedKeyword.value) params.set('keyword', appliedKeyword.value)
   if (outcome.value) params.set('outcome', outcome.value)
   if (satisfaction.value) params.set('satisfaction', satisfaction.value)
-  if (topicId.value) params.set('topicId', topicId.value)
+  if (topicId.value.trim()) params.set('topicId', topicId.value.trim())
   const payload = await apiGet<unknown>(`/admin/qa-records?${params.toString()}`)
-  const items = extractItems<Record<string, unknown>>(payload).map(normalizeRecord)
-  const total = Number(toRecord(payload).total ?? items.length)
-  return { items, total: Number.isFinite(total) ? total : items.length }
+  const items = extractItems<Record<string, unknown>>(payload).map(mapRealRecord)
+  const rawTotal = toRecord(payload).total
+  const total = typeof rawTotal === 'number' && Number.isFinite(rawTotal) ? rawTotal : items.length
+  return { items, total }
 })
 
 const records = computed(() => recordsResult.data.value?.items ?? [])
 const total = computed(() => recordsResult.data.value?.total ?? 0)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
-const flagsResult = useApiData<QualityFlag[]>(async () => {
-  if (auth.isPreview) return PREVIEW_QUALITY_FLAGS.map((flag, index) => normalizeFlag(flag as unknown as Record<string, unknown>, index))
+const flagsResult = useApiData<ReviewFlag[]>(async () => {
+  if (auth.isPreview) {
+    return PREVIEW_QUALITY_FLAGS.map((flag, index) =>
+      mapPreviewFlag(flag as unknown as Record<string, unknown>, index),
+    )
+  }
   const payload = await apiGet<unknown>('/admin/quality-marks?page=1&pageSize=100')
-  return extractItems<Record<string, unknown>>(payload).map(normalizeFlag)
+  return extractItems<Record<string, unknown>>(payload).map(mapRealFlag)
 })
 const flags = computed(() => flagsResult.data.value ?? [])
 const openFlagCount = computed(() => flags.value.filter((flag) => flag.status === 'open').length)
+
+const detailResult = useApiData<ReviewDetail>(
+  async () => {
+    const record = selected.value
+    if (!record) throw new Error('未选择问答记录')
+    const payload = await apiGet<unknown>(`/admin/qa-records/${encodeURIComponent(record.id)}`)
+    const raw = toRecord(payload)
+    const base = mapRealRecord(raw, 0)
+    const citations = Array.isArray(raw.citations)
+      ? raw.citations.filter(isRecord).map(mapCitation)
+      : []
+    const qualityMarks = Array.isArray(raw.qualityMarks)
+      ? raw.qualityMarks.filter(isRecord).map(mapRealFlag)
+      : []
+    const corrections = Array.isArray(raw.corrections)
+      ? raw.corrections.filter(isRecord).map(mapCorrection)
+      : []
+    return { ...base, citations, qualityMarks, corrections }
+  },
+  { immediate: false },
+)
+const selectedDetail = computed(() => {
+  const detail = detailResult.data.value
+  return detail && selected.value && detail.id === selected.value.id ? detail : null
+})
+const selectedFlagged = computed(() =>
+  auth.isPreview
+    ? Boolean(selected.value?.flagged)
+    : Boolean(selectedDetail.value?.qualityMarks.length),
+)
+const citationDisplay = computed(() => {
+  if (auth.isPreview) return selected.value?.citationCount ?? '—'
+  return selectedDetail.value ? selectedDetail.value.citations.length : '—'
+})
 
 const traceResult = useApiData<TraceView>(
   async () => {
     const record = selected.value
     if (!record) return { stages: [], candidates: [] }
-    if (auth.isPreview) {
-      return {
-        stages: PREVIEW_TRACE_STAGES.map((stage) => ({ ...stage, ms: Math.round((record.stages[stage.key as keyof AdminAnswerRecord['stages']] ?? stage.ms) || 0), note: stage.note })),
-        candidates: PREVIEW_TRACE_CANDIDATES.map((candidate) => ({ ...candidate })),
-      }
+    if (!auth.isPreview) {
+      // 真实模式不请求仍未实现的 API-052；页面展示明确的占位说明。
+      return { stages: [], candidates: [] }
     }
-    const payload = await apiGet<unknown>(`/admin/qa-records/${encodeURIComponent(record.id)}/trace`)
-    const body = toRecord(payload)
-    const stagesRaw =
-      (Array.isArray(body.stages) && body.stages) ||
-      (Array.isArray(body.timings) && body.timings) ||
-      (Array.isArray(toRecord(body.trace).stages) && (toRecord(body.trace).stages as unknown[])) ||
-      []
-    const candidatesRaw =
-      (Array.isArray(body.candidates) && body.candidates) ||
-      (Array.isArray(body.retrieval) && body.retrieval) ||
-      (Array.isArray(toRecord(body.trace).candidates) && (toRecord(body.trace).candidates as unknown[])) ||
-      []
-    const stages = (stagesRaw as Record<string, unknown>[]).map((stage, index) => ({
-      key: String(stage.key ?? stage.name ?? index),
-      label: String(stage.label ?? stage.name ?? stage.key ?? '处理阶段'),
-      ms: Number(stage.ms ?? stage.durationMs ?? stage.elapsedMs ?? 0),
-      note: String(stage.note ?? stage.detail ?? stage.summary ?? ''),
-    }))
-    const candidates = (candidatesRaw as Record<string, unknown>[]).map((candidate, index) => ({
-      rank: Number(candidate.rank ?? candidate.finalRank ?? index + 1),
-      doc: String(candidate.doc ?? candidate.documentTitle ?? candidate.title ?? '未命名文档'),
-      chunk: String(candidate.chunk ?? candidate.chunkId ?? ''),
-      vectorRank: candidate.vectorRank == null ? null : Number(candidate.vectorRank),
-      lexicalRank: candidate.lexicalRank == null ? null : Number(candidate.lexicalRank ?? candidate.fulltextRank),
-      rrf: candidate.rrf == null ? null : Number(candidate.rrf ?? candidate.rrfScore),
-      rerank: candidate.rerank == null ? null : Number(candidate.rerank ?? candidate.rerankScore),
-      kept: candidate.kept === undefined ? (candidate.dropped ? false : true) : Boolean(candidate.kept),
-    }))
-    return { stages, candidates }
+    return {
+      stages: PREVIEW_TRACE_STAGES.map((stage) => ({
+        ...stage,
+        ms: Math.round((record.stages?.[stage.key] ?? stage.ms) || 0),
+        note: stage.note,
+      })),
+      candidates: PREVIEW_TRACE_CANDIDATES.map((candidate) => ({ ...candidate })),
+    }
   },
   { immediate: false },
 )
 
-const maxStageMs = computed(() => Math.max(1, ...traceResult.data.value!.stages.map((stage) => stage.ms)))
+const maxStageMs = computed(() => Math.max(1, ...(traceResult.data.value?.stages ?? []).map((stage) => stage.ms)))
 const selectedStageTotal = computed(() => traceResult.data.value?.stages.reduce((sum, stage) => sum + stage.ms, 0) ?? 0)
+
+function outcomeLabel(value: string | null): string {
+  return value ? OUTCOME_LABELS[value] ?? value : '未终态'
+}
+
+function outcomeTone(value: string | null): ChipTone {
+  return value ? OUTCOME_TONES[value] ?? 'neutral' : 'neutral'
+}
+
+function topicLabel(value: string | null): string {
+  if (!value) return '—'
+  return auth.isPreview ? topicName(value) : `主题 #${value}`
+}
+
+function reasonLabel(value: string): string {
+  return REASON_LABELS[value] ?? (value || '—')
+}
 
 function search(): void {
   appliedKeyword.value = keyword.value.trim()
@@ -241,10 +444,16 @@ function goPage(next: number): void {
   recordsResult.reload()
 }
 
-function openRecord(record: AdminAnswerRecord): void {
+function openRecord(record: ReviewRecord): void {
   selected.value = record
-  selectedTab.value = 'trace'
-  void traceResult.reload()
+  selectedMarkId.value = ''
+  if (auth.isPreview) {
+    selectedTab.value = 'trace'
+    void traceResult.reload()
+  } else {
+    selectedTab.value = 'answer'
+    void detailResult.reload()
+  }
 }
 
 function closeRecord(): void {
@@ -252,7 +461,7 @@ function closeRecord(): void {
 }
 
 function openMarkDialog(): void {
-  markReason.value = 'unsupported'
+  markReason.value = 'inaccurate'
   markNote.value = ''
   markDialogOpen.value = true
 }
@@ -260,23 +469,31 @@ function openMarkDialog(): void {
 async function submitMark(): Promise<void> {
   const record = selected.value
   if (!record || marking.value) return
-  if (markReason.value !== 'other' && !markNote.value.trim()) {
-    ElMessage.warning('请填写具体说明，便于后续处理人复核')
+  if (!MARK_REASON_OPTIONS.some((option) => option.value === markReason.value)) {
+    ElMessage.warning('请选择有效的标记原因')
     return
   }
-  if (markReason.value === 'other' && !markNote.value.trim()) {
-    ElMessage.warning('选择“其他”时必须填写说明')
+  const note = markNote.value.trim()
+  if (note.length > 1000) {
+    ElMessage.warning('说明不能超过 1000 个字符')
     return
   }
+  const payload: { reason: MarkReason; note?: string } = { reason: markReason.value }
+  if (note) payload.note = note
   if (auth.isPreview) {
-    const next: QualityFlag = {
+    const next: ReviewFlag = {
       id: `mark-preview-${Date.now()}`,
       messageId: record.id,
-      question: record.question,
+      adminId: 'preview-admin',
       reason: markReason.value,
-      note: markNote.value.trim() || '预览示例标记',
+      note: note || '预览示例标记',
       status: 'open',
+      resolvedBy: null,
+      resolvedAt: null,
       createdAt: '2026-12-22 11:05',
+      updatedAt: '2026-12-22 11:05',
+      revision: 1,
+      question: record.question,
     }
     flagsResult.data.value = [next, ...(flagsResult.data.value ?? [])]
     const target = records.value.find((item) => item.id === record.id)
@@ -286,15 +503,25 @@ async function submitMark(): Promise<void> {
     ElMessage.success('本地预览：已模拟标记为低质量回答')
     return
   }
+  const signature = JSON.stringify([record.id, payload.reason, payload.note ?? null])
+  if (markAttempt?.signature !== signature) {
+    markAttempt = { signature, key: crypto.randomUUID() }
+  }
+  const idempotencyKey = markAttempt.key
   marking.value = true
   try {
-    await apiPost(`/admin/qa-records/${encodeURIComponent(record.id)}/mark`, {
-      reason: markReason.value,
-      note: markNote.value.trim(),
-    })
+    const created = await apiPost<Record<string, unknown>>(
+      `/admin/qa-records/${encodeURIComponent(record.id)}/mark`,
+      payload,
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    )
+    markAttempt = undefined
+    const createdId = created && created.id != null ? String(created.id) : ''
     markDialogOpen.value = false
-    selected.value = { ...record, flagged: true }
-    await recordsResult.reload()
+    selectedMarkId.value = createdId
+    selected.value = null
+    activeTab.value = 'marks'
+    await Promise.all([recordsResult.reload(), flagsResult.reload()])
     ElMessage.success('已标记为低质量回答')
   } catch (error) {
     notifyApiError(error, '标记低质量回答')
@@ -303,23 +530,16 @@ async function submitMark(): Promise<void> {
   }
 }
 
-async function resolveFlag(flag: QualityFlag): Promise<void> {
-  if (resolvingId.value) return
-  if (auth.isPreview) {
-    flagsResult.data.value = (flagsResult.data.value ?? []).map((item) => (item.id === flag.id ? { ...item, status: 'resolved' } : item))
-    ElMessage.success('本地预览：已将该标记移入已处理')
+async function resolveFlag(flag: ReviewFlag): Promise<void> {
+  if (!auth.isPreview) {
+    ElMessage.info('标记处理接口待 P1 API-054 实现，本次未发送请求')
     return
   }
-  resolvingId.value = flag.id
-  try {
-    await apiPatch(`/admin/quality-marks/${encodeURIComponent(flag.id)}`, { status: 'resolved' })
-    await flagsResult.reload()
-    ElMessage.success('标记已处理')
-  } catch (error) {
-    notifyApiError(error, '更新低质量标记')
-  } finally {
-    resolvingId.value = ''
-  }
+  if (resolvingId.value) return
+  flagsResult.data.value = (flagsResult.data.value ?? []).map((item) =>
+    item.id === flag.id ? { ...item, status: 'resolved' } : item,
+  )
+  ElMessage.success('本地预览：已将该标记移入已处理')
 }
 
 function formatMs(ms: number): string {
@@ -377,11 +597,22 @@ function formatRank(value: number | null): string {
             <option value="">全部用户反馈</option>
             <option value="up">有帮助</option>
             <option value="down">没帮助</option>
+            <option value="none">未评价</option>
           </select>
-          <select v-model="topicId" class="select" aria-label="咨询主题" @change="search">
+          <select v-if="auth.isPreview" v-model="topicId" class="select" aria-label="咨询主题" @change="search">
             <option value="">全部主题</option>
             <option v-for="topic in TOPICS" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
           </select>
+          <input
+            v-else
+            v-model="topicId"
+            class="input"
+            type="text"
+            inputmode="numeric"
+            placeholder="主题数字 ID"
+            aria-label="咨询主题 ID"
+            @change="search"
+          />
           <button type="button" class="btn btn-ghost btn-sm" @click="reset">
             <AppIcon name="x" :size="14" />
             重置
@@ -407,7 +638,7 @@ function formatRank(value: number | null): string {
                   <th>用户反馈</th>
                   <th>引用 / 耗时</th>
                   <th>时间</th>
-                  <th>标记</th>
+                  <th v-if="auth.isPreview">标记</th>
                   <th><span class="sr-only">操作</span></th>
                 </tr>
               </thead>
@@ -416,10 +647,16 @@ function formatRank(value: number | null): string {
                   <td>
                     <div class="question-cell">
                       <strong>{{ record.question || '（问题内容未返回）' }}</strong>
-                      <small>{{ record.userLabel }} · {{ topicName(record.topicId) }} · {{ record.id }}</small>
+                      <small>
+                        {{ record.userLabel }} · {{ topicLabel(record.topicId) }} · {{ record.id }}
+                        <template v-if="record.sessionDeleted"> · 会话已删除</template>
+                      </small>
                     </div>
                   </td>
-                  <td><StatusChip :label="OUTCOME_LABELS[record.outcome] || record.outcome" :tone="OUTCOME_TONES[record.outcome] || 'neutral'" /></td>
+                  <td>
+                    <StatusChip :label="outcomeLabel(record.outcome)" :tone="outcomeTone(record.outcome)" />
+                    <small v-if="record.status" class="cell-sub">状态 {{ record.status }}</small>
+                  </td>
                   <td>
                     <span v-if="record.satisfaction" class="satisfaction" :class="record.satisfaction === 'up' ? 'is-up' : 'is-down'">
                       <AppIcon :name="record.satisfaction === 'up' ? 'thumb-up' : 'thumb-down'" :size="14" />
@@ -428,17 +665,20 @@ function formatRank(value: number | null): string {
                     <span v-else class="cell-muted">未评价</span>
                   </td>
                   <td>
-                    <span class="cell-strong">{{ record.citationCount }} 条引用</span>
-                    <small class="cell-sub">{{ formatMs(record.latencyMs) }}</small>
+                    <template v-if="auth.isPreview">
+                      <span class="cell-strong">{{ record.citationCount }} 条引用</span>
+                      <small class="cell-sub">{{ formatMs(record.latencyMs ?? 0) }}</small>
+                    </template>
+                    <span v-else class="cell-muted">—</span>
                   </td>
                   <td class="cell-muted">{{ record.createdAt }}</td>
-                  <td>
+                  <td v-if="auth.isPreview">
                     <StatusChip v-if="record.flagged" label="已标记" tone="danger" />
                     <span v-else class="cell-muted">—</span>
                   </td>
                   <td>
                     <button type="button" class="row-link" @click.stop="openRecord(record)">
-                      查看链路
+                      {{ auth.isPreview ? '查看链路' : '查看详情' }}
                       <AppIcon name="chevron-right" :size="14" />
                     </button>
                   </td>
@@ -478,24 +718,38 @@ function formatRank(value: number | null): string {
       </div>
       <ApiState :state="flagsResult.state" :api-ids="['API-053', 'API-054']" :hint="'低质量标记接口尚未接入。'" :rows="3" @retry="flagsResult.reload">
         <div v-if="flags.length" class="flag-list">
-          <article v-for="flag in flags" :key="flag.id" class="flag-card" :class="{ 'is-resolved': flag.status === 'resolved' }">
+          <article
+            v-for="flag in flags"
+            :key="flag.id"
+            class="flag-card"
+            :class="{ 'is-resolved': flag.status === 'resolved', 'is-selected': selectedMarkId === flag.id }"
+          >
             <div class="flag-card__bar" :class="flag.status === 'open' ? 'is-open' : 'is-resolved'"></div>
             <div class="flag-card__body">
               <div class="flag-card__head">
                 <div>
-                  <StatusChip :label="REASON_LABELS[flag.reason] || flag.reason" :tone="flag.status === 'open' ? 'danger' : 'neutral'" />
+                  <StatusChip :label="reasonLabel(flag.reason)" :tone="flag.status === 'open' ? 'danger' : 'neutral'" />
                   <StatusChip :label="flag.status === 'open' ? '待处理' : '已处理'" :tone="flag.status === 'open' ? 'warn' : 'ok'" />
+                  <StatusChip v-if="selectedMarkId === flag.id" label="本次选中" tone="ok" />
                 </div>
                 <span class="mono flag-id">{{ flag.id }}</span>
               </div>
-              <h3>{{ flag.question || '（原问题未返回）' }}</h3>
+              <h3>{{ flag.question || `消息 #${flag.messageId || '—'}` }}</h3>
               <p>{{ flag.note || '未填写补充说明' }}</p>
               <footer>
                 <span>消息 <span class="mono">{{ flag.messageId || '—' }}</span></span>
+                <span v-if="!auth.isPreview">管理员 #{{ flag.adminId || '—' }} · r{{ flag.revision ?? '—' }}</span>
                 <span>{{ flag.createdAt }}</span>
-                <button v-if="flag.status === 'open'" type="button" class="btn btn-ghost btn-sm" :disabled="resolvingId === flag.id" @click="resolveFlag(flag)">
+                <button
+                  v-if="flag.status === 'open'"
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  :disabled="!auth.isPreview || resolvingId === flag.id"
+                  :title="!auth.isPreview ? '处理接口待 P1 API-054，当前不发送请求' : undefined"
+                  @click="resolveFlag(flag)"
+                >
                   <AppIcon name="check" :size="14" />
-                  标记已处理
+                  {{ auth.isPreview ? '标记已处理' : '待 P1 API-054' }}
                 </button>
               </footer>
             </div>
@@ -525,14 +779,18 @@ function formatRank(value: number | null): string {
           <div class="drawer-scroll">
             <section class="drawer-summary">
               <div class="drawer-meta">
-                <StatusChip :label="OUTCOME_LABELS[selected.outcome] || selected.outcome" :tone="OUTCOME_TONES[selected.outcome] || 'neutral'" />
+                <StatusChip :label="outcomeLabel(selected.outcome)" :tone="outcomeTone(selected.outcome)" />
                 <span class="mono">{{ selected.id }}</span>
               </div>
               <h3>{{ selected.question || '（问题内容未返回）' }}</h3>
-              <p>{{ selected.userLabel }} · {{ topicName(selected.topicId) }} · {{ selected.createdAt }}</p>
+              <p>
+                {{ selected.userLabel }} · {{ topicLabel(selected.topicId) }} · {{ selected.createdAt }}
+                <template v-if="selected.sessionDeleted"> · 会话已删除</template>
+              </p>
               <div class="drawer-stats">
-                <span><b>{{ selected.citationCount }}</b> 引用</span>
-                <span><b>{{ formatMs(selected.latencyMs) }}</b> 总耗时</span>
+                <span><b>{{ citationDisplay }}</b> 引用</span>
+                <span v-if="auth.isPreview"><b>{{ formatMs(selected.latencyMs ?? 0) }}</b> 总耗时</span>
+                <span v-else><b>{{ selectedDetail ? selectedDetail.qualityMarks.length : '—' }}</b> 质量标记</span>
                 <span><b>{{ selected.satisfaction ? SATISFACTION_LABELS[selected.satisfaction] : '未评价' }}</b> 用户反馈</span>
               </div>
             </section>
@@ -543,7 +801,12 @@ function formatRank(value: number | null): string {
             </nav>
 
             <template v-if="selectedTab === 'trace'">
-              <ApiState :state="traceResult.state" :api-ids="['API-052']" :hint="'检索链路接口尚未接入。'" :rows="3" @retry="traceResult.reload">
+              <div v-if="!auth.isPreview" class="empty-block review-empty" data-testid="trace-todo">
+                <AppIcon name="route" :size="28" class="empty-block__icon" />
+                <h3>诊断待 API-052</h3>
+                <p>检索链路接口尚未实现，真实模式不会自动请求；请查看回答原文与真实引用、标记和纠错记录。</p>
+              </div>
+              <ApiState v-else :state="traceResult.state" :api-ids="['API-052']" :hint="'检索链路接口尚未接入。'" :rows="3" @retry="traceResult.reload">
                 <div v-if="traceResult.data.value?.stages.length" class="trace-block">
                   <div class="trace-heading">
                     <h3>阶段耗时</h3>
@@ -596,18 +859,66 @@ function formatRank(value: number | null): string {
             <section v-else class="answer-block">
               <div class="answer-block__label">
                 <span>用户可见的最终回答</span>
-                <StatusChip v-if="selected.flagged" label="已标记低质量" tone="danger" />
+                <StatusChip v-if="selectedFlagged" label="已有质量标记" tone="danger" />
               </div>
               <p class="answer-text">{{ selected.answer || '接口未返回回答正文。' }}</p>
               <p class="answer-note">此处只读。回答与引用应以当时快照为准，不在审计端直接改写历史消息。</p>
+              <template v-if="!auth.isPreview">
+                <div v-if="detailResult.state.error" class="detail-error" role="alert">
+                  <p>问答详情加载失败：{{ detailResult.state.error }}</p>
+                  <button type="button" class="btn btn-ghost btn-sm" @click="detailResult.reload">重试加载详情</button>
+                </div>
+                <p v-else-if="detailResult.state.loading" class="answer-note">正在加载真实引用、质量标记与纠错记录…</p>
+                <template v-else-if="selectedDetail">
+                  <section class="detail-section" data-testid="detail-citations">
+                    <h4>引用（{{ selectedDetail.citations.length }}）</h4>
+                    <ul v-if="selectedDetail.citations.length">
+                      <li v-for="citation in selectedDetail.citations" :key="citation.id">
+                        <strong>{{ citation.docTitle || `文档 #${citation.documentId}` }}</strong>
+                        <span>
+                          {{ citation.sectionTitle || '—' }}
+                          <template v-if="citation.pageStart != null">
+                            · 第 {{ citation.pageStart }} 页
+                          </template>
+                          <template v-if="citation.versionNo != null"> · v{{ citation.versionNo }}</template>
+                        </span>
+                        <p>{{ citation.excerpt }}</p>
+                      </li>
+                    </ul>
+                    <p v-else class="answer-note">接口未返回引用记录。</p>
+                  </section>
+                  <section class="detail-section" data-testid="detail-marks">
+                    <h4>质量标记（{{ selectedDetail.qualityMarks.length }}）</h4>
+                    <ul v-if="selectedDetail.qualityMarks.length">
+                      <li v-for="mark in selectedDetail.qualityMarks" :key="mark.id">
+                        <strong>{{ reasonLabel(mark.reason) }}</strong>
+                        <span>{{ mark.status === 'open' ? '待处理' : '已处理' }} · 管理员 #{{ mark.adminId || '—' }}</span>
+                        <p>{{ mark.note || '未填写补充说明' }}</p>
+                      </li>
+                    </ul>
+                    <p v-else class="answer-note">暂无质量标记。</p>
+                  </section>
+                  <section class="detail-section" data-testid="detail-corrections">
+                    <h4>纠错记录（{{ selectedDetail.corrections.length }}）</h4>
+                    <ul v-if="selectedDetail.corrections.length">
+                      <li v-for="correction in selectedDetail.corrections" :key="correction.id">
+                        <strong>{{ correction.kind || '纠错' }} · {{ correction.status }}</strong>
+                        <p>{{ correction.content }}</p>
+                        <span v-if="correction.resolution">处理结果：{{ correction.resolution }}</span>
+                      </li>
+                    </ul>
+                    <p v-else class="answer-note">暂无纠错记录。</p>
+                  </section>
+                </template>
+              </template>
             </section>
           </div>
 
           <footer class="drawer-foot">
             <button type="button" class="btn btn-ghost btn-sm" @click="closeRecord">关闭</button>
-            <button type="button" class="btn btn-danger btn-sm" :disabled="selected.flagged" @click="openMarkDialog">
+            <button type="button" class="btn btn-danger btn-sm" :disabled="auth.isPreview && selectedFlagged" @click="openMarkDialog">
               <AppIcon name="flag" :size="14" />
-              {{ selected.flagged ? '已标记为低质量' : '标记为低质量' }}
+              {{ auth.isPreview && selectedFlagged ? '已标记为低质量' : '标记为低质量' }}
             </button>
           </footer>
         </aside>
@@ -625,12 +936,12 @@ function formatRank(value: number | null): string {
           <label class="field">
             <span>问题类型</span>
             <select v-model="markReason" class="select">
-              <option v-for="(label, value) in REASON_LABELS" :key="value" :value="value">{{ label }}</option>
+              <option v-for="option in MARK_REASON_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
             </select>
           </label>
           <label class="field">
-            <span>说明 <em>*</em></span>
-            <textarea v-model="markNote" class="textarea" rows="4" placeholder="指出缺少的依据、错误点或需要人工复核的片段；不要粘贴敏感信息。"></textarea>
+            <span>说明（选填，≤1000 字）</span>
+            <textarea v-model="markNote" class="textarea" rows="4" maxlength="1000" placeholder="指出缺少的依据、错误点或需要人工复核的片段；不要粘贴敏感信息。"></textarea>
           </label>
           <footer>
             <button type="button" class="btn btn-ghost btn-sm" @click="markDialogOpen = false">取消</button>
@@ -727,6 +1038,13 @@ function formatRank(value: number | null): string {
   width: auto;
   min-width: 7.8rem;
   padding: 0.5rem 1.7rem 0.5rem 0.65rem;
+  font-size: 0.68rem;
+}
+
+.review-filters .input {
+  width: auto;
+  min-width: 7.8rem;
+  padding: 0.5rem 0.65rem;
   font-size: 0.68rem;
 }
 
@@ -880,6 +1198,11 @@ function formatRank(value: number | null): string {
 
 .flag-card.is-resolved {
   opacity: 0.8;
+}
+
+.flag-card.is-selected {
+  border-color: var(--forest);
+  box-shadow: 0 0 0 2px var(--forest-soft);
 }
 
 .flag-card__bar {
@@ -1191,6 +1514,66 @@ function formatRank(value: number | null): string {
   color: var(--muted);
   font-size: 0.63rem;
   line-height: 1.65;
+}
+
+.detail-error {
+  margin-top: 0.8rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid #e2b6ab;
+  border-radius: 9px;
+  color: var(--danger);
+  background: #fff7f4;
+  font-size: 0.68rem;
+  line-height: 1.6;
+}
+
+.detail-error .btn {
+  margin-top: 0.4rem;
+}
+
+.detail-section {
+  margin-top: 0.85rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.detail-section h4 {
+  margin-bottom: 0.45rem;
+  color: var(--ink);
+  font-size: 0.75rem;
+}
+
+.detail-section ul {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.detail-section li {
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fffdf8;
+  font-size: 0.66rem;
+  line-height: 1.6;
+}
+
+.detail-section li strong {
+  display: block;
+  font-size: 0.68rem;
+}
+
+.detail-section li span {
+  color: var(--muted);
+  font-size: 0.62rem;
+}
+
+.detail-section li p {
+  margin-top: 0.25rem;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
 }
 
 .drawer-foot {

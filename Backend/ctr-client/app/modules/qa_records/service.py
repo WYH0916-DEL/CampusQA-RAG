@@ -16,7 +16,10 @@ from app.modules.qa_records.schemas import (
     QaRecordDetail,
     QaRecordItem,
     QaRecordPage,
+    QualityMarkCreated,
+    QualityMarkCreateRequest,
     QualityMarkItem,
+    QualityMarkPage,
 )
 
 # 中国自 1991 年起无夏令时；使用固定 UTC+8 避免运行环境缺少 IANA tzdata。
@@ -328,4 +331,141 @@ async def get_qa_record(*, raw_message_id: str, actor_id: int, request_id: str) 
             )
             for item in corrections
         ],
+    )
+
+
+async def create_quality_mark(
+    *,
+    raw_message_id: str,
+    body: QualityMarkCreateRequest,
+    actor_id: int,
+    request_id: str,
+) -> QualityMarkCreated:
+    """API-051：仅助手消息可标记；同一轮同原因已有 open 标记返回 409 MARK_EXISTS。"""
+
+    from app.modules.documents.service import _db
+
+    if not raw_message_id.isdigit() or raw_message_id.startswith("0") or len(raw_message_id) > 19:
+        raise AppError(404, "NOT_FOUND", "问答记录不存在")
+    message_id = int(raw_message_id)
+    note = body.note.strip() if body.note is not None else None
+    if note == "":
+        note = None
+    try:
+        async with _db() as connection:
+            async with connection.transaction():
+                row_meta = await connection.fetchrow(
+                    "SELECT m.role, s.is_deleted FROM public.chat_messages m "
+                    "JOIN public.chat_sessions s ON s.id=m.session_id "
+                    "WHERE m.id=$1 FOR SHARE OF m",
+                    message_id,
+                )
+                if row_meta is None or row_meta["role"] != "assistant" or row_meta["is_deleted"]:
+                    raise AppError(404, "NOT_FOUND", "问答记录不存在")
+                existing = await connection.fetchval(
+                    "SELECT id FROM public.quality_marks "
+                    "WHERE message_id=$1 AND reason=$2 AND status='open' FOR UPDATE",
+                    message_id,
+                    body.reason,
+                )
+                if existing is not None:
+                    raise AppError(409, "MARK_EXISTS", "该回答已存在同原因开放标记")
+                row = await connection.fetchrow(
+                    "INSERT INTO public.quality_marks(message_id,admin_id,reason,note) "
+                    "VALUES ($1,$2,$3,$4) RETURNING id,revision",
+                    message_id,
+                    actor_id,
+                    body.reason,
+                    note,
+                )
+                await connection.execute(
+                    "INSERT INTO public.audit_logs (actor_id,action,target_type,target_id,detail) "
+                    "VALUES ($1,'quality_mark.create','quality_mark',$2,$3::jsonb)",
+                    actor_id,
+                    int(row["id"]),
+                    json.dumps(
+                        {"requestId": request_id, "messageId": message_id, "reason": body.reason},
+                        ensure_ascii=False,
+                    ),
+                )
+    except AppError as exc:
+        if exc.code == "CONFLICT":
+            raise AppError(409, "MARK_EXISTS", "该回答已存在同原因开放标记") from None
+        raise
+    return QualityMarkCreated(
+        id=str(row["id"]),
+        messageId=str(message_id),
+        status="open",
+        revision=row["revision"],
+    )
+
+
+async def list_quality_marks(
+    *,
+    status: str | None,
+    reason: str | None,
+    page: int,
+    page_size: int,
+    actor_id: int,
+    request_id: str,
+) -> QualityMarkPage:
+    """API-053：管理员按状态/原因分页查看质量标记处理队列。"""
+
+    conditions: list[str] = []
+    args: list[Any] = []
+    if status:
+        if status not in {"open", "resolved"}:
+            raise AppError(422, "VALIDATION_ERROR", "status 仅支持 open/resolved")
+        args.append(status)
+        conditions.append(f"status=${len(args)}")
+    if reason:
+        if reason not in {"inaccurate", "incomplete", "off_topic", "bad_citation"}:
+            raise AppError(422, "VALIDATION_ERROR", "reason 非法")
+        args.append(reason)
+        conditions.append(f"reason=${len(args)}")
+    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    count_args = list(args)
+    args.extend([page_size, (page - 1) * page_size])
+    async with _database().connection() as connection:
+        async with connection.transaction(isolation="repeatable_read"):
+            total = int(
+                await connection.fetchval(
+                    f"SELECT count(*) FROM public.quality_marks {where}", *count_args
+                )
+            )
+            rows = await connection.fetch(
+                "SELECT id,message_id,admin_id,reason,note,status,resolved_by,resolved_at,"
+                "created_at,updated_at,revision FROM public.quality_marks "
+                f"{where} ORDER BY created_at DESC, id DESC "
+                f"LIMIT ${len(args) - 1} OFFSET ${len(args)}",
+                *args,
+            )
+            await _audit_access(
+                connection,
+                actor_id=actor_id,
+                request_id=request_id,
+                action="quality_mark.list",
+                target_id=actor_id,
+                detail={"status": status, "reason": reason, "total": total},
+            )
+    return QualityMarkPage(
+        items=[
+            QualityMarkItem(
+                id=str(item["id"]),
+                messageId=str(item["message_id"]),
+                adminId=str(item["admin_id"]),
+                reason=item["reason"],
+                note=item["note"],
+                status=item["status"],
+                resolvedBy=str(item["resolved_by"]) if item["resolved_by"] is not None else None,
+                resolvedAt=item["resolved_at"],
+                createdAt=item["created_at"],
+                updatedAt=item["updated_at"],
+                revision=item["revision"],
+            )
+            for item in rows
+        ],
+        page=page,
+        pageSize=page_size,
+        total=total,
     )
