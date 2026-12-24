@@ -30,6 +30,13 @@ class DepartmentRow:
 
 
 @dataclass(frozen=True, slots=True)
+class TopicRow:
+    id: int
+    name: str
+    sort_order: int
+
+
+@dataclass(frozen=True, slots=True)
 class DocumentRow:
     id: int
     title: str
@@ -45,6 +52,10 @@ class KnowledgeRepository(Protocol):
 
     async def list_departments(self) -> Sequence[DepartmentRow]:
         """返回启用部门，按 sort_order ASC, id ASC 排序。"""
+        ...
+
+    async def list_topics(self) -> Sequence[TopicRow]:
+        """返回启用主题，按 sort_order ASC, id ASC 排序。"""
         ...
 
     async def list_visible_documents(
@@ -69,6 +80,9 @@ class UnavailableKnowledgeRepository:
     """数据库未接入时的默认实现：每个查询都明确报告存储不可用。"""
 
     async def list_departments(self) -> Sequence[DepartmentRow]:
+        raise KnowledgeStoreUnavailable("知识库存储尚未就绪")
+
+    async def list_topics(self) -> Sequence[TopicRow]:
         raise KnowledgeStoreUnavailable("知识库存储尚未就绪")
 
     async def list_visible_documents(
@@ -118,6 +132,25 @@ class PostgresKnowledgeRepository:
             DepartmentRow(
                 id=int(row["id"]), name=str(row["name"]), sort_order=int(row["sort_order"])
             )
+            for row in rows
+        ]
+
+    async def list_topics(self) -> Sequence[TopicRow]:
+        try:
+            connection = await self._connect()
+            try:
+                rows = await connection.fetch(
+                    "SELECT id, name, sort_order FROM public.topics "
+                    "WHERE enabled = true ORDER BY sort_order ASC, id ASC"
+                )
+            finally:
+                await connection.close()
+        except KnowledgeStoreUnavailable:
+            raise
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
+            raise KnowledgeStoreUnavailable("知识库存储暂不可用") from None
+        return [
+            TopicRow(id=int(row["id"]), name=str(row["name"]), sort_order=int(row["sort_order"]))
             for row in rows
         ]
 
