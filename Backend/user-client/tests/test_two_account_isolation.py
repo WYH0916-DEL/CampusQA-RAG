@@ -5,8 +5,7 @@
 - 甲退出只失效甲当前会话，不影响甲的其它会话与乙的会话；
 - 停用/改密只撤销被操作账号的会话，另一账号不受影响；
 - 登录请求附带 ``role`` 等未约定字段被拒绝；
-- 已实现个人资料与纠错查询接口按登录账号隔离本人数据；未实现的站内通知仍为 501 骨架且
-  不泄露任何一方数据。
+- 已实现个人资料、纠错查询与站内通知接口按登录账号隔离本人数据、不泄露任何一方数据。
 - 业务资源（纠错、收藏）落库后的跨账号 404 用例见 ``test_profile_corrections_postgres.py``。
 """
 
@@ -79,6 +78,10 @@ async def _cleanup(connection: asyncpg.Connection) -> None:
     )
     await connection.execute(
         f"DELETE FROM public.operation_keys WHERE actor_id IN ({user_ids})",  # noqa: S608
+        f"{_USERNAME_PREFIX}%",
+    )
+    await connection.execute(
+        f"DELETE FROM public.notifications WHERE user_id IN ({user_ids})",  # noqa: S608
         f"{_USERNAME_PREFIX}%",
     )
     await connection.execute(
@@ -266,7 +269,7 @@ async def test_password_and_role_change_impact_only_the_target_account(
     assert isolation.me(yi_token).status_code == 200
 
 
-async def test_profile_endpoints_isolate_data_and_notifications_remain_501(
+async def test_profile_endpoints_isolate_data_and_notifications_isolate_owner(
     isolation: IsolationContext,
 ) -> None:
     jia_token = isolation.login("jia")
@@ -288,9 +291,16 @@ async def test_profile_endpoints_isolate_data_and_notifications_remain_501(
         assert corrections.status_code == 200, corrections.text
         assert corrections.json()["items"] == []
 
-        # 未实现的通知接口仍保持 501 且不泄露任何账号信息。
+        # 通知接口已接入真实查询：预置对方一条通知后，本人列表只返回本人通知。
+        await isolation.admin_connection.execute(
+            "INSERT INTO public.notifications (user_id, event_key, category, content, kind) "
+            "VALUES ($1, $2, 'correction_result', $3, 'correction_result')",
+            other.id,
+            f"iso-other-{other.id}",
+            f"{other.nickname}的私有通知摘要",
+        )
         response = isolation.client.get(f"{API}/notifications", headers=headers)
-        assert response.status_code == 501, response.text
-        assert response.json()["code"] == "NOT_IMPLEMENTED"
-        assert jia.nickname not in response.text and yi.nickname not in response.text
-        assert jia.username not in response.text and yi.username not in response.text
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert all(item["summary"] != f"{other.nickname}的私有通知摘要" for item in body["items"])
+        assert other.nickname not in response.text and other.username not in response.text

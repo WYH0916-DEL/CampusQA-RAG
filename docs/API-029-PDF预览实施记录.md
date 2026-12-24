@@ -3,9 +3,9 @@
 ## 范围与状态
 
 - 交付内容：用户端 API-029 `GET /api/v1/kb/documents/{id}/preview` 真实实现、受控文件卷 PDF 流式读取、前端 PDF.js 预览组件与阅读页真实联调。
-- 分支：`feat/g3b-kb-pdf-preview`（基于主干 `fec5dc4`，未新增数据库迁移、未新增第三方依赖；`pdfjs-dist` 已由 `Frontend/package.json` / `pnpm-lock.yaml` 锁定）。
-- 运行态口径（本分支增量）：用户端挂载非仓储 **22** 项（API-001～020 20 项、API-022 1 项、API-029 1 项）＋ API-025～028 4 项真实 PostgreSQL 仓储；管理端挂载 **34** 项；用户端受保护 501 **5** 项（API-021、API-023/024、API-030/031）、管理端 19 项；全局 **`56+4+24=84`**。
-- CSV 中 API-029 及全部 84 项仍为 `TODO`，G4-B 为 `进行中`；需合并主干并完成契约/权限负例实测与负责人、复核人签署后再按基线 8.4 解除。
+- 分支：`feat/g3b-kb-pdf-preview`（已合并主干 `#31`（`5420993`，含 `0010_notifications` 与 API-023/024）及 `#33`；未新增数据库迁移、未新增第三方依赖；`pdfjs-dist` 已由 `Frontend/package.json` / `pnpm-lock.yaml` 锁定）。
+- 运行态口径（本分支增量）：用户端挂载非仓储 **24** 项（API-001～020 20 项、API-022～024 3 项、API-029 1 项）＋ API-025～028 4 项真实 PostgreSQL 仓储；管理端挂载 **34** 项；用户端受保护 501 **3** 项（API-021、API-030/031）、管理端 19 项；全局 **`58+4+22=84`**。
+- CSV 中 API-029 及全部 84 项仍为 `TODO`，G4-B 为 `进行中`；需 PR 合并主干并完成契约/权限负例实测与负责人、复核人签署后再按基线 8.4 解除。
 - 本次不更改上传/转换 Worker、不生成预览 PDF、不实现 FAQ/标准问维护页与全文搜索交互；这些仍归上游或 G4-B 后续切片。
 
 ## 接口契约与后端实现
@@ -32,10 +32,11 @@
 
 ## 自动化验证
 
-- 后端用户端：Ruff 全量通过；离线全量 **560 passed / 68 skipped**（skipped 为需要隔离 PostgreSQL DSN 的既有真库用例，新增 API-029 用例全部通过）。新增 `tests/test_kb_document_preview.py` 覆盖文件选择、路径穿越/绝对路径/盘符/UNC/NUL/越界符号链接、单段 Range 合法/非法/多段/越界/非 ASCII 数字、200/206/416、全文件与分片流读取及句柄关闭、原生 PDF 与转换预览、版本 409、查询/ID 422、未登录 401、不可见 404、存储故障 503、空文件/缺文件 409、响应头与不泄露路径。
-- 前端：`pnpm test` **26 files / 160 passed**（新增 `preview.spec.ts`、`PdfPreview.spec.ts`、`DocumentReaderPdf.spec.ts`）；`pnpm run type-check`、改动文件 ESLint 与 `pnpm run build-only` 通过（PDF.js 生成独立异步分包）。
+- 后端用户端：Ruff 全量通过；合并 #31 后离线全量 **585 passed / 74 skipped**（skipped 为需要隔离 PostgreSQL DSN 的既有真库用例，新增 API-029 用例全部通过）。新增 `tests/test_kb_document_preview.py` 覆盖文件选择、路径穿越/绝对路径/盘符/UNC/NUL/越界符号链接、单段 Range 合法/非法/多段/越界/非 ASCII 数字、200/206/416、全文件与分片流读取及句柄关闭、原生 PDF 与转换预览、版本 409、查询/ID 422、未登录 401、不可见 404、存储故障 503、空文件/缺文件 409、响应头与不泄露路径。
+- 前端：`pnpm test` **26 files / 164 passed**（含 `preview.spec.ts`、`PdfPreview.spec.ts`、`DocumentReaderPdf.spec.ts` 与 #31 ProfileView 用例）；`pnpm run type-check`、改动文件 ESLint 与 `pnpm run build-only` 通过（PDF.js 生成独立异步分包）。
 - 契约与文档：`python Backend/scripts/generate_contracts.py --check`、`python Backend/scripts/check_docs_consistency.py` 与 `git diff --check` 通过；CSV 84 项仍全部 `TODO`。
-- 环境限制：当前开发机无隔离 PostgreSQL/Docker 测试库，未在本机复跑隔离 PG 全量，也未连接云服务器 `106.55.155.93` 或生产库；API-029 不新增迁移，主干最近真库基线（用户 564 / 管理 193 / 平台 109 passed，0 skipped）保留为历史证据，合并前需在隔离真库环境由复核人复跑。
+- 真库复核记录：`DGLZR` 已对合并前 head `103d60c` 完成独立复核并正式 Approve（隔离 PG16 用户端 **628 passed / 0 skipped / 0 failed**、前端 26 files / 160 passed）；合并主干 `#31` 产生新 head，按分支保护 `dismiss_stale_reviews_on_push` 需复核人对新 head 复核。
+- 环境限制：当前开发机无隔离 PostgreSQL/Docker 测试库，未在本机复跑隔离 PG 全量，也未连接云服务器 `106.55.155.93` 或生产库；API-029 不新增迁移，合并前主干（#31）最近真库基线（用户 595 / 管理 193 / 平台 109 passed，0 skipped）保留为历史证据。
 
 ## 回退说明
 

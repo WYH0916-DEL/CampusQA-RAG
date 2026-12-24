@@ -1,6 +1,6 @@
 # G4-C 治理与知识缺口实施记录
 
-> 状态：**进行中**（PR #14 分支 `feat/g4c-governance-gaps`，已合并最新 `main` `61f07aa`（含 #20 `0007_favorites`、#24 测试修复、#25/#26），合并提交 `bd35e7a`；未合并、未复核签字）。[api-todo.csv](Api/api-todo.csv) 全部 84 项保持 **TODO**，不改变 FR 验收结论。
+> 状态：**进行中**（PR #14 已合入 `main`，merge commit `2006629`；后续自动缺口事件聚合补强在独立分支 `feat/g4c-auto-gap-events`（基于 `main` `fec5dc4`），未合并、未复核签字）。[api-todo.csv](Api/api-todo.csv) 全部 84 项保持 **TODO**，不改变 FR 验收结论。
 > 阶段门禁说明：G4-C 计划前置为 `G3 已验收`，当前 G3 尚未验收；本轮属项目负责人要求的并行提前准备，正式阶段放行口径待项目负责人确认。
 
 ## 1. 范围与分工边界
@@ -49,6 +49,23 @@
 
 ## 5. 尚未闭环
 
-1. 缺口**自动事件聚合**（从真实拒答/点踩/纠错/质量标记事件流自动写入 occurrence）尚未接入 G3-A 主链；当前由管理员显式调用 API-059 创建/归并。
+1. 用户提交的待审纠错文本不自动入缺口（AC-U07-02）；**管理员裁决确认错误依据**的自动聚合要等 API-055/056（曾谞炫，当前未挂载）落地后，在裁决事务内复用同一归并逻辑接入 `correction`（本补强当前未启用 correction 自动触发，避免把 pending 纠错误记为缺口）。
 2. API-052（trace，王祎豪）、API-054～056（曾谞炫）及真实会话/流式问答主链不在本分支；组件测试不等同真实浏览器+后端全栈人工走查。
 3. 真实 BGE-M3/重排模型与 ≥30 份核验公开语料仍未提供；G4-C 跨阶段提前准备的放行口径、复核签字与 CSV 状态解除均未完成。
+
+## 6. 自动缺口事件聚合补强（`feat/g4c-auto-gap-events`，基于 `main` `fec5dc4`，待复核合入）
+
+- **共享实现**：新增平台模块 `Backend/platform/src/campusqa_platform/gap_events.py`（`record_auto_gap_event` / `record_auto_gap_event_safe`），不改迁移、不改 API 计数与 CSV 状态。
+- **接入真实事件（3 条已接线，均在既有业务事务内同一连接执行）**：
+  - G3-A 真实问答 `ask_service._finalize_done_frames`：`finalize_done` 实际生效终态为 `outcome=refused/partial` 时自动写入 occurrence（`reason=refused/partial`）；`clarify`、`unsupported`、系统 `error`、`cancelled`、被取消/失败未落终态的回答不自动归入。
+  - API-014 点踩 `feedback.service.submit_feedback`：本人对未删会话已完成助手回答实际从非 down 改为 `down` 时写入 `reason=down`；同票重放、up 投票、撤票不新增；历史已记发生事实只追加，不因后续改票/撤票物理删除（`gap_occurrences` 仍仅 `SELECT/INSERT`）。
+  - API-051 低质量标记 `qa_records.service.create_quality_mark`：管理员新建开放质量标记成功后自动写入 `reason=quality`；同一回答多个不同原因质量标记只产生一条 quality occurrence（唯一键 `(gap_id,message_id,reason)`）。
+  - `correction` 仅在管理员确认错误依据后触发，见第 5 节，不因用户待审提交而自动登记。
+- **聚合与脱敏规则**：仅接受未软删会话中 `status=done` 且 `outcome ∈ answered/refused/partial` 的助手消息；`refused/partial` 还必须与真实终态一致，`down` 必须仍是当前 `feedbacks.type='down'`，`quality` 必须有开放质量标记；主题取提问 `q.topic_id`（兜底回答 `m.topic_id`）且必须启用，否则跳过；摘要取提问文本，NFKC、去控制符与首尾空白、≤200 字，手机号/18 位身份证/邮箱/JWT/Bearer/`sk-` 密钥替换占位符，纯标点或脱敏后无有效内容跳过；`normalized_key` 与 API-059 手工路径同规则。按 `(topic_id, normalized_key)` 使用 `INSERT ... ON CONFLICT DO UPDATE` 原子归并，`max(last_seen_at)` 保留最近时间，`gap_occurrences` 使用 `ON CONFLICT DO NOTHING`；仅新增有效 occurrence 才递增 `revision` 并写 `gap.create`/`gap.contribute` 审计（detail 带 `source=auto` 与 `reason`）。
+- **失败隔离**：自动聚合在嵌套 savepoint 中执行，异常只记 warning 并回滚该 savepoint，不阻断问答终态、点踩或质量标记主业务提交。
+- **本轮隔离真库验证（分支 `feat/g4c-auto-gap-events`，PostgreSQL 16.16 + pgvector 0.8.6 + pg_trgm 1.6，D-24 独立库干净 schema，`CAMPUSQA_REQUIRE_DB_TESTS=1`）**：
+  - 平台：Ruff 通过；`106 passed / 7 skipped / 17 subtests`（7 项为离线环境预期；新增 `tests/test_gap_events.py` 4 项脱敏/规范化纯函数回归）；
+  - 管理端：Ruff 通过；全量 **193 passed / 0 skipped**（`test_qa_records_api.py` 增加质量标记自动归并、同回答多原因只记一次、revision 不重复递增断言）；
+  - 用户端：Ruff 通过；全量 **564 passed / 0 skipped**（`test_chat_ask_postgres.py` 增加真实 partial/refused 自动 occurrences 且 clarify/unsupported 不入断言；`test_feedback_api.py` 增加点踩自动 down occurrence、同票重放不重复断言；并补充 G3-A/反馈夹具清理自动 gap 审计与 topic FK）；
+  - `test_pg06`/`test_pg08`、`test_feedback_vote...`、`test_quality_mark_create...` 均随各自全量套件通过；无新增迁移，Alembic 保持 `0009_standard_questions` 单 head。
+- **未闭环**：API-055/056 管理端纠错裁决（曾谞炫）未挂载，`correction` 真实触发及“管理员确认错误依据→缺口”端到端仍待后续；自动聚合补强分支尚未合入主干、未复核签字、未变更 CSV。
