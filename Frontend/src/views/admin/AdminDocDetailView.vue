@@ -73,10 +73,50 @@ interface AdminChunk {
 interface VersionRow {
   id: string
   versionNo: number
+  changeType: string
   label: string
-  status: PublishStatus
+  status: string
+  stage: string
+  progress: number | null
+  chunkCount: number | null
+  fileName: string
+  fileType: string
+  fileSize: number | null
+  publishedAt: string | null
   createdAt: string
   note: string
+}
+
+interface DiffChunkItem {
+  id: string
+  chunkIndex: number | null
+  sectionTitle: string | null
+  pageStart: number | null
+  pageEnd: number | null
+  charStart: number | null
+  charEnd: number | null
+  content: string
+  revision: number | null
+}
+
+interface DiffChangedItem {
+  chunkIndex: number | null
+  from: DiffChunkItem | null
+  to: DiffChunkItem | null
+  changedFields: string[]
+}
+
+interface VersionDiff {
+  documentId: string
+  fromVersionNo: number | null
+  toVersionNo: number | null
+  added: DiffChunkItem[]
+  removed: DiffChunkItem[]
+  changed: DiffChangedItem[]
+  policyDiff: Record<string, { from: unknown; to: unknown }>
+  relatedFaqCount: number | null
+  faqComparisonAvailable: boolean
+  faqUnavailableReason: string
 }
 
 const DECIMAL_ID = /^[1-9][0-9]{0,18}$/
@@ -228,6 +268,58 @@ const chunkEditReason = ref('')
 const departments = ref<DepartmentOption[]>([])
 const departmentState = ref<DepartmentState>('idle')
 const departmentError = ref('')
+const rollingBackNo = ref<number | null>(null)
+const rollbackDialogOpen = ref(false)
+const rollbackTargetVersion = ref<VersionRow | null>(null)
+const rollbackReason = ref('')
+const rollbackError = ref('')
+const rollbackDiff = ref<VersionDiff | null>(null)
+const rollbackDiffLoading = ref(false)
+const rollbackDiffError = ref('')
+const rollbackDiffKey = ref('')
+const rollbackDiffNotice = ref('')
+let rollbackDiffSequence = 0
+const diffFromNo = ref('')
+const diffToNo = ref('')
+const diffData = ref<VersionDiff | null>(null)
+const diffLoading = ref(false)
+const diffError = ref('')
+const expandedDiffs = ref<Set<string>>(new Set())
+let pendingRollback: { signature: string; key: string } | undefined
+
+const POLICY_FIELD_LABELS: Record<string, string> = {
+  title: '标题',
+  deptId: '责任部门',
+  topicId: '咨询主题',
+  policyNo: '政策文号',
+  sourceUrl: '原文来源',
+  issuedOn: '发布日期',
+  validFrom: '生效开始日',
+  validTo: '生效结束日',
+  audiences: '适用对象',
+  grades: '适用年级',
+  campuses: '适用校区',
+  supersedesId: '替代版本 ID',
+}
+
+const CHANGE_TYPE_LABELS: Record<string, string> = {
+  upload: '上传原件',
+  alternative: '替代原件',
+  reprocess: '重新处理',
+  rollback: '回滚恢复',
+}
+
+const CHUNK_DIFF_FIELD_LABELS: Record<string, string> = {
+  content: '正文',
+  sectionTitle: '章节标题',
+  pageStart: '起始页',
+  pageEnd: '结束页',
+  charStart: '起始字符偏移',
+  charEnd: '结束字符偏移',
+}
+
+const DIFF_COLLAPSED_LIMIT = 120
+const DIFF_EXPANDED_LIMIT = 400
 
 const departmentById = computed(() => new Map(departments.value.map((item) => [item.id, item.name])))
 
@@ -297,6 +389,211 @@ function publishedVersionLabel(document: AdminDocumentDetail): string {
   return document.publishedVersionNo == null
     ? '线上：未发布'
     : `线上版本 v${document.publishedVersionNo}`
+}
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function versionParseLabel(status: string): string {
+  const parsed = parseStatusOf(status)
+  return parsed ? parseLabel(parsed) : status || '状态未返回'
+}
+
+function versionParseTone(status: string): ChipTone {
+  const parsed = parseStatusOf(status)
+  return parsed ? parseTone(parsed) : 'neutral'
+}
+
+function previewPublishLabel(status: string): string {
+  return PUBLISH_LABELS[status as PublishStatus] ?? status
+}
+
+function previewPublishTone(status: string): ChipTone {
+  return PUBLISH_TONES[status as PublishStatus] ?? 'neutral'
+}
+
+function mapRealVersion(item: Record<string, unknown>, index: number): VersionRow {
+  const versionNo = nullableInt(item.versionNo) ?? index + 1
+  const changeType = textValue(item.changeType)
+  return {
+    id: String(item.id ?? ''),
+    versionNo,
+    changeType,
+    label: CHANGE_TYPE_LABELS[changeType] ?? (changeType || `第 ${versionNo} 版`),
+    status: textValue(item.status),
+    stage: textValue(item.stage),
+    progress: nullableInt(item.progress),
+    chunkCount: nullableInt(item.chunkCount),
+    fileName: textValue(item.fileName),
+    fileType: textValue(item.fileType),
+    fileSize: nullableInt(item.fileSize),
+    publishedAt: typeof item.publishedAt === 'string' ? item.publishedAt : null,
+    createdAt: textValue(item.createdAt),
+    note: textValue(item.summary),
+  }
+}
+
+function mapDiffChunk(value: unknown): DiffChunkItem | null {
+  if (!isRecordValue(value)) return null
+  return {
+    id: String(value.id ?? ''),
+    chunkIndex: nullableInt(value.chunkIndex),
+    sectionTitle: typeof value.sectionTitle === 'string' ? value.sectionTitle : null,
+    pageStart: nullableInt(value.pageStart),
+    pageEnd: nullableInt(value.pageEnd),
+    charStart: nullableInt(value.charStart),
+    charEnd: nullableInt(value.charEnd),
+    content: textValue(value.content),
+    revision: nullableInt(value.revision),
+  }
+}
+
+function mapVersionDiff(payload: unknown, fromFallback: number, toFallback: number): VersionDiff {
+  const record = isRecordValue(payload) ? payload : {}
+  const added = Array.isArray(record.added)
+    ? record.added.map(mapDiffChunk).filter((item): item is DiffChunkItem => item !== null)
+    : []
+  const removed = Array.isArray(record.removed)
+    ? record.removed.map(mapDiffChunk).filter((item): item is DiffChunkItem => item !== null)
+    : []
+  const changed: DiffChangedItem[] = Array.isArray(record.changed)
+    ? record.changed.filter(isRecordValue).map((item) => {
+        const from = mapDiffChunk(item.from)
+        const to = mapDiffChunk(item.to)
+        const explicit = Array.isArray(item.changedFields)
+          ? item.changedFields.filter((field): field is string => typeof field === 'string')
+          : []
+        const inferred =
+          from && to
+            ? (
+                ['content', 'sectionTitle', 'pageStart', 'pageEnd', 'charStart', 'charEnd'] as const
+              ).filter((key) => from[key] !== to[key])
+            : []
+        return {
+          chunkIndex: nullableInt(item.chunkIndex),
+          from,
+          to,
+          changedFields: explicit.length ? explicit : inferred,
+        }
+      })
+    : []
+  const policyDiff: Record<string, { from: unknown; to: unknown }> = {}
+  if (isRecordValue(record.policyDiff)) {
+    for (const [field, value] of Object.entries(record.policyDiff)) {
+      if (isRecordValue(value)) {
+        policyDiff[field] = { from: value.from, to: value.to }
+      }
+    }
+  }
+  return {
+    documentId: textValue(record.documentId),
+    fromVersionNo: nullableInt(record.fromVersionNo) ?? fromFallback,
+    toVersionNo: nullableInt(record.toVersionNo) ?? toFallback,
+    added,
+    removed,
+    changed,
+    policyDiff,
+    relatedFaqCount: nullableInt(record.relatedFaqCount),
+    faqComparisonAvailable: record.faqComparisonAvailable === true,
+    faqUnavailableReason: textValue(record.faqUnavailableReason),
+  }
+}
+
+function policyDiffEntries(
+  policyDiff: Record<string, { from: unknown; to: unknown }>,
+): Array<{ field: string; from: unknown; to: unknown }> {
+  return Object.entries(policyDiff).map(([field, value]) => ({
+    field,
+    from: value.from,
+    to: value.to,
+  }))
+}
+
+function policyFieldLabel(field: string): string {
+  return POLICY_FIELD_LABELS[field] ?? field
+}
+
+function chunkDiffFieldLabel(field: string): string {
+  return CHUNK_DIFF_FIELD_LABELS[field] ?? field
+}
+
+function positionChangeText(change: DiffChangedItem): string {
+  const fields = [
+    ['pageStart', '起始页'],
+    ['pageEnd', '结束页'],
+    ['charStart', '起始字符偏移'],
+    ['charEnd', '结束字符偏移'],
+  ] as const
+  return fields
+    .filter(([key]) => (change.from?.[key] ?? null) !== (change.to?.[key] ?? null))
+    .map(([key, label]) => `${label} ${change.from?.[key] ?? '—'} → ${change.to?.[key] ?? '—'}`)
+    .join('；')
+}
+
+function formatPolicyValue(field: string, value: unknown): string {
+  if (value == null) return '未设置'
+  if (Array.isArray(value)) {
+    if (!value.length) return '空'
+    if (field === 'audiences') {
+      return value
+        .map((item) => {
+          const option = AUDIENCE_OPTIONS.find((candidate) => candidate.value === item)
+          return option ? option.label : String(item)
+        })
+        .join('、')
+    }
+    return value.map((item) => String(item)).join('、')
+  }
+  if (typeof value === 'boolean') return value ? '是' : '否'
+  if (typeof value === 'string') return value || '空'
+  return JSON.stringify(value)
+}
+
+function truncateDiffText(value: string, limit: number): string {
+  if (value.length <= limit) return value
+  return `${value.slice(0, limit)}…（已截断，原长 ${value.length} 字）`
+}
+
+function diffText(key: string, content: string): string {
+  return truncateDiffText(
+    content,
+    expandedDiffs.value.has(key) ? DIFF_EXPANDED_LIMIT : DIFF_COLLAPSED_LIMIT,
+  )
+}
+
+function canExpandDiff(content: string): boolean {
+  return content.length > DIFF_COLLAPSED_LIMIT
+}
+
+function isDiffExpanded(key: string): boolean {
+  return expandedDiffs.value.has(key)
+}
+
+function toggleDiff(key: string): void {
+  const next = new Set(expandedDiffs.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedDiffs.value = next
+}
+
+function invalidateDiff(): void {
+  diffData.value = null
+  diffError.value = ''
+  expandedDiffs.value = new Set()
+}
+
+function parseVersionNumber(value: string): number | null {
+  const trimmed = value.trim()
+  if (!/^[1-9][0-9]*$/.test(trimmed)) return null
+  const parsed = Number(trimmed)
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null
+}
+
+function previousOtherVersion(currentVersion: VersionRow): number | null {
+  const rows = versionsResult.data.value ?? []
+  const other = rows.find((item) => item.versionNo !== currentVersion.versionNo)
+  return other ? other.versionNo : null
 }
 
 const form = reactive({
@@ -394,16 +691,32 @@ function buildPreviewVersions(document: KbDocument): VersionRow[] {
     {
       id: 'ver-preview-02',
       versionNo: 2,
+      changeType: 'preview',
       label: document.versionLabel || '当前候选稿',
       status: document.publishStatus,
+      stage: document.parseStatus,
+      progress: 100,
+      chunkCount: document.chunkCount,
+      fileName: '',
+      fileType: document.fileType ?? '',
+      fileSize: null,
+      publishedAt: document.publishStatus === 'published' ? document.updatedAt : null,
       createdAt: document.updatedAt,
       note: '示例：当前候选稿 / 线上版本',
     },
     {
       id: 'ver-preview-01',
       versionNo: 1,
+      changeType: 'preview',
       label: '上一版本（示例）',
       status: 'disabled',
+      stage: 'ready',
+      progress: 100,
+      chunkCount: null,
+      fileName: '',
+      fileType: '',
+      fileSize: null,
+      publishedAt: null,
       createdAt: document.issuedOn || '2026-08-20',
       note: '示例：历史版本保留用于回答引用与追溯。',
     },
@@ -446,15 +759,267 @@ const versionsResult = useApiData<VersionRow[]>(async () => {
     return found ? buildPreviewVersions(found) : []
   }
   const payload = await apiGet<unknown>(`/admin/documents/${documentId.value}/versions?page=1&pageSize=20`)
-  return extractItems<Record<string, unknown>>(payload).map((item, index) => ({
-    id: String(item.id ?? ''),
-    versionNo: Number(item.versionNo ?? index + 1),
-    label: item.publishedAt ? '已发布记录' : String(item.changeType ?? `第 ${index + 1} 版`),
-    status: item.publishedAt ? 'published' : 'draft',
-    createdAt: String(item.createdAt ?? item.updatedAt ?? ''),
-    note: String(item.summary ?? ''),
-  }))
+  return extractItems<Record<string, unknown>>(payload).map(mapRealVersion)
 })
+
+async function loadDiff(fromArg?: number, toArg?: number): Promise<void> {
+  if (diffLoading.value) return
+  const fromNo = fromArg ?? parseVersionNumber(diffFromNo.value)
+  const toNo = toArg ?? parseVersionNumber(diffToNo.value)
+  if (fromNo == null || toNo == null) {
+    ElMessage.warning('请选择有效的正整数版本号后再加载差异')
+    return
+  }
+  diffFromNo.value = String(fromNo)
+  diffToNo.value = String(toNo)
+  diffLoading.value = true
+  diffError.value = ''
+  expandedDiffs.value = new Set()
+  try {
+    const payload = await apiGet<unknown>(
+      `/admin/documents/${encodeURIComponent(documentId.value)}/versions/diff?from=${fromNo}&to=${toNo}`,
+    )
+    diffData.value = mapVersionDiff(payload, fromNo, toNo)
+  } catch (error) {
+    diffData.value = null
+    diffError.value = error instanceof Error ? error.message : '版本差异加载失败'
+    notifyApiError(error, '加载版本差异')
+  } finally {
+    diffLoading.value = false
+  }
+}
+
+function compareVersion(version: VersionRow): void {
+  const currentVersionNo = document.value?.versionNo
+  const toNo =
+    currentVersionNo != null && currentVersionNo !== version.versionNo
+      ? currentVersionNo
+      : previousOtherVersion(version) ?? version.versionNo
+  diffFromNo.value = String(version.versionNo)
+  diffToNo.value = String(toNo)
+  expandedDiffs.value = new Set()
+  void loadDiff(version.versionNo, toNo)
+}
+
+const rollbackCompareInfo = computed(() => {
+  const current = document.value
+  const target = rollbackTargetVersion.value
+  if (!current || !target) return null
+  if (current.publishedVersionNo != null && current.publishedVersionNo !== target.versionNo) {
+    return {
+      fromNo: current.publishedVersionNo,
+      toNo: target.versionNo,
+      sourceLabel: '当前线上版本',
+    }
+  }
+  if (current.versionNo != null) {
+    return {
+      fromNo: current.versionNo,
+      toNo: target.versionNo,
+      sourceLabel: '当前候选版本',
+    }
+  }
+  if (current.publishedVersionNo != null) {
+    return {
+      fromNo: current.publishedVersionNo,
+      toNo: target.versionNo,
+      sourceLabel: '当前线上版本',
+    }
+  }
+  return { fromNo: target.versionNo, toNo: target.versionNo, sourceLabel: '目标版本' }
+})
+
+const rollbackContextKey = computed(() => {
+  const current = document.value
+  const info = rollbackCompareInfo.value
+  if (!current || !info || current.revision == null) return ''
+  return JSON.stringify([current.id, current.revision, info.fromNo, info.toNo])
+})
+
+const rollbackDiffStale = computed(
+  () =>
+    !rollbackDiff.value ||
+    rollbackDiffLoading.value ||
+    !rollbackContextKey.value ||
+    rollbackDiffKey.value !== rollbackContextKey.value,
+)
+
+function rollbackErrorText(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) return `${error.code}：${error.message}`
+  if (error instanceof Error && error.message) return error.message
+  return fallback
+}
+
+function clearRollbackDiffSnapshot(notice = ''): void {
+  rollbackDiff.value = null
+  rollbackDiffKey.value = ''
+  rollbackDiffNotice.value = notice
+  rollbackDiffSequence += 1
+  rollbackDiffLoading.value = false
+}
+
+async function loadRollbackDiff(): Promise<void> {
+  const info = rollbackCompareInfo.value
+  const contextKey = rollbackContextKey.value
+  if (!info || !contextKey || !documentId.value) return
+  const sequence = ++rollbackDiffSequence
+  rollbackDiffLoading.value = true
+  rollbackDiffError.value = ''
+  rollbackDiff.value = null
+  rollbackDiffKey.value = ''
+  try {
+    const payload = await apiGet<unknown>(
+      `/admin/documents/${encodeURIComponent(documentId.value)}/versions/diff?from=${info.fromNo}&to=${info.toNo}`,
+    )
+    if (sequence !== rollbackDiffSequence || !rollbackDialogOpen.value) return
+    rollbackDiff.value = mapVersionDiff(payload, info.fromNo, info.toNo)
+    rollbackDiffKey.value = contextKey
+    rollbackDiffNotice.value = ''
+  } catch (error) {
+    if (sequence !== rollbackDiffSequence || !rollbackDialogOpen.value) return
+    rollbackDiff.value = null
+    rollbackDiffKey.value = ''
+    rollbackDiffError.value = rollbackErrorText(error, '版本差异加载失败')
+    if (rollbackDiffNotice.value) {
+      rollbackDiffNotice.value = '差异摘要重取失败，确认已禁用；请点击“重新加载差异”重试'
+    }
+  } finally {
+    if (sequence === rollbackDiffSequence) rollbackDiffLoading.value = false
+  }
+}
+
+function rollbackVersion(version: VersionRow): void {
+  const current = document.value
+  if (!current || rollingBackNo.value != null) return
+  if (version.status !== 'ready') {
+    ElMessage.warning('仅解析就绪（ready）的版本可恢复为新候选')
+    return
+  }
+  rollbackTargetVersion.value = version
+  rollbackReason.value = ''
+  rollbackError.value = ''
+  rollbackDiff.value = null
+  rollbackDiffKey.value = ''
+  rollbackDiffNotice.value = ''
+  rollbackDiffError.value = ''
+  rollbackDialogOpen.value = true
+  void loadRollbackDiff()
+}
+
+function closeRollbackDialog(): void {
+  if (rollingBackNo.value != null) return
+  rollbackDialogOpen.value = false
+  rollbackError.value = ''
+  rollbackTargetVersion.value = null
+  clearRollbackDiffSnapshot()
+}
+
+async function submitRollback(): Promise<void> {
+  const current = document.value
+  const target = rollbackTargetVersion.value
+  if (!current || !target || rollingBackNo.value != null || rollbackDiffStale.value) return
+  if (target.status !== 'ready') {
+    rollbackError.value = '仅解析就绪（ready）的版本可恢复为新候选，请重新选择版本'
+    return
+  }
+  const reason = rollbackReason.value.trim()
+  if (!reason) {
+    rollbackError.value = '请填写恢复原因（必填，≤500 字）'
+    return
+  }
+  if (reason.length > 500) {
+    rollbackError.value = '恢复原因不能超过 500 字'
+    return
+  }
+  if (current.revision == null) {
+    rollbackError.value = '文档修订号未返回，请先刷新文档后再重试'
+    return
+  }
+  const signature = JSON.stringify([current.id, target.versionNo, reason])
+  if (pendingRollback?.signature !== signature) {
+    pendingRollback = { signature, key: crypto.randomUUID() }
+  }
+  const idempotencyKey = pendingRollback.key
+  rollbackError.value = ''
+  rollingBackNo.value = target.versionNo
+  try {
+    const response = await apiPost<unknown>(
+      `/admin/documents/${encodeURIComponent(current.id)}/versions/${target.versionNo}/rollback`,
+      { reason },
+      {
+        headers: {
+          'If-Match': String(document.value?.revision ?? current.revision),
+          'Idempotency-Key': idempotencyKey,
+        },
+      },
+    )
+    pendingRollback = undefined
+    const record = isRecordValue(response) ? response : {}
+    const newVersionNo = nullableInt(record.versionNo)
+    const taskId = textValue(record.taskId)
+    rollbackDialogOpen.value = false
+    rollbackReason.value = ''
+    rollbackError.value = ''
+    rollbackTargetVersion.value = null
+    rollbackDiff.value = null
+    rollbackDiffKey.value = ''
+    rollbackDiffNotice.value = ''
+    rollbackDiffSequence += 1
+    invalidateDiff()
+    ElMessage.success(
+      `已生成新候选版本${newVersionNo == null ? '' : ` v${newVersionNo}`}，任务号 ${taskId || '—'}；未直接发布（新候选未发布，线上版本保持不变）`,
+    )
+    await Promise.all([
+      documentResult.reload(),
+      versionsResult.reload(),
+      chunksResult.reload(),
+    ])
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') {
+      clearRollbackDiffSnapshot('旧差异摘要已失效，版本已变化，正在重新获取差异对比…')
+      rollbackError.value = `${rollbackErrorText(error, 'REVISION_CONFLICT：资源版本已变化')}：已填原因保留；正在刷新修订号并重取差异对比，差异加载成功后可点击重试`
+      await Promise.allSettled([
+        documentResult.reload(),
+        versionsResult.reload(),
+        chunksResult.reload(),
+      ])
+      if (rollbackDialogOpen.value && rollbackTargetVersion.value?.versionNo === target.versionNo) {
+        await loadRollbackDiff()
+      }
+    } else {
+      rollbackError.value = `${rollbackErrorText(error, '恢复历史版本为新候选失败')}（已填原因保留，可直接点击重试或修改原因后重试）`
+    }
+  } finally {
+    rollingBackNo.value = null
+  }
+}
+
+watch(
+  () => versionsResult.data.value,
+  (list) => {
+    const rows = list ?? []
+    if (!rows.length) {
+      diffFromNo.value = ''
+      diffToNo.value = ''
+      invalidateDiff()
+      return
+    }
+    const numbers = new Set(rows.map((item) => String(item.versionNo)))
+    if (!numbers.has(diffFromNo.value)) {
+      const currentVersionNo = document.value?.versionNo
+      diffFromNo.value = String(
+        currentVersionNo != null && numbers.has(String(currentVersionNo))
+          ? currentVersionNo
+          : rows[0]!.versionNo,
+      )
+    }
+    if (!numbers.has(diffToNo.value) || diffToNo.value === diffFromNo.value) {
+      const other = rows.find((item) => String(item.versionNo) !== diffFromNo.value)
+      diffToNo.value = String(other ? other.versionNo : diffFromNo.value)
+    }
+  },
+  { immediate: true },
+)
 
 watch(
   document,
@@ -472,10 +1037,28 @@ watch(
   { immediate: true },
 )
 
+watch(rollbackContextKey, (next, prev) => {
+  if (!rollbackDialogOpen.value || !prev || !next || next === prev) return
+  clearRollbackDiffSnapshot('旧差异摘要已失效，版本修订号或对比范围已变化，正在重新获取差异对比…')
+  if (rollingBackNo.value == null) void loadRollbackDiff()
+})
+
 watch(
   () => route.params.id,
   () => {
     activeTab.value = 'overview'
+    diffFromNo.value = ''
+    diffToNo.value = ''
+    invalidateDiff()
+    rollbackDialogOpen.value = false
+    rollbackTargetVersion.value = null
+    rollbackReason.value = ''
+    rollbackError.value = ''
+    rollbackDiff.value = null
+    rollbackDiffKey.value = ''
+    rollbackDiffNotice.value = ''
+    rollbackDiffSequence += 1
+    pendingRollback = undefined
     documentResult.reload()
     chunksResult.reload()
     versionsResult.reload()
@@ -1050,21 +1633,94 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
               <h2>版本历史</h2>
               <p>替代原件、回滚或差异对比都只创建新候选稿，不覆盖线上版本；历史引用保留其当时的版本。</p>
             </div>
-            <StatusChip label="历史版本只读" tone="neutral" />
+            <StatusChip :label="auth.isPreview ? '历史版本只读' : '差异对比 · 恢复为新候选'" tone="neutral" />
+          </div>
+          <div v-if="!auth.isPreview" class="version-compare-bar" data-testid="version-compare-bar">
+            <label class="field">
+              <span>对比基准（from）</span>
+              <select v-model="diffFromNo" class="select" aria-label="对比基准版本" @change="invalidateDiff">
+                <option v-for="version in versionsResult.data.value ?? []" :key="version.id" :value="String(version.versionNo)">
+                  v{{ version.versionNo }}
+                </option>
+              </select>
+            </label>
+            <label class="field">
+              <span>对比目标（to）</span>
+              <select v-model="diffToNo" class="select" aria-label="对比目标版本" @change="invalidateDiff">
+                <option v-for="version in versionsResult.data.value ?? []" :key="version.id" :value="String(version.versionNo)">
+                  v{{ version.versionNo }}
+                </option>
+              </select>
+            </label>
+            <button type="button" class="btn btn-primary btn-sm" :disabled="diffLoading" @click="loadDiff()">
+              {{ diffLoading ? '差异加载中…' : '加载差异' }}
+            </button>
           </div>
           <ApiState :state="versionsResult.state" :api-ids="['API-046']" :hint="'文档版本列表接口尚未接入。'" @retry="versionsResult.reload">
             <div class="table-scroll">
               <table v-if="versionsResult.data.value?.length" class="data-table">
                 <thead>
-                  <tr><th>版本</th><th>状态</th><th>时间</th><th>说明</th><th>版本号</th></tr>
+                  <tr>
+                    <th>版本</th>
+                    <th>解析状态</th>
+                    <th>时间</th>
+                    <th>说明</th>
+                    <th>版本号</th>
+                    <th v-if="!auth.isPreview">操作</th>
+                  </tr>
                 </thead>
                 <tbody>
                   <tr v-for="version in versionsResult.data.value" :key="version.id">
-                    <td><strong>{{ version.label }}</strong></td>
-                    <td><StatusChip :label="PUBLISH_LABELS[version.status] || version.status" :tone="PUBLISH_TONES[version.status] || 'neutral'" /></td>
+                    <td>
+                      <strong>{{ version.label }}</strong>
+                      <small v-if="version.publishedAt" class="cell-sub">已发布记录：{{ version.publishedAt }}</small>
+                    </td>
+                    <td>
+                      <template v-if="auth.isPreview">
+                        <StatusChip
+                          :label="previewPublishLabel(version.status)"
+                          :tone="previewPublishTone(version.status)"
+                        />
+                      </template>
+                      <template v-else>
+                        <StatusChip :label="versionParseLabel(version.status)" :tone="versionParseTone(version.status)" />
+                        <small v-if="version.stage || version.progress != null" class="cell-sub">
+                          {{ version.stage || '—' }}<template v-if="version.progress != null"> · {{ version.progress }}%</template>
+                        </small>
+                      </template>
+                    </td>
                     <td class="cell-muted">{{ version.createdAt }}</td>
                     <td>{{ version.note || '—' }}</td>
                     <td class="mono">v{{ version.versionNo }}</td>
+                    <td v-if="!auth.isPreview">
+                      <div class="version-actions">
+                        <button type="button" class="btn btn-ghost btn-sm" @click="compareVersion(version)">
+                          对比
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-sm"
+                          :disabled="version.status !== 'ready' || rollingBackNo != null"
+                          :title="
+                            version.status !== 'ready'
+                              ? '仅解析就绪（ready）的版本可恢复为新候选'
+                              : version.versionNo === document?.versionNo
+                                ? '当前候选版本；恢复将复制生成更大版本号的新候选稿'
+                                : '从该历史版本复制生成版本号更大的新候选稿'
+                          "
+                          @click="rollbackVersion(version)"
+                        >
+                          {{ rollingBackNo === version.versionNo ? '恢复中…' : '恢复为新候选' }}
+                        </button>
+                        <small v-if="version.status !== 'ready'" class="version-hint">仅 ready 可恢复</small>
+                        <small
+                          v-else-if="version.versionNo === document?.versionNo"
+                          class="version-hint"
+                        >
+                          当前候选版本；恢复将生成更大版本号的新候选
+                        </small>
+                      </div>
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -1074,10 +1730,148 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
               </div>
             </div>
           </ApiState>
-          <p class="chunks-note">
-            <AppIcon name="info" :size="15" />
-            版本回滚（API-048）与差异比较（API-079）属于 G4 扩展能力，接口契约已定义，前端入口待实现后接入。
-          </p>
+          <section
+            v-if="!auth.isPreview && (diffLoading || diffError || diffData)"
+            class="version-diff-panel"
+            data-testid="version-diff"
+          >
+            <div class="diff-head">
+              <h3>
+                版本差异
+                <template v-if="diffData">v{{ diffData.fromVersionNo }} → v{{ diffData.toVersionNo }}</template>
+              </h3>
+              <span v-if="diffLoading" role="status">版本差异加载中…</span>
+            </div>
+            <p v-if="diffError && !diffLoading" class="diff-error" role="alert">{{ diffError }}</p>
+            <template v-if="diffData">
+              <div class="diff-summary">
+                <span>新增 {{ diffData.added.length }}</span>
+                <span>删除 {{ diffData.removed.length }}</span>
+                <span>变化 {{ diffData.changed.length }}</span>
+              </div>
+              <p class="diff-faq" data-testid="diff-faq">
+                <template v-if="diffData.faqComparisonAvailable && diffData.relatedFaqCount != null">
+                  关联 FAQ：{{ diffData.relatedFaqCount }} 条
+                </template>
+                <template v-else>
+                  FAQ关联数待上游表/接口，当前不可用
+                  <small v-if="diffData.faqUnavailableReason">（{{ diffData.faqUnavailableReason }}）</small>
+                </template>
+              </p>
+              <p
+                v-if="!diffData.added.length && !diffData.removed.length && !diffData.changed.length"
+                class="version-hint"
+              >
+                两个版本的块内容无差异。
+              </p>
+              <section v-if="diffData.added.length" class="diff-group" data-testid="diff-added">
+                <h4>新增块（{{ diffData.added.length }}）</h4>
+                <div
+                  v-for="(chunk, index) in diffData.added"
+                  :key="`added-${chunk.id}-${index}`"
+                  class="diff-item"
+                >
+                  <div class="diff-item-head">
+                    <strong>#{{ chunk.chunkIndex ?? index + 1 }}</strong>
+                    <span>{{ chunk.sectionTitle || '未命名章节' }}</span>
+                  </div>
+                  <p>{{ diffText(`added-${index}`, chunk.content) }}</p>
+                  <button
+                    v-if="canExpandDiff(chunk.content)"
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    @click="toggleDiff(`added-${index}`)"
+                  >
+                    {{ isDiffExpanded(`added-${index}`) ? '收起内容' : '展开内容' }}
+                  </button>
+                </div>
+              </section>
+              <section v-if="diffData.removed.length" class="diff-group" data-testid="diff-removed">
+                <h4>删除块（{{ diffData.removed.length }}）</h4>
+                <div
+                  v-for="(chunk, index) in diffData.removed"
+                  :key="`removed-${chunk.id}-${index}`"
+                  class="diff-item"
+                >
+                  <div class="diff-item-head">
+                    <strong>#{{ chunk.chunkIndex ?? index + 1 }}</strong>
+                    <span>{{ chunk.sectionTitle || '未命名章节' }}</span>
+                  </div>
+                  <p>{{ diffText(`removed-${index}`, chunk.content) }}</p>
+                  <button
+                    v-if="canExpandDiff(chunk.content)"
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    @click="toggleDiff(`removed-${index}`)"
+                  >
+                    {{ isDiffExpanded(`removed-${index}`) ? '收起内容' : '展开内容' }}
+                  </button>
+                </div>
+              </section>
+              <section v-if="diffData.changed.length" class="diff-group" data-testid="diff-changed">
+                <h4>变化块（{{ diffData.changed.length }}）</h4>
+                <div
+                  v-for="(change, index) in diffData.changed"
+                  :key="`changed-${change.chunkIndex ?? index}-${index}`"
+                  class="diff-item"
+                >
+                  <div class="diff-item-head">
+                    <strong>#{{ change.chunkIndex ?? index + 1 }}</strong>
+                    <span>变化前 → 变化后</span>
+                  </div>
+                  <p v-if="change.changedFields.length" class="version-hint">
+                    变更字段：{{ change.changedFields.map(chunkDiffFieldLabel).join('、') }}
+                  </p>
+                  <p
+                    v-if="positionChangeText(change)"
+                    class="version-hint diff-position-change"
+                    data-testid="diff-position-change"
+                  >
+                    位置差异：{{ positionChangeText(change) }}
+                  </p>
+                  <div class="diff-side">
+                    <small>变化前</small>
+                    <p>{{ change.from ? diffText(`changed-${index}-from`, change.from.content) : '（无）' }}</p>
+                    <button
+                      v-if="change.from && canExpandDiff(change.from.content)"
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      @click="toggleDiff(`changed-${index}-from`)"
+                    >
+                      {{ isDiffExpanded(`changed-${index}-from`) ? '收起内容' : '展开内容' }}
+                    </button>
+                  </div>
+                  <div class="diff-side">
+                    <small>变化后</small>
+                    <p>{{ change.to ? diffText(`changed-${index}-to`, change.to.content) : '（无）' }}</p>
+                    <button
+                      v-if="change.to && canExpandDiff(change.to.content)"
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      @click="toggleDiff(`changed-${index}-to`)"
+                    >
+                      {{ isDiffExpanded(`changed-${index}-to`) ? '收起内容' : '展开内容' }}
+                    </button>
+                  </div>
+                </div>
+              </section>
+              <section class="diff-policy" data-testid="diff-policy">
+                <h4>政策字段差异</h4>
+                <ul v-if="policyDiffEntries(diffData.policyDiff).length">
+                  <li
+                    v-for="entry in policyDiffEntries(diffData.policyDiff)"
+                    :key="entry.field"
+                  >
+                    <strong>{{ policyFieldLabel(entry.field) }}</strong>
+                    <span>
+                      {{ formatPolicyValue(entry.field, entry.from) }} → {{ formatPolicyValue(entry.field, entry.to) }}
+                    </span>
+                  </li>
+                </ul>
+                <p v-else class="version-hint">政策字段无差异。</p>
+              </section>
+            </template>
+          </section>
         </section>
       </template>
     </ApiState>
@@ -1099,6 +1893,159 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
         <button type="button" class="btn btn-primary btn-sm" :disabled="savingChunk" @click="saveChunkEdit">{{ savingChunk ? '保存中…' : '保存候选分块' }}</button>
       </template>
     </ElDialog>
+
+    <div
+      v-if="rollbackDialogOpen && rollbackTargetVersion"
+      class="rollback-modal-backdrop"
+      data-testid="rollback-backdrop"
+      @click.self="closeRollbackDialog"
+      @keydown.esc.stop="closeRollbackDialog"
+    >
+      <section
+        class="rollback-modal panel panel-pad"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="rollback-dialog-title"
+        tabindex="-1"
+        data-testid="rollback-dialog"
+      >
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">Rollback confirmation</span>
+            <h2 id="rollback-dialog-title">确认恢复为新候选</h2>
+            <p>将从目标历史版本复制生成更大版本号的新候选稿，不会改写旧版本或直接发布线上版本。</p>
+          </div>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            aria-label="关闭回滚确认"
+            :disabled="rollingBackNo != null"
+            @click="closeRollbackDialog"
+          >
+            关闭
+          </button>
+        </div>
+
+        <dl class="rollback-version-grid" data-testid="rollback-versions">
+          <div>
+            <dt>目标版本</dt>
+            <dd>
+              v{{ rollbackTargetVersion.versionNo }}
+              <small>{{ rollbackTargetVersion.label }}</small>
+            </dd>
+          </div>
+          <div>
+            <dt>当前线上版本</dt>
+            <dd>{{ document?.publishedVersionNo != null ? `v${document.publishedVersionNo}` : '未发布' }}</dd>
+          </div>
+          <div>
+            <dt>当前候选版本</dt>
+            <dd>{{ document?.versionNo != null ? `v${document.versionNo}` : '—' }}</dd>
+          </div>
+        </dl>
+
+        <section class="rollback-diff-box" data-testid="rollback-diff" :aria-busy="rollbackDiffLoading">
+          <div class="diff-head">
+            <h3>差异摘要</h3>
+            <span v-if="rollbackCompareInfo" data-testid="rollback-diff-direction">
+              对比方向：v{{ rollbackCompareInfo.fromNo }}（{{ rollbackCompareInfo.sourceLabel }}）→
+              v{{ rollbackCompareInfo.toNo }}（目标版本）
+            </span>
+          </div>
+          <p
+            v-if="rollbackDiffNotice && rollbackDiffStale"
+            class="rollback-stale-hint"
+            role="status"
+            data-testid="rollback-diff-stale"
+          >
+            {{ rollbackDiffNotice }}
+          </p>
+          <p v-if="rollbackDiffLoading" role="status" data-testid="rollback-diff-loading">差异摘要加载中…</p>
+          <div v-else-if="rollbackDiffError" class="diff-error" data-testid="rollback-diff-error">
+            <p>差异摘要暂不可用（{{ rollbackDiffError }}）</p>
+            <button type="button" class="btn btn-ghost btn-sm" @click="loadRollbackDiff">重新加载差异</button>
+          </div>
+          <template v-else-if="rollbackDiff">
+            <div class="diff-summary" data-testid="rollback-diff-counts">
+              <span>新增块数：{{ rollbackDiff.added.length }}</span>
+              <span>删除块数：{{ rollbackDiff.removed.length }}</span>
+              <span>改动块数：{{ rollbackDiff.changed.length }}</span>
+            </div>
+            <p class="version-hint" data-testid="rollback-diff-brief">
+              差异摘要：v{{ rollbackDiff.fromVersionNo }} → v{{ rollbackDiff.toVersionNo }} 将新增
+              {{ rollbackDiff.added.length }} 块、删除 {{ rollbackDiff.removed.length }} 块、改动
+              {{ rollbackDiff.changed.length }} 块，政策/适用范围变更
+              {{ policyDiffEntries(rollbackDiff.policyDiff).length }} 项。
+            </p>
+            <div class="diff-policy rollback-policy-diff" data-testid="rollback-policy-diff">
+              <h4>适用范围差异</h4>
+              <ul v-if="policyDiffEntries(rollbackDiff.policyDiff).length">
+                <li v-for="entry in policyDiffEntries(rollbackDiff.policyDiff)" :key="entry.field">
+                  <strong>{{ policyFieldLabel(entry.field) }}</strong>
+                  <span>
+                    {{ formatPolicyValue(entry.field, entry.from) }} → {{ formatPolicyValue(entry.field, entry.to) }}
+                  </span>
+                </li>
+              </ul>
+              <p v-else class="version-hint">适用范围/政策字段无差异。</p>
+            </div>
+          </template>
+          <p class="rollback-faq" data-testid="rollback-faq">
+            <template v-if="rollbackDiffLoading">
+              受影响 FAQ：差异摘要加载中…
+            </template>
+            <template v-else-if="rollbackDiffError">
+              FAQ 关联数暂不可用（上游 FAQ 表/接口未接入）
+            </template>
+            <template v-else-if="rollbackDiff && rollbackDiff.faqComparisonAvailable && rollbackDiff.relatedFaqCount != null">
+              受影响 FAQ 条数：{{ rollbackDiff.relatedFaqCount }} 条
+            </template>
+            <template v-else-if="rollbackDiff">
+              FAQ 关联数暂不可用（上游 FAQ 表/接口未接入）
+            </template>
+          </p>
+        </section>
+
+        <div v-if="rollbackError" class="diff-error rollback-submit-error" role="alert" data-testid="rollback-error">
+          {{ rollbackError }}
+        </div>
+
+        <label class="field field--full rollback-reason-field">
+          <span>恢复原因（必填，≤500 字）</span>
+          <textarea
+            v-model="rollbackReason"
+            class="textarea"
+            rows="3"
+            maxlength="500"
+            aria-label="恢复原因"
+            placeholder="填写恢复原因（必填，≤500 字）"
+            :disabled="rollingBackNo != null"
+          ></textarea>
+          <small>{{ rollbackReason.length }}/500；提交失败不会关闭窗口或清空已填原因</small>
+        </label>
+        <p class="version-hint">确认后复制目标历史版本的知识块快照生成新候选稿（保留人工校订正文与定位，后台校验收尾而非重切原件），线上发布指针不变，恢复后仍需另行确认发布。</p>
+
+        <div class="form-actions">
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            :disabled="rollingBackNo != null"
+            @click="closeRollbackDialog"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            data-testid="rollback-submit"
+            :disabled="rollingBackNo != null || rollbackDiffStale"
+            @click="submitRollback"
+          >
+            {{ rollingBackNo != null ? '提交中…' : (rollbackError ? '重试恢复' : '确认恢复为新候选') }}
+          </button>
+        </div>
+      </section>
+    </div>
   </div>
 </template>
 
@@ -1523,10 +2470,276 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
   line-height: 1.65;
 }
 
+.rollback-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgb(30 37 33 / 42%);
+}
+
+.rollback-modal {
+  width: min(44rem, 96vw);
+  max-height: 88vh;
+  overflow-y: auto;
+  background: #fffdf8;
+  box-shadow: var(--shadow-lg, 0 18px 44px rgb(30 37 33 / 20%));
+}
+
+.rollback-version-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin: 0 0 0.8rem;
+}
+
+.rollback-version-grid > div {
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f8f4ea;
+}
+
+.rollback-version-grid dt {
+  color: var(--muted);
+  font-size: 0.64rem;
+}
+
+.rollback-version-grid dd {
+  margin: 0.2rem 0 0;
+  color: var(--forest);
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.rollback-version-grid dd small {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.6rem;
+  font-weight: 400;
+}
+
+.rollback-diff-box {
+  margin-bottom: 0.8rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #fffef9;
+}
+
+.rollback-faq {
+  margin: 0.6rem 0 0;
+  color: var(--ink-soft);
+  font-size: 0.68rem;
+  line-height: 1.6;
+}
+
+.rollback-stale-hint {
+  margin: 0 0 0.6rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink-soft);
+  background: var(--surface-soft);
+  font-size: 0.66rem;
+  line-height: 1.6;
+}
+
+.rollback-submit-error {
+  margin-bottom: 0.75rem;
+  line-height: 1.6;
+}
+
+.rollback-reason-field {
+  margin-bottom: 0.4rem;
+}
+
+.rollback-reason-field small {
+  color: var(--muted);
+  font-size: 0.62rem;
+}
+
+@media (max-width: 640px) {
+  .rollback-version-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 1000px) {
   .overview-grid {
     grid-template-columns: 1fr;
   }
+}
+
+.version-compare-bar {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-bottom: 0.8rem;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fffdf8;
+}
+
+.version-compare-bar .field {
+  min-width: 8rem;
+  margin: 0;
+}
+
+.version-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  min-width: 9.5rem;
+}
+
+.version-hint {
+  display: block;
+  color: var(--muted);
+  font-size: 0.61rem;
+  line-height: 1.5;
+}
+
+.version-diff-panel {
+  margin-top: 1rem;
+  padding: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #fffdf8;
+}
+
+.diff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+  margin-bottom: 0.55rem;
+}
+
+.diff-head h3 {
+  font-size: 0.86rem;
+}
+
+.diff-head span {
+  color: var(--muted);
+  font-size: 0.64rem;
+}
+
+.diff-error {
+  padding: 0.55rem 0.65rem;
+  border: 1px solid #e2b6ab;
+  border-radius: 8px;
+  color: var(--danger);
+  background: #fff7f4;
+  font-size: 0.68rem;
+}
+
+.diff-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.5rem;
+}
+
+.diff-summary span {
+  padding: 0.22rem 0.5rem;
+  border-radius: 99px;
+  color: var(--ink-soft);
+  background: var(--surface-soft);
+  font-size: 0.64rem;
+}
+
+.diff-faq {
+  margin-bottom: 0.7rem;
+  color: var(--muted);
+  font-size: 0.66rem;
+  line-height: 1.6;
+}
+
+.diff-group,
+.diff-policy {
+  margin-top: 0.8rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--line);
+}
+
+.diff-group h4,
+.diff-policy h4 {
+  margin-bottom: 0.45rem;
+  font-size: 0.75rem;
+}
+
+.diff-item {
+  margin-bottom: 0.45rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fffef9;
+  font-size: 0.67rem;
+}
+
+.diff-item-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.25rem;
+}
+
+.diff-item-head strong {
+  color: var(--forest);
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+}
+
+.diff-item p {
+  color: var(--ink-soft);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.diff-side {
+  margin-top: 0.35rem;
+}
+
+.diff-side small {
+  display: block;
+  margin-bottom: 0.12rem;
+  color: var(--muted);
+  font-size: 0.6rem;
+}
+
+.diff-policy ul {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.diff-policy li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: baseline;
+  font-size: 0.67rem;
+}
+
+.diff-policy li strong {
+  color: var(--ink);
+}
+
+.diff-policy li span {
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 740px) {
