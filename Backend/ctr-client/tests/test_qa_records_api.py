@@ -246,6 +246,59 @@ async def _audit_counts(actor_id: int) -> tuple[int, int]:
         await connection.close()
 
 
+async def _seed_audit_logs(ids: dict[str, int]) -> None:
+    connection = await asyncpg.connect(_OWNER_DSN, timeout=10)
+    try:
+        rows = [
+            (
+                ids["user_a"],
+                "feedback.vote",
+                "chat_message",
+                ids["a1"],
+                '{"type":"up","requestId":"seed-1"}',
+                "2026-12-23 15:59:59+00",
+            ),
+            (
+                ids["admin"],
+                "qa_record.list",
+                "qa_record_query",
+                ids["admin"],
+                '{"resultCount":4,"total":4}',
+                "2026-12-23 16:30:00+00",
+            ),
+            (
+                ids["admin"],
+                "quality_mark.create",
+                "quality_mark",
+                1,
+                '{"note":"可查看","password":"never-show","nested":{"token":"never-show"}}',
+                "2026-12-23 17:00:00+00",
+            ),
+            (
+                ids["admin"],
+                "idempotency.result",
+                "operation_key",
+                1,
+                '{"statusCode":201,"body":{"sensitive":"never-show"}}',
+                "2026-12-23 18:00:00+00",
+            ),
+        ]
+        for actor, action, target_type, target_id, detail, created_at in rows:
+            await connection.execute(
+                "INSERT INTO public.audit_logs "
+                "(actor_id,action,target_type,target_id,detail,created_at) "
+                "VALUES ($1,$2,$3,$4,$5::jsonb,$6::timestamptz)",
+                actor,
+                action,
+                target_type,
+                target_id,
+                detail,
+                datetime.fromisoformat(created_at),
+            )
+    finally:
+        await connection.close()
+
+
 @pytest.fixture
 def qa_env(
     migrated_database: TestDatabaseSuite,
@@ -281,6 +334,10 @@ def qa_env(
                     [ids["admin"], ids["user_a"], ids["user_b"]],
                 )
                 await connection.execute(
+                    "DELETE FROM public.operation_keys WHERE actor_id = ANY($1::bigint[])",
+                    [ids["admin"], ids["user_a"], ids["user_b"]],
+                )
+                await connection.execute(
                     "DELETE FROM public.chat_sessions WHERE user_id = ANY($1::bigint[])",
                     [ids["admin"], ids["user_a"], ids["user_b"]],
                 )
@@ -290,6 +347,10 @@ def qa_env(
                     _DOC_ID,
                 )
                 await connection.execute("DELETE FROM public.documents WHERE id=$1", _DOC_ID)
+                await connection.execute(
+                    "DELETE FROM public.knowledge_gaps WHERE topic_id = ANY($1::int[])",
+                    [_TOPIC_A, _TOPIC_B],
+                )
                 await connection.execute(
                     "DELETE FROM public.topics WHERE id = ANY($1::int[])", [_TOPIC_A, _TOPIC_B]
                 )
@@ -440,3 +501,365 @@ def test_qa_record_detail_citations_marks_corrections_and_read_audit(
     _lists, reads = asyncio.run(_audit_counts(ids["admin"]))
     # a1 + a3 + a2 三次成功详情；q1/999999 不写成功访问审计。
     assert reads == before_reads + 3
+
+
+def test_quality_mark_create_idempotency_conflict_and_list_filters(
+    qa_env: tuple[TestClient, dict[str, str], dict[str, str], dict[str, int]],
+) -> None:
+    client, admin, regular, ids = qa_env
+    url = f"/api/v1/admin/qa-records/{ids['a2']}/mark"
+    body = {"reason": "incomplete", "note": "缺少申请截止时间"}
+    assert client.post(url, json=body, headers=admin).status_code == 400
+    assert client.post(url, json=body, headers=regular).status_code in {400, 403}
+    key = str(uuid4())
+    headers = {**admin, "Idempotency-Key": key}
+    created = client.post(url, json=body, headers=headers)
+    assert created.status_code == 201, created.text
+    mark = created.json()
+    assert mark["messageId"] == str(ids["a2"]) and mark["status"] == "open"
+    assert mark["revision"] == 1
+    replay = client.post(url, json=body, headers=headers)
+    assert replay.status_code == 201 and replay.json() == mark
+    duplicate = client.post(url, json=body, headers={**admin, "Idempotency-Key": str(uuid4())})
+    assert duplicate.status_code == 409 and duplicate.json()["code"] == "MARK_EXISTS"
+    conflict_body = client.post(
+        url,
+        json={"reason": "off_topic", "note": "答非所问"},
+        headers={**admin, "Idempotency-Key": str(uuid4())},
+    )
+    assert conflict_body.status_code == 201 and conflict_body.json()["id"] != mark["id"]
+    assert (
+        client.post(
+            f"/api/v1/admin/qa-records/{ids['q1']}/mark",
+            json=body,
+            headers={**admin, "Idempotency-Key": str(uuid4())},
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            "/api/v1/admin/qa-records/999999/mark",
+            json=body,
+            headers={**admin, "Idempotency-Key": str(uuid4())},
+        ).status_code
+        == 404
+    )
+    invalid = client.post(
+        url,
+        json={"reason": "other"},
+        headers={**admin, "Idempotency-Key": str(uuid4())},
+    )
+    assert invalid.status_code == 422
+
+    listed = client.get("/api/v1/admin/quality-marks", headers=admin)
+    assert listed.status_code == 200
+    page = listed.json()
+    assert page["total"] == 3 and len(page["items"]) == 3
+    assert {item["reason"] for item in page["items"]} == {
+        "inaccurate",
+        "incomplete",
+        "off_topic",
+    }
+    assert all(
+        item["status"] == "open" and item["adminId"] == str(ids["admin"]) for item in page["items"]
+    )
+    filtered = client.get(
+        "/api/v1/admin/quality-marks",
+        params={"reason": "incomplete", "status": "open"},
+        headers=admin,
+    ).json()
+    assert filtered["total"] == 1 and filtered["items"][0]["id"] == mark["id"]
+    assert (
+        client.get(
+            "/api/v1/admin/quality-marks", params={"status": "resolved"}, headers=admin
+        ).json()["total"]
+        == 0
+    )
+    assert (
+        client.get(
+            "/api/v1/admin/quality-marks", params={"status": "other"}, headers=admin
+        ).status_code
+        == 422
+    )
+    assert (
+        client.get(
+            "/api/v1/admin/quality-marks", params={"reason": "other"}, headers=admin
+        ).status_code
+        == 422
+    )
+    detail = client.get(f"/api/v1/admin/qa-records/{ids['a2']}", headers=admin).json()
+    assert {item["reason"] for item in detail["qualityMarks"]} == {"incomplete", "off_topic"}
+
+
+def test_audit_log_filters_pagination_and_redaction(
+    qa_env: tuple[TestClient, dict[str, str], dict[str, str], dict[str, int]],
+) -> None:
+    client, admin, regular, ids = qa_env
+    asyncio.run(_seed_audit_logs(ids))
+    path = "/api/v1/admin/audit-logs"
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=regular).status_code == 403
+    response = client.get(path, headers=admin, params={"actorId": ids["admin"]})
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert page["total"] == 3 and page["page"] == 1 and page["pageSize"] == 20
+    assert [item["action"] for item in page["items"]] == [
+        "idempotency.result",
+        "quality_mark.create",
+        "qa_record.list",
+    ]
+    cached = page["items"][0]["detail"]
+    assert cached["redacted"] is True and cached["statusCode"] == 201 and "body" not in cached
+    mark = page["items"][1]["detail"]
+    assert mark["note"] == "可查看"
+    assert mark["password"] == "[REDACTED]" and mark["nested"]["token"] == "[REDACTED]"
+    assert "never-show" not in response.text
+
+    def audit_actions(**params: object) -> list[str]:
+        result = client.get(path, headers=admin, params=params)
+        assert result.status_code == 200, result.text
+        return [item["action"] for item in result.json()["items"]]
+
+    assert audit_actions(actorId=ids["user_a"]) == ["feedback.vote"]
+    assert audit_actions(actorId=ids["admin"], action="quality_mark.create") == [
+        "quality_mark.create"
+    ]
+    assert audit_actions(actorId=ids["user_a"], **{"from": "2026-12-23", "to": "2026-12-23"}) == [
+        "feedback.vote"
+    ]
+    assert audit_actions(actorId=ids["admin"], **{"from": "2026-12-24", "to": "2026-12-24"}) == [
+        "idempotency.result",
+        "quality_mark.create",
+        "qa_record.list",
+    ]
+    assert audit_actions(actorId=ids["admin"], action="qa_record.list") == ["qa_record.list"]
+    assert audit_actions(actorId=ids["admin"], action="no.such.action") == []
+    paged = client.get(
+        path,
+        headers=admin,
+        params={"actorId": ids["admin"], "page": 2, "pageSize": 2},
+    ).json()
+    assert paged["total"] == 3 and [i["action"] for i in paged["items"]] == ["qa_record.list"]
+    for params in (
+        {"actorId": "abc"},
+        {"action": "Bad Action"},
+        {"from": "2026-12-23T00:00:00"},
+        {"from": "2026-12-25", "to": "2026-12-24"},
+    ):
+        assert client.get(path, headers=admin, params=params).status_code == 422
+
+
+def test_gap_aggregation_state_machine_verification_and_reopen_history(
+    qa_env: tuple[TestClient, dict[str, str], dict[str, str], dict[str, int]],
+) -> None:
+    client, admin, regular, ids = qa_env
+    gaps = "/api/v1/admin/gaps"
+    body = {
+        "messageId": str(ids["a2"]),
+        "title": "  海外交流奖学金申请条件！ ",
+        "topicId": str(_TOPIC_B),
+    }
+    assert client.post(gaps, json=body, headers=admin).status_code == 400
+    assert client.post(gaps, json=body, headers=regular).status_code == 403
+    key = str(uuid4())
+    headers = {**admin, "Idempotency-Key": key}
+    created = client.post(gaps, json=body, headers=headers)
+    assert created.status_code == 201, created.text
+    gap = created.json()
+    assert gap["status"] == "open" and gap["count"] == 1 and gap["revision"] == 1
+    assert gap["messageIds"] == [str(ids["a2"])]
+    assert gap["title"] == "海外交流奖学金申请条件！"
+    assert all(
+        forbidden not in created.text
+        for forbidden in ("校园卡丢失", "可以申请海外交流奖学金吗", '"userId"')
+    )
+    replay = client.post(gaps, json=body, headers=headers)
+    assert replay.status_code == 201 and replay.json() == gap
+    duplicate = client.post(
+        gaps,
+        json={**body, "title": "海外交流奖学金申请条件"},
+        headers={**admin, "Idempotency-Key": str(uuid4())},
+    )
+    assert duplicate.status_code == 200
+    assert duplicate.json()["id"] == gap["id"] and duplicate.json()["count"] == 1
+    assert duplicate.json()["revision"] == gap["revision"]
+    # 同一缺口由另一条有效回答再次贡献：多一条 occurrence，频次按不同 message 计数。
+    contributed = client.post(
+        gaps,
+        json={
+            "messageId": str(ids["a1"]),
+            "title": "海外交流奖学金申请条件",
+            "topicId": str(_TOPIC_B),
+        },
+        headers={**admin, "Idempotency-Key": str(uuid4())},
+    )
+    assert contributed.status_code == 200, contributed.text
+    gap = contributed.json()
+    assert gap["count"] == 2 and gap["messageIds"] == sorted(
+        [str(ids["a1"]), str(ids["a2"])], key=int
+    )
+    assert gap["revision"] == 2
+    second = client.post(
+        gaps,
+        json={"messageId": str(ids["a1"]), "title": "缓考申请材料", "topicId": str(_TOPIC_A)},
+        headers={**admin, "Idempotency-Key": str(uuid4())},
+    )
+    assert second.status_code == 201
+    second_gap = second.json()
+    assert second_gap["count"] == 1
+    for invalid_body, expected in (
+        ({"messageId": str(ids["q1"]), "title": "无效来源", "topicId": str(_TOPIC_A)}, 404),
+        ({"messageId": str(ids["a4"]), "title": "流式来源", "topicId": str(_TOPIC_A)}, 404),
+        ({"messageId": str(ids["a1"]), "title": "未知主题", "topicId": "999999"}, 422),
+        ({"messageId": str(ids["a1"]), "title": "   ", "topicId": str(_TOPIC_A)}, 422),
+    ):
+        assert (
+            client.post(
+                gaps,
+                json=invalid_body,
+                headers={**admin, "Idempotency-Key": str(uuid4())},
+            ).status_code
+            == expected
+        )
+
+    listed = client.get(gaps, headers=admin)
+    assert listed.status_code == 200
+    page = listed.json()
+    assert page["total"] == 2 and [item["id"] for item in page["items"]] == [
+        gap["id"],
+        second_gap["id"],
+    ]
+    assert page["items"][0]["count"] == 2 and page["items"][1]["count"] == 1
+    assert set(page["items"][0]) == {
+        "id",
+        "title",
+        "topicId",
+        "count",
+        "status",
+        "ownerId",
+        "revision",
+        "lastSeenAt",
+        "createdAt",
+        "updatedAt",
+    }
+    assert "校园卡丢失" not in listed.text and '"userId"' not in listed.text
+    filtered = client.get(
+        gaps, params={"status": "open", "topicId": _TOPIC_B}, headers=admin
+    ).json()
+    assert filtered["total"] == 1 and filtered["items"][0]["id"] == gap["id"]
+    today = (datetime.now(UTC) + timedelta(hours=8)).date().isoformat()
+    dated = client.get(gaps, params={"from": today, "to": today}, headers=admin).json()
+    assert dated["total"] == 2
+    assert client.get(gaps, params={"status": "other"}, headers=admin).status_code == 422
+    assert client.get(gaps, params={"topicId": "abc"}, headers=admin).status_code == 422
+    assert (
+        client.get(
+            gaps, params={"from": "2026-12-25", "to": "2026-12-24"}, headers=admin
+        ).status_code
+        == 422
+    )
+    assert client.get(f"{gaps}/999999", headers=admin).status_code == 404
+
+    url = f"{gaps}/{gap['id']}"
+    revision = gap["revision"]
+    assert (
+        client.patch(url, json={"status": "working", "note": "开始处理"}, headers=admin).status_code
+        == 400
+    )
+    assert (
+        client.patch(
+            url,
+            json={"status": "working", "note": "开始处理"},
+            headers={**admin, "If-Match": "1"},
+        ).status_code
+        == 409
+    )
+    direct = client.patch(
+        url,
+        json={"status": "verified", "note": "直接验证", "verificationMessageId": str(ids["a1"])},
+        headers={**admin, "If-Match": str(revision)},
+    )
+    assert direct.status_code == 409 and direct.json()["code"] == "INVALID_TRANSITION"
+
+    def transition(
+        status: str, note: str, *, verification: int | None = None, owner: int | None = None
+    ) -> dict:
+        nonlocal revision
+        payload: dict[str, object] = {"status": status, "note": note}
+        if verification is not None:
+            payload["verificationMessageId"] = str(verification)
+        if owner is not None:
+            payload["ownerId"] = str(owner)
+        result = client.patch(url, json=payload, headers={**admin, "If-Match": str(revision)})
+        assert result.status_code == 200, result.text
+        data = result.json()
+        revision = data["revision"]
+        return data
+
+    working = transition("working", "开始处理", owner=ids["admin"])
+    assert working["status"] == "working" and working["ownerId"] == str(ids["admin"])
+    missing_proof = client.patch(
+        url,
+        json={"status": "verified", "note": "缺少复测"},
+        headers={**admin, "If-Match": str(revision)},
+    )
+    assert missing_proof.status_code == 422
+    for bad_proof in (ids["a4"], ids["q1"], ids["a2"]):
+        bad = client.patch(
+            url,
+            json={
+                "status": "verified",
+                "note": "无效复测",
+                "verificationMessageId": str(bad_proof),
+            },
+            headers={**admin, "If-Match": str(revision)},
+        )
+        assert bad.status_code == 422, bad.text
+    verified = transition("verified", "补充政策并复测通过", verification=ids["a1"])
+    assert verified["status"] == "verified"
+    assert verified["resolution"] == "补充政策并复测通过"
+    assert verified["verification"]["messageId"] == str(ids["a1"])
+    assert verified["verification"]["outcome"] == "answered"
+    assert verified["verification"]["citationCount"] == 1
+    assert verified["verifiedBy"] == str(ids["admin"]) and verified["verifiedAt"] is not None
+    closed = transition("closed", "确认关闭")
+    assert closed["status"] == "closed" and closed["closedAt"] is not None
+    assert closed["resolution"] == "补充政策并复测通过"
+    illegal = client.patch(
+        url,
+        json={"status": "working", "note": "非法"},
+        headers={**admin, "If-Match": str(revision)},
+    )
+    assert illegal.status_code == 409 and illegal.json()["code"] == "INVALID_TRANSITION"
+    reopened = transition("open", "政策更新需要重开")
+    assert reopened["status"] == "open" and reopened["ownerId"] is None
+    assert reopened["resolution"] is None and reopened["verification"] is None
+    assert (
+        reopened["verifiedBy"] is None
+        and reopened["verifiedAt"] is None
+        and reopened["closedAt"] is None
+    )
+    history = reopened["history"]
+    assert [item["action"] for item in history].count("gap.transition") == 4
+    closed_history = [
+        item
+        for item in history
+        if item["action"] == "gap.transition" and item["detail"]["to"] == "closed"
+    ][0]
+    reopen_history = [
+        item
+        for item in history
+        if item["action"] == "gap.transition" and item["detail"]["to"] == "open"
+    ][-1]
+    assert closed_history["detail"]["before"]["status"] == "verified"
+    assert reopen_history["detail"]["before"]["status"] == "closed"
+    assert reopen_history["detail"]["before"]["resolution"] == "补充政策并复测通过"
+    assert reopen_history["detail"]["before"]["verification"]["messageId"] == str(ids["a1"])
+    working_again = transition("working", "重新领取")
+    verified_again = transition("verified", "再次复测通过", verification=ids["a1"])
+    assert working_again["status"] == "working" and verified_again["status"] == "verified"
+    retest_failed = transition("working", "复测仍不通过")
+    assert retest_failed["status"] == "working"
+    assert retest_failed["verification"] is None and retest_failed["resolution"] is None
+    assert retest_failed["verifiedBy"] is None
+    assert retest_failed["count"] == 2
