@@ -196,7 +196,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "type取up/down/null；撤票删投票行；仅本人status=done助手消息可投，否则409 MESSAGE_NOT_READY；已随 PR #12 合入主干（合并提交 23f5946）API：POST /messages/{id}/feedback，up/down/null 同票幂等/改票单行/撤票删行，仅本人未删会话 done 助手，409 MESSAGE_NOT_READY，422 校验；真实库测试2项，仍 TODO 待复核签字"
+    "notes": "type取up/down/null；撤票删投票行；仅本人status=done助手消息可投，否则409 MESSAGE_NOT_READY；已随 PR #12 合入主干（合并提交 23f5946）API：POST /messages/{id}/feedback，up/down/null 同票幂等/改票单行/撤票删行，仅本人未删会话 done 助手，409 MESSAGE_NOT_READY，422 校验；真实库测试2项，仍 TODO 待复核签字；feat/g4c-auto-gap-events（基于 main fec5dc4，待复核合入）补强：真实投票从非down改为down且发生变化时，自动以脱敏提问摘要归并 knowledge_gaps 并写 gap_occurrences(reason=down) 与 gap.create/contribute 审计（detail.source=auto）；up/撤票/同票重放不新增，历史发生事实只追加；自动旁路异常不阻断点踩主事务；CSV仍TODO待复核签字"
   },
   {
     "id": "API-015",
@@ -313,7 +313,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "廖沅恒",
     "status": "TODO",
-    "notes": ""
+    "notes": "G4-D 通知消费端本 PR：0010_notifications 迁移建表与 campusqa_app 列级权限（SELECT、UPDATE(read_at)、限定列 INSERT，无 DELETE/TRUNCATE，(user_id,event_key) 唯一）；unreadOnly 严格布尔、page/pageSize 分页按 created_at DESC/id DESC、仅本人可见、未知/重复查询参数 422、Cache-Control no-store；ProfileView 改按 summary/readAt/correctionId 渲染并支持仅看未读；触发源 API-056 不在本切片，仍为 TODO 待复核签署；详见 docs/G4-D-站内通知消费端实施记录.md"
   },
   {
     "id": "API-024",
@@ -326,7 +326,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "廖沅恒",
     "status": "TODO",
-    "notes": ""
+    "notes": "G4-D 通知消费端本 PR：严格只收 {\"read\": true}（read=false/1/字符串或多余字段均 422）；notifications 无 revision 列且依 G1-D ISO-17 不要求 If-Match 或 Idempotency-Key，SQL COALESCE(read_at,...) 保留首次 readAt（ISO-17）；非本人/不存在/非法 ID 统一 404（AC-U10-08/ISO-13），notifyEnabled=false 不影响查询与已读；前端点击在本人纠错区定位不跳管理端（AC-U10-09）；仍 TODO"
   },
   {
     "id": "API-025",
@@ -391,7 +391,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "分支 feat/g3b-kb-pdf-preview 已挂载真实路由（本分支增量，CSV 仍 TODO）：鉴权读取当前可见线上版本的 PDF 预览流；优先 preview_path，原生 PDF 缺预览件时回退 storage_path，DOCX/PPTX 无预览 PDF 返回 409 PREVIEW_UNAVAILABLE；支持单段 bytes Range（206/416 + Content-Range）与 versionNo 版本校验（409 VERSION_CHANGED）；受控文件卷解析并拒绝绝对路径/盘符/UNC/../NUL/越界符号链接，流式分块读取且不泄露路径；Cache-Control private no-store 与 nosniff；无文件卷或不可访问 503；不可见/未就绪统一 404。证据：Backend/user-client/tests/test_kb_document_preview.py、Frontend/src/api/__tests__/preview.spec.ts、Frontend/src/components/__tests__/PdfPreview.spec.ts、Frontend/src/views/__tests__/DocumentReaderPdf.spec.ts 与 docs/API-029-PDF预览实施记录.md；合并 #31 后离线用户端 585 passed/74 skipped、管理端 159 passed/34 skipped、前端 26 files/164 passed；隔离 PG 未在本机复跑（DGLZR 已对合并前 head 103d60c 复核 628 passed/0 skipped，新 head 待复审）"
   },
   {
     "id": "API-030",
@@ -677,7 +677,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "PR #14分支已实现挂载 POST：UUID Idempotency-Key必填；reason四值白名单/note≤1000；仅未软删会话助手消息可标（否则404）；同消息同原因open冲突含并发唯一冲突统一409 MARK_EXISTS；写quality_mark.create审计。证据 docs/G4-C-知识缺口实施记录.md 与 tests/test_qa_records_api.py；实现状态仍TODO待复核签字"
+    "notes": "PR #14分支已实现挂载 POST：UUID Idempotency-Key必填；reason四值白名单/note≤1000；仅未软删会话助手消息可标（否则404）；同消息同原因open冲突含并发唯一冲突统一409 MARK_EXISTS；写quality_mark.create审计。证据 docs/G4-C-知识缺口实施记录.md 与 tests/test_qa_records_api.py；实现状态仍TODO待复核签字；feat/g4c-auto-gap-events（基于 main fec5dc4，待复核合入）补强：新建开放质量标记后自动将对应done回答（outcome answered/refused/partial、启用主题、脱敏提问摘要）归并进 knowledge_gaps 并写 gap_occurrences(reason=quality) 与 gap.create/contribute 审计；同回答多个质量原因只记一条quality occurrence且不重复递增revision；自动旁路保存点隔离不阻断标记事务；CSV仍TODO待复核签字"
   },
   {
     "id": "API-052",
@@ -781,7 +781,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "PR #14分支已实现挂载 POST：OpenAPI显式201新建与200合并响应模型、标题先校验并脱敏（手机号/学号/邮箱等脱敏占位，纯手机号422），UUID Idempotency-Key；拒绝clarify/unsupported返回422，answered须有点踩/纠错/开放质量标记信号；同主题规范化摘要合并、同消息同原因不重复计数；证据 docs/G4-C-知识缺口实施记录.md；实现状态仍TODO；同主题同归一键采用ON CONFLICT原子行锁并发自动归并（独立幂等键不抛409给客户端）"
+    "notes": "PR #14分支已实现挂载 POST：OpenAPI显式201新建与200合并响应模型、标题先校验并脱敏（手机号/学号/邮箱等脱敏占位，纯手机号422），UUID Idempotency-Key；拒绝clarify/unsupported返回422，answered须有点踩/纠错/开放质量标记信号；同主题规范化摘要合并、同消息同原因不重复计数；证据 docs/G4-C-知识缺口实施记录.md；实现状态仍TODO；同主题同归一键采用ON CONFLICT原子行锁并发自动归并（独立幂等键不抛409给客户端）；feat/g4c-auto-gap-events（基于 main fec5dc4，待复核合入）补强：真实拒答/partial终态（G3-A）、点踩down、管理员开放质量标记自动调用同一规范化脱敏归并逻辑写入knowledge_gaps/gap_occurrences；clarify/unsupported/error/cancel与待审纠错不自动登记；correction待API-055/056管理员裁决确认后接入；CSV仍TODO待复核签字"
   },
   {
     "id": "API-060",
@@ -924,7 +924,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "7 键白名单见 8.4；分支 feat/g4a-rag-configs 已挂载真实 PostgreSQL 实现（CSV 仍 TODO，待合并与复核签署）：D-03 两表迁移 0011_rag_configs（version_no 全局正数唯一、部分唯一索引至多一行 is_active、JSONB 严格七键 CHECK 函数、快照内容不可变触发器、初始默认快照 version_no=1 种子、campusqa_app 仅 SELECT 与列级 INSERT/UPDATE(is_active)）；D-03 迁移串接交接：0010_notifications 在 PR #31 未合入，本迁移暂挂 0009_standard_questions，若 PR #31 先合入或与本 PR 并行合入，由梁展榕将 down_revision 串接为 0010_notifications 保证单 head（王祎豪复核字段）；PUT 必带集合级 If-Match（当前 version_no，支持裸数字或双引号，缺失/多值/非法 400、不符 409 REVISION_CONFLICT）与 {values, changeReason}（七键 strict 精确键集合防默认值补齐、布尔拒串/整数、浮点拒非有限值、温度限 0～2 供应商区间、changeReason trim 后 1～300 字，缺/多键或越界 422 整批拒绝零部分写入）；pg_advisory_xact_lock 事务级咨询锁串行写不阻塞读（无需表级 UPDATE 权限，兼容列级最小授权），每次合法提交必生成新快照并同事务写 audit_logs action=rag_config.update（含恢复默认/相同值，detail 记前后值与 changedKeys），不写 operation_keys 不要求 Idempotency-Key；用户端 ask_repository.load_rag_config_snapshot 直接读激活行，实现 AC-A07-02 在途不变与 AC-A07-03 下轮生效，TC39 与 AC-A07-04 真库覆盖；证据 tests/test_rag_configs_api.py、test_rag_configs_postgres.py 与前端 AdminSettingsRagConfig.spec.ts；实测：a2a8b84 实测：ctr 无库 213 passed, 49 skipped, 0 failed，ctr 真库严格 262 passed, 0 skipped, 0 failed；user 无库 496 passed, 68 skipped, 0 failed，user 真库严格 564 passed, 0 skipped, 0 failed；platform 带 auth 测试库全量 109 passed, 0 skipped, 0 failed（另 17 subtests passed，0 skipped）；前端 Vitest 24 files / 151 tests passed（含 AdminSettingsRagConfig.spec.ts 3 passed）与 vue-tsc/oxlint/eslint/vite build 四项门禁全过；测试库环境为 PG16 容器 campusqa-ragcfg-verify（端口 55495）下 4 个独立库（test_ctr_cfg、test_user_cfg、test_auth_cfg、test_mig_cfg），实测 alembic_version=0011_rag_configs，业务运行角色 campusqa_app、迁移角色 campusqa_migrate；Ruff、契约生成与文档一致性检查通过"
+    "notes": "7 键白名单见 8.4；分支 feat/g4a-rag-configs 已挂载真实 PostgreSQL 实现（CSV 仍 TODO，待合并与复核签署）：D-03 两表迁移 0011_rag_configs（version_no 全局正数唯一、部分唯一索引至多一行 is_active、JSONB 严格七键 CHECK 函数、快照内容不可变触发器、初始默认快照 version_no=1 种子、campusqa_app 仅 SELECT 与列级 INSERT/UPDATE(is_active)）；D-03 迁移链已顺接主干：down_revision=0010_notifications（PR #31 已合入），当前迁移唯一 head 为 0011_rag_configs（合并主干解冲突后串接）；PUT 必带集合级 If-Match（当前 version_no，支持裸数字或双引号，缺失/多值/非法 400、不符 409 REVISION_CONFLICT）与 {values, changeReason}（七键 strict 精确键集合防默认值补齐、布尔拒串/整数、浮点拒非有限值、温度限 0～2 供应商区间、changeReason trim 后 1～300 字，缺/多键或越界 422 整批拒绝零部分写入）；pg_advisory_xact_lock 事务级咨询锁串行写不阻塞读（无需表级 UPDATE 权限，兼容列级最小授权），每次合法提交必生成新快照并同事务写 audit_logs action=rag_config.update（含恢复默认/相同值，detail 记前后值与 changedKeys），不写 operation_keys 不要求 Idempotency-Key；用户端 ask_repository.load_rag_config_snapshot 直接读激活行，实现 AC-A07-02 在途不变与 AC-A07-03 下轮生效，TC39 与 AC-A07-04 真库覆盖；证据 tests/test_rag_configs_api.py、test_rag_configs_postgres.py 与前端 AdminSettingsRagConfig.spec.ts；本合并树（merge main 含 #31/#33/#34/#36 并顺接迁移后）隔离 PG16 实测：管理端 262 passed/0 skipped（含迁移升降级回环）、用户端 659 passed/0 skipped、平台 113 passed（CAMPUSQA_REQUIRE_DB_TESTS=1，alembic_version=0011_rag_configs 单 head）"
   },
   {
     "id": "API-071",
@@ -937,7 +937,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "分支 feat/g4a-rag-configs 已挂载真实 PostgreSQL 实现（CSV 仍 TODO，待合并与复核签署）：D-03 两表迁移 0011_rag_configs（version_no 全局正数唯一、部分唯一索引至多一行 is_active、JSONB 严格七键 CHECK 函数、快照内容不可变触发器、初始默认快照 version_no=1 种子、campusqa_app 仅 SELECT 与列级 INSERT/UPDATE(is_active)）；D-03 迁移串接交接：0010_notifications 在 PR #31 未合入，本迁移暂挂 0009_standard_questions，若 PR #31 先合入或与本 PR 并行合入，由梁展榕将 down_revision 串接为 0010_notifications 保证单 head（王祎豪复核字段）；PUT 必带集合级 If-Match（当前 version_no，支持裸数字或双引号，缺失/多值/非法 400、不符 409 REVISION_CONFLICT）与 {values, changeReason}（七键 strict 精确键集合防默认值补齐、布尔拒串/整数、浮点拒非有限值、温度限 0～2 供应商区间、changeReason trim 后 1～300 字，缺/多键或越界 422 整批拒绝零部分写入）；pg_advisory_xact_lock 事务级咨询锁串行写不阻塞读（无需表级 UPDATE 权限，兼容列级最小授权），每次合法提交必生成新快照并同事务写 audit_logs action=rag_config.update（含恢复默认/相同值，detail 记前后值与 changedKeys），不写 operation_keys 不要求 Idempotency-Key；用户端 ask_repository.load_rag_config_snapshot 直接读激活行，实现 AC-A07-02 在途不变与 AC-A07-03 下轮生效，TC39 与 AC-A07-04 真库覆盖；证据 tests/test_rag_configs_api.py、test_rag_configs_postgres.py 与前端 AdminSettingsRagConfig.spec.ts；实测：a2a8b84 实测：ctr 无库 213 passed, 49 skipped, 0 failed，ctr 真库严格 262 passed, 0 skipped, 0 failed；user 无库 496 passed, 68 skipped, 0 failed，user 真库严格 564 passed, 0 skipped, 0 failed；platform 带 auth 测试库全量 109 passed, 0 skipped, 0 failed（另 17 subtests passed，0 skipped）；前端 Vitest 24 files / 151 tests passed（含 AdminSettingsRagConfig.spec.ts 3 passed）与 vue-tsc/oxlint/eslint/vite build 四项门禁全过；测试库环境为 PG16 容器 campusqa-ragcfg-verify（端口 55495）下 4 个独立库（test_ctr_cfg、test_user_cfg、test_auth_cfg、test_mig_cfg），实测 alembic_version=0011_rag_configs，业务运行角色 campusqa_app、迁移角色 campusqa_migrate；Ruff、契约生成与文档一致性检查通过"
+    "notes": "分支 feat/g4a-rag-configs 已挂载真实 PostgreSQL 实现（CSV 仍 TODO，待合并与复核签署）：D-03 两表迁移 0011_rag_configs（version_no 全局正数唯一、部分唯一索引至多一行 is_active、JSONB 严格七键 CHECK 函数、快照内容不可变触发器、初始默认快照 version_no=1 种子、campusqa_app 仅 SELECT 与列级 INSERT/UPDATE(is_active)）；D-03 迁移链已顺接主干：down_revision=0010_notifications（PR #31 已合入），当前迁移唯一 head 为 0011_rag_configs（合并主干解冲突后串接）；PUT 必带集合级 If-Match（当前 version_no，支持裸数字或双引号，缺失/多值/非法 400、不符 409 REVISION_CONFLICT）与 {values, changeReason}（七键 strict 精确键集合防默认值补齐、布尔拒串/整数、浮点拒非有限值、温度限 0～2 供应商区间、changeReason trim 后 1～300 字，缺/多键或越界 422 整批拒绝零部分写入）；pg_advisory_xact_lock 事务级咨询锁串行写不阻塞读（无需表级 UPDATE 权限，兼容列级最小授权），每次合法提交必生成新快照并同事务写 audit_logs action=rag_config.update（含恢复默认/相同值，detail 记前后值与 changedKeys），不写 operation_keys 不要求 Idempotency-Key；用户端 ask_repository.load_rag_config_snapshot 直接读激活行，实现 AC-A07-02 在途不变与 AC-A07-03 下轮生效，TC39 与 AC-A07-04 真库覆盖；证据 tests/test_rag_configs_api.py、test_rag_configs_postgres.py 与前端 AdminSettingsRagConfig.spec.ts；本合并树（merge main 含 #31/#33/#34/#36 并顺接迁移后）隔离 PG16 实测：管理端 262 passed/0 skipped（含迁移升降级回环）、用户端 659 passed/0 skipped、平台 113 passed（CAMPUSQA_REQUIRE_DB_TESTS=1，alembic_version=0011_rag_configs 单 head）"
   },
   {
     "id": "API-072",

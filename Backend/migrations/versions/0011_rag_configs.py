@@ -9,7 +9,7 @@
 from alembic import op
 
 revision = "0011_rag_configs"
-down_revision = "0009_standard_questions"
+down_revision = "0010_notifications"
 branch_labels = None
 depends_on = None
 

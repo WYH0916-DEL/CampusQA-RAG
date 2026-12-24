@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal, Self
 
 from campusqa_platform.config_rules import validate_jwt_secret
@@ -32,7 +33,8 @@ class Settings(ModelRouteKeySettings):
     jwt_algorithm: Literal["HS256"] = "HS256"
 
     database_url: SecretStr = SecretStr("")
-    file_root: str = "../storage"
+    # 与 ctr-client 默认文件卷一致（Backend/ctr-client/storage），避免本机无 .env 时读不到上传原件。
+    file_root: str = str(Path(__file__).resolve().parents[3] / "ctr-client" / "storage")
 
     deepseek_api_key: SecretStr = SecretStr("")
     deepseek_model: str = ""

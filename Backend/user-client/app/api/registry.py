@@ -233,7 +233,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'status': 'TODO',
   'notes': 'type取up/down/null；撤票删投票行；仅本人status=done助手消息可投，否则409 MESSAGE_NOT_READY；已随 PR #12 合入主干（合并提交 '
            '23f5946）API：POST /messages/{id}/feedback，up/down/null 同票幂等/改票单行/撤票删行，仅本人未删会话 done 助手，409 '
-           'MESSAGE_NOT_READY，422 校验；真实库测试2项，仍 TODO 待复核签字'},
+           'MESSAGE_NOT_READY，422 校验；真实库测试2项，仍 TODO 待复核签字；feat/g4c-auto-gap-events（基于 main '
+           'fec5dc4，待复核合入）补强：真实投票从非down改为down且发生变化时，自动以脱敏提问摘要归并 knowledge_gaps 并写 '
+           'gap_occurrences(reason=down) 与 gap.create/contribute '
+           '审计（detail.source=auto）；up/撤票/同票重放不新增，历史发生事实只追加；自动旁路异常不阻断点踩主事务；CSV仍TODO待复核签字'},
  {'id': 'API-015',
   'group': '推荐、反馈与收藏',
   'method': 'POST',
@@ -341,7 +344,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G4',
   'owner': '廖沅恒',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'G4-D 通知消费端本 PR：0010_notifications 迁移建表与 campusqa_app 列级权限（SELECT、UPDATE(read_at)、限定列 INSERT，无 '
+           'DELETE/TRUNCATE，(user_id,event_key) 唯一）；unreadOnly 严格布尔、page/pageSize 分页按 created_at DESC/id '
+           'DESC、仅本人可见、未知/重复查询参数 422、Cache-Control no-store；ProfileView 改按 summary/readAt/correctionId '
+           '渲染并支持仅看未读；触发源 API-056 不在本切片，仍为 TODO 待复核签署；详见 docs/G4-D-站内通知消费端实施记录.md'},
  {'id': 'API-024',
   'group': '个人中心与通知',
   'method': 'PATCH',
@@ -352,7 +358,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G4',
   'owner': '廖沅恒',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'G4-D 通知消费端本 PR：严格只收 {"read": true}（read=false/1/字符串或多余字段均 422）；notifications 无 revision 列且依 G1-D '
+           'ISO-17 不要求 If-Match 或 Idempotency-Key，SQL COALESCE(read_at,...) 保留首次 readAt（ISO-17）；非本人/不存在/非法 '
+           'ID 统一 404（AC-U10-08/ISO-13），notifyEnabled=false 不影响查询与已读；前端点击在本人纠错区定位不跳管理端（AC-U10-09）；仍 TODO'},
  {'id': 'API-025',
   'group': '知识库只读',
   'method': 'GET',
@@ -414,7 +422,14 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G4',
   'owner': '曾谞炫',
   'status': 'TODO',
-  'notes': ''},
+  'notes': '分支 feat/g3b-kb-pdf-preview 已挂载真实路由（本分支增量，CSV 仍 TODO）：鉴权读取当前可见线上版本的 PDF 预览流；优先 preview_path，原生 '
+           'PDF 缺预览件时回退 storage_path，DOCX/PPTX 无预览 PDF 返回 409 PREVIEW_UNAVAILABLE；支持单段 bytes Range（206/416 + '
+           'Content-Range）与 versionNo 版本校验（409 '
+           'VERSION_CHANGED）；受控文件卷解析并拒绝绝对路径/盘符/UNC/../NUL/越界符号链接，流式分块读取且不泄露路径；Cache-Control private no-store '
+           '与 nosniff；无文件卷或不可访问 503；不可见/未就绪统一 '
+           '404。证据：Backend/user-client/tests/test_kb_document_preview.py、Frontend/src/api/__tests__/preview.spec.ts、Frontend/src/components/__tests__/PdfPreview.spec.ts、Frontend/src/views/__tests__/DocumentReaderPdf.spec.ts '
+           '与 docs/API-029-PDF预览实施记录.md；合并 #31 后离线用户端 585 passed/74 skipped、管理端 159 passed/34 skipped、前端 26 '
+           'files/164 passed；隔离 PG 未在本机复跑（DGLZR 已对合并前 head 103d60c 复核 628 passed/0 skipped，新 head 待复审）'},
  {'id': 'API-030',
   'group': '知识库只读',
   'method': 'GET',

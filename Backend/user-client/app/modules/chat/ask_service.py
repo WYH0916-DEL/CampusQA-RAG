@@ -14,6 +14,7 @@ from typing import Annotated, Any
 import anyio
 import httpx
 from campusqa_platform.db import normalize_database_url
+from campusqa_platform.gap_events import record_auto_gap_event_safe
 from campusqa_shared.llm.llm_errors import LlmConfigurationError, LlmError
 from campusqa_shared.llm.llm_router import LlmRouter
 from campusqa_shared.llm.llm_types import LlmStreamEvent, LlmStreamEventType
@@ -1021,6 +1022,12 @@ class ChatAskService:
                 trace=trace,
                 frame_effective=frame_effective,
             )
+            if done_row is not None and outcome in (Outcome.REFUSED, Outcome.PARTIAL):
+                await record_auto_gap_event_safe(
+                    conn,
+                    assistant_message_id=reg.assistant_id,
+                    reason=outcome.value,
+                )
             if done_row is not None and outcome in (Outcome.ANSWERED, Outcome.PARTIAL):
                 for rank, chunk in enumerate(state.ordered_chunks, start=1):
                     row = await ask_repository.insert_citation(

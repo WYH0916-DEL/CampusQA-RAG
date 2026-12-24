@@ -49,7 +49,7 @@ def test_single_alembic_head_and_linear_chain() -> None:
     revision = script.get_revision("0004_chat_core")
     assert revision.down_revision == "0003_operation_records"
     chain = [r.revision for r in reversed(list(script.walk_revisions("base", "heads")))]
-    assert chain[-11:] == [
+    assert chain[-12:] == [
         "20261223_a08_routes",
         "0001_platform",
         "0002_auth_boundaries",
@@ -60,6 +60,7 @@ def test_single_alembic_head_and_linear_chain() -> None:
         "0007_favorites",
         "0008_knowledge_gaps",
         "0009_standard_questions",
+        "0010_notifications",
         "0011_rag_configs",
     ]
 

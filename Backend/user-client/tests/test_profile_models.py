@@ -1,8 +1,8 @@
 """G1-D 个人中心与纠错契约测试：请求/响应模型、mock 样例与骨架占位。
 
 范围：API-015、API-019～024（FR-U07、FR-U10）。
-当前 API-015、API-019、API-020、API-022 已挂载真实业务实现（另见离线单测与真 PG 测试），
-未登录统一返回 401 AUTH_EXPIRED；API-021、API-023、API-024 仍为 501 TODO 骨架。
+当前 API-015、API-019、API-020、API-022～024 已挂载真实业务实现（另见离线单测与真 PG 测试），
+未登录统一返回 401 AUTH_EXPIRED；API-021 头像仍为 501 TODO 骨架。
 跨账号隔离见 ``test_two_account_isolation.py`` 与
 ``docs/G1-D-个人中心与纠错契约及隔离样例.md``。
 """
@@ -51,8 +51,6 @@ _TEST_USER = User(id=21, username="profile-demo", role="user", nickname="青禾"
 _TEST_JTI = uuid4()
 _REMAINING_TODO_ENDPOINTS = [
     ("post", "/api/v1/profile/avatar", {"files": {"file": ("a.png", PNG_BYTES, "image/png")}}),
-    ("get", "/api/v1/notifications", {}),
-    ("patch", "/api/v1/notifications/301", {"json": {"read": True}}),
 ]
 
 
@@ -97,7 +95,7 @@ def _error_code(response: Any) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 契约接口：未登录全部 401；未挂载的 3 个接口已登录仍为 501 TODO 骨架
+# 契约接口：未登录全部 401；未挂载的 1 个头像接口已登录仍为 501 TODO 骨架
 # ---------------------------------------------------------------------------
 
 _ENDPOINTS = [
