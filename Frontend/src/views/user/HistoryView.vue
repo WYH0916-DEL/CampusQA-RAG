@@ -142,7 +142,7 @@ async function togglePin(session: HistorySession): Promise<void> {
 async function renameSession(session: HistorySession): Promise<void> {
   let title: string
   try {
-    const result = await ElMessageBox.prompt('请输入新的会话标题（1–50 个字符）。', '重命名会话', {
+    const result = await ElMessageBox.prompt('请输入新的会话标题（1–80 个字符）。', '重命名会话', {
       confirmButtonText: '保存',
       cancelButtonText: '取消',
       inputValue: session.title,
@@ -150,7 +150,7 @@ async function renameSession(session: HistorySession): Promise<void> {
       inputValidator: (value: string) => {
         const trimmed = value.trim()
         if (!trimmed) return '标题不能为空'
-        if (Array.from(trimmed).length > 50) return '标题不能超过 50 个字符'
+        if (Array.from(trimmed).length > 80) return '标题不能超过 80 个字符'
         return true
       },
     })

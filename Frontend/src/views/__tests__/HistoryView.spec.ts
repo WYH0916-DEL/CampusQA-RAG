@@ -125,6 +125,27 @@ test('重命名、置顶和删除携带当前修订号，冲突只刷新并由�
   }
 })
 
+test('重命名校验与后端一致：去空白后 80 字通过、81 字拒绝', async () => {
+  vi.mocked(ElMessageBox.prompt).mockResolvedValue({ value: summary.title, action: 'confirm' })
+  vi.stubGlobal('fetch', vi.fn(async () =>
+    Response.json({ items: [summary], total: 1, page: 1, pageSize: 20 }),
+  ))
+  const wrapper = mountHistory()
+  try {
+    await flushPromises()
+    await wrapper.get('[aria-label="重命名会话"]').trigger('click')
+    await flushPromises()
+
+    const prompt = vi.mocked(ElMessageBox.prompt).mock.calls[0]
+    expect(prompt?.[0]).toContain('1–80 个字符')
+    const validate = prompt?.[2].inputValidator
+    expect(validate?.(`  ${'题'.repeat(80)}  `)).toBe(true)
+    expect(validate?.('题'.repeat(81))).toBe('标题不能超过 80 个字符')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 test('开发预览保留本地筛选、消息摘要与会话操作', async () => {
   const fetchApi = vi.fn()
   vi.stubGlobal('fetch', fetchApi)
