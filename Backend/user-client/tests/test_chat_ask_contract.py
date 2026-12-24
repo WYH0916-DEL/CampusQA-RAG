@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing, asynccontextmanager
+from datetime import UTC, date, datetime
 from typing import Any
 from unittest.mock import ANY, AsyncMock
 from uuid import uuid4
@@ -14,6 +14,8 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from starlette.requests import ClientDisconnect
+from starlette.types import Message
 
 from app.api.deps import get_current_principal
 from app.api.registry import ENDPOINTS
@@ -29,7 +31,11 @@ from app.modules.chat.ask_service import (
     ChatAskService,
     get_chat_ask_service,
 )
-from app.modules.chat.router import CHAT_SESSION_ENDPOINT_IDS, CHAT_STREAM_ENDPOINT_IDS
+from app.modules.chat.router import (
+    CHAT_SESSION_ENDPOINT_IDS,
+    CHAT_STREAM_ENDPOINT_IDS,
+    _AskStreamingResponse,
+)
 from app.modules.chat.sse import SentenceBuffer, encode_sse_event, relabel_sentence
 from app.rag.turn.context import build_context_window
 from app.rag.turn.contracts import EvidenceCandidate, Outcome, SemanticFrame
@@ -49,6 +55,7 @@ from app.rag.turn.rerank import (
 )
 from app.rag.turn.retrieve import rrf_fuse, tokenize_query
 from app.rag.turn.verify import GroundingVerifier, decide_final_outcome
+from app.schemas.common import BEIJING_TZ
 from app.schemas.rag_config import RagConfig
 
 NOW = datetime(2026, 12, 24, 2, 0, 0, tzinfo=UTC)
@@ -804,6 +811,115 @@ async def test_service_stream_full_success_and_terminal_order(monkeypatch) -> No
     assert mocks["touch_turn"].await_args.kwargs["auto_title"] is not None
 
 
+@pytest.mark.parametrize("after_heartbeat", ["resume", "cancel", "close"])
+async def test_service_stream_preserves_pending_read_across_heartbeats(
+    monkeypatch, after_heartbeat: str
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    candidate = _candidate(1, "蓝桥奖申请绩点不低于 3.0。")
+    monkeypatch.setattr(ask_mod, "vector_search", AsyncMock(return_value=[candidate]))
+    monkeypatch.setattr(ask_mod, "fulltext_search", AsyncMock(return_value=[candidate]))
+    monkeypatch.setattr(ask_mod, "SSE_HEARTBEAT_INTERVAL_SECONDS", 0.01)
+    monkeypatch.setattr(ask_mod, "SSE_DB_HEARTBEAT_TOUCH_SECONDS", 0)
+
+    allow_delta = asyncio.Event()
+    read_started = asyncio.Event()
+    stream_closed = asyncio.Event()
+
+    class DelayedRouter(FakeRouter):
+        async def stream_events(self, **kwargs: Any) -> AsyncIterator[Any]:
+            try:
+                read_started.set()
+                await allow_delta.wait()
+                yield ask_mod.LlmStreamEvent(
+                    type=ask_mod.LlmStreamEventType.DELTA, delta="蓝桥奖申请绩点不低于 3.0。[1]"
+                )
+                yield ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED)
+            finally:
+                stream_closed.set()
+
+    class FakeRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [4.0]
+
+    router = DelayedRouter([])
+    service = ChatAskService(
+        Settings(), model_provider=FakeModelProvider(router), rerank_port=FakeRR()
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    chunks = []
+    async with asyncio.timeout(5.0):
+        async with aclosing(service.stream_turn(reg, request_id="req-heartbeat")) as stream:
+            heartbeats = 0
+            while heartbeats < 2:
+                chunk = await anext(stream)
+                chunks.append(chunk)
+                if chunk.startswith(b": ping "):
+                    heartbeats += 1
+                    assert read_started.is_set()
+                    assert not stream_closed.is_set()
+
+            if after_heartbeat == "resume":
+                allow_delta.set()
+            elif after_heartbeat == "cancel":
+                assert service.request_cancel_turn(reg.assistant_id)
+            if after_heartbeat != "close":
+                chunks.extend([chunk async for chunk in stream])
+
+    events, _ = _parse_sse(chunks)
+    assert stream_closed.is_set() and router.closed
+    assert mocks["touch_hb"].await_count >= 1
+    if after_heartbeat == "resume":
+        assert events[-1][0] == "done" and events[-1][1]["outcome"] == "answered"
+        assert any(name == "token" for name, _ in events)
+        mocks["done"].assert_awaited_once()
+        mocks["cancel"].assert_not_awaited()
+    else:
+        assert all(name not in ("done", "error", "token") for name, _ in events)
+        mocks["done"].assert_not_awaited()
+        mocks["cancel"].assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("content", "explicit_date", "expected_date"),
+    [
+        ("那金额是多少", None, date(2024, 3, 1)),
+        ("那金额是多少", date(2025, 3, 1), date(2025, 3, 1)),
+        ("借书手续怎么办", None, None),
+    ],
+)
+async def test_service_stream_retrieves_using_resolved_as_of(
+    monkeypatch, content: str, explicit_date: date | None, expected_date: date | None
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    mocks["base_frame"].return_value = {
+        "id": 9,
+        "frame_effective": SemanticFrame(matter="蓝桥奖", as_of="2024-03-01").to_dict(),
+    }
+    vector = AsyncMock(return_value=[])
+    fulltext = AsyncMock(return_value=[])
+    monkeypatch.setattr(ask_mod, "vector_search", vector)
+    monkeypatch.setattr(ask_mod, "fulltext_search", fulltext)
+    service = ChatAskService(Settings(), model_provider=FakeModelProvider(FakeRouter([])))
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content=content, asOf=explicit_date)
+    )
+
+    before = datetime.now(BEIJING_TZ).date()
+    chunks = [chunk async for chunk in service.stream_turn(reg, request_id="req-as-of")]
+    after = datetime.now(BEIJING_TZ).date()
+
+    vector.assert_awaited_once()
+    fulltext.assert_awaited_once()
+    retrieved_date = vector.await_args.kwargs["effective_date"]
+    assert fulltext.await_args.kwargs["effective_date"] == retrieved_date
+    if expected_date is None:
+        assert before <= retrieved_date <= after
+    else:
+        assert retrieved_date == expected_date
+    assert _parse_sse(chunks)[0][-1][0] == "done"
+
+
 async def test_service_stream_d12_failure_emits_error_after_db(monkeypatch) -> None:
     mocks = _patch_service_db(monkeypatch)
     ev_cand = _candidate(1, "不相关的段落文本")
@@ -922,6 +1038,25 @@ async def test_service_stream_user_cancel_directly_closes_without_terminal_event
 
 
 # ---------- HTTP 路由层 ----------
+
+
+async def test_ask_response_closes_stream_on_heartbeat_send_failure() -> None:
+    closed = asyncio.Event()
+
+    async def heartbeat_body() -> AsyncGenerator[bytes]:
+        try:
+            yield b": ping 0\n\n"
+        finally:
+            closed.set()
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.body":
+            raise OSError("client disconnected")
+
+    response = _AskStreamingResponse(heartbeat_body())
+    with pytest.raises(ClientDisconnect):
+        await response({"type": "http", "asgi": {"spec_version": "2.4"}}, AsyncMock(), send)
+    assert closed.is_set()
 
 
 def test_http_router_ask_validation_and_error_envelope(monkeypatch) -> None:

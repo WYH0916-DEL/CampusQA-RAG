@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Annotated, Any
@@ -252,34 +253,23 @@ class RuntimeModelProvider:
 
 
 async def _pull_next(
-    stream_gen: Any,
-    cancel_event: asyncio.Event,
+    next_task: asyncio.Task[LlmStreamEvent],
+    cancel_task: asyncio.Task[bool],
     timeout_seconds: float,
 ) -> tuple[str, Any]:
-    """在单次上游事件拉取上叠加超时心跳与取消信号，不泄漏后台任务。"""
+    """等待上游事件或取消信号，心跳超时后由调用方继续等待同一次拉取。"""
 
-    next_task = asyncio.create_task(anext(stream_gen))
-    cancel_task = asyncio.create_task(cancel_event.wait())
-    tasks = {next_task, cancel_task}
-    try:
-        done, _ = await asyncio.wait(
-            tasks, timeout=timeout_seconds, return_when=asyncio.FIRST_COMPLETED
-        )
-        if not done:
-            return "heartbeat", None
-        if cancel_task in done and cancel_task.result():
-            return "cancel", None
-        if next_task in done:
-            try:
-                return "event", next_task.result()
-            except StopAsyncIteration:
-                return "eof", None
+    done, _ = await asyncio.wait(
+        {next_task, cancel_task}, timeout=timeout_seconds, return_when=asyncio.FIRST_COMPLETED
+    )
+    if cancel_task in done:
+        return "cancel", None
+    if next_task not in done:
         return "heartbeat", None
-    finally:
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+    try:
+        return "event", next_task.result()
+    except StopAsyncIteration:
+        return "eof", None
 
 
 class ChatAskService:
@@ -521,13 +511,14 @@ class ChatAskService:
             )
         return {"messageId": str(aid), "status": str(status_val)}
 
-    async def stream_turn(self, reg: RegisteredTurn, *, request_id: str) -> AsyncIterator[bytes]:
+    async def stream_turn(self, reg: RegisteredTurn, *, request_id: str) -> AsyncGenerator[bytes]:
         cancel_event = self._registry.register(reg.assistant_id)
         now = time.monotonic()
         state = _StreamState(start_monotonic=now, last_touch_monotonic=now)
         try:
-            async for chunk in self._iterate_turn(reg, state, cancel_event, request_id):
-                yield chunk
+            async with aclosing(self._iterate_turn(reg, state, cancel_event, request_id)) as turn:
+                async for chunk in turn:
+                    yield chunk
         except (asyncio.CancelledError, GeneratorExit):
             raise
         except Exception as exc:
@@ -555,7 +546,7 @@ class ChatAskService:
         state: _StreamState,
         cancel_event: asyncio.Event,
         request_id: str,
-    ) -> AsyncIterator[bytes]:
+    ) -> AsyncGenerator[bytes]:
         config = reg.config_snapshot.config
         yield encode_sse_event("stage", {"stage": "rewrite", "ts": int(time.time())})
 
@@ -609,7 +600,11 @@ class ChatAskService:
             return
 
         yield encode_sse_event("stage", {"stage": "retrieve", "ts": int(time.time())})
-        effective_date = reg.as_of or datetime.now(BEIJING_TZ).date()
+        effective_date = (
+            date.fromisoformat(effective_frame.as_of)
+            if effective_frame.as_of is not None
+            else datetime.now(BEIJING_TZ).date()
+        )
 
         async def _vector_route() -> list[EvidenceCandidate]:
             # 嵌入计算不占用 DB 连接，算完再开短只读事务查向量。
@@ -777,10 +772,13 @@ class ChatAskService:
             request_id=request_id,
         )
         stream_error: LlmError | None = None
+        cancel_reason: str | None = None
+        next_task = asyncio.create_task(anext(stream_gen))
+        cancel_task = asyncio.create_task(cancel_event.wait())
         try:
             while True:
                 kind, payload = await _pull_next(
-                    stream_gen, cancel_event, SSE_HEARTBEAT_INTERVAL_SECONDS
+                    next_task, cancel_task, SSE_HEARTBEAT_INTERVAL_SECONDS
                 )
                 if kind == "heartbeat":
                     yield encode_sse_comment(f"ping {int(time.time())}")
@@ -790,8 +788,8 @@ class ChatAskService:
                         state.last_touch_monotonic = now_mono
                     continue
                 if kind == "cancel":
-                    await self._commit_cancelled(reg, state, reason="user_cancel")
-                    return
+                    cancel_reason = "user_cancel"
+                    break
                 if kind == "eof":
                     break
 
@@ -812,24 +810,33 @@ class ChatAskService:
                     if token_frame is not None:
                         yield token_frame
                 if cancel_event.is_set():
-                    await self._commit_cancelled(reg, state, reason="user_cancel")
-                    return
+                    cancel_reason = "user_cancel"
+                    break
                 if ev.type is LlmStreamEventType.FINISHED:
                     break
+                next_task = asyncio.create_task(anext(stream_gen))
         except LlmError as exc:
             if cancel_event.is_set():
-                await self._commit_cancelled(reg, state, reason="cancel_during_error")
-                return
-            stream_error = exc
+                cancel_reason = "cancel_during_error"
+            else:
+                stream_error = exc
         finally:
-            aclose_gen = getattr(stream_gen, "aclose", None)
-            if aclose_gen is not None:
-                try:
-                    with anyio.CancelScope(shield=True):
+            for task in (next_task, cancel_task):
+                if not task.done():
+                    task.cancel()
+            with anyio.CancelScope(shield=True):
+                await asyncio.gather(next_task, cancel_task, return_exceptions=True)
+                aclose_gen = getattr(stream_gen, "aclose", None)
+                if aclose_gen is not None:
+                    try:
                         async with asyncio.timeout(3.0):
                             await aclose_gen()
-                except Exception:
-                    pass
+                    except Exception:
+                        pass
+
+        if cancel_reason is not None:
+            await self._commit_cancelled(reg, state, reason=cancel_reason)
+            return
 
         if stream_error is not None:
             attempts_trace = build_model_attempts_trace(stream_error.attempts or ())

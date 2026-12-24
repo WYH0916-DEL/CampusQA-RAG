@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
 from typing import Annotated
 
+import anyio
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from fastapi.responses import StreamingResponse
+from starlette.types import Send
 
 from app.api.deps import CurrentPrincipal, get_current_principal
 from app.core.errors import AppError
@@ -295,6 +298,18 @@ _ASK_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
 }
 
 
+class _AskStreamingResponse(StreamingResponse):
+    body_iterator: AsyncGenerator[bytes]
+
+    async def stream_response(self, send: Send) -> None:
+        try:
+            await super().stream_response(send)
+        finally:
+            # 发送 SSE 帧时断开也要立即关闭暂停中的生成器。
+            with anyio.CancelScope(shield=True):
+                await self.body_iterator.aclose()
+
+
 @router.post(
     "/sessions/{id}/messages",
     operation_id="api_api_010_messages",
@@ -327,7 +342,7 @@ async def ask_message(
         user_id=int(principal.subject), session_id=session_id, data=data
     )
     request_id = str(getattr(request.state, "request_id", ""))
-    return StreamingResponse(
+    return _AskStreamingResponse(
         service.stream_turn(reg, request_id=request_id),
         status_code=200,
         media_type="text/event-stream",
