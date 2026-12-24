@@ -230,7 +230,7 @@ test('FavoriteButton 切换收藏目标时重置未完成的幂等键', async ()
   await wrapper.get('button').trigger('click')
   await flushPromises()
 
-  const firstKey = new Headers((fetchMock.mock.calls[0]?.[1] as RequestInit).headers).get(
+  const firstKey = new Headers((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.headers).get(
     'Idempotency-Key',
   )
   const secondInit = fetchMock.mock.calls[1]?.[1] as RequestInit
@@ -458,7 +458,7 @@ test('FavoriteButton 竞态：A 的 POST 挂起期间切到 B，A 晚到 201 不
   await flushPromises()
   expect(fetchMock).toHaveBeenCalledTimes(2)
   expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('POST')
-  expect(JSON.parse(String((fetchMock.mock.calls[1]?.[1] as RequestInit).body))).toEqual({
+  expect(JSON.parse(String((fetchMock.mock.calls[1]?.[1] as RequestInit | undefined)?.body))).toEqual({
     targetType: 'message',
     targetId: '9002',
   })
@@ -552,7 +552,7 @@ test('FavoriteButton 竞态：切到 B 发起新请求后，A 旧任务晚失败
   expect(wrapper.get('button').attributes('disabled')).toBeUndefined()
   await wrapper.get('button').trigger('click')
   expect(wrapper.text()).toContain('处理中…')
-  const keyB = new Headers((fetchMock.mock.calls[1]?.[1] as RequestInit).headers).get(
+  const keyB = new Headers((fetchMock.mock.calls[1]?.[1] as RequestInit | undefined)?.headers).get(
     'Idempotency-Key',
   )
 
