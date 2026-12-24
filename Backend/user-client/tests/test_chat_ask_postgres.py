@@ -388,6 +388,7 @@ async def ask_env(
             )
         )
         topic_ids: dict[str, int] = {}
+        created_topic_ids: list[int] = []
         for pos, name in enumerate(("教务", "学工", "后勤", "图书", "就业", "其他"), start=1):
             row = await owner.fetchrow("SELECT id FROM public.topics WHERE name = $1", name)
             tid = (
@@ -401,6 +402,8 @@ async def ask_env(
                     )
                 )
             )
+            if row is None:
+                created_topic_ids.append(tid)
             topic_ids[name] = tid
 
         for key, role, identity in (
@@ -437,6 +440,7 @@ async def ask_env(
             dept_id=dept_id,
             topic_ids=topic_ids,
             owned_dept_ids=[dept_id],
+            owned_topic_ids=created_topic_ids,
         )
         with TestClient(app) as client:
             env.client = client

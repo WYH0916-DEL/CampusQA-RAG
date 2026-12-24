@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -154,20 +155,32 @@ def test_openapi_keeps_31_operations_and_fixed_chat_operation_ids() -> None:
     )
 
 
-def test_api_011_keeps_501_semantics_for_authenticated_user() -> None:
-    # API-010 已在 api_api_010_messages 路由实现，API-011（取消）仍为脚手架 501。
+def test_api_011_mounted_and_other_contracts_keep_501() -> None:
+    # API-011 已由真实 cancel 路由替换；未实现契约（个人中心资料 /api/v1/profile）仍返回 501。
+    from app.modules.chat.ask_schemas import CancelTurnResponse
     from app.modules.chat.ask_service import get_chat_ask_service
 
     app = create_app()
     app.dependency_overrides[get_current_principal] = lambda: Principal(
         subject="42", role="user", jti=str(uuid4()), exp=9999999999
     )
-    ask_stub = SimpleStubAskService()
-    app.dependency_overrides[get_chat_ask_service] = lambda: ask_stub
+    stub = SimpleNamespace(
+        cancel_turn=AsyncMock(
+            return_value=CancelTurnResponse(message_id="93", status="cancelled")
+        )
+    )
+    app.dependency_overrides[get_chat_ask_service] = lambda: stub
     with TestClient(app) as client:
-        cancel = client.post("/api/v1/chat/sessions/1/cancel", json={"clientRequestId": "k"})
+        cancel = client.post(
+            "/api/v1/chat/sessions/1/cancel",
+            json={"clientRequestId": "k"},
+        )
+        profile = client.get("/api/v1/profile")
         detail = client.get("/api/v1/chat/sessions/1")
-    assert cancel.status_code == 501 and cancel.json()["code"] == "NOT_IMPLEMENTED"
+    assert cancel.status_code == 200
+    assert cancel.json() == {"messageId": "93", "status": "cancelled"}
+    assert cancel.headers["Cache-Control"] == "no-store"
+    assert profile.status_code == 501 and profile.json()["code"] == "NOT_IMPLEMENTED"
     assert detail.status_code == 405
 
 

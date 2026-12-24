@@ -6,6 +6,18 @@ import { ElMessage } from 'element-plus'
 import { extractItems } from '@/api/adapters'
 import { submitMessageFeedback } from '@/api/feedback'
 import { apiGet, apiPost, ApiError } from '@/api/http'
+import {
+  applyTurnPairToLocal,
+  cancelAndReconcileTurn,
+  DEFAULT_POLL_INTERVAL_MS,
+  DISCONNECT_POLL_MAX_ATTEMPTS,
+  DUPLICATE_POLL_INTERVAL_MS,
+  DUPLICATE_POLL_MAX_ATTEMPTS,
+  isDuplicateRequestError,
+  pollTurnMessages,
+  settleLocalStages,
+  type TurnPair,
+} from '@/api/chatRecovery'
 import { isAbortError, streamSse } from '@/api/sse'
 import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
@@ -66,6 +78,11 @@ const currentRequestId = ref<string | null>(null)
 
 let streamController: AbortController | null = null
 let streamSequence = 0
+const cancelling = ref(false)
+const recoveryPendingIds = ref<string[]>([])
+let recoveryController: AbortController | null = null
+let activeTurnContext: ActiveTurnContext | null = null
+const recoveryMeta = new WeakMap<ChatMessage, { sessionId: string; clientRequestId: string; userMessage: ChatMessage | null }>()
 let sessionRequestKey: string | null = null
 
 const routeSessionId = computed(() => {
@@ -121,6 +138,7 @@ watch(
     streamSequence += 1
     streamController?.abort()
     streamController = null
+    resetRecoveryScope()
     generating.value = false
     currentRequestId.value = null
     sessionRequestKey = null
@@ -160,6 +178,122 @@ function formatNow(): string {
   const now = new Date()
   const pad = (value: number) => String(value).padStart(2, '0')
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
+}
+
+interface ActiveTurnContext {
+  sessionId: string
+  clientRequestId: string
+  assistant: ChatMessage
+  userMessage: ChatMessage | null
+  localSequence: number
+  userCancelled: boolean
+}
+
+function resetRecoveryScope(): void {
+  recoveryController?.abort()
+  recoveryController = null
+  cancelling.value = false
+  recoveryPendingIds.value = []
+  activeTurnContext = null
+}
+
+function beginRecoveryScope(): AbortSignal {
+  recoveryController?.abort()
+  recoveryController = new AbortController()
+  return recoveryController.signal
+}
+
+function makeTurnFetcher(sessionId: string) {
+  return (clientRequestId: string, signal?: AbortSignal) =>
+    apiGet<unknown>(
+      `/chat/sessions/${encodeURIComponent(sessionId)}/messages?clientRequestId=${encodeURIComponent(clientRequestId)}`,
+      { signal },
+    )
+}
+
+function isCurrentTurnScope(ctx: { localSequence: number; sessionId: string }): boolean {
+  return ctx.localSequence === streamSequence && session.value?.id === ctx.sessionId
+}
+
+function markRecoveryPending(message: ChatMessage, pending: boolean): void {
+  if (pending && !recoveryPendingIds.value.includes(message.id)) {
+    recoveryPendingIds.value = [...recoveryPendingIds.value, message.id]
+  } else if (!pending && recoveryPendingIds.value.includes(message.id)) {
+    recoveryPendingIds.value = recoveryPendingIds.value.filter((id) => id !== message.id)
+  }
+}
+
+function applyRecoveredToContext(ctx: ActiveTurnContext, pair: TurnPair): void {
+  let targetAssistant = ctx.assistant
+  const targetUser = ctx.userMessage
+  const current = session.value
+  if (current && current.id === ctx.sessionId && !current.messages.includes(targetAssistant)) {
+    const found =
+      current.messages.find((m) => m.role === 'assistant' && m.id === targetAssistant.id) ??
+      [...current.messages].reverse().find((m) => m.role === 'assistant')
+    if (found) targetAssistant = found
+  }
+  applyTurnPairToLocal({ user: targetUser, assistant: targetAssistant }, pair)
+  recoveryMeta.set(targetAssistant, {
+    sessionId: ctx.sessionId,
+    clientRequestId: ctx.clientRequestId,
+    userMessage: targetUser,
+  })
+  ctx.assistant = targetAssistant
+  if (ctx.assistant.id) {
+    markRecoveryPending(targetAssistant, recoveryPendingIds.value.includes(ctx.assistant.id))
+  }
+}
+
+async function recoverInterruptedTurn(
+  ctx: ActiveTurnContext,
+  signal: AbortSignal,
+  intervalMs: number = DEFAULT_POLL_INTERVAL_MS,
+  maxAttempts: number = DISCONNECT_POLL_MAX_ATTEMPTS,
+): Promise<void> {
+  const poll = await pollTurnMessages(ctx.clientRequestId, {
+    fetchMessages: makeTurnFetcher(ctx.sessionId),
+    signal,
+    intervalMs,
+    maxAttempts,
+  })
+  if (!isCurrentTurnScope(ctx)) return
+  if (poll.pair.assistant) {
+    applyRecoveredToContext(ctx, poll.pair)
+    markRecoveryPending(ctx.assistant, !poll.settled)
+    if (!poll.settled) {
+      ElMessage.info('连接已中断，本轮正在后台确认状态，不会自动重新生成。')
+    }
+    return
+  }
+  // 历史确认查无此轮：仅本地提示允许手动重试（重试由 sendQuestion 生成新 clientRequestId）。
+  ctx.assistant.status = 'error'
+  ctx.assistant.errorCode = 'NOT_ACCEPTED'
+  ctx.assistant.outcome = null
+  ctx.assistant.citations = []
+  ctx.assistant.content = '服务端未确认受理本轮提问，你的问题已保留，可手动点击重试（将使用新请求标识）。'
+  settleLocalStages(ctx.assistant)
+  markRecoveryPending(ctx.assistant, false)
+}
+
+async function refreshTurnStatus(message: ChatMessage): Promise<void> {
+  const meta = recoveryMeta.get(message)
+  if (!meta) return
+  try {
+    const signal = beginRecoveryScope()
+    const poll = await pollTurnMessages(meta.clientRequestId, {
+      fetchMessages: makeTurnFetcher(meta.sessionId),
+      signal,
+    })
+    applyTurnPairToLocal({ user: meta.userMessage, assistant: message }, poll.pair)
+    if (poll.settled) {
+      markRecoveryPending(message, false)
+    } else {
+      ElMessage.info('本轮仍在后台收尾，请稍后再试。')
+    }
+  } catch (error) {
+    if (!isAbortError(error)) notifyApiError(error, '刷新本轮状态')
+  }
 }
 
 function newRequestId(): string {
@@ -391,6 +525,22 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
 
     const requestId = newRequestId()
     currentRequestId.value = requestId
+    const localUserMessage =
+      target.messages
+        .slice(0, target.messages.indexOf(assistant))
+        .reverse()
+        .find((item) => item.role === 'user') ?? null
+    const ctx: ActiveTurnContext = {
+      sessionId: target.id,
+      clientRequestId: requestId,
+      assistant,
+      userMessage: localUserMessage,
+      localSequence,
+      userCancelled: false,
+    }
+    activeTurnContext = ctx
+    recoveryMeta.set(assistant, { sessionId: target.id, clientRequestId: requestId, userMessage: localUserMessage })
+    markRecoveryPending(assistant, false)
     let terminal = false
     try {
       await streamSse({
@@ -442,21 +592,45 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
           }
         },
       })
-      if (!terminal) {
-        assistant.status = 'error'
-        assistant.errorCode = 'STREAM_INTERRUPTED'
-        assistant.content = assistant.content || '连接已中断，本次回答尚未完成。请刷新会话后再试，不要直接采信未完成的片段。'
+      if (!terminal && !ctx.userCancelled && !controller.signal.aborted) {
+        // 提前 EOF 无终态：按 clientRequestId 轮询服务端终态，绝不自动重发模型 POST。
+        await recoverInterruptedTurn(ctx, beginRecoveryScope())
+      } else if (terminal) {
+        markRecoveryPending(assistant, false)
       }
-      if (wasNewSession) await reload()
+      if (wasNewSession && terminal) await reload()
     } catch (error) {
       if (isAbortError(error) || controller.signal.aborted) {
         assistant.status = 'cancelled'
-      } else {
+        assistant.errorCode = null
+        settleLocalStages(assistant)
+      } else if (isDuplicateRequestError(error)) {
+        try {
+          await recoverInterruptedTurn(
+            ctx,
+            beginRecoveryScope(),
+            DUPLICATE_POLL_INTERVAL_MS,
+            DUPLICATE_POLL_MAX_ATTEMPTS,
+          )
+        } catch (recoveryError) {
+          if (!isAbortError(recoveryError)) notifyApiError(recoveryError, '恢复提问状态')
+        }
+      } else if (error instanceof ApiError && error.status > 0) {
+        // 开流前明确 HTTP 错误（参数/归属/忙碌/模型预检失败），服务端未登记新轮。
         assistant.status = 'error'
-        assistant.errorCode = error instanceof ApiError ? error.code : 'NETWORK_ERROR'
-        assistant.requestId = error instanceof ApiError ? error.requestId : null
+        assistant.errorCode = error.code
+        assistant.requestId = error.requestId
         assistant.content = '本次提问未能完成。你的问题已保留，请根据下方提示重试或稍后再试。'
+        settleLocalStages(assistant)
+        markRecoveryPending(assistant, false)
         notifyApiError(error, '发送提问')
+      } else {
+        // 原生传输/读取流异常：先查历史轮询收敛，防止服务端已完成却误报失败。
+        try {
+          await recoverInterruptedTurn(ctx, beginRecoveryScope())
+        } catch (recoveryError) {
+          if (!isAbortError(recoveryError)) notifyApiError(recoveryError, '恢复提问状态')
+        }
       }
     } finally {
       if (localSequence === streamSequence) {
@@ -495,20 +669,53 @@ function onComposerKeydown(event: KeyboardEvent): void {
 }
 
 async function cancelGeneration(): Promise<void> {
-  if (!generating.value) return
   if (auth.isPreview) {
     streamController?.abort()
     ElMessage.info('已停止本地预览生成')
     return
   }
-  if (session.value && currentRequestId.value) {
-    try {
-      await apiPost(`/chat/sessions/${session.value.id}/cancel`, { clientRequestId: currentRequestId.value })
-    } catch (error) {
-      notifyApiError(error, '停止生成')
-    }
+  if (cancelling.value) return
+  const ctx = activeTurnContext
+  const sessionId = session.value?.id
+  const crid = currentRequestId.value
+  if (!ctx || !sessionId || !crid) {
+    streamController?.abort()
+    return
   }
+  cancelling.value = true
+  ctx.userCancelled = true
+  // 先中断本地流读取停止展示后续帧；随后由服务端权威快照收敛。
   streamController?.abort()
+  try {
+    const signal = beginRecoveryScope()
+    const result = await cancelAndReconcileTurn({
+      sessionId,
+      clientRequestId: ctx.clientRequestId,
+      fetchMessages: makeTurnFetcher(sessionId),
+      signal,
+    })
+    if (!isCurrentTurnScope(ctx)) return
+    if (result.poll.pair.assistant) {
+      applyRecoveredToContext(ctx, result.poll.pair)
+    } else {
+      ctx.assistant.status = 'cancelled'
+      ctx.assistant.outcome = null
+      ctx.assistant.errorCode = null
+      ctx.assistant.citations = []
+      settleLocalStages(ctx.assistant)
+    }
+    markRecoveryPending(ctx.assistant, !result.poll.settled)
+    if (!result.poll.settled) {
+      ElMessage.warning('已发出停止请求，本轮仍在后台确认状态，不会自动重新生成。')
+    }
+    if (result.cancelError !== null && !result.poll.settled) {
+      notifyApiError(result.cancelError, '停止生成')
+    }
+  } catch (error) {
+    if (!isAbortError(error)) notifyApiError(error, '停止生成')
+  } finally {
+    cancelling.value = false
+  }
 }
 
 async function retryAnswer(message: ChatMessage): Promise<void> {
@@ -643,6 +850,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   streamSequence += 1
   streamController?.abort()
+  resetRecoveryScope()
 })
 </script>
 
@@ -783,6 +991,10 @@ onBeforeUnmount(() => {
                   <p v-if="message.status === 'streaming' && message.stages?.length" class="live-stage-note">
                     当前：{{ STAGE_LABELS[message.stages.find((stage) => stage.state === 'active')?.key ?? 'rewrite'] || '正在理解问题' }}
                   </p>
+                  <p v-if="message.status === 'streaming' && recoveryPendingIds.includes(message.id)" class="live-stage-note">
+                    本轮仍在后台确认最终状态，不会自动重新生成。
+                    <button type="button" class="text-button" @click="void refreshTurnStatus(message)">立即刷新状态</button>
+                  </p>
 
                   <div v-if="message.status === 'done' && message.citations?.length" class="inline-citations">
                     <button
@@ -855,7 +1067,7 @@ onBeforeUnmount(() => {
             ></textarea>
             <div class="composer__actions">
               <span class="composer__count" :class="{ 'is-over': draftLength > 500 }">{{ draftLength }} / 500</span>
-              <button v-if="generating" type="button" class="btn btn-soft btn-sm composer__send" @click="cancelGeneration">
+              <button v-if="generating" type="button" class="btn btn-soft btn-sm composer__send" :disabled="cancelling" @click="cancelGeneration">
                 <AppIcon name="stop" :size="15" />
                 停止生成
               </button>
