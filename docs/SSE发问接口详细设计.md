@@ -2,6 +2,8 @@
 
 > **文档性质**：实现级工程详细设计与评审提案（非平行规范，不改变业务规则）。唯一事实源（SSOT）仍为《企业级软件开发基线 v1.1》（`docs/CampusQA-RAG-企业级软件开发基线-v1.0.md`）、`04 前后端接口契约.md`、`05 数据库设计与数据字典.md`、`01 需求规格说明书.md`（FR-U01/U02/U14 与 AC）、`07 系统测试与 RAG 评测方案.md`（TC16～TC23）、`docs/Api/api-todo.csv` 与基线附录 C 决策台账（D-01～D-25）。
 >
+> **实施状态**：Q1～Q10 已确认全部按推荐默认值执行（Q10 默认只做 API-010 路由），并已在本分支编码挂载（CSV 仍 `TODO`）。下文 5.1 受理顺序与 8.2 准入探测已按编码实测复核同步为“两段短事务 + 已准入路由跳过重探测”定稿细节。
+>
 > 本文件把 API-010 的接口受理协议、`clientRequestId` 去重、SSE 五事件时序与字段、DB 触发器兼容的一次终态提交、取消/断流/迟到覆盖竞态、语义帧与上下文、双路召回与 RRF、D-12 重排降级、句级校验与编号重排、A07 快照与健康门现状适配，以及为 API-011 预留的内部协作接口固化为可编码方案。凡本文件提出的工程细节取舍均集中列入第 12 节 Q1～Q10 并给出推荐默认值；若评审结论涉及改变基线业务规则（如推翻 D-12/D-15 或调整 `api-todo.csv` 登记字段），须按基线 9.4 先在附录 C 顺序追加 `D-26` 起新裁决并同步分册与 CSV，再改代码。
 >
 > 基线事实基准：主干 `origin/main` 提交 `fa42c36`；已挂载的会话 CRUD 在分支 `feat/chat-sessions-crud` 提交 `c143f28`（PR #19，已推送待评审合并）。本设计所在分支：`feat/chat-sse-ask`（基于 `c143f28`，直接复用其中 `app/modules/chat/` 的 `_chat_db` 与仓储函数；若 PR #19 评审修改了相关签名，编码前以合入后的版本再核对一次）。
@@ -199,24 +201,14 @@ data: {"messageId":"93","outcome":"answered","latencyMs":1600,"tokenCount":24}
 
 ### 5.1 开流前执行步骤（端点函数返回 `StreamingResponse` 之前，任何失败均返回普通 JSON 错误响应，不开 SSE）
 
-严格按以下顺序执行：
+严格按以下顺序执行（编码定稿为**两段短事务**，把 4xx 归属/幂等/忙碌检查放在模型探测之前，避免非本人或重试在模型冷启动时误报 503）：
 
-1. **鉴权**：`dependencies=[Depends(get_current_principal), Depends(_validate_no_query_params)]`（与切片 1 顺序一致：先 `get_current_principal`，未登录/坏 token 401 优先于 422/404/503）。
-2. **路径与请求体校验**：`parse_session_id(id)`（非法/非正整数/超 bigint/前导零 → **404 `NOT_FOUND`**，复用切片 1 函数）；`AskRequest` Pydantic 校验失败 → 422 `VALIDATION_ERROR`（含 `title/content` 长度、UUID 格式、额外字段、`asOf` 未来日期）。
-3. **模型路由可用性预检（无外部写库，只读）**：解析运行时主备路由并检查准入（详见 7.6）。若主模型未配置（`LlmConfigurationError`）或健康门无已准入路由 → 返回 **503 `code="LLM_UNAVAILABLE"`**，文案“模型生成服务暂不可用”（绝不返回“认证服务暂不可用”）。测试通过注入 `router_factory` 或预置健康门跳过此项。
-4. **A07 快照加载**（`RagConfigProvider`）：读激活快照或按 Q6 回退默认七键；用 `RagConfig` strict 校验。DB 连接失败 → 503 `UNAVAILABLE`（文案“会话服务暂不可用”）。
-5. **受理短事务（`_chat_db(settings)`，READ COMMITTED，内层禁任何外部 HTTP）**：
-   - `lock_owned_session` 持会话行排他锁：无行（不存在/非本人含 admin 访问他人/已软删）→ 404 `NOT_FOUND`。
-   - **惰性僵尸流回收**：若锁内查出 `status='streaming'` 的助手行 `updated_at` 已超过心跳超时阈值（默认 120 秒，Q9），在本会话行锁保护下将其条件 UPDATE 为 `status='error', error_code='UNAVAILABLE', outcome=NULL, finished_at=statement_timestamp()`（`trace` 合并 `{"staleReaped": true}`），随后视为无活跃流继续往下（因正常在途流每 20～30 秒 touch `latency_ms` 更新 `updated_at`，不会误杀活流；若该僵尸流随后还有迟到的终态写，其 `WHERE status='streaming'` 返回 0 行自动丢弃）。
-   - **同键去重查询**（先查重后查忙碌！）：按 `(session_id, client_request_id)` 查用户行（含 `content/topic_id/as_of/clarifies_message_id`）并 LEFT JOIN 其助手行（`q2.reply_to = u.id`）。命中用户行：
-     - 若四项请求指纹（`content` 为已 strip 值、`topic_id`、`as_of`、`clarifies_message_id`）与库内值**完全一致**（同键同内容）→ 抛 **409 `DUPLICATE_REQUEST`**，`details={"messageId": str(assistant_id), "status": assistant_status}`（若该旧轮已被回收成 error，`status` 如实为 `"error"`；`messageId` 始终为该轮助手行 ID）。事务回滚（只读无写），**不新插行、不调用模型、不重发 SSE**。
-     - 任一字段不同（同键异内容）→ 抛 **409 `IDEMPOTENCY_CONFLICT`**，文案“该 clientRequestId 已用于不同提问内容”，不覆盖原行。
-   - **忙碌检查**：查本会话 `status='streaming'` 行是否存在 → 存在则抛 **409 `SESSION_BUSY`**（新键并发），事务回滚，不产生任何新行。其他会话持有自己的行锁完全不受影响。
-   - **引用字段预校验**：`clarifies_message_id` 非空时校验目标为同会话 `done+clarify` 助手行（防触发器 `check_violation`）；`topic_id` 非空时校验主题 `enabled=true`；失败 → 422 `VALIDATION_ERROR` 回滚。
-   - **首问原始帧与主题分类**：纯函数本地规则解析原始帧 `raw_frame`（无外部网络，毫秒级）与用户行 `topic_id`（用户显式传 `topicId` 优先；未传时本地词典规则映射六个预置主题 `教务/学工/后勤/图书/就业/其他`，无可靠命中归 `其他` —— 查 `public.topics WHERE name=$1 AND enabled=true` 取 id；若数据库未跑 seed 连 `其他` 都不存在，回退 `topic_id=NULL` 并记 `trace.topicFallback="unseeded"`，绝不因缺主题行导致提问 503/外键报错）。
-   - **序号分配与插入两行**：`SELECT COALESCE(MAX(seq_no),0) FROM public.chat_messages WHERE session_id=$1` 得 `max_seq`，用户行 `seq_no=max_seq+1`、助手行 `seq_no=max_seq+2`（会话行排他锁保证无并发分配冲突）。用户行 `INSERT` 写入 `frame=raw_frame`（JSON 文本 `$n::jsonb`），助手行 `INSERT` `status='streaming'`、`content=''`、`client_request_id=NULL`。
-   - **会话标题与活跃时间**：调用切片 1 `touch_session_for_turn(conn, session_id=sid, auto_title=make_auto_title(content) if max_seq == 0 else None)`（首问 `max_seq==0` 才传自动标题；若用户曾把标题手动改回过字面 `'新会话'`，切片 1 锁内字面规则也会替换，符合已确认 Q6 字面约定；手动其他标题绝不覆盖）。**注意该调用会 bump 会话 `revision`**，客户端后续重命名需用最新 `revision`（契约原本就要求从列表/PATCH 获取最新 revision）。
-   - **提交事务**，释放会话行锁与连接。
+1. **鉴权与查询参数**：`dependencies=[Depends(get_current_principal), Depends(_validate_ask_query)]`（未登录 401 优先；query 白名单为空集，未知或重复参数 422 `VALIDATION_ERROR`）。
+2. **路径参数**：`parse_session_id(id)` 非规范正整数/超 bigint → 404 `NOT_FOUND`。`AskRequest` Pydantic 校验失败 → 422 `VALIDATION_ERROR`；JSON 语法损坏 → 400 `BAD_REQUEST`。
+3. **第一段纯 DB 短事务（`_chat_db`，READ COMMITTED，事务内零外部 HTTP）**：锁会话行 `lock_owned_session`（无行 404）→ 加载 A07 快照（`to_regclass` 检测回退默认七键）与用户 `identity_type` → 解析有效 `topic_id`（显式传参查 `enabled=true`）→ **先同键去重**（同体 409 `DUPLICATE_REQUEST` 带 `details.messageId/status`、异体 409 `IDEMPOTENCY_CONFLICT`）→ **再忙碌检查**（超龄 120s `streaming` 在锁内惰性回收为 `error/UNAVAILABLE`；未超龄 409 `SESSION_BUSY`）→ 校验 `clarifiesMessageId`（同会话 `done+clarify` 助手行，否则 422）。**本段只校验与写惰性回收，不插新行，提交后立即释放会话行锁**。
+4. **事务外模型路由可用性预检**：调用 `model_provider.acquire_router()` 解析运行时路由并检查健康门准入（见 8.2）。主模型未配置或健康门无连续 2 次准入路由 → 抛 503 `LLM_UNAVAILABLE`（无占位行产生）。
+5. **第二段短事务（持会话行锁复查 TOCTOU 并落两行）**：重新执行 `lock_owned_session` 与第 3 步全部校验（防两段之间会话被软删或别的请求插入并发轮；若冲突抛对应 409/404 并 `await router.aclose()` 关闭已建路由器）→ 分配 `max_seq` → 插入用户行（`seq_no=max_seq+1`，写 `content/topic_id/as_of/clarifies_message_id/frame`）与助手占位行（`seq_no=max_seq+2`，`status='streaming'`、`reply_to=用户行 id`、`client_request_id=NULL`）→ 调用切片 1 `touch_session_for_turn`（`max_seq==0` 首问传 `make_auto_title(content)` 自动改默认标题，否则传 `None` 仅 bump `revision` 更新 `updated_at`）→ **提交事务**，返回 `RegisteredTurn`（携带 router、config 快照与归属信息）。
+6. 返回 `StreamingResponse(service.stream_turn(reg, request_id=服务端 X-Request-Id), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})`，状态码 200。
 
 ### 5.2 流生成器内执行步骤（已返回 HTTP 200 `text/event-stream` 后）
 
@@ -621,11 +613,11 @@ SELECT to_regclass('public.rag_config_versions') AS reg
 1. **进程/应用级共享 gate**：在 `app.state.llm_health_gate` 存放一个 `ConsecutiveHealthGate()` 实例（在 `ChatAskService` 首次需要时惰性创建 `if not hasattr(app.state, "llm_health_gate")` —— service 不直接依赖全局 `app` 时用 FastAPI 依赖 `get_health_gate(request: Request) -> ConsecutiveHealthGate` 从 `request.app.state` 读写，天然 per-app 隔离，测试可替换 `app.state.llm_health_gate`）。
 2. **路由解析与按需准入探测**：在 API-010 开流前预检中：
    - 用短 `AsyncSession` 调 `resolve_runtime_routes(session, settings=settings)` 得到当前候选 `routes` 与 `revisions`；若抛 `LlmConfigurationError`（如 `DEEPSEEK_MODEL`/`DEEPSEEK_API_KEY` 未配置）→ 503 `LLM_UNAVAILABLE`。
-   - 检查 gate 是否已有当前快照准入路由：调 `probe_routes_for_admission(routes, gate, revisions=revisions, timeout_seconds=settings.llm_self_check_timeout_seconds, ...)` —— 该函数内部持有 `gate._probe_lock`（进程内 asyncio.Lock，串行化并发请求的准入探测，不会多请求并发重复轰炸上游），并对每条路由执行一次非流式自检。
+   - 先用 `self._health_gate.admits_route(r, revision)` 检查当前 `routes` 是否已准入：**已准入则直接复用该准入路由列表构建 `LlmRouter`，不在每次发问前重复发上游健康探测 HTTP**（避免探测耗时拉长首帧，保障 AC-U02-01 1 秒内出首个 `stage` 帧）；仅在**当前快照无已准入路由**时才调用 `probe_routes_for_admission(...)`（其内部 `gate._probe_lock` 串行化并发准入探测），随后重算 `admitted`。
      - 首次新进程 gate：`streak` 从 0→1，仍未 `is_admitted` → 本次预检判断 `admitted` 为空 → 返回 503 `LLM_UNAVAILABLE`（文案带固定安全说明“模型路由健康准入中，请稍后重试”，不泄露密钥）。
      - 后台无周期任务时，第二次请求再触发一次 `probe_routes_for_admission`（间隔由真实请求时间自然拉开）→ 连续第 2 次成功 → `streak=2` 准入，正常开流。此后在途请求不因后续单次健康波动迁移（在途 `LlmRouter` 已冻结路由列表 —— 符合“在途回答不迁移”）。
      - 为避免普通用户每次冷启动都要手动重试一次，在 `main.py` 应用 `lifespan` 或启动钩子里做一次**可选**预热？不加（Q8 推荐默认不加 lifespan 后台探测循环，避免所有 `TestClient(create_app())` 测试意外触发外网 LLM HTTP 调用；生产部署可将 `/ready` 或运维健康预热点触发一次预探测，编码文档明确说明）。
-   - 准入非空时构建 `LlmRouter`（直接调 `LlmRouter` 用 `admitted` 路由构造，或复用 `build_runtime_router` —— 复用 `build_runtime_router` 时它内部会重新查一次 `model_routes` 和 `admits_route`，多一次只读 SQL 完全可接受且代码最精简；为少查一次也可直接 `LlmRouter(admitted_routes, ...)` 构造。推荐复用已测试的 `build_runtime_router(session, health_gate=gate, settings=...)` 保持一致性）。
+   - 准入非空时直接以 `admitted` 路由列表与 `Settings` 超时/重试参数构造 `LlmRouter`（SQLAlchemy 查询用 `NullPool` 短 `AsyncSession` 读完即 `engine.dispose()`，不跨事件循环缓存连接池）。
    - `LlmRouter` 每次开流后用完在 `finally` 中 `await router.aclose()` 释放其 `OpenAICompatibleChatClient` 持有的 `httpx.AsyncClient`（若测试注入了外部 `httpx.AsyncClient` 传 `transport` 给 `build_runtime_router`，`aclose` 内部只关闭其创建的 client —— `openai_chat` 的 `_get_client`/`aclose` 检查是否拥有外部 client：编码时确认 `aclose` 不误关外部注入 client，必要时传入 `transport` 而非共享 `client`，`build_runtime_router` 原生参数就是 `transport`，直接传 `transport` 最安全）。
 
 ### 8.3 主备切换与 `attempts` 落账

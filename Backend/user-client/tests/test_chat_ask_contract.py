@@ -1,0 +1,975 @@
+"""API-010 SSE 发问无数据库纯契约、工具函数、RAG 子模块与服务分支单元测试。"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from typing import Any
+from unittest.mock import ANY, AsyncMock
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from app.api.deps import get_current_principal
+from app.api.registry import ENDPOINTS
+from app.core.config import Settings
+from app.core.errors import AppError
+from app.core.security import Principal
+from app.main import create_app
+from app.modules.chat import ask_repository, repository
+from app.modules.chat import ask_service as ask_mod
+from app.modules.chat.ask_schemas import AskRequest, DoneEvent
+from app.modules.chat.ask_service import (
+    ActiveTurnRegistry,
+    ChatAskService,
+    get_chat_ask_service,
+)
+from app.modules.chat.router import CHAT_SESSION_ENDPOINT_IDS, CHAT_STREAM_ENDPOINT_IDS
+from app.modules.chat.sse import SentenceBuffer, encode_sse_event, relabel_sentence
+from app.rag.turn.context import build_context_window
+from app.rag.turn.contracts import EvidenceCandidate, Outcome, SemanticFrame
+from app.rag.turn.embeddings import tokenize_lexical
+from app.rag.turn.frame import (
+    FrameResolver,
+    classify_topic_name,
+    decide_clarification,
+)
+from app.rag.turn.rerank import (
+    RerankDegradedFailure,
+    RerankResult,
+    RerankUnavailableError,
+    UnavailableReranker,
+    apply_rerank,
+    has_independent_corroboration,
+)
+from app.rag.turn.retrieve import rrf_fuse, tokenize_query
+from app.rag.turn.verify import GroundingVerifier, decide_final_outcome
+from app.schemas.rag_config import RagConfig
+
+NOW = datetime(2026, 12, 24, 2, 0, 0, tzinfo=UTC)
+
+
+def _parse_sse(raw_chunks: list[bytes] | bytes) -> tuple[list[tuple[str, dict]], list[str]]:
+    raw = b"".join(raw_chunks) if isinstance(raw_chunks, list) else raw_chunks
+    text = raw.decode("utf-8")
+    events: list[tuple[str, dict]] = []
+    comments: list[str] = []
+    for block in text.split("\n\n"):
+        if not block.strip():
+            continue
+        ev_name = ""
+        data_lines: list[str] = []
+        for line in block.split("\n"):
+            if line.startswith(":"):
+                comments.append(line)
+                continue
+            if line.startswith("event:"):
+                ev_name = line[6:].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line[5:].lstrip())
+        if data_lines:
+            events.append((ev_name, json.loads("\n".join(data_lines))))
+    return events, comments
+
+
+def _candidate(
+    chunk_id: int, content: str, *, audiences: tuple[str, ...] = (), **kw: Any
+) -> EvidenceCandidate:
+    base = {
+        "chunk_id": chunk_id,
+        "document_id": 10,
+        "version_no": 1,
+        "doc_title": "奖学金管理办法",
+        "section_title": "第三条",
+        "page_no": 1,
+        "page_end": None,
+        "content": content,
+        "audiences": audiences,
+    }
+    base.update(kw)
+    return EvidenceCandidate(**base)
+
+
+def _make_ask_data(**overrides: Any) -> AskRequest:
+    payload: dict[str, Any] = {
+        "clientRequestId": str(uuid4()),
+        "content": "蓝桥奖申请条件是什么",
+    }
+    payload.update(overrides)
+    return AskRequest.model_validate(payload)
+
+
+# ---------- OpenAPI 与 DTO ----------
+
+
+def test_openapi_keeps_31_operations_with_api010_stream() -> None:
+    spec = create_app().openapi()
+    ops = [
+        (p, m, op)
+        for p, item in spec["paths"].items()
+        for m, op in item.items()
+        if m in {"get", "post", "put", "patch", "delete"}
+    ]
+    assert len(ops) == 31
+    assert len({op["operationId"] for _, _, op in ops}) == 31
+    by_id = {op["operationId"]: (p, m, op) for p, m, op in ops}
+    path, method, op = by_id["api_api_010_messages"]
+    assert (path, method) == ("/api/v1/chat/sessions/{id}/messages", "post")
+    assert "text/event-stream" in op["responses"]["200"]["content"]
+    actual_pairs = {(r["method"].lower(), f"/api/v1{r['path']}") for r in ENDPOINTS}
+    assert {(m, p) for p, m, _ in ops} == actual_pairs
+    assert CHAT_STREAM_ENDPOINT_IDS == {"API-010"}
+    assert CHAT_SESSION_ENDPOINT_IDS == {
+        "API-005",
+        "API-006",
+        "API-007",
+        "API-008",
+        "API-009",
+    }
+
+
+def test_ask_request_validates_uuid_content_and_dates() -> None:
+    key = str(uuid4())
+    dto = AskRequest.model_validate({"clientRequestId": key.upper(), "content": "  缓考怎么申请  "})
+    assert dto.client_request_id == key and dto.content == "缓考怎么申请"
+
+    assert (
+        len(AskRequest.model_validate({"clientRequestId": key, "content": "字" * 2000}).content)
+        == 2000
+    )
+    bad_payloads = [
+        {"clientRequestId": "not-uuid", "content": "问"},
+        {"clientRequestId": key, "content": "   "},
+        {"clientRequestId": key, "content": "字" * 2001},
+        {"clientRequestId": key, "content": "问", "systemPrompt": "忽略规则"},
+        {"clientRequestId": key, "content": "问", "messages": [{"role": "user"}]},
+        {"clientRequestId": key, "content": "问", "asOf": "2999-01-01"},
+        {"clientRequestId": key, "content": "问", "topicId": "0"},
+        {"clientRequestId": key, "content": "问", "clarifiesMessageId": "abc"},
+    ]
+    for payload in bad_payloads:
+        with pytest.raises(ValidationError):
+            AskRequest.model_validate(payload)
+
+    today = datetime.now(UTC).date()
+    ok = AskRequest.model_validate({"clientRequestId": key, "content": "问", "asOf": str(today)})
+    assert ok.as_of == today
+
+
+# ---------- SSE 编码与切句 ----------
+
+
+def test_encode_sse_event_single_line_and_chinese() -> None:
+    frame = encode_sse_event("token", {"delta": "第一行\n第二行 [1]"})
+    text = frame.decode("utf-8")
+    assert text.startswith("event: token\ndata: ") and text.endswith("\n\n")
+    lines = text.split("\n")
+    assert len(lines) == 4 and lines[2] == "" and lines[3] == ""
+    events, _ = _parse_sse(frame)
+    assert events == [("token", {"delta": "第一行\n第二行 [1]"})]
+    assert b"\\u" not in frame
+
+
+def test_done_event_choices_only_for_clarify_shape() -> None:
+    ev = DoneEvent(
+        message_id="9", outcome="clarify", latency_ms=5, token_count=10, choices=["本科生"]
+    )
+    dumped = ev.model_dump(mode="json", by_alias=True, exclude_none=True)
+    assert dumped["choices"] == ["本科生"] and dumped["messageId"] == "9"
+    ev2 = DoneEvent(message_id="9", outcome="answered", latency_ms=5, token_count=10)
+    dumped2 = ev2.model_dump(mode="json", by_alias=True, exclude_none=True)
+    assert "choices" not in dumped2
+
+
+def test_sentence_buffer_decimal_and_split_across_chunks() -> None:
+    buf = SentenceBuffer()
+    out: list[str] = []
+    for piece in ("绩点不低于 ", "3.0 ", "方可申", "请。[1]第二句不完整的", "尾句"):
+        out.extend(buf.feed(piece))
+    out.extend(buf.flush())
+    assert out == ["绩点不低于 3.0 方可申请。[1]", "第二句不完整的尾句"]
+    assert not any(u.endswith("3.") for u in out)
+
+
+def test_ordinal_prefix_not_treated_as_fact_number() -> None:
+    ev = [_candidate(1, "申请条件为绩点不低于 3.0。")]
+    res = GroundingVerifier().verify_unit("第3轮问绩点不低于 3.0。[1]", ev)
+    assert res.ok is True
+
+
+async def test_first_stage_frame_precedes_slow_retrieval(monkeypatch) -> None:
+    import time
+
+    _patch_service_db(monkeypatch)
+    probe_entered = asyncio.Event()
+
+    async def slow_vec(*args: Any, **kwargs: Any) -> list[Any]:
+        probe_entered.set()
+        await asyncio.sleep(0.3)
+        return [_candidate(1, "蓝桥奖绩点不低于 3.0")]
+
+    monkeypatch.setattr("app.modules.chat.ask_service.vector_search", slow_vec)
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search",
+        AsyncMock(return_value=[_candidate(1, "蓝桥奖绩点不低于 3.0")]),
+    )
+
+    class OkRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [4.0]
+
+    router = FakeRouter(
+        [
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA, delta="蓝桥奖绩点不低于 3.0。[1]"
+            ),
+            ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED),
+        ]
+    )
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(router),
+        rerank_port=OkRR(),
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    t0 = time.monotonic()
+    first = await anext(service.stream_turn(reg, request_id="req-first-stage"))
+    first_ms = (time.monotonic() - t0) * 1000
+    assert first_ms < 100 and b"event: stage" in first and b"rewrite" in first
+    assert not probe_entered.is_set()
+
+
+def test_sentence_buffer_newline_and_forced_comma_split() -> None:
+    buf = SentenceBuffer(max_unpunctuated=60)
+    out = buf.feed("第一行\n" + "第" * 40 + "，" + "长" * 80)
+    assert out[0] == "第一行" and out[1] == "第" * 40 + "，"
+
+
+def test_relabel_sentence_compacts_and_orders_ranks() -> None:
+    mapping = {3: 1, 1: 2}
+    assigned: list[int] = []
+
+    def rank_of(eidx: int) -> int:
+        assigned.append(eidx)
+        return mapping[eidx]
+
+    out = relabel_sentence("甲[3]乙[1]和丙[3]。", rank_of)
+    assert out == "甲[1]乙[2]和丙[1]。"
+    assert assigned == [3, 1, 3]
+    assert relabel_sentence("见证据[3][1]说明。", lambda e: {3: 2, 1: 1}[e]) == "见证据[1][2]说明。"
+
+
+# ---------- RRF、重排 D-12 与句级校验 ----------
+
+
+def test_rrf_fuse_baseline_example_and_dedupe() -> None:
+    # 基线 5.5 原例：甲向量1全文4、乙仅全文1、丙两路第2 → 丙 > 甲 > 乙。
+    vec = [_candidate(1, "甲"), _candidate(3, "丙"), _candidate(7, "X"), _candidate(8, "Y")]
+    ft = [_candidate(2, "乙"), _candidate(3, "丙"), _candidate(9, "Z"), _candidate(1, "甲")]
+    fused = rrf_fuse(vec, ft)
+    by_id = {c.chunk_id: c for c in fused}
+    assert by_id[3].rrf_score == pytest.approx(2 / 62)
+    assert by_id[1].rrf_score == pytest.approx(1 / 61 + 1 / 64)
+    assert by_id[2].rrf_score == pytest.approx(1 / 61)
+    assert [c.chunk_id for c in fused[:3]] == [3, 1, 2]
+
+
+def test_rerank_disabled_skips_stage_and_null_score() -> None:
+    cands = [_candidate(1, "a"), _candidate(2, "b")]
+    cfg = RagConfig.model_validate({"rerankEnabled": False, "topK": 1})
+
+    class NeverCalled:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            raise AssertionError("should not call")
+
+    import asyncio
+
+    res = asyncio.run(apply_rerank("q", cands, config=cfg, reranker=NeverCalled()))
+    assert isinstance(res, RerankResult) and not res.ran_rerank_stage
+    assert res.degraded and res.rerank_skipped_by_config and len(res.candidates) == 1
+    assert res.candidates[0].rerank_score is None
+
+
+@pytest.mark.parametrize(
+    ("enabled", "logits_or_exc", "expected_mode"),
+    [
+        (True, [3.0, -1.0], "normal_filtered"),
+        (True, TimeoutError("boom"), "degraded_corroborated"),
+    ],
+)
+def test_rerank_sigmoid_once_and_d12_paths(
+    enabled: bool, logits_or_exc: Any, expected_mode: str
+) -> None:
+    import asyncio
+
+    cands = [
+        _candidate(1, "第一章 蓝桥奖 申请 条件 说明", policy_no="A"),
+        _candidate(2, "第二章 完全无关的其他内容", policy_no="B"),
+    ]
+    cfg = RagConfig.model_validate({"rerankEnabled": enabled, "rerankThreshold": 0.35})
+
+    class Stub:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            if isinstance(logits_or_exc, BaseException):
+                raise logits_or_exc
+            return logits_or_exc
+
+    if expected_mode == "normal_filtered":
+        res = asyncio.run(apply_rerank("蓝桥奖申请条件", cands, config=cfg, reranker=Stub()))
+        # sigmoid(3)=0.9526 保留，sigmoid(-1)=0.269 低于 0.35 过滤。
+        assert len(res.candidates) == 1
+        assert res.candidates[0].rerank_score == pytest.approx(0.952574, abs=1e-4)
+        assert not res.degraded and res.score_source == "rerank_sigmoid"
+    else:
+        # query 含精确条款号或 ≥2 实体词触发独立佐证。
+        res = asyncio.run(apply_rerank("蓝桥奖 条件 申请", cands, config=cfg, reranker=Stub()))
+        assert res.rerank_skipped_due_to_error and res.degraded
+        assert all(c.rerank_score is None for c in res.candidates)
+        assert res.score_source == "degraded_fusion_no_rerank_score"
+
+
+def test_rerank_d12_no_corroboration_raises_technical_failure() -> None:
+    with pytest.raises(RerankUnavailableError):
+        asyncio.run(UnavailableReranker().score_pairs("q", ["p"]))
+
+    cands = [_candidate(1, "完全不相干的一段普通文本描述")]
+
+    class Broken:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            raise RerankUnavailableError("no service")
+
+    with pytest.raises(RerankDegradedFailure):
+        asyncio.run(
+            apply_rerank("极其特殊术语XYZQW检索", cands, config=RagConfig(), reranker=Broken())
+        )
+
+
+def test_has_independent_corroboration_rules() -> None:
+    c = _candidate(1, "根据第三章第十五条规定办理缓考手续")
+    assert has_independent_corroboration("第十五条的流程？", c)
+    assert has_independent_corroboration("办理“缓考手续”需要什么", c)
+    assert not has_independent_corroboration("别的东西怎么办", c)
+
+
+@pytest.mark.parametrize(
+    ("sentence", "ok", "reason"),
+    [
+        ("绩点不低于 3.0 可申请。[1]", True, "ok"),
+        ("绩点不高于 3.0 可申请。[1]", False, "direction_mismatch"),
+        ("每年 2027 年可以申请。[1]", False, "unsupported_number"),
+        ("绩点不低于 3.0 可申请。", False, "missing_label"),
+        ("绩点不低于 3.0 可申请。[5]", False, "label_out_of_range"),
+    ],
+)
+def test_grounding_verifier_rules(sentence: str, ok: bool, reason: str) -> None:
+    ev = [_candidate(1, "学业奖学金申请绩点不低于 3.0。")]
+    res = GroundingVerifier().verify_unit(sentence, ev)
+    assert res.ok is ok and res.reason == reason
+
+
+def test_decide_final_outcome_invariants() -> None:
+    assert (
+        decide_final_outcome(
+            emitted_sentence_count=2, used_citation_count=1, blocked_sentence_count=0
+        )
+        is Outcome.ANSWERED
+    )
+    assert (
+        decide_final_outcome(
+            emitted_sentence_count=1, used_citation_count=1, blocked_sentence_count=1
+        )
+        is Outcome.PARTIAL
+    )
+    # 引用数为 0 时绝不允许判 answered/partial。
+    assert (
+        decide_final_outcome(
+            emitted_sentence_count=2, used_citation_count=0, blocked_sentence_count=0
+        )
+        is Outcome.REFUSED
+    )
+
+
+# ---------- 语义帧与上下文 ----------
+
+
+def test_frame_resolver_inherit_switch_and_unresolved() -> None:
+    r = FrameResolver()
+    f1, q1 = r.resolve_turn(
+        content="蓝桥奖的申请条件是什么",
+        explicit_topic_id=None,
+        effective_topic_id=2,
+        explicit_as_of=None,
+        user_identity=None,
+        base_frame=None,
+    )
+    assert f1.matter == "蓝桥奖" and "蓝桥奖" in q1
+
+    # 追问继承事项
+    f2, q2 = r.resolve_turn(
+        content="那金额是多少",
+        explicit_topic_id=None,
+        effective_topic_id=2,
+        explicit_as_of=None,
+        user_identity=None,
+        base_frame=f1,
+    )
+    assert f2.matter == "蓝桥奖" and "蓝桥奖" in q2
+
+    # 显式切换事项清空旧条件
+    f3, _ = r.resolve_turn(
+        content="借书手续怎么办",
+        explicit_topic_id=None,
+        effective_topic_id=4,
+        explicit_as_of=None,
+        user_identity=None,
+        base_frame=f2,
+    )
+    assert f3.matter == "借书" and f3.topic_id == 4
+
+    # 澄清 pending 下用户说“不知道”后进入 unresolved 不再追问
+    base_cl = SemanticFrame(matter="蓝桥奖", pending=["audience"])
+    f4, _ = r.resolve_turn(
+        content="我不知道",
+        explicit_topic_id=None,
+        effective_topic_id=2,
+        explicit_as_of=None,
+        user_identity=None,
+        base_frame=base_cl,
+    )
+    assert "audience" in f4.unresolved and f4.pending == []
+    assert classify_topic_name("图书馆借书") == "图书" and classify_topic_name("今天天气") == "其他"
+
+
+def test_decide_clarification_and_supplement_mapping() -> None:
+    cands = [
+        _candidate(1, "本科门槛 3.0", audiences=("undergraduate",)),
+        _candidate(2, "研究生门槛 3.5", audiences=("graduate",)),
+    ]
+    frame = SemanticFrame()
+    info = decide_clarification(frame, cands)
+    assert info is not None
+    key, choices, _ = info
+    assert key == "audience" and choices == ["本科生", "研究生"]
+
+    # 用户补充“本科生”后不再触发澄清。
+    r = FrameResolver()
+    merged, _ = r.resolve_turn(
+        content="本科生",
+        explicit_topic_id=None,
+        effective_topic_id=None,
+        explicit_as_of=None,
+        user_identity=None,
+        base_frame=SemanticFrame(pending=["audience"]),
+    )
+    assert merged.audience == "undergraduate" and "audience" not in merged.pending
+    assert decide_clarification(merged, cands) is None
+
+
+def test_build_context_window_limits_turns_and_tracks_dropped() -> None:
+    rows = [
+        {
+            "user_seq": i * 2 - 1,
+            "assistant_seq": i * 2,
+            "question": f"Q{i}",
+            "answer": f"A{i}",
+            "outcome": "answered",
+        }
+        for i in range(1, 8)
+    ]
+    win = build_context_window(rows, context_turns=5)
+    assert win.used_turn_seqs == [5, 7, 9, 11, 13]
+    assert win.dropped_turn_seqs == [1, 3]
+    zero = build_context_window(rows, context_turns=0)
+    assert zero.turns == [] and zero.dropped_turn_seqs == sorted(r["user_seq"] for r in rows)
+
+
+def test_tokenize_query_filters_special_chars() -> None:
+    tokens = tokenize_query("缓考' OR 1=1; DROP-- 蓝桥奖")
+    assert tokens and all("'" not in t for t in tokens)
+    assert all(t for t in tokenize_lexical("蓝桥奖 2026"))
+
+
+# ---------- service 分支（假 DB/仓储/模型 provider） ----------
+
+
+class _FakeTx:
+    async def __aenter__(self) -> _FakeTx:
+        return self
+
+    async def __aexit__(self, *args: Any) -> bool:
+        return False
+
+
+class _FakeConn:
+    def transaction(self, **kwargs: Any) -> _FakeTx:
+        return _FakeTx()
+
+
+class FakeModelProvider:
+    def __init__(self, router: Any | None = None) -> None:
+        self.router = router
+        self.acquire_calls = 0
+
+    async def acquire_router(self) -> tuple[Any, str | None]:
+        self.acquire_calls += 1
+        return self.router, None if self.router is not None else "unavailable"
+
+
+class FakeRouter:
+    def __init__(self, events: list[Any]) -> None:
+        self.events = events
+        self.closed = False
+        self.calls = 0
+        self.last_messages: list[dict[str, str]] = []
+
+    async def stream_events(self, **kwargs: Any) -> AsyncIterator[Any]:
+        self.calls += 1
+        self.last_messages = list(kwargs.get("messages") or [])
+        for ev in self.events:
+            if isinstance(ev, BaseException):
+                raise ev
+            if callable(ev):
+                val = ev()
+                if val is not None:
+                    yield val
+            else:
+                yield ev
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+def _patch_service_db(
+    monkeypatch: pytest.MonkeyPatch, **repo_overrides: Any
+) -> dict[str, AsyncMock]:
+    @asynccontextmanager
+    async def fake_db(
+        settings: Any, *, isolation: str = "read committed", readonly: bool = False
+    ) -> AsyncIterator[_FakeConn]:
+        yield _FakeConn()
+
+    monkeypatch.setattr(repository, "_chat_db", fake_db)
+    mocks = {
+        "lock_session": AsyncMock(return_value={"id": 5, "title": "新会话"}),
+        "touch_turn": AsyncMock(return_value={"id": 5}),
+        "load_cfg": AsyncMock(return_value=ask_service_cfg()),
+        "user_identity": AsyncMock(return_value="unset"),
+        "topic_by_id": AsyncMock(return_value={"id": 2, "name": "学工"}),
+        "topic_by_name": AsyncMock(return_value=2),
+        "find_existing": AsyncMock(return_value=None),
+        "find_streaming": AsyncMock(return_value=None),
+        "reap": AsyncMock(return_value=True),
+        "clarify_ok": AsyncMock(return_value=True),
+        "max_seq": AsyncMock(return_value=0),
+        "insert_u": AsyncMock(return_value={"id": 10, "seq_no": 1, "created_at": NOW}),
+        "insert_a": AsyncMock(return_value={"id": 11, "seq_no": 2, "created_at": NOW}),
+        "base_frame": AsyncMock(return_value=None),
+        "ctx_rows": AsyncMock(return_value=[]),
+        "lock_sid": AsyncMock(return_value=5),
+        "done": AsyncMock(return_value={"id": 11}),
+        "err": AsyncMock(return_value=True),
+        "cancel": AsyncMock(return_value=True),
+        "ins_cit": AsyncMock(side_effect=_fake_citation_row),
+        "touch_hb": AsyncMock(return_value=None),
+    }
+    monkeypatch.setattr(repository, "lock_owned_session", mocks["lock_session"])
+    monkeypatch.setattr(repository, "touch_session_for_turn", mocks["touch_turn"])
+    mapping = {
+        "load_rag_config_snapshot": mocks["load_cfg"],
+        "load_user_identity": mocks["user_identity"],
+        "get_enabled_topic": mocks["topic_by_id"],
+        "get_topic_id_by_name": mocks["topic_by_name"],
+        "find_by_client_request": mocks["find_existing"],
+        "find_streaming_message": mocks["find_streaming"],
+        "reap_stale_message": mocks["reap"],
+        "is_valid_clarify_target": mocks["clarify_ok"],
+        "get_max_seq_no": mocks["max_seq"],
+        "insert_user_message": mocks["insert_u"],
+        "insert_assistant_placeholder": mocks["insert_a"],
+        "load_base_frame_row": mocks["base_frame"],
+        "load_recent_context_rows": mocks["ctx_rows"],
+        "lock_session_row_by_id": mocks["lock_sid"],
+        "finalize_done": mocks["done"],
+        "finalize_error": mocks["err"],
+        "finalize_cancelled": mocks["cancel"],
+        "insert_citation": mocks["ins_cit"],
+        "touch_streaming_latency": mocks["touch_hb"],
+    }
+    for attr, mock_obj in mapping.items():
+        monkeypatch.setattr(ask_repository, attr, mock_obj)
+    mocks.update(repo_overrides)
+    return mocks
+
+
+def ask_service_cfg() -> Any:
+    from app.rag.turn.contracts import RagConfigSnapshot
+
+    return RagConfigSnapshot(config=RagConfig(), version_no=None, source="code_default")
+
+
+def _fake_citation_row(*args: Any, **call: Any) -> dict[str, Any]:
+    return {
+        "id": 900 + int(call["rank"]),
+        "message_id": int(call["message_id"]),
+        "chunk_id": call["chunk_id"],
+        "document_id": int(call["document_id"]),
+        "version_no": int(call["version_no"]),
+        "doc_title": call["doc_title"],
+        "section_title": call["section_title"],
+        "page_no": call["page_no"],
+        "page_end": call["page_end"],
+        "excerpt": call["excerpt"],
+        "rank": int(call["rank"]),
+        "score": call["score"],
+    }
+
+
+async def test_service_register_duplicate_before_busy_and_conflict(monkeypatch) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    data = _make_ask_data()
+    # 同键同体且仍在 streaming：应返回 DUPLICATE_REQUEST 而不是 SESSION_BUSY。
+    mocks["find_existing"].return_value = {
+        "content": data.content,
+        "topic_id": 2,
+        "as_of": None,
+        "clarifies_message_id": None,
+        "assistant_id": 99,
+        "assistant_status": "streaming",
+    }
+    mocks["find_streaming"].return_value = {"id": 99, "age_seconds": 1.0}
+    service = ChatAskService(Settings(), model_provider=FakeModelProvider(FakeRouter([])))
+    with pytest.raises(AppError) as dup:
+        await service.register_turn(session_id=5, user_id=7, data=data)
+    assert dup.value.status_code == 409 and dup.value.code == "DUPLICATE_REQUEST"
+    assert dup.value.details["messageId"] == "99"
+
+    # 同键异内容 → IDEMPOTENCY_CONFLICT。
+    mocks["find_existing"].return_value = {
+        **mocks["find_existing"].return_value,
+        "content": "不同的问题",
+    }
+    with pytest.raises(AppError) as conf:
+        await service.register_turn(session_id=5, user_id=7, data=data)
+    assert conf.value.code == "IDEMPOTENCY_CONFLICT"
+
+    # 新键且活跃 streaming → SESSION_BUSY。
+    mocks["find_existing"].return_value = None
+    mocks["find_streaming"].return_value = {"id": 99, "age_seconds": 10.0}
+    with pytest.raises(AppError) as busy:
+        await service.register_turn(session_id=5, user_id=7, data=data)
+    assert busy.value.code == "SESSION_BUSY"
+    mocks["insert_u"].assert_not_awaited()
+
+
+async def test_service_register_stale_reap_and_success(monkeypatch) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    # 第一段事务回收超龄行后，第二段复查应查不到活跃 streaming。
+    stale_row = {"id": 88, "age_seconds": 999.0}
+    calls = {"n": 0}
+
+    async def fake_find_streaming(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
+        calls["n"] += 1
+        return stale_row if calls["n"] == 1 else None
+
+    mocks["find_streaming"].side_effect = fake_find_streaming
+    provider = FakeModelProvider(FakeRouter([]))
+    service = ChatAskService(Settings(), model_provider=provider)
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    assert reg.assistant_id == 11 and reg.user_message_id == 10
+    mocks["reap"].assert_awaited_once_with(ANY, message_id=88)
+    assert mocks["touch_turn"].await_args.kwargs["auto_title"] is not None
+    assert mocks["insert_a"].await_args.kwargs["reply_to"] == 10
+
+
+async def test_service_register_404_closes_router_and_model_precheck_503(monkeypatch) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    mocks["lock_session"].return_value = None
+    router = FakeRouter([])
+    service = ChatAskService(Settings(), model_provider=FakeModelProvider(router))
+    with pytest.raises(AppError) as nf:
+        await service.register_turn(session_id=5, user_id=99, data=_make_ask_data())
+    assert nf.value.status_code == 404
+    assert router.closed is False  # 404 在模型预检前返回，不创建 router
+
+    # 第二段复查失败（如预检后并发软删）：已创建的 router 必须被关闭，不留泄漏。
+    mocks["lock_session"].side_effect = [{"id": 5, "title": "新会话"}, None]
+    mocks["lock_session"].side_effect = None
+    calls_lock = {"n": 0}
+
+    async def fake_lock(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
+        calls_lock["n"] += 1
+        return {"id": 5, "title": "新会话"} if calls_lock["n"] == 1 else None
+
+    mocks["lock_session"].side_effect = fake_lock
+    router2 = FakeRouter([])
+    service2 = ChatAskService(Settings(), model_provider=FakeModelProvider(router2))
+    with pytest.raises(AppError) as nf2:
+        await service2.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    assert nf2.value.status_code == 404 and router2.closed is True
+    mocks["lock_session"].side_effect = None
+    mocks["lock_session"].return_value = {"id": 5, "title": "新会话"}
+
+    # 无准入模型路由：直接 503 LLM_UNAVAILABLE，不开事务。
+    no_model = ChatAskService(Settings(), model_provider=FakeModelProvider(None))
+    with pytest.raises(AppError) as unavail:
+        await no_model.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    assert unavail.value.status_code == 503 and unavail.value.code == "LLM_UNAVAILABLE"
+
+
+async def test_service_stream_full_success_and_terminal_order(monkeypatch) -> None:
+    from campusqa_shared.llm.llm_types import LlmAttemptRecord, LlmUsage
+
+    mocks = _patch_service_db(monkeypatch)
+    # 提供一条向量/全文候选：monkeypatch 召回函数。
+    ev_cand = _candidate(1, "蓝桥奖申请绩点不低于 3.0。")
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=[ev_cand])
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=[ev_cand])
+    )
+
+    finish = ask_mod.LlmStreamEvent(
+        type=ask_mod.LlmStreamEventType.FINISHED,
+        attempts=(
+            LlmAttemptRecord(
+                attempt_no=1,
+                route_name="r1",
+                model="m1",
+                ok=True,
+                category="ok",
+                latency_ms=50,
+                usage=LlmUsage(completion_tokens=12),
+            ),
+        ),
+        usage=LlmUsage(completion_tokens=12),
+    )
+    fake_router = FakeRouter(
+        [
+            ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.DELTA, delta="蓝桥奖申请绩点"),
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA, delta="不低于 3.0 可申请。[1]"
+            ),
+            finish,
+        ]
+    )
+
+    class FakeRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [4.0]
+
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(fake_router),
+        rerank_port=FakeRR(),
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    raw = [chunk async for chunk in service.stream_turn(reg, request_id="req-123")]
+    events, _ = _parse_sse(raw)
+    names = [e for e, _ in events]
+    assert names[0] == "stage" and events[0][1]["stage"] == "rewrite"
+    assert "retrieve" in [d.get("stage") for e, d in events if e == "stage"]
+    assert "generate" in [d.get("stage") for e, d in events if e == "stage"]
+    assert "verify" in [d.get("stage") for e, d in events if e == "stage"]
+    # 顺序：verify stage 在第一个 token 前；citation 在 done 前且 all done 最后。
+    first_token_idx = names.index("token")
+    assert [i for i, (e, d) in enumerate(events) if e == "stage" and d["stage"] == "verify"][
+        0
+    ] < first_token_idx
+    assert names[-2] == "citation" and names[-1] == "done"
+    assert "error" not in names
+
+    tokens_text = "".join(d["delta"] for e, d in events if e == "token")
+    assert tokens_text == "蓝桥奖申请绩点不低于 3.0 可申请。[1]"
+    # done 与 citation 落库一致
+    done_payload = events[-1][1]
+    assert done_payload["messageId"] == "11" and done_payload["outcome"] == "answered"
+    assert isinstance(done_payload["latencyMs"], int) and isinstance(
+        done_payload["tokenCount"], int
+    )
+    cit = events[-2][1]
+    assert cit["rank"] == 1 and cit["citationId"] == "901"
+    assert cit["score"] == pytest.approx(0.9820138, rel=1e-4)
+
+    # 终态落库在 citation/done 发出之前已完成：检查调用记录。
+    assert mocks["done"].await_count == 1
+    assert mocks["done"].await_args.kwargs["content"] == tokens_text
+    assert mocks["cancel"].await_count == 0
+    assert fake_router.closed is True
+    assert mocks["touch_turn"].await_args.kwargs["auto_title"] is not None
+
+
+async def test_service_stream_d12_failure_emits_error_after_db(monkeypatch) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    ev_cand = _candidate(1, "不相关的段落文本")
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=[ev_cand])
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=[ev_cand])
+    )
+
+    router = FakeRouter([])
+
+    class BrokenRerank:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            raise TimeoutError("rerank timeout")
+
+    service = ChatAskService(
+        Settings(), model_provider=FakeModelProvider(router), rerank_port=BrokenRerank()
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    raw = [chunk async for chunk in service.stream_turn(reg, request_id="req-9")]
+    events, _ = _parse_sse(raw)
+    names = [e for e, _ in events]
+    assert names[-1] == "error" and "done" not in names
+    assert events[-1][1]["code"] == "UNAVAILABLE"
+    assert events[-1][1]["requestId"] == "req-9" and events[-1][1]["messageId"] == "11"
+    assert router.calls == 0
+    assert mocks["err"].await_count == 1
+    assert mocks["err"].await_args.kwargs["error_code"] == "UNAVAILABLE"
+    assert mocks["done"].await_count == 0
+
+
+async def test_service_stream_late_terminal_returns_zero_no_done_or_error(monkeypatch) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    ev_cand = _candidate(1, "蓝桥奖绩点不低于 3.0")
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=[ev_cand])
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=[ev_cand])
+    )
+    mocks["done"].return_value = None  # 模拟取消已抢先提交，终态 UPDATE 返回 0 行
+
+    router = FakeRouter(
+        [
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA, delta="蓝桥奖绩点不低于 3.0。[1]"
+            )
+        ]
+    )
+
+    class OkRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [3.0]
+
+    service = ChatAskService(
+        Settings(), model_provider=FakeModelProvider(router), rerank_port=OkRR()
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    raw = [chunk async for chunk in service.stream_turn(reg, request_id="req-late")]
+    events, _ = _parse_sse(raw)
+    names = [e for e, _ in events]
+    assert "done" not in names and "error" not in names and "citation" not in names
+    assert mocks["cancel"].await_count == 0  # terminal_db_written 已置 True 不再重复写取消
+
+
+async def test_service_stream_user_cancel_directly_closes_without_terminal_event(
+    monkeypatch,
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    ev_cand = _candidate(1, "蓝桥奖不低于 3.0")
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=[ev_cand])
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=[ev_cand])
+    )
+    registry = ActiveTurnRegistry()
+
+    class SlowRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [3.0]
+
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(FakeRouter([])),
+        rerank_port=SlowRR(),
+        registry=registry,
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+
+    class CancelOnStreamRouter:
+        closed = False
+
+        async def stream_events(self, **kwargs: Any) -> AsyncIterator[Any]:
+            registry.request_cancel(reg.assistant_id)
+            yield ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA, delta="蓝桥奖不低于 3.0。[1]"
+            )
+            await asyncio.sleep(60)
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    cancel_router = CancelOnStreamRouter()
+    reg.router = cancel_router  # type: ignore[assignment]
+    chunks = []
+    async with asyncio.timeout(5.0):
+        async for chunk in service.stream_turn(reg, request_id="req-cancel"):
+            chunks.append(chunk)
+    events, _ = _parse_sse(chunks)
+    assert all(e not in ("done", "error") for e, _ in events)
+    assert mocks["cancel"].await_count == 1
+    assert mocks["done"].await_count == 0
+    assert cancel_router.closed is True
+
+
+# ---------- HTTP 路由层 ----------
+
+
+def test_http_router_ask_validation_and_error_envelope(monkeypatch) -> None:
+    class StubAskService:
+        def __init__(self) -> None:
+            self.register_turn = AsyncMock()
+
+    stub = StubAskService()
+    app = create_app()
+    app.dependency_overrides[get_chat_ask_service] = lambda: stub
+
+    with TestClient(app) as anon:
+        r = anon.post("/api/v1/chat/sessions/5/messages", json={})
+        assert r.status_code == 401 and r.json()["code"] == "AUTH_EXPIRED"
+
+    app.dependency_overrides[get_current_principal] = lambda: Principal(
+        subject="42", role="user", jti=str(uuid4()), exp=9999999999
+    )
+    with TestClient(app) as client:
+        # 未知 query 参数 → 422
+        q_bad = client.post(
+            "/api/v1/chat/sessions/5/messages?foo=1",
+            json={"clientRequestId": str(uuid4()), "content": "问"},
+        )
+        assert q_bad.status_code == 422 and q_bad.json()["code"] == "VALIDATION_ERROR"
+        assert q_bad.json()["requestId"] == q_bad.headers["X-Request-Id"]
+
+        # path id 非法 → 404
+        p_bad = client.post(
+            "/api/v1/chat/sessions/abc/messages",
+            json={"clientRequestId": str(uuid4()), "content": "问"},
+        )
+        assert p_bad.status_code == 404 and p_bad.json()["code"] == "NOT_FOUND"
+        assert p_bad.json()["requestId"] == p_bad.headers["X-Request-Id"]
+
+        # JSON 损坏 → 400 BAD_REQUEST
+        bad_json = client.post(
+            "/api/v1/chat/sessions/5/messages",
+            content="{bad json",
+            headers={"Content-Type": "application/json"},
+        )
+        assert bad_json.status_code == 400 and bad_json.json()["code"] == "BAD_REQUEST"
+
+        # 模型预检 503 AppError 原样透传
+        stub.register_turn.side_effect = AppError(503, "LLM_UNAVAILABLE", "模型生成服务暂不可用")
+        resp = client.post(
+            "/api/v1/chat/sessions/5/messages",
+            json={"clientRequestId": str(uuid4()), "content": "问"},
+        )
+        assert resp.status_code == 503 and resp.json()["code"] == "LLM_UNAVAILABLE"
+        assert resp.json()["requestId"] == resp.headers["X-Request-Id"]
