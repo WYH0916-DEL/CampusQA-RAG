@@ -24,6 +24,10 @@ interface NotificationItem {
 
 type ProfileIdentity = 'undergraduate' | 'graduate' | 'staff' | 'unset'
 
+interface ProfileViewModel extends PreviewProfile {
+  identity: ProfileIdentity
+}
+
 interface CorrectionRecord {
   id: string
   messageId: string
@@ -39,12 +43,9 @@ const IDENTITY_LABELS: Record<ProfileIdentity, string> = {
   staff: '教职工',
   unset: '其他',
 }
-const identityOptions: Array<{ value: ProfileIdentity; label: string }> = [
-  { value: 'undergraduate', label: '本科生' },
-  { value: 'graduate', label: '研究生' },
-  { value: 'staff', label: '教职工' },
-  { value: 'unset', label: '其他（暂不指定）' },
-]
+const identityOptions: Array<{ value: ProfileIdentity; label: string }> = (
+  ['undergraduate', 'graduate', 'staff', 'unset'] as const
+).map((value) => ({ value, label: IDENTITY_LABELS[value] }))
 const CORRECTION_STATUS_LABELS: Record<string, string> = {
   pending: '待审核',
   accepted: '已采纳',
@@ -85,14 +86,16 @@ const previewNotifications: NotificationItem[] = [
   },
 ]
 
-const profileData = useApiData<PreviewProfile>(async () => {
-  if (auth.isPreview) return { ...PREVIEW_PROFILE }
+const profileData = useApiData<ProfileViewModel>(async () => {
+  if (auth.isPreview) return { ...PREVIEW_PROFILE, identity: 'undergraduate' }
   const payload = await apiGet<unknown>('/profile')
   const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+  const identity = normalizeIdentity(record.identity)
   return {
     nickname: typeof record.nickname === 'string' ? record.nickname : (auth.user?.nickname ?? ''),
     username: typeof record.username === 'string' ? record.username : (auth.user?.username ?? ''),
-    identityLabel: IDENTITY_LABELS[normalizeIdentity(record.identity)],
+    identity,
+    identityLabel: IDENTITY_LABELS[identity],
     studentNo: '—',
     department: '—',
     email: '—',
@@ -136,7 +139,7 @@ const form = reactive<{
   notifications: boolean
 }>({
   nickname: '',
-  identity: 'undergraduate',
+  identity: 'unset',
   notifications: true,
 })
 
@@ -145,8 +148,7 @@ watch(
   (value) => {
     if (!value) return
     form.nickname = value.nickname
-    const matched = identityOptions.find((option) => option.label === value.identityLabel)
-    form.identity = matched ? matched.value : 'undergraduate'
+    form.identity = value.identity
     form.notifications = value.notifications
   },
   { immediate: true },
@@ -156,46 +158,50 @@ const isDirty = computed(() => {
   const current = data.value
   return current
     ? form.nickname.trim() !== current.nickname ||
-        form.identity !==
-          (identityOptions.find((option) => option.label === current.identityLabel)?.value ??
-            'undergraduate') ||
+        form.identity !== current.identity ||
         form.notifications !== current.notifications
     : false
 })
+
+const nicknameCodePointLength = computed(() => Array.from(form.nickname.trim()).length)
 
 const avatarInitial = computed(() => (data.value?.nickname || '同').trim().slice(0, 1) || '同')
 
 function resetForm(): void {
   if (!data.value) return
   form.nickname = data.value.nickname
-  form.identity =
-    identityOptions.find((option) => option.label === data.value?.identityLabel)?.value ??
-    'undergraduate'
+  form.identity = data.value.identity
   form.notifications = data.value.notifications
 }
 
 async function saveProfile(): Promise<void> {
   if (!data.value || saving.value) return
   const nickname = form.nickname.trim()
-  if (nickname.length < 2 || nickname.length > 20) {
+  const nicknameLength = Array.from(nickname).length
+  if (nicknameLength < 2 || nicknameLength > 20) {
     ElMessage.warning('昵称长度需为 2～20 字')
     return
   }
   const identity = form.identity
-  const snapshot = { nickname, identity, notifyEnabled: form.notifications }
   if (auth.isPreview) {
     data.value = {
       ...data.value,
       nickname,
+      identity,
       identityLabel: IDENTITY_LABELS[identity],
       notifications: form.notifications,
     }
     ElMessage.success('个人资料已在本地预览中更新')
     return
   }
+  const changes: Partial<{ nickname: string; identity: ProfileIdentity; notifyEnabled: boolean }> = {}
+  if (nickname !== data.value.nickname) changes.nickname = nickname
+  if (identity !== data.value.identity) changes.identity = identity
+  if (form.notifications !== data.value.notifications) changes.notifyEnabled = form.notifications
+  if (Object.keys(changes).length === 0) return
   saving.value = true
   try {
-    await apiPatch('/profile', snapshot)
+    await apiPatch('/profile', changes)
     await reload()
     ElMessage.success('个人资料已保存')
   } catch (error) {
@@ -319,7 +325,8 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
             <form class="form-grid profile-form" @submit.prevent="saveProfile">
               <label class="field">
                 <span>昵称</span>
-                <input v-model="form.nickname" class="input" type="text" maxlength="20" placeholder="2～20 字称呼" />
+                <input v-model="form.nickname" class="input" type="text" placeholder="2～20 字称呼" />
+                <small>按字符计 2～20 字（支持 emoji，不计首尾空格），当前 {{ nicknameCodePointLength }} 字。</small>
               </label>
               <label class="field">
                 <span>咨询身份</span>

@@ -237,3 +237,150 @@ test('保存挂起 deferred 期间禁用按钮并防止重复提交，完成后�
     wrapper.unmount()
   }
 })
+
+test('identity 为 unset 时下拉初始为 unset，仅改昵称不回写 undergraduate，放弃修改仍为 unset', async () => {
+  let currentProfile = { ...baseProfile, identity: 'unset' }
+  const patchBodies: Array<Record<string, unknown>> = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    const method = init?.method ?? 'GET'
+    if (method === 'PATCH' && url.endsWith('/profile')) {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      patchBodies.push(body)
+      currentProfile = { ...currentProfile, ...body }
+      return Response.json(currentProfile)
+    }
+    if (url.includes('/profile/corrections')) {
+      return Response.json({ items: [], total: 0, page: 1, pageSize: 20 })
+    }
+    if (url.includes('/notifications')) {
+      return Response.json({ code: 'NOT_IMPLEMENTED', message: '尚未实现' }, { status: 501 })
+    }
+    if (url.endsWith('/profile')) {
+      return Response.json(currentProfile)
+    }
+    return new Response('not found', { status: 404 })
+  }))
+
+  const wrapper = mountProfile()
+  try {
+    await flushPromises()
+    const getSelectValue = () =>
+      (wrapper.get('select.select').element as HTMLSelectElement).value
+    expect(getSelectValue()).toBe('unset')
+    expect(wrapper.text()).toContain('其他')
+    const saveBtn = () =>
+      wrapper.findAll('button.btn-primary').find((btn) => btn.text().includes('保存修改'))!
+    const resetBtn = () =>
+      wrapper.findAll('button.btn-ghost').find((btn) => btn.text().includes('放弃修改'))!
+    expect(saveBtn().attributes('disabled')).toBeDefined()
+
+    await wrapper.get('input.input:not([disabled])').setValue('甲的新称呼')
+    await saveBtn().trigger('click')
+    await flushPromises()
+
+    expect(patchBodies).toHaveLength(1)
+    expect(patchBodies[0]).toEqual({ nickname: '甲的新称呼' })
+    expect(patchBodies[0]).not.toHaveProperty('identity')
+    expect(currentProfile.identity).toBe('unset')
+    expect(getSelectValue()).toBe('unset')
+
+    await wrapper.get('select.select').setValue('undergraduate')
+    expect(saveBtn().attributes('disabled')).toBeUndefined()
+    await resetBtn().trigger('click')
+    await flushPromises()
+    expect(getSelectValue()).toBe('unset')
+    expect(saveBtn().attributes('disabled')).toBeDefined()
+    expect(patchBodies).toHaveLength(1)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('昵称按 Unicode 码点计长：11 个 emoji 完整录入可提交，21 个与单 emoji 拒绝且不截断', async () => {
+  let currentProfile = { ...baseProfile }
+  const patchBodies: Array<Record<string, unknown>> = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    const method = init?.method ?? 'GET'
+    if (method === 'PATCH' && url.endsWith('/profile')) {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      patchBodies.push(body)
+      currentProfile = { ...currentProfile, ...body }
+      return Response.json(currentProfile)
+    }
+    if (url.includes('/profile/corrections')) {
+      return Response.json({ items: [], total: 0, page: 1, pageSize: 20 })
+    }
+    if (url.includes('/notifications')) {
+      return Response.json({ code: 'NOT_IMPLEMENTED', message: '尚未实现' }, { status: 501 })
+    }
+    return Response.json(currentProfile)
+  }))
+
+  const wrapper = mountProfile()
+  try {
+    await flushPromises()
+    const input = wrapper.get('input.input:not([disabled])')
+    expect(input.attributes('maxlength')).toBeUndefined()
+    expect((input.element as HTMLInputElement).maxLength).toBe(-1)
+
+    const emoji11 = '😀'.repeat(11)
+    await input.setValue(emoji11)
+    expect((input.element as HTMLInputElement).value).toBe(emoji11)
+    expect(Array.from((input.element as HTMLInputElement).value)).toHaveLength(11)
+    await wrapper.get('form.profile-form').trigger('submit')
+    await flushPromises()
+
+    expect(patchBodies).toEqual([{ nickname: emoji11 }])
+    expect(ElMessage.success).toHaveBeenCalledWith('个人资料已保存')
+    expect((input.element as HTMLInputElement).value).toBe(emoji11)
+
+    for (const invalid of ['😀'.repeat(21), '超'.repeat(21), '😀']) {
+      patchBodies.length = 0
+      await input.setValue(invalid)
+      await wrapper.get('form.profile-form').trigger('submit')
+      await flushPromises()
+      expect(patchBodies).toHaveLength(0)
+      expect((input.element as HTMLInputElement).value).toBe(invalid)
+    }
+    expect(ElMessage.warning).toHaveBeenCalledTimes(3)
+    expect(ElMessage.warning).toHaveBeenCalledWith('昵称长度需为 2～20 字')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('仅切换通知开关时 PATCH 只提交 notifyEnabled，不夹带未修改的昵称与身份', async () => {
+  const patchBodies: Array<Record<string, unknown>> = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    const method = init?.method ?? 'GET'
+    if (method === 'PATCH' && url.endsWith('/profile')) {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      patchBodies.push(body)
+      return Response.json({ ...baseProfile, ...body })
+    }
+    if (url.includes('/profile/corrections')) {
+      return Response.json({ items: [], total: 0, page: 1, pageSize: 20 })
+    }
+    if (url.includes('/notifications')) {
+      return Response.json({ code: 'NOT_IMPLEMENTED', message: '尚未实现' }, { status: 501 })
+    }
+    return Response.json(baseProfile)
+  }))
+
+  const wrapper = mountProfile()
+  try {
+    await flushPromises()
+    await wrapper.get('[role="switch"]').trigger('click')
+    const saveBtn = wrapper.findAll('button.btn-primary').find((btn) => btn.text().includes('保存修改'))!
+    await saveBtn.trigger('click')
+    await flushPromises()
+
+    expect(patchBodies).toEqual([{ notifyEnabled: false }])
+    expect(ElMessage.success).toHaveBeenCalledWith('个人资料已保存')
+  } finally {
+    wrapper.unmount()
+  }
+})
