@@ -21,7 +21,7 @@ export interface Citation {
 /**
  * 引用证据抽屉的政策适用信息（03 L88-96）。
  * API-009/SSE 引用快照仅含文档/版本/页/摘录，政策字段由页面接入方按文档元数据传入；
- * 未传时抽屉不展示政策区，绝不猜测或补造适用对象/有效期。
+ * 空 audiences 表示适用全部，两端均明确为空表示有效期不限。未传入的政策区或字段按缺失处理。
  */
 export interface EvidencePolicyInfo {
   department?: string | null

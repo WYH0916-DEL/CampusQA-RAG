@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import AppIcon from '@/components/AppIcon.vue'
 import type { Citation, EvidencePolicyInfo, EvidencePreviewJump } from '@/types/domain'
@@ -54,12 +54,15 @@ const policyRows = computed(() => {
   const rows: { label: string; value: string }[] = []
   const department = policy.department?.trim()
   if (department) rows.push({ label: '部门', value: department })
-  const audiences = (policy.audiences ?? []).map((item) => item.trim()).filter(Boolean)
-  if (audiences.length) rows.push({ label: '适用对象', value: audiences.join('、') })
+  const audiences = policy.audiences?.map((item) => item.trim()).filter(Boolean)
+  if (audiences?.length) rows.push({ label: '适用对象', value: audiences.join('、') })
+  else if (policy.audiences?.length === 0) rows.push({ label: '适用对象', value: '全部' })
   const validFrom = policy.validFrom?.trim()
   const validTo = policy.validTo?.trim()
   if (validFrom || validTo) {
     rows.push({ label: '有效期', value: `${validFrom || '不限'} 至 ${validTo || '不限'}` })
+  } else if (policy.validFrom !== undefined && policy.validTo !== undefined) {
+    rows.push({ label: '有效期', value: '不限' })
   }
   return rows
 })
@@ -135,29 +138,31 @@ function onKeydown(event: KeyboardEvent): void {
     root.focus()
     return
   }
-  if (event.shiftKey && (document.activeElement === first || document.activeElement === root)) {
+  const activeElement = document.activeElement
+  const boundary = event.shiftKey ? first : last
+  if (!root.contains(activeElement) || activeElement === root || activeElement === boundary) {
     event.preventDefault()
-    last.focus()
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault()
-    first.focus()
+    const target = event.shiftKey ? last : first
+    target.focus()
   }
 }
 
-watch(
-  () => props.open,
-  async (open) => {
-    if (open) {
-      previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-      await nextTick()
-      closeButton.value?.focus()
-    } else {
-      restoreFocus()
-    }
-  },
-)
-
-onMounted(() => globalThis.addEventListener('keydown', onKeydown))
+onMounted(() => {
+  globalThis.addEventListener('keydown', onKeydown)
+  watch(
+    () => props.open,
+    (open) => {
+      if (open) {
+        const activeElement = document.activeElement
+        previousFocus = activeElement instanceof HTMLElement ? activeElement : null
+        closeButton.value?.focus()
+      } else {
+        restoreFocus()
+      }
+    },
+    { immediate: true, flush: 'post' },
+  )
+})
 onBeforeUnmount(() => {
   globalThis.removeEventListener('keydown', onKeydown)
   restoreFocus()

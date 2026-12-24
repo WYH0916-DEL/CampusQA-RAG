@@ -159,6 +159,52 @@ test('EvidenceDrawer 展示引用证据并支持关闭/焦点恢复', async () =
   wrapper.unmount()
 })
 
+test('EvidenceDrawer 初始打开时接管焦点、循环 Tab 并在关闭或卸载时恢复焦点', async () => {
+  const trigger = document.createElement('button')
+  document.body.append(trigger)
+  trigger.focus()
+
+  const wrapper = mount(EvidenceDrawer, {
+    props: { open: true, citation: CITATION },
+    attachTo: document.body,
+  })
+  const closeButton = wrapper.get('[aria-label="关闭证据抽屉"]').element
+  const previewButton = wrapper.get('.evidence-drawer__actions button').element
+  const pressKey = (key: string, shiftKey = false) =>
+    !window.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, cancelable: true }))
+
+  let restoredFocus: Element | null = null
+  try {
+    await nextTick()
+    expect(document.activeElement).toBe(closeButton)
+    expect(pressKey('Tab', true)).toBe(true)
+    expect(document.activeElement).toBe(previewButton)
+    expect(pressKey('Tab')).toBe(true)
+    expect(document.activeElement).toBe(closeButton)
+
+    trigger.focus()
+    expect(pressKey('Tab')).toBe(true)
+    expect(document.activeElement).toBe(closeButton)
+    trigger.focus()
+    expect(pressKey('Tab', true)).toBe(true)
+    expect(document.activeElement).toBe(previewButton)
+
+    expect(pressKey('Escape')).toBe(true)
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    await wrapper.setProps({ open: false })
+    expect(document.activeElement).toBe(trigger)
+
+    await wrapper.setProps({ open: true })
+    await nextTick()
+    expect(document.activeElement).toBe(wrapper.get('[aria-label="关闭证据抽屉"]').element)
+  } finally {
+    wrapper.unmount()
+    restoredFocus = document.activeElement
+    trigger.remove()
+  }
+  expect(restoredFocus).toBe(trigger)
+})
+
 test('EvidenceDrawer 无页码/片段时降级展示，Esc 关闭，空引用显示空态', async () => {
   const wrapper = mount(EvidenceDrawer, {
     props: {
@@ -219,6 +265,35 @@ test('EvidenceDrawer 展示政策适用信息并在有可靠页码时发出带�
     ],
   ])
   wrapper.unmount()
+})
+
+test('EvidenceDrawer 区分明确不限与缺少的政策适用信息', async () => {
+  const wrapper = mount(EvidenceDrawer, {
+    props: {
+      open: true,
+      citation: CITATION,
+      policy: { audiences: [], validFrom: null, validTo: null },
+    },
+  })
+
+  try {
+    const rows = () => wrapper.findAll('[aria-label="政策适用信息"] dl div').map((row) => row.text())
+    expect(rows()).toEqual(['适用对象全部', '有效期不限'])
+
+    await wrapper.setProps({ policy: { department: '教务处' } })
+    expect(rows()).toEqual(['部门教务处'])
+
+    await wrapper.setProps({ policy: { validFrom: '2026-09-01', validTo: null } })
+    expect(rows()).toEqual(['有效期2026-09-01 至 不限'])
+
+    await wrapper.setProps({ policy: { validFrom: null } })
+    expect(wrapper.find('[aria-label="政策适用信息"]').exists()).toBe(false)
+
+    await wrapper.setProps({ policy: {} })
+    expect(wrapper.find('[aria-label="政策适用信息"]').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
 })
 
 test('EvidenceDrawer 旧版/历史快照提示；无政策信息不展示政策区，无页码隐藏预览跳转', async () => {
