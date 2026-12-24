@@ -8,6 +8,7 @@ from typing import Any
 
 import asyncpg
 from campusqa_platform.db import normalize_database_url
+from campusqa_platform.gap_events import record_auto_gap_event_safe
 
 from app.core.config import get_settings
 from app.core.errors import AppError
@@ -285,4 +286,12 @@ async def patch_correction(
                     "notified": notified,
                 },
             )
+            if body.status == "accepted":
+                await record_auto_gap_event_safe(
+                    connection,
+                    assistant_message_id=int(row["message_id"]),
+                    reason="correction",
+                    actor_id=actor_id,
+                    request_id=request_id,
+                )
     return _correction_item(updated)
