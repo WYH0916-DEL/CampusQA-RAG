@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal, Self
 
 from campusqa_platform.config_rules import validate_jwt_secret
@@ -32,7 +33,7 @@ class Settings(ModelRouteKeySettings):
     jwt_algorithm: Literal["HS256"] = "HS256"
 
     database_url: SecretStr = SecretStr("")
-    file_root: str = "../storage"
+    file_root: str = str(Path(__file__).resolve().parents[2] / "storage")
     index_worker_poll_seconds: int = 2
     max_upload_bytes: int = 52428800
     max_upload_files: int = 10

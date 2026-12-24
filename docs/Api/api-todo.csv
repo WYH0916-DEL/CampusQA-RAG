@@ -23,9 +23,9 @@ API-021,个人中心与通知,POST,/profile/avatar,multipart 上传 JPG/PNG/WebP
 API-022,个人中心与通知,GET,/profile/corrections,分页查看本人纠错/补充及处理结果,FR-U07 / FR-U10,P1,G4,廖沅恒,TODO,
 API-023,个人中心与通知,GET,/notifications,站内纠错处理通知；支持未读筛选,FR-U10,P1,G4,廖沅恒,TODO,
 API-024,个人中心与通知,PATCH,/notifications/{id},标记本人通知已读并保留首次已读时间,FR-U10,P1,G4,廖沅恒,TODO,
-API-025,知识库只读,GET,/kb/departments,部门选项（id、name、sortOrder）,FR-U11,P1,G4,廖沅恒,TODO,按FR-U11定P1（D-11）；G2-D仅做查询服务准备，正式接口验收归G4；裸数组，仅启用项按 sortOrder、id 升序；不接受任何查询参数，未知/重复参数 422；PR #7；真实 DB 仓储待 G2-C，未接前 503；证据 test_kb_navigation.py
+API-025,知识库只读,GET,/kb/departments,部门选项（id、name、sortOrder）,FR-U11,P1,G4,廖沅恒,TODO,按FR-U11定P1（D-11）；G2-D仅做查询服务准备，正式接口验收归G4；裸数组，仅启用项按 sortOrder、id 升序；不接受任何查询参数，未知/重复参数 422；PR #7；G2-C 已接真实 PostgreSQL 仓储，仅数据库未配置或连接失败返回 503；证据 tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py
 API-026,知识库只读,GET,/kb/topics,主题选项；首页读取，不硬编码编号,FR-U04,P0,G3,曾谞炫,TODO,
-API-027,知识库只读,GET,/kb/documents,按部门/主题分页浏览当前可见文档,FR-U11,P1,G4,廖沅恒,TODO,P1/G4 正式验收（D-11）；G2-D 可提前实现查询服务但不计入 G2 的 15 项接口验收；deptId/topicId 交集；未知/重复参数 422；按可见性规则过滤，不读 documents.status；PR #7；DB 仓储待 G2-C（未接前 503）；证据 test_kb_navigation.py
+API-027,知识库只读,GET,/kb/documents,按部门/主题分页浏览当前可见文档（按发布指针 current_version）,FR-U11,P1,G4,廖沅恒,TODO,P1/G4 正式验收（D-11）；G2-D 可提前实现查询服务但不计入 G2 的 15 项接口验收；deptId/topicId 交集；未知/重复参数 422；按可见性规则读取当前发布且 ready、有块、有效期覆盖的文档（不读 documents.status）；PR #7；G2-C 已接真实 PostgreSQL 仓储，仅未配置或连接失败返回 503；证据 tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py
 API-028,知识库只读,GET,/kb/documents/{id},文档摘要、policy、版本、可预览性与章节,FR-U11 / FR-U13,P1,G4,廖沅恒,TODO,
 API-029,知识库只读,GET,/kb/documents/{id}/preview,鉴权流式返回 application/pdf；支持单段 Range,FR-U13,P1,G4,曾谞炫,TODO,
 API-030,知识库只读,GET,/kb/chunks/{id},取可用原文；带 citationId 时校验归属并降级快照,FR-U03,P0,G3,王祎豪,TODO,

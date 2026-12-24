@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 from campusqa_platform.auth import AuthStore
@@ -16,17 +17,30 @@ from app.api.routes import register_contract_routes
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.middleware import RequestIdMiddleware
+from app.modules.documents.router import router as documents_router
 from app.modules.model_routes.router import router as model_routes_router
+from app.workers.document_worker import document_worker_loop
 
 MODEL_ROUTE_IMPLEMENTED_IDS = frozenset({"API-075", "API-076", "API-077", "API-078"})
+DOCUMENT_IMPLEMENTED_IDS = frozenset(f"API-{number:03d}" for number in range(32, 48))
+IMPLEMENTED_ADMIN_ENDPOINT_IDS = MODEL_ROUTE_IMPLEMENTED_IDS | DOCUMENT_IMPLEMENTED_IDS
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    yield
-    engine = getattr(app.state, "model_route_engine", None)
-    if engine is not None:
-        await engine.dispose()
+    worker_task: asyncio.Task[None] | None = None
+    if get_settings().database_url.get_secret_value().strip():
+        worker_task = asyncio.create_task(document_worker_loop(), name="document-worker")
+    try:
+        yield
+    finally:
+        if worker_task is not None:
+            worker_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker_task
+        engine = getattr(app.state, "model_route_engine", None)
+        if engine is not None:
+            await engine.dispose()
 
 
 def create_app() -> FastAPI:
@@ -36,7 +50,8 @@ def create_app() -> FastAPI:
         version="0.1.0",
         description=(
             "CampusQA-RAG 管理端 API。已登记 53 项管理员契约；"
-            "API-075～API-078 模型路由已实现，其余 TODO 接口返回 501 NOT_IMPLEMENTED。"
+            "API-075～API-078 模型路由与 API-032～API-047 文档治理已接入，"
+            "其余 TODO 接口返回 501 NOT_IMPLEMENTED。"
         ),
         docs_url="/docs",
         redoc_url=None,
@@ -77,9 +92,10 @@ def create_app() -> FastAPI:
         app,
         ENDPOINTS,
         require_admin_principal,
-        skip_ids=MODEL_ROUTE_IMPLEMENTED_IDS,
+        skip_ids=IMPLEMENTED_ADMIN_ENDPOINT_IDS,
     )
     app.include_router(model_routes_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
+    app.include_router(documents_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
     return app
 
 
