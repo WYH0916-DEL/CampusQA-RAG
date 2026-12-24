@@ -223,12 +223,21 @@ class AskPgEnv:
 
         topic_id = self.topic_ids.get(topic_name)
         if topic_id is None:
-            topic_id = await self.owner.fetchval(
-                "INSERT INTO public.topics (name, sort_order) VALUES ($1, 100) "
-                "ON CONFLICT (name) DO UPDATE SET sort_order = 100 RETURNING id",
-                topic_name,
+            existing = await self.owner.fetchrow(
+                "SELECT id FROM public.topics WHERE name = $1", topic_name
             )
-            self.topic_ids[topic_name] = int(topic_id)
+            if existing is not None:
+                topic_id = int(existing["id"])
+            else:
+                topic_id = int(
+                    await self.owner.fetchval(
+                        "INSERT INTO public.topics (name, sort_order) "
+                        "VALUES ($1, 100) RETURNING id",
+                        topic_name,
+                    )
+                )
+                self.owned_topic_ids.append(int(topic_id))
+            self.topic_ids[topic_name] = topic_id
         search_text = " ".join(tokenize_lexical(f"{title} {content}")) or title
         vec_literal = (
             "[" + ",".join(f"{v:.8f}" for v in hash_embed_text(f"{title} {content}")) + "]"
@@ -439,6 +448,7 @@ async def ask_env(
             tokens={},
             dept_id=dept_id,
             topic_ids=topic_ids,
+            owned_topic_ids=created_topic_ids,
             owned_dept_ids=[dept_id],
             owned_topic_ids=created_topic_ids,
         )
