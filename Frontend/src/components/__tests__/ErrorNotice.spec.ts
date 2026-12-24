@@ -65,3 +65,12 @@ test('501 TODO 展示信息态提示', () => {
   expect(wrapper.text()).toContain('「读取主题」的后端接口尚未实现')
   expect(wrapper.find('button').exists()).toBe(false)
 })
+
+test('普通 Error 不回显内部报错文本，仅展示统一兜底文案', () => {
+  const wrapper = mount(ErrorNotice, {
+    props: { error: new Error('ECONNRESET at internal socket'), action: '读取列表' },
+  })
+  expect(wrapper.text()).toContain('「读取列表」失败，请稍后重试。')
+  expect(wrapper.text()).not.toContain('ECONNRESET')
+  expect(wrapper.find('button').exists()).toBe(false)
+})

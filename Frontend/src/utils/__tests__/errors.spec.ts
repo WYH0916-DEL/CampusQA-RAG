@@ -112,7 +112,9 @@ test('501/TODO 保持脚手架提示，普通异常回退到操作名', () => {
 
   const unknown = normalizeApiError(new Error('boom'), '加载数据')
   expect(unknown.kind).toBe('unknown')
-  expect(unknown.message).toBe('boom')
+  expect(unknown.message).toBe('「加载数据」失败，请稍后重试。')
+  expect(unknown.rawMessage).toBe('boom')
+  expect(unknown.retryable).toBe(false)
   expect(normalizeApiError(null, '加载数据').message).toBe('「加载数据」失败，请稍后重试。')
 })
 

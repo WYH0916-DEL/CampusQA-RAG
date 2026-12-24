@@ -10,6 +10,7 @@ export interface ApiViewState {
   notImplemented: boolean
   requestId: string | null
   status: number | null
+  rawError?: unknown
 }
 
 export interface UseApiDataOptions {
@@ -28,6 +29,7 @@ export function useApiData<T>(loader: () => Promise<T>, options: UseApiDataOptio
     notImplemented: false,
     requestId: null,
     status: null,
+    rawError: null,
   })
   const data = ref<T | null>(null) as Ref<T | null>
   let sequence = 0
@@ -40,12 +42,14 @@ export function useApiData<T>(loader: () => Promise<T>, options: UseApiDataOptio
     state.notImplemented = false
     state.requestId = null
     state.status = null
+    state.rawError = null
     try {
       const result = await loader()
       if (current !== sequence) return
       data.value = result
     } catch (error) {
       if (current !== sequence) return
+      state.rawError = error
       const info = normalizeApiError(error)
       if (error instanceof ApiError) {
         state.status = error.status

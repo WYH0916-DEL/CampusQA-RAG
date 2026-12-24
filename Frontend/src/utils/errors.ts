@@ -353,17 +353,15 @@ function withRateLimitMessage(
 
 export function normalizeApiError(error: unknown, action = '操作'): NormalizedApiError {
   if (!(error instanceof ApiError)) {
-    const message =
-      error instanceof Error && error.message.trim()
-        ? error.message.trim()
-        : `「${action}」失败，请稍后重试。`
+    const rawMessage =
+      error instanceof Error && error.message.trim() ? error.message.trim() : null
     return {
       kind: 'unknown',
       status: 0,
       code: '',
       title: '操作失败',
-      message,
-      rawMessage: error instanceof Error ? error.message : null,
+      message: `「${action}」失败，请稍后重试。`,
+      rawMessage,
       requestId: null,
       retryAfterSeconds: null,
       retryable: false,
