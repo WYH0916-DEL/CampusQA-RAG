@@ -85,21 +85,39 @@ const chunkData = useApiData<Record<string, unknown> | null>(async () => {
 })
 
 const currentDocument = computed(() => documentData.data.value)
-const docFavoriteId = ref<string | undefined>(undefined)
+/** 收藏回执与所属文档绑定，绝不把 A 或 B 的 favoriteId 挂到未匹配当前路由的旧详情上。 */
+const docFavorite = ref<{ id: string; docId: string } | null>(null)
+const favoriteLoadingSeq = ref(0)
+
+/** 仅当详情已就绪且详情 ID 与当前路由 ID 一致时返回路由文档 ID，否则为空串（不渲染按钮）。 */
+const matchedDocumentId = computed(() => {
+  const doc = currentDocument.value
+  const routeId = documentId.value
+  if (!doc || !routeId || String(doc.id) !== routeId) return ''
+  return routeId
+})
+
+const matchedDocFavoriteId = computed(() => {
+  const fav = docFavorite.value
+  if (!matchedDocumentId.value || !fav || fav.docId !== matchedDocumentId.value) return undefined
+  return fav.id
+})
 
 async function loadDocFavorite(): Promise<void> {
   const targetDocId = documentId.value
-  docFavoriteId.value = undefined
+  const loadSeq = ++favoriteLoadingSeq.value
+  docFavorite.value = null
   if (auth.isPreview || !targetDocId) return
   try {
     const pageSize = 100
     let page = 1
     for (;;) {
       const result = await listFavorites({ targetType: 'document', page, pageSize })
+      // 只有当前仍停留在同一目标文档、且该项确属目标文档时才回写
+      if (documentId.value !== targetDocId || loadSeq !== favoriteLoadingSeq.value) return
       const found = result.items.find((item) => item.targetId === targetDocId)
-      if (documentId.value !== targetDocId) return
       if (found) {
-        docFavoriteId.value = found.id
+        docFavorite.value = { id: found.id, docId: targetDocId }
         return
       }
       if (result.items.length === 0 || page * pageSize >= result.total) return
@@ -111,11 +129,13 @@ async function loadDocFavorite(): Promise<void> {
 }
 
 function onDocFavoriteSaved(item: FavoriteViewRecord): void {
-  if (item.targetId === documentId.value) docFavoriteId.value = item.id
+  if (item.type === 'document' && item.targetId === matchedDocumentId.value) {
+    docFavorite.value = { id: item.id, docId: item.targetId }
+  }
 }
 
-function onDocFavoriteRemoved(): void {
-  docFavoriteId.value = undefined
+function onDocFavoriteRemoved(favoriteId: string): void {
+  if (docFavorite.value?.id === favoriteId) docFavorite.value = null
 }
 const pages = computed(() => pagesData.data.value ?? [])
 const topic = computed(() => findTopic(currentDocument.value?.topicId))
@@ -213,11 +233,12 @@ watch(
     >
       <template #actions>
         <FavoriteButton
-          v-if="currentDocument"
+          v-if="matchedDocumentId"
+          :key="`document-${matchedDocumentId}`"
           target-type="document"
-          :target-id="currentDocument.id"
-          :favorite-id="docFavoriteId"
-          :initially-saved="Boolean(docFavoriteId)"
+          :target-id="matchedDocumentId"
+          :favorite-id="matchedDocFavoriteId"
+          :initially-saved="Boolean(matchedDocFavoriteId)"
           @saved="onDocFavoriteSaved"
           @removed="onDocFavoriteRemoved"
         />

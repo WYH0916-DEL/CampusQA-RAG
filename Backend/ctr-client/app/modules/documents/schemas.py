@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import Field, field_validator, model_validator
 
@@ -92,6 +92,17 @@ class DisableRequest(Schema):
 
 class ReprocessRequest(Schema):
     pass
+
+
+class RollbackRequest(Schema):
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def reason_nonblank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("reason 不得为空")
+        return value.strip()
 
 
 class VersionUploadMeta(Schema):
@@ -220,3 +231,40 @@ class VersionOut(Schema):
 
 class VersionPage(Page[VersionOut]):
     pass
+
+
+class ChunkDiffEntry(Schema):
+    id: str
+    chunk_index: int = Field(alias="chunkIndex")
+    section_title: str | None = Field(default=None, alias="sectionTitle")
+    page_start: int | None = Field(default=None, alias="pageStart")
+    page_end: int | None = Field(default=None, alias="pageEnd")
+    char_start: int | None = Field(default=None, alias="charStart")
+    char_end: int | None = Field(default=None, alias="charEnd")
+    content: str
+    revision: int
+
+
+class ChunkDiffChange(Schema):
+    chunk_index: int = Field(alias="chunkIndex")
+    from_chunk: ChunkDiffEntry = Field(alias="from")
+    to_chunk: ChunkDiffEntry = Field(alias="to")
+    changed_fields: list[str] = Field(default_factory=list, alias="changedFields")
+
+
+class PolicyDiffEntry(Schema):
+    from_value: Any = Field(alias="from")
+    to_value: Any = Field(alias="to")
+
+
+class VersionDiffOut(Schema):
+    document_id: str = Field(alias="documentId")
+    from_version_no: int = Field(alias="fromVersionNo")
+    to_version_no: int = Field(alias="toVersionNo")
+    added: list[ChunkDiffEntry]
+    removed: list[ChunkDiffEntry]
+    changed: list[ChunkDiffChange]
+    policy_diff: dict[str, PolicyDiffEntry] = Field(alias="policyDiff")
+    related_faq_count: int | None = Field(default=None, alias="relatedFaqCount")
+    faq_comparison_available: bool = Field(alias="faqComparisonAvailable")
+    faq_unavailable_reason: str | None = Field(default=None, alias="faqUnavailableReason")

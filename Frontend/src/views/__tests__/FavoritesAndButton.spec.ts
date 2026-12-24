@@ -569,3 +569,167 @@ test('FavoriteButton 竞态：切到 B 发起新请求后，A 旧任务晚失败
   expect(keyB).toBeTruthy()
   wrapper.unmount()
 })
+
+function readerDocPayload(id: string, title: string) {
+  return {
+    id,
+    title,
+    department: '教务处',
+    topicId: '1',
+    publishStatus: 'published',
+    pages: 1,
+    chunkCount: 1,
+  }
+}
+
+async function mountReaderWithRouter(initialPath: string) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/kb/:documentId', component: DocumentReaderView },
+      { path: '/kb', component: { template: '<div />' } },
+      { path: '/chat', component: { template: '<div />' } },
+    ],
+  })
+  await router.push(initialPath)
+  await router.isReady()
+  const wrapper = mount(DocumentReaderView, {
+    global: { plugins: [createPinia(), router] },
+  })
+  return { router, wrapper }
+}
+
+test('DocumentReaderView 路由防误删：B 收藏先返回但 B 详情挂起时不挂载按钮、零 DELETE，详情就绪后只绑定 B', async () => {
+  const docFavA = backendItem({ id: '777', targetType: 'document', targetId: '3002', title: '文档 A' })
+  const docFavB = backendItem({ id: '778', targetType: 'document', targetId: '3003', title: '文档 B' })
+  const bDetail = deferred<Response>()
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (init?.method === 'DELETE') return new Response(null, { status: 204 })
+    if (url.startsWith('/api/v1/favorites')) {
+      return Response.json({ items: [docFavA, docFavB], page: 1, pageSize: 100, total: 2 }, { status: 200 })
+    }
+    if (url.includes('/preview')) {
+      return Response.json({ pages: [] }, { status: 200 })
+    }
+    if (url.endsWith('/api/v1/kb/documents/3002')) {
+      return Response.json(readerDocPayload('3002', '文档 A 标题'), { status: 200 })
+    }
+    if (url.endsWith('/api/v1/kb/documents/3003')) {
+      return bDetail.promise
+    }
+    return Response.json({}, { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  const { router, wrapper } = await mountReaderWithRouter('/kb/3002')
+  await flushPromises()
+  await flushPromises()
+  // 初始 A：详情与 A 收藏 777 均已匹配
+  expect(wrapper.get('.favorite-btn').attributes('aria-pressed')).toBe('true')
+  expect(wrapper.text()).toContain('文档 A 标题')
+
+  // 切到 B：B 收藏查询很快返回，但 B 详情仍挂起（旧 documentData.data 仍是 A）
+  await router.push('/kb/3003')
+  await flushPromises()
+
+  // 详情 ID 未匹配当前路由时按钮不渲染，任何点击都不会发出 DELETE（绝不误删 B 的 778）
+  expect(wrapper.find('.favorite-btn').exists()).toBe(false)
+  expect(fetchMock.mock.calls.filter((call) => call[1]?.method === 'DELETE')).toHaveLength(0)
+
+  // B 详情随后返回：按钮重新挂载并只绑定 B 自己的收藏 778
+  bDetail.resolve(Response.json(readerDocPayload('3003', '文档 B 标题'), { status: 200 }))
+  await flushPromises()
+  const btnB = wrapper.get('.favorite-btn')
+  expect(wrapper.text()).toContain('文档 B 标题')
+  expect(btnB.attributes('aria-pressed')).toBe('true')
+
+  // 在路由确为 B 时点击只取消 B 自己的收藏 778，与 A 的 777 无关
+  await btnB.trigger('click')
+  await flushPromises()
+  const deletes = fetchMock.mock.calls
+    .filter((call) => call[1]?.method === 'DELETE')
+    .map((call) => String(call[0]))
+  expect(deletes).toEqual(['/api/v1/favorites/778'])
+  wrapper.unmount()
+})
+
+test('DocumentReaderView 路由时序二：B 详情先到而 B 收藏慢返回时不错位，收藏到达后收敛到 B 的正确状态', async () => {
+  const docFavB = backendItem({ id: '778', targetType: 'document', targetId: '3003', title: '文档 B' })
+  const bFavList = deferred<Response>()
+  let favListCallCount = 0
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.startsWith('/api/v1/favorites')) {
+      favListCallCount += 1
+      if (favListCallCount === 1) {
+        return Response.json({ items: [], page: 1, pageSize: 100, total: 0 }, { status: 200 })
+      }
+      return bFavList.promise
+    }
+    if (url.includes('/preview')) return Response.json({ pages: [] }, { status: 200 })
+    if (url.endsWith('/api/v1/kb/documents/3002')) {
+      return Response.json(readerDocPayload('3002', '文档 A 标题'), { status: 200 })
+    }
+    if (url.endsWith('/api/v1/kb/documents/3003')) {
+      return Response.json(readerDocPayload('3003', '文档 B 标题'), { status: 200 })
+    }
+    return Response.json({}, { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  const { router, wrapper } = await mountReaderWithRouter('/kb/3002')
+  await flushPromises()
+  await flushPromises()
+  expect(wrapper.get('.favorite-btn').attributes('aria-pressed')).toBe('false')
+
+  await router.push('/kb/3003')
+  await flushPromises()
+  // B 详情已匹配路由，B 收藏尚未返回：按钮存在但 target 只属 B，初始按未收藏展示且不发 DELETE
+  const btn = wrapper.get('.favorite-btn')
+  expect(wrapper.text()).toContain('文档 B 标题')
+  expect(btn.attributes('aria-pressed')).toBe('false')
+
+  bFavList.resolve(Response.json({ items: [docFavB], page: 1, pageSize: 100, total: 1 }, { status: 200 }))
+  await flushPromises()
+  expect(wrapper.get('.favorite-btn').attributes('aria-pressed')).toBe('true')
+  wrapper.unmount()
+})
+
+test('DocumentReaderView 路由防误删：A 慢收藏查询晚于切到 B 才返回时不覆盖 B 的收藏状态', async () => {
+  const docFavA = backendItem({ id: '777', targetType: 'document', targetId: '3002', title: '文档 A' })
+  const docFavB = backendItem({ id: '778', targetType: 'document', targetId: '3003', title: '文档 B' })
+  const aFavList = deferred<Response>()
+  let favListCallCount = 0
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (init?.method === 'DELETE') return new Response(null, { status: 204 })
+    if (url.startsWith('/api/v1/favorites')) {
+      favListCallCount += 1
+      if (favListCallCount === 1) return aFavList.promise
+      return Response.json({ items: [docFavB], page: 1, pageSize: 100, total: 1 }, { status: 200 })
+    }
+    if (url.includes('/preview')) return Response.json({ pages: [] }, { status: 200 })
+    if (url.endsWith('/api/v1/kb/documents/3002')) {
+      return Response.json(readerDocPayload('3002', '文档 A 标题'), { status: 200 })
+    }
+    if (url.endsWith('/api/v1/kb/documents/3003')) {
+      return Response.json(readerDocPayload('3003', '文档 B 标题'), { status: 200 })
+    }
+    return Response.json({}, { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  const { router, wrapper } = await mountReaderWithRouter('/kb/3002')
+  await flushPromises()
+  // A 收藏请求仍在挂起时就切到 B，并让 B 的详情与收藏都完成
+  await router.push('/kb/3003')
+  await flushPromises()
+  expect(wrapper.get('.favorite-btn').attributes('aria-pressed')).toBe('true')
+
+  // A 的慢收藏查询晚到，不得覆盖 B 的状态
+  aFavList.resolve(Response.json({ items: [docFavA], page: 1, pageSize: 100, total: 1 }, { status: 200 }))
+  await flushPromises()
+  expect(wrapper.get('.favorite-btn').attributes('aria-pressed')).toBe('true')
+  wrapper.unmount()
+})
