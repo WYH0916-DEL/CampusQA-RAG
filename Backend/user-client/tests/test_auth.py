@@ -73,8 +73,8 @@ def test_login_me_and_logout_are_bound_to_the_persisted_session(auth_api) -> Non
     assert client.get("/api/v1/auth/me?userId=2", headers=headers).json() == user
     store.resolve.assert_awaited_once_with(1, jti)
 
-    # 其余未实现契约（如个人中心资料 API-019）仍保留 501 语义。
-    unimplemented = client.get("/api/v1/profile", headers=headers)
+    # 其余未实现契约（如个人中心通知 API-023）仍保留 501 语义。
+    unimplemented = client.get("/api/v1/notifications", headers=headers)
     assert unimplemented.status_code == 501 and unimplemented.json()["code"] == "NOT_IMPLEMENTED"
     store.logout.return_value = True
     logout = client.post("/api/v1/auth/logout", headers=headers)
