@@ -40,9 +40,7 @@ class FavoriteItem(Schema):
         if self.available and self.invalidated_at is not None:
             raise ValueError("可用收藏不得携带失效时间")
         if not self.available and (
-            self.invalidated_at is None
-            or self.summary is not None
-            or self.session_id is not None
+            self.invalidated_at is None or self.summary is not None or self.session_id is not None
         ):
             raise ValueError("失效收藏须带失效时间，且不得返回摘要或原会话定位")
         return self

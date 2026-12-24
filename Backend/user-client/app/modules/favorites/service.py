@@ -7,11 +7,15 @@ from datetime import UTC, date, datetime
 
 from app.core.errors import AppError
 from app.modules.favorites.repository import (
+    FavoriteIdempotencyConflictError,
+    FavoriteIdempotencyInProgressError,
+    FavoriteIdempotentTargetMissingError,
     FavoriteRecord,
     FavoritesRepository,
     FavoriteStoreUnavailable,
     FavoriteTargetNotFoundError,
     FavoriteTargetNotReadyError,
+    build_favorite_request_hash,
 )
 from app.modules.favorites.schemas import FavoriteItem, FavoritePage, TargetType
 from app.modules.knowledge.service import current_business_date
@@ -106,6 +110,50 @@ class FavoritesService:
         except FavoriteStoreUnavailable as exc:
             raise AppError(503, "UNAVAILABLE", "收藏服务暂不可用，请稍后重试") from exc
         return (201 if created else 200), _to_item(record)
+
+    async def add_favorite_idempotent(
+        self,
+        *,
+        actor_id: int,
+        target_type: TargetType,
+        target_id: str,
+        idempotency_key: str,
+        path: str,
+        request_id: str,
+    ) -> tuple[int, FavoriteItem]:
+        parsed_target = _parse_row_id(target_id)
+        if parsed_target is None:
+            raise AppError(404, "NOT_FOUND", "收藏目标不存在")
+        request_hash = build_favorite_request_hash(target_type, target_id)
+        try:
+            status_code, record = await self._repository.add_user_favorite_idempotent(
+                user_id=actor_id,
+                target_type=target_type,
+                target_id=parsed_target,
+                idempotency_key=idempotency_key,
+                path=path,
+                request_hash=request_hash,
+                today=self._today_provider(),
+                now=self._now_provider(),
+                request_id=request_id,
+            )
+        except FavoriteTargetNotFoundError as exc:
+            raise AppError(404, "NOT_FOUND", "收藏目标不存在") from exc
+        except FavoriteTargetNotReadyError as exc:
+            raise AppError(
+                409, "MESSAGE_NOT_READY", "仅本人未删会话内已完成的助手消息可收藏"
+            ) from exc
+        except FavoriteIdempotencyConflictError as exc:
+            raise AppError(
+                409, "IDEMPOTENCY_CONFLICT", "该 Idempotency-Key 已用于不同请求内容"
+            ) from exc
+        except FavoriteIdempotencyInProgressError as exc:
+            raise AppError(409, "IN_PROGRESS", "该请求正在处理中，请稍后重试") from exc
+        except FavoriteIdempotentTargetMissingError as exc:
+            raise AppError(404, "NOT_FOUND", "原收藏关系已取消，收藏记录不存在") from exc
+        except FavoriteStoreUnavailable as exc:
+            raise AppError(503, "UNAVAILABLE", "收藏服务暂不可用，请稍后重试") from exc
+        return status_code, _to_item(record)
 
     async def remove_favorite(
         self,

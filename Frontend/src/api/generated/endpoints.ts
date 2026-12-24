@@ -235,7 +235,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "廖沅恒",
     "status": "TODO",
-    "notes": "G3-D 已在 PR #20 挂载真实代码（favorites/router.py POST，D-26）：body {targetType,targetId}，须单个 UUID Idempotency-Key（24h 幂等回放），首次 201、重复同目标 200 原项不取消；message 非 done 或本人已删会话 409 MESSAGE_NOT_READY，越权/草稿/停用文档 404 NOT_FOUND；补 4 响应字段（D-26），Cache-Control: no-store；幂等审计存完整响应快照已登记技术债；契约实现状态仍 TODO，正式验收归 P1/G4"
+    "notes": "G3-D 已在 PR #20 挂载真实代码（favorites/router.py POST，D-26）：body {targetType,targetId}，须单个 UUID Idempotency-Key；单事务原子幂等（预留键+favorites 写入+favorite.add 审计+极简回执同一事务提交，回执 detail 仅存 {statusCode,favoriteId}，不含正文摘要），首次 201、重复同目标 200 不取消；同键重放按当前归属与可见性实时组装原状态码与最新响应（失效目标回放为失效占位、原收藏已取消回放 404 NOT_FOUND，不新增收藏或审计）；message 非 done 或本人已删会话 409 MESSAGE_NOT_READY，越权/草稿/停用文档 404 NOT_FOUND；补 4 响应字段（D-26），Cache-Control: no-store；契约实现状态仍 TODO，正式验收归 P1/G4"
   },
   {
     "id": "API-018",

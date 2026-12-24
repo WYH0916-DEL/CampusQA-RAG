@@ -577,3 +577,202 @@ def test_favorites_real_pg_isolation_idempotency_and_invalidation(
             await conn.close()
 
     asyncio.run(_assert_origin_rows_exist())
+
+
+def test_favorites_idempotent_atomic_replay_and_privacy(
+    fav_pg_env: tuple[TestClient, dict[str, Any], dict[str, str], dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """验证：极简回执零正文、同键/并发不重复收藏与审计、写后中断整体回滚可重试、失效后同键实时组装。"""
+    import httpx
+
+    from app.modules.favorites import repository as fav_repo_module
+
+    client, ids, ha, _ = fav_pg_env
+    uid_a = int(ids["uid_a"])
+
+    async def _query(sql: str, *args: Any) -> Any:
+        conn = await asyncpg.connect(_OWNER_DSN, timeout=10)
+        try:
+            return await conn.fetch(sql, *args)
+        finally:
+            await conn.close()
+
+    async def _counts_for(target_type: str, target_id: int) -> tuple[int, int, int]:
+        fav_rows = await _query(
+            "SELECT id FROM public.favorites WHERE user_id=$1 AND target_type=$2 AND target_id=$3",
+            uid_a,
+            target_type,
+            target_id,
+        )
+        fav_ids = [int(r["id"]) for r in fav_rows]
+        if fav_ids:
+            add_audits = await _query(
+                "SELECT id FROM public.audit_logs WHERE actor_id=$1 AND action='favorite.add' "
+                "AND target_id = ANY($2::bigint[])",
+                uid_a,
+                fav_ids,
+            )
+        else:
+            add_audits = []
+        receipts = await _query(
+            "SELECT id FROM public.audit_logs WHERE actor_id=$1 AND action='idempotency.result' "
+            "AND target_id IN (SELECT id FROM public.operation_keys WHERE actor_id=$1)",
+            uid_a,
+        )
+        return len(fav_ids), len(add_audits), len(receipts)
+
+    # 取原始问题与回答文本用于“不得落审计/不得回放泄露”断言
+    msg_rows = asyncio.run(
+        _query(
+            "SELECT content FROM public.chat_messages WHERE id = ANY($1::bigint[])",
+            [int(ids["a1"])],
+        )
+    )
+    answer_text = str(msg_rows[0]["content"])
+
+    # 1. 首次创建后，回执 detail 只含 statusCode/favoriteId，不含问答正文或 summary/title
+    key_a = str(uuid4())
+    first = _post_fav(client, ha, "message", ids["a1"], key_a)
+    assert first.status_code == 201, first.text
+    fid_a = int(first.json()["id"])
+    assert first.json()["available"] is True
+
+    receipt_rows = asyncio.run(
+        _query(
+            "SELECT id, detail FROM public.audit_logs "
+            "WHERE actor_id=$1 AND action='idempotency.result'",
+            uid_a,
+        )
+    )
+    assert len(receipt_rows) == 1
+    detail_dict = receipt_rows[0]["detail"]
+    if isinstance(detail_dict, str):
+        import json as _json
+
+        detail_obj = _json.loads(detail_dict)
+        raw_detail = detail_dict
+    else:
+        detail_obj = dict(detail_dict)
+        import json as _json
+
+        raw_detail = _json.dumps(detail_obj, ensure_ascii=False)
+    assert set(detail_obj) == {"statusCode", "favoriteId"}
+    assert detail_obj["statusCode"] == 201 and detail_obj["favoriteId"] == fid_a
+    assert "summary" not in detail_obj and "title" not in detail_obj and "body" not in detail_obj
+    assert answer_text not in raw_detail
+
+    # 2. 重复同键回放 3 次：不新增收藏行、不新增 favorite.add 审计、不新增 idempotency.result 审计
+    for _ in range(3):
+        rep = _post_fav(client, ha, "message", ids["a1"], key_a)
+        assert rep.status_code == 201 and rep.json()["id"] == str(fid_a)
+    assert asyncio.run(_counts_for("message", int(ids["a1"]))) == (1, 1, 1)
+
+    # 3. 5 个并发同键请求同目标：行锁串行收敛，只产生 1 行收藏、1 条业务审计、1 条回执
+    key_conc = str(uuid4())
+
+    async def _concurrent_posts() -> list[Any]:
+        transport = httpx.ASGITransport(app=client.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as aclient:
+            return await asyncio.gather(
+                *[
+                    aclient.post(
+                        "/api/v1/favorites",
+                        json={"targetType": "document", "targetId": str(ids["doc_visible"])},
+                        headers={**ha, "Idempotency-Key": key_conc},
+                    )
+                    for _ in range(5)
+                ]
+            )
+
+    conc_results = asyncio.run(_concurrent_posts())
+    assert [r.status_code for r in conc_results] == [201] * 5, [r.text for r in conc_results]
+    conc_fid = conc_results[0].json()["id"]
+    assert all(r.json()["id"] == conc_fid for r in conc_results)
+    assert asyncio.run(_counts_for("document", int(ids["doc_visible"]))) == (1, 1, 2)
+
+    # 4. 验证成功但回执落库前模拟进程中断：业务写入、收藏审计、幂等预留与回执整体回滚，同键重试成功
+    key_crash = str(uuid4())
+
+    async def _boom(*args: Any, **kwargs: Any) -> int:
+        raise RuntimeError("simulated crash after business write before receipt commit")
+
+    with monkeypatch.context() as m:
+        m.setattr(fav_repo_module, "_insert_idempotency_receipt", _boom)
+        crashed = _post_fav(client, ha, "message", ids["flow_answer"], key_crash)
+        assert crashed.status_code == 500, crashed.text
+
+    # 中断后零残留：收藏行 0、该目标 favorite.add 审计 0、operation_keys 预留 0
+    leftover = asyncio.run(
+        _query(
+            "SELECT "
+            "(SELECT count(*) FROM public.favorites WHERE user_id=$1 "
+            "AND target_type='message' AND target_id=$2) AS favs, "
+            "(SELECT count(*) FROM public.audit_logs WHERE actor_id=$1 "
+            "AND action='favorite.add' AND detail->>'targetId'=$3) AS adds, "
+            "(SELECT count(*) FROM public.operation_keys "
+            "WHERE actor_id=$1 AND request_key=$4) AS keys_cnt",
+            uid_a,
+            int(ids["flow_answer"]),
+            str(ids["flow_answer"]),
+            key_crash,
+        )
+    )[0]
+    assert int(leftover["favs"]) == 0
+    assert int(leftover["adds"]) == 0
+    assert int(leftover["keys_cnt"]) == 0
+
+    # 中断恢复后同键重试只成功一次；随后回放仍不新增收藏与审计
+    retry_ok = _post_fav(client, ha, "message", ids["flow_answer"], key_crash)
+    assert retry_ok.status_code == 201, retry_ok.text
+    retry_replay = _post_fav(client, ha, "message", ids["flow_answer"], key_crash)
+    assert retry_replay.status_code == 201 and retry_replay.json() == retry_ok.json()
+    # flow_answer 属于 flow_session，与 a1 互不干扰：按各自目标精确核对收藏数
+    fav_flow = asyncio.run(
+        _query(
+            "SELECT count(*) AS c FROM public.favorites "
+            "WHERE user_id=$1 AND target_type='message' AND target_id=$2",
+            uid_a,
+            int(ids["flow_answer"]),
+        )
+    )[0]
+    assert int(fav_flow["c"]) == 1
+
+    # 5. 失效后同键重放：按当前可见性组装失效占位，绝不返回缓存里的旧摘要/旧会话号；取消后同键 404
+    q_text_rows = asyncio.run(
+        _query(
+            "SELECT q.content AS qtext, m.content AS atext FROM public.chat_messages m "
+            "LEFT JOIN public.chat_messages q ON q.id=m.reply_to WHERE m.id=$1",
+            int(ids["a1"]),
+        )
+    )
+    q_text = str(q_text_rows[0]["qtext"] or "")
+    a_text = str(q_text_rows[0]["atext"] or "")
+
+    async def _invalidate() -> None:
+        conn = await asyncpg.connect(_OWNER_DSN, timeout=10)
+        try:
+            await conn.execute(
+                "UPDATE public.chat_sessions SET is_deleted=true, deleted_at=now() WHERE id=$1",
+                int(ids["session_a"]),
+            )
+        finally:
+            await conn.close()
+
+    asyncio.run(_invalidate())
+    stale_replay = _post_fav(client, ha, "message", ids["a1"], key_a)
+    assert stale_replay.status_code == 201, stale_replay.text
+    sbody = stale_replay.json()
+    assert sbody["id"] == str(fid_a) and sbody["available"] is False
+    assert sbody["invalidatedAt"] is not None
+    assert sbody["summary"] is None and sbody["sessionId"] is None
+    assert sbody["title"] == "已失效的问答收藏"
+    assert (q_text and q_text[:10] not in stale_replay.text) or not q_text
+    assert (a_text and a_text[:10] not in stale_replay.text) or not a_text
+
+    del_ok = client.delete(f"/api/v1/favorites/{fid_a}", headers=ha)
+    assert del_ok.status_code == 204
+    replay_after_cancel = _post_fav(client, ha, "message", ids["a1"], key_a)
+    assert replay_after_cancel.status_code == 404
+    assert replay_after_cancel.json()["code"] == "NOT_FOUND"
+    assert asyncio.run(_counts_for("message", int(ids["a1"])))[0] == 0

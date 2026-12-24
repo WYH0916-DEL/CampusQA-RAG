@@ -21,7 +21,7 @@ from app.modules.favorites.schemas import (
     TargetType,
 )
 from app.modules.favorites.service import FavoritesService
-from app.modules.feedback.idempotency import parse_idempotency_key, run_idempotent
+from app.modules.feedback.idempotency import parse_idempotency_key
 from app.schemas.common import ErrorResponse
 
 FAVORITES_ENDPOINT_IDS = frozenset({"API-016", "API-017", "API-018"})
@@ -142,24 +142,17 @@ async def create_favorite(
     actor_id = int(principal.subject)
     request_id = str(getattr(request.state, "request_id", "unknown"))
 
-    async def operation() -> tuple[int, FavoriteItem]:
-        return await service.add_favorite(
-            actor_id=actor_id,
-            target_type=body.target_type,
-            target_id=body.target_id,
-            request_id=request_id,
-        )
-
-    status_code, result = await run_idempotent(
+    status_code, result = await service.add_favorite_idempotent(
         actor_id=actor_id,
+        target_type=body.target_type,
+        target_id=body.target_id,
+        idempotency_key=key,
         path=request.url.path,
-        key=key,
-        payload=body.model_dump(mode="json", by_alias=True),
-        operation=operation,
+        request_id=request_id,
     )
     return JSONResponse(
         status_code=status_code,
-        content=result,
+        content=result.model_dump(mode="json", by_alias=True),
         headers={"Cache-Control": "no-store"},
     )
 

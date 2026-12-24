@@ -12,16 +12,16 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from fastapi.encoders import jsonable_encoder
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-import app.modules.favorites.router as fav_router_module
 from app.api.deps import get_current_principal
 from app.core.errors import AppError
 from app.core.security import Principal
 from app.main import create_app
 from app.modules.favorites.repository import (
+    FavoriteIdempotencyConflictError,
+    FavoriteIdempotentTargetMissingError,
     FavoriteRecord,
     FavoriteStoreUnavailable,
     FavoriteTargetNotFoundError,
@@ -223,6 +223,8 @@ class FakeFavoritesRepository:
         }
         self.rows: list[dict[str, Any]] = []
         self._next_id = 1
+        self.idem: dict[tuple[int, str, str], dict[str, Any]] = {}
+        self.add_audit_count = 0
 
     def _record(self, row: dict[str, Any], now: datetime) -> FavoriteRecord:
         available = False
@@ -330,6 +332,53 @@ class FakeFavoritesRepository:
         self.rows.append(row)
         return self._record(row, now), True
 
+    async def add_user_favorite_idempotent(
+        self,
+        *,
+        user_id: int,
+        target_type: TargetType,
+        target_id: int,
+        idempotency_key: str,
+        path: str,
+        request_hash: str,
+        today: date,
+        now: datetime,
+        request_id: str,
+    ) -> tuple[int, FavoriteRecord]:
+        entry_key = (user_id, path, idempotency_key)
+        if entry_key in self.idem:
+            entry = self.idem[entry_key]
+            if entry["request_hash"] != request_hash:
+                raise FavoriteIdempotencyConflictError("幂等键请求内容不一致")
+            row = next(
+                (
+                    r
+                    for r in self.rows
+                    if r["id"] == entry["favorite_id"] and r["user_id"] == user_id
+                ),
+                None,
+            )
+            if row is None:
+                raise FavoriteIdempotentTargetMissingError("原收藏关系已取消")
+            return entry["status_code"], self._record(row, now)
+        record, created = await self.add_user_favorite(
+            user_id=user_id,
+            target_type=target_type,
+            target_id=target_id,
+            today=today,
+            request_id=request_id,
+        )
+        if created:
+            self.add_audit_count += 1
+        status_code = 201 if created else 200
+        # 仅保留极简状态与资源引用（与 PG 回执 {statusCode, favoriteId} 对齐）
+        self.idem[entry_key] = {
+            "request_hash": request_hash,
+            "status_code": status_code,
+            "favorite_id": record.id,
+        }
+        return status_code, record
+
     async def remove_user_favorite(
         self,
         *,
@@ -348,37 +397,9 @@ class _BrokenRepository(UnavailableFavoritesRepository):
     pass
 
 
-_idem_store: dict[tuple[int, str, str], tuple[str, int, Any]] = {}
-
-
-async def _fake_run_idempotent(
-    *,
-    actor_id: int,
-    path: str,
-    key: str,
-    payload: dict[str, Any],
-    operation,
-) -> tuple[int, Any]:
-    signature = json.dumps(payload, sort_keys=True, ensure_ascii=False)
-    entry_key = (actor_id, path, key)
-    if entry_key in _idem_store:
-        old_sig, status_code, cached_body = _idem_store[entry_key]
-        if old_sig != signature:
-            raise AppError(409, "IDEMPOTENCY_CONFLICT", "同一幂等键已用于其他请求")
-        return status_code, cached_body
-    status_code, result = await operation()
-    body = jsonable_encoder(result)
-    _idem_store[entry_key] = (signature, status_code, body)
-    return status_code, body
-
-
 @pytest.fixture
-def fav_env(
-    monkeypatch: pytest.MonkeyPatch,
-) -> Iterator[tuple[TestClient, FakeFavoritesRepository, dict[str, int]]]:
-    _idem_store.clear()
+def fav_env() -> Iterator[tuple[TestClient, FakeFavoritesRepository, dict[str, int]]]:
     repo = FakeFavoritesRepository()
-    monkeypatch.setattr(fav_router_module, "run_idempotent", _fake_run_idempotent)
     app = create_app()
     state = {"uid": ALICE}
     app.dependency_overrides[get_current_principal] = lambda: Principal(
@@ -431,9 +452,7 @@ def test_post_201_then_duplicate_200_and_idempotency_replay(
     client, repo, _ = fav_env
     payload = {"targetType": "message", "targetId": "1001"}
     key1 = str(uuid4())
-    first = client.post(
-        "/api/v1/favorites", json=payload, headers={"Idempotency-Key": key1}
-    )
+    first = client.post("/api/v1/favorites", json=payload, headers={"Idempotency-Key": key1})
     assert first.status_code == 201, first.text
     assert first.headers["cache-control"] == "no-store"
     item1 = first.json()
@@ -445,9 +464,7 @@ def test_post_201_then_duplicate_200_and_idempotency_replay(
     assert item1["summary"] == "按学年评审，秋季学期开学后启动申请。"
 
     # 同幂等键同体回放：仍 201，数据完全等价且不重复建行
-    replay = client.post(
-        "/api/v1/favorites", json=payload, headers={"Idempotency-Key": key1}
-    )
+    replay = client.post("/api/v1/favorites", json=payload, headers={"Idempotency-Key": key1})
     assert replay.status_code == 201 and replay.json() == item1
     assert len(repo.rows) == 1
 
@@ -491,9 +508,7 @@ def test_idempotency_key_header_guards(
     missing = client.post("/api/v1/favorites", json=payload)
     assert missing.status_code == 400 and missing.json()["code"] == "BAD_REQUEST"
 
-    bad = client.post(
-        "/api/v1/favorites", json=payload, headers={"Idempotency-Key": "not-a-uuid"}
-    )
+    bad = client.post("/api/v1/favorites", json=payload, headers={"Idempotency-Key": "not-a-uuid"})
     assert bad.status_code == 400 and bad.json()["code"] == "BAD_REQUEST"
 
     duplicated = client.post(
@@ -667,13 +682,7 @@ def test_iso16_invalidated_targets_return_placeholder_only(
     assert cancel.status_code == 204
 
 
-def test_storage_unavailable_maps_to_503(monkeypatch: pytest.MonkeyPatch) -> None:
-    _idem_store.clear()
-
-    async def _passthrough(*, operation, **kwargs):
-        return await operation()
-
-    monkeypatch.setattr(fav_router_module, "run_idempotent", _passthrough)
+def test_storage_unavailable_maps_to_503() -> None:
     app = create_app()
     app.dependency_overrides[get_current_principal] = lambda: Principal(
         subject=str(ALICE),
@@ -681,9 +690,7 @@ def test_storage_unavailable_maps_to_503(monkeypatch: pytest.MonkeyPatch) -> Non
         jti="offline-jti",
         exp=int((datetime.now(UTC) + timedelta(hours=1)).timestamp()),
     )
-    app.dependency_overrides[get_favorites_repository] = (
-        lambda: UnavailableFavoritesRepository()
-    )
+    app.dependency_overrides[get_favorites_repository] = lambda: UnavailableFavoritesRepository()
     with TestClient(app) as client:
         get_r = client.get("/api/v1/favorites")
         post_r = client.post(
@@ -705,6 +712,9 @@ def test_service_mapping_store_unavailable_unit() -> None:
         async def add_user_favorite(self, **kwargs):
             raise FavoriteStoreUnavailable("down")
 
+        async def add_user_favorite_idempotent(self, **kwargs):
+            raise FavoriteStoreUnavailable("down")
+
         async def remove_user_favorite(self, **kwargs):
             raise FavoriteStoreUnavailable("down")
 
@@ -713,11 +723,92 @@ def test_service_mapping_store_unavailable_unit() -> None:
     service = FavoritesService(_RaisingRepo())
     for coro in (
         service.list_favorites(actor_id=ALICE, target_type=None, page=1, page_size=20),
-        service.add_favorite(
-            actor_id=ALICE, target_type="message", target_id="1001", request_id="r"
+        service.add_favorite_idempotent(
+            actor_id=ALICE,
+            target_type="message",
+            target_id="1001",
+            idempotency_key=str(uuid4()),
+            path="/api/v1/favorites",
+            request_id="r",
         ),
         service.remove_favorite(actor_id=ALICE, favorite_id="1", request_id="r"),
     ):
         with pytest.raises(AppError) as exc_info:
             asyncio.run(coro)
         assert exc_info.value.status_code == 503
+
+
+def test_idempotent_replay_reassembles_visibility_and_cancel_does_not_resurrect(
+    fav_env: tuple[TestClient, FakeFavoritesRepository, dict[str, int]],
+) -> None:
+    client, repo, _ = fav_env
+    key = str(uuid4())
+    first = client.post(
+        "/api/v1/favorites",
+        json={"targetType": "message", "targetId": "1001"},
+        headers={"Idempotency-Key": key},
+    )
+    assert first.status_code == 201
+    assert first.json()["summary"] is not None
+
+    # 幂等存储中只保存极简引用，不保存正文/摘要字段
+    entry = next(iter(repo.idem.values()))
+    assert set(entry) == {"request_hash", "status_code", "favorite_id"}
+
+    # 目标会话软删后同键重放：按当前可见性返回失效占位，不吐旧摘要/会话号
+    repo.messages[1001]["deleted"] = True
+    replay = client.post(
+        "/api/v1/favorites",
+        json={"targetType": "message", "targetId": "1001"},
+        headers={"Idempotency-Key": key},
+    )
+    assert replay.status_code == 201, replay.text
+    body = replay.json()
+    assert body["id"] == first.json()["id"]
+    assert body["available"] is False and body["invalidatedAt"] is not None
+    assert body["summary"] is None and body["sessionId"] is None
+    assert body["title"] == "已失效的问答收藏"
+    assert "按学年评审" not in replay.text and "国家励志奖学金" not in replay.text
+    assert len(repo.rows) == 1 and repo.add_audit_count == 1
+
+    # 用户取消收藏后同键重放：返回 404 不复活已取消的关系、不重复写审计
+    assert client.delete(f"/api/v1/favorites/{first.json()['id']}").status_code == 204
+    after_cancel = client.post(
+        "/api/v1/favorites",
+        json={"targetType": "message", "targetId": "1001"},
+        headers={"Idempotency-Key": key},
+    )
+    assert after_cancel.status_code == 404
+    assert after_cancel.json()["code"] == "NOT_FOUND"
+    assert repo.rows == [] and repo.add_audit_count == 1
+
+
+def test_failed_idempotent_write_leaves_no_reservation_and_retries_cleanly(
+    fav_env: tuple[TestClient, FakeFavoritesRepository, dict[str, int]],
+) -> None:
+    client, repo, _ = fav_env
+    key = str(uuid4())
+    # 1002 为 streaming 消息：业务校验 409 时预留与回执均不落库
+    fail = client.post(
+        "/api/v1/favorites",
+        json={"targetType": "message", "targetId": "1002"},
+        headers={"Idempotency-Key": key},
+    )
+    assert fail.status_code == 409 and fail.json()["code"] == "MESSAGE_NOT_READY"
+    assert repo.idem == {} and repo.rows == [] and repo.add_audit_count == 0
+
+    # 目标变为 done 后用同一幂等键重试成功，且只产生一次收藏与一次审计
+    repo.messages[1002]["status"] = "done"
+    ok = client.post(
+        "/api/v1/favorites",
+        json={"targetType": "message", "targetId": "1002"},
+        headers={"Idempotency-Key": key},
+    )
+    assert ok.status_code == 201, ok.text
+    again = client.post(
+        "/api/v1/favorites",
+        json={"targetType": "message", "targetId": "1002"},
+        headers={"Idempotency-Key": key},
+    )
+    assert again.status_code == 201 and again.json() == ok.json()
+    assert len(repo.rows) == 1 and repo.add_audit_count == 1
