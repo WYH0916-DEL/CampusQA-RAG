@@ -150,10 +150,11 @@ async def repository(
         )
         await connection.execute(
             "INSERT INTO public.topics(id,name,sort_order,enabled) OVERRIDING SYSTEM VALUE "
-            "VALUES ($1,'主题甲',1,true),($2,'主题乙',2,true) "
+            "VALUES ($1,'主题甲',20,true),($2,'主题乙',10,true),($3,'停用主题',1,false) "
             "ON CONFLICT (id) DO NOTHING",
             TOPIC_A,
             TOPIC_B,
+            9203,
         )
         # 奇偶映射：奇数文档属于甲部门/主题甲，偶数属于乙部门/主题乙。
         await _insert_document(
@@ -237,6 +238,11 @@ async def test_repository_hides_candidate_disabled_expired_and_failed(
     assert [(item.id, item.name) for item in departments] == [
         (DEPT_A, "甲部门"),
         (DEPT_B, "乙部门"),
+    ]
+    topics = await repository.list_topics()
+    assert [(item.id, item.name, item.sort_order) for item in topics] == [
+        (TOPIC_B, "主题乙", 10),
+        (TOPIC_A, "主题甲", 20),
     ]
     rows, total = await repository.list_visible_documents(
         dept_id=None, topic_id=None, page=1, page_size=20, today=TODAY

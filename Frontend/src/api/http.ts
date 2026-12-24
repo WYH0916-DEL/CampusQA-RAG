@@ -168,7 +168,17 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     throw await createApiError(response, options.notifyUnauthorized === false ? undefined : token ?? undefined)
   }
   if (response.status === 204) return undefined as T
-  return (await response.json()) as T
+  try {
+    return (await response.json()) as T
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    throw new ApiError(
+      response.status,
+      'INVALID_RESPONSE_JSON',
+      '服务响应格式异常，请稍后重试。',
+      response.headers.get('X-Request-Id'),
+    )
+  }
 }
 
 export function apiGet<T>(path: string, options: Omit<RequestOptions, 'method' | 'body'> = {}) {
