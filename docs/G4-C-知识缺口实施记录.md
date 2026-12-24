@@ -1,6 +1,6 @@
 # G4-C 治理与知识缺口实施记录
 
-> 状态：**进行中**（PR #14 分支 `feat/g4c-governance-gaps`，已合并含 PR #20 `0007_favorites` 的最新 `main` `1c1416c`，合并提交 `14f75f4`；未合并、未复核签字）。[api-todo.csv](Api/api-todo.csv) 全部 84 项保持 **TODO**，不改变 FR 验收结论。
+> 状态：**进行中**（PR #14 分支 `feat/g4c-governance-gaps`，已合并最新 `main` `61f07aa`（含 #20 `0007_favorites`、#24 测试修复、#25/#26），合并提交 `bd35e7a`；未合并、未复核签字）。[api-todo.csv](Api/api-todo.csv) 全部 84 项保持 **TODO**，不改变 FR 验收结论。
 > 阶段门禁说明：G4-C 计划前置为 `G3 已验收`，当前 G3 尚未验收；本轮属项目负责人要求的并行提前准备，正式阶段放行口径待项目负责人确认。
 
 ## 1. 范围与分工边界
@@ -37,14 +37,15 @@
 ## 4. 验证记录（隔离真实环境，2026-12-24）
 
 - 复审补充实现：稳定 `claimed_at`（不受新贡献 `updated_at` 干扰）、标题校验与内容级脱敏、唯一约束 `ON CONFLICT` 并发自动归并、复测原问题/适用条件子串约束与 `gap.verify`（request/result 成对、`verifyRequestId` 绑定）审计记录；新增 `test_gap_title_redaction_stable_claim_and_concurrent_merge` 覆盖手机号标题脱敏合并、纯手机号拒绝、新贡献后 `claimedAt` 不变、无关复测 422、`verifyRequestId` 关联与 API-057 查询、6 路不同幂等键并发贡献（`[201,200×5]` 全部成功且频次=6）。
-- **合并 PR #20 后的真实单链验证（分支 `feat/g4c-governance-gaps`，合并提交 `14f75f4`，第二父为 `origin/main` `1c1416c`）**：
-  - 冲突解决：`README.md`、`docs/README.md`、`Backend/ctr-client/README.md`、`Backend/user-client/README.md`、`docs/CampusQA-RAG-企业级软件开发基线-v1.0.md` 5 份文档以最新主干为底保留 #16～#21、#22、#23 与 D-26 口径后仅叠加 G4-C 增量；`test_model_routes_migration.py` 保留两边断言（`0007_favorites`、`0008_knowledge_gaps` 表清单及 `favorites` DELETE/列级 UPDATE、`gap_occurrences` 只追加权限）；`test_chat_core_migration.py` 与 `test_chat_core_schema.py` 单头统一为 `0008_knowledge_gaps`；`test_favorites_postgres.py` 迁移版本断言同步改为 `0008_knowledge_gaps`。`docs/README.md` 补回 G4-C 索引行到第 1 节权威文档表，并将 `进行中` 列表对齐 `delivery-plan.csv`（10 项）。
-  - 运行态计数经实际端点集合核对：**全局 45 项已挂载 + API-025～027 3 项查库 + 36 项受保护 501 = 84**（用户端 14 挂载 + 3 查库 + 14 个 501 = 31；管理端 31 挂载 + 22 个 501 = 53）。
-  - 隔离 PostgreSQL 16.16（pgvector 0.8.6 + pg_trgm 1.6）干净 schema：`alembic heads` 单行 **`0008_knowledge_gaps (head)`**；`alembic upgrade head` rc=0；`alembic downgrade 0007_favorites` 后 `current`=`0007_favorites`；再次 `upgrade head` 后 `current`=`0008_knowledge_gaps`，升级/回退回环通过。
-  - `ctr-client`：Ruff 通过，`CAMPUSQA_REQUIRE_DB_TESTS=1 pytest -o addopts='' -q` → **108 passed / 0 skipped**（98.76s，含 0007/0008 迁移 roundtrip 与权限断言）。
-  - `user-client`：Ruff 通过，全量真实库 → **448 passed / 1 failed**；唯一失败为 `test_knowledge_repository_postgres.py::test_repository_hides_candidate_disabled_expired_and_failed`，原因是当前 `main`（`1c1416c`，继承 #21 合入的 `test_chat_ask_postgres.py`）的 `ask_env` 夹具漏传 `owned_topic_ids` 导致新建 6 个主题未回收，污染后续依赖主题列表的用例；该问题已在纯 `origin/main` `4a4f9e8` 独立复现（`1 failed, 17 passed`），并已单独提交仅改该测试文件的修复 PR #24（`fix/chat-ask-test-cleanup`，`481c94f`）等待复核。**不是本分支引入**；待 PR #24 合入后再次 `merge origin/main` 即可在 PR #14 分支跑出 0 失败。
-  - `generate_contracts.py`、`generate_contracts.py --check`、`check_docs_consistency.py` 均通过（D-01～D-26 台账连续，25 任务/29 FR/133 AC/62 TC）。
-- 前端（Node 24.22.3）：本分支自带的 `AdminGapsView.spec.ts` 等 Vitest 5 files / 23 passed，`pnpm type-check` 通过（主干合并后新增的组件/守卫测试归各自主干 PR，不由本分支修改）。
+- **合并真实主干后的最终分支验证（`feat/g4c-governance-gaps`，head `bd35e7a`，第二父 `origin/main` `61f07aa`）**：
+  - 第一次合并 `1c1416c`（`14f75f4`）后，#24 已合入修复主干 #21 的测试污染；随后 #25/#26 合入使 `main` 再推进至 `61f07aa`，再次 merge 为 `bd35e7a`，冲突仅 5 份 README/基线文档（无迁移/代码冲突），以主干为底保留 #16～#26 全部状态后仅叠加 G4-C；`test_favorites_postgres.py` 旧 `0007_favorites` 断言已在 `14f75f4` 同步为 `0008_knowledge_gaps`。
+  - **运行态计数（合并后按端点集合核对）**：全局 **45 项已挂载 + API-025～028 4 项真实仓储 + 35 项受保护 501 = 84**（用户端 14 挂载 + 4 查库 + 13 个 501 = 31；管理端 31 挂载 + 22 个 501 = 53）。
+  - **Alembic（隔离 PG16 干净 schema，真实分支执行）**：`alembic heads` 单行 **`0008_knowledge_gaps (head)`**；`alembic upgrade head` rc=0；`downgrade 0007_favorites` 后 `current=0007_favorites`；再次 `upgrade head` 后 `current=0008_knowledge_gaps`。迁移 `0008_knowledge_gaps`（`down_revision="0007_favorites"`，新增 `claimed_at`）未改。
+  - **`ctr-client`**：Ruff 通过；`pytest -o addopts='' -q` → **108 passed / 0 skipped**（71.99s）。
+  - **`user-client`**：Ruff 通过；全量 `pytest -o addopts='' -q` → **477 passed / 0 skipped**（84.59s，含 #21 SSE、#20 收藏、#25 分类导航与 #26 API-028 文档详情及 #24 夹具修复后的全绿）。
+  - **前端**：`pnpm type-check` 通过；`pnpm test --pool=threads` **18 files / 117 passed**（连续两次复跑通过，其中本分支 `AdminGapsView.spec.ts` 5 项与 `AdminReviewView` 幂等/白名单断言均包含在内）。
+  - `generate_contracts.py --check` 与 `check_docs_consistency.py` 通过（84 API、25 任务、29 FR / 133 AC / 62 TC、D-01～D-26 连续）。
+- 历史说明：在 `1c1416c` 上首次合并后的 `14f75f4` 实测 ctr 108/0、user 448/1（唯一失败即主干旧 #21 测试污染，已由单独修复 PR #24 `fix/chat-ask-test-cleanup`/`481c94f` 合入解决，非本分支代码问题）。
 
 ## 5. 尚未闭环
 
