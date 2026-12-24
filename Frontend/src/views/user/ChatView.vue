@@ -4,7 +4,9 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
+import { submitMessageCorrection, type CorrectionKind } from '@/api/corrections'
 import { submitMessageFeedback } from '@/api/feedback'
+import { createIdempotencyKey } from '@/api/favorites'
 import { apiGet, apiPost, ApiError } from '@/api/http'
 import { isAbortError, streamSse } from '@/api/sse'
 import AppIcon from '@/components/AppIcon.vue'
@@ -33,6 +35,7 @@ import type {
   StageStep,
   Topic,
 } from '@/types/domain'
+import { formatApiErrorForToast } from '@/utils/errors'
 import { notifyApiError } from '@/utils/feedback'
 import { OUTCOME_LABELS, OUTCOME_TONES } from '@/utils/labels'
 import { renderMarkdown } from '@/utils/markdown'
@@ -59,14 +62,18 @@ const recommendedQuestions = ref<HotQuestion[]>([])
 const focusedMessageId = ref<string | null>(null)
 const selectedCitation = ref<Citation | null>(null)
 const correctionTarget = ref<ChatMessage | null>(null)
-const correctionType = ref<'correction' | 'supplement'>('correction')
+const correctionType = ref<CorrectionKind>('correction')
 const correctionText = ref('')
 const correctionBusy = ref(false)
+const correctionError = ref('')
+const correctionKey = ref('')
 const currentRequestId = ref<string | null>(null)
 
 let streamController: AbortController | null = null
 let streamSequence = 0
 let sessionRequestKey: string | null = null
+let correctionGeneration = 0
+let correctionAttemptSignature: string | null = null
 
 const routeSessionId = computed(() => {
   const value = route.params.sessionId
@@ -126,7 +133,7 @@ watch(
     sessionRequestKey = null
     focusedMessageId.value = null
     selectedCitation.value = null
-    correctionTarget.value = null
+    resetCorrectionState()
     if (!id) {
       session.value = null
       return
@@ -155,6 +162,13 @@ const activeStages = computed<StageStep[]>(
 const welcomeVisible = computed(() => !session.value || session.value.messages.length === 0)
 const draftLength = computed(() => draft.value.length)
 const canSend = computed(() => draft.value.trim().length > 0 && !generating.value && draftLength.value <= 500)
+const correctionCodePointLength = computed(() => Array.from(correctionText.value.trim()).length)
+const canSubmitCorrection = computed(
+  () =>
+    correctionCodePointLength.value >= 1 &&
+    correctionCodePointLength.value <= 500 &&
+    !correctionBusy.value,
+)
 
 function formatNow(): string {
   const now = new Date()
@@ -548,24 +562,37 @@ async function toggleFeedback(message: ChatMessage, value: 'up' | 'down'): Promi
   }
 }
 
-function openCorrection(message: ChatMessage): void {
-  correctionTarget.value = message
+function resetCorrectionState(): void {
+  correctionGeneration += 1
+  correctionTarget.value = null
   correctionType.value = 'correction'
   correctionText.value = ''
+  correctionError.value = ''
+  correctionBusy.value = false
+  correctionKey.value = ''
+  correctionAttemptSignature = null
+}
+
+function openCorrection(message: ChatMessage): void {
+  if (message.role !== 'assistant' || message.status !== 'done') return
+  resetCorrectionState()
+  correctionTarget.value = message
+  correctionKey.value = createIdempotencyKey()
 }
 
 function closeCorrection(): void {
   if (correctionBusy.value) return
-  correctionTarget.value = null
-  correctionText.value = ''
+  resetCorrectionState()
 }
 
 async function submitCorrection(): Promise<void> {
+  if (correctionBusy.value) return
   const message = correctionTarget.value
-  const content = correctionText.value.trim()
   if (!message) return
-  if (content.length < 5) {
-    ElMessage.warning('请至少填写 5 个字符，说明问题或补充依据')
+  const content = correctionText.value.trim()
+  const length = Array.from(content).length
+  if (length < 1 || length > 500) {
+    correctionError.value = '说明长度需为 1～500 字（不计首尾空格，支持 emoji）'
     return
   }
   if (auth.isPreview) {
@@ -573,16 +600,34 @@ async function submitCorrection(): Promise<void> {
     closeCorrection()
     return
   }
+
+  const generation = correctionGeneration
+  const kind = correctionType.value
+  const signature = JSON.stringify([kind, content])
+  // 失败重试且内容未变时沿用同一键（安全重放）；用户改了内容/类型则换新键，避免同键异体 409。
+  if (!correctionKey.value || correctionAttemptSignature !== signature) {
+    correctionKey.value = createIdempotencyKey()
+  }
+  correctionAttemptSignature = signature
+  const key = correctionKey.value
+
   correctionBusy.value = true
+  correctionError.value = ''
   try {
-    await apiPost(`/messages/${message.id}/correction`, { type: correctionType.value, content })
-    ElMessage.success('纠错已提交，等待管理员审核')
-    correctionBusy.value = false
-    closeCorrection()
+    await submitMessageCorrection(message.id, kind, content, key)
+    ElMessage.success('已提交审核，可在个人中心「我的纠错」查看进度')
+    if (generation === correctionGeneration) {
+      correctionBusy.value = false
+      closeCorrection()
+    }
   } catch (error) {
-    notifyApiError(error, '提交纠错')
+    if (generation === correctionGeneration) {
+      correctionError.value = formatApiErrorForToast(error, '提交纠错')
+    }
   } finally {
-    correctionBusy.value = false
+    if (generation === correctionGeneration) {
+      correctionBusy.value = false
+    }
   }
 }
 
@@ -976,21 +1021,23 @@ onBeforeUnmount(() => {
         <p class="correction-dialog__lead">请说明错误之处，或补充可核验的出处。提交后会进入管理员审核，不会直接改写知识库。</p>
         <div class="choice-row">
           <label class="choice-pill" :class="{ 'is-selected': correctionType === 'correction' }">
-            <input v-model="correctionType" type="radio" value="correction" />
+            <input v-model="correctionType" type="radio" value="correction" :disabled="correctionBusy" />
             <AppIcon name="flag" :size="15" /> 内容有误
           </label>
           <label class="choice-pill" :class="{ 'is-selected': correctionType === 'supplement' }">
-            <input v-model="correctionType" type="radio" value="supplement" />
+            <input v-model="correctionType" type="radio" value="supplement" :disabled="correctionBusy" />
             <AppIcon name="plus" :size="15" /> 补充依据
           </label>
         </div>
         <label class="field">
           <span>具体说明</span>
-          <textarea v-model="correctionText" class="textarea" rows="5" maxlength="1000" placeholder="例如：某条款的适用条件应为……；可核对某部门当年通知。" required></textarea>
+          <textarea v-model="correctionText" class="textarea" rows="5" :disabled="correctionBusy" placeholder="例如：某条款的适用条件应为……；可核对某部门当年通知。"></textarea>
         </label>
+        <small class="correction-dialog__hint">去首尾空白后 1～500 字（按字符计，支持 emoji），当前 {{ correctionCodePointLength }} 字。</small>
+        <p v-if="correctionError" class="correction-dialog__error" role="alert">{{ correctionError }}</p>
         <div class="correction-dialog__actions">
-          <button type="button" class="btn btn-ghost btn-sm" @click="closeCorrection">取消</button>
-          <button type="submit" class="btn btn-primary btn-sm" :disabled="correctionBusy || correctionText.trim().length < 5">
+          <button type="button" class="btn btn-ghost btn-sm" :disabled="correctionBusy" @click="closeCorrection">取消</button>
+          <button type="submit" class="btn btn-primary btn-sm" :disabled="!canSubmitCorrection">
             <AppIcon name="send" :size="14" />
             {{ correctionBusy ? '提交中…' : '提交审核' }}
           </button>
@@ -1921,6 +1968,23 @@ onBeforeUnmount(() => {
   border-color: #9bb698;
   color: var(--forest);
   background: #eef5eb;
+}
+
+.correction-dialog__hint {
+  display: block;
+  margin-top: 0.35rem;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.correction-dialog__error {
+  margin: 0.6rem 0 0;
+  padding: 0.5rem 0.65rem;
+  border-radius: 8px;
+  color: #b42318;
+  background: #fef3f2;
+  font-size: 0.78rem;
+  line-height: 1.5;
 }
 
 .correction-dialog__actions {
