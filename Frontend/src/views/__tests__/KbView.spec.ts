@@ -50,10 +50,21 @@ const ALL_DOCS = makeDocs()
 interface HarnessOptions {
   topicsStatus?: number
   departmentsStatus?: number
+  onCreateFavorite?: (init?: RequestInit) => Promise<Response>
 }
 
 function requestUrl(input: RequestInfo | URL): URL {
   return new URL(String(input), 'http://localhost')
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
 }
 
 function docCalls(fetchMock: ReturnType<typeof vi.fn>): URL[] {
@@ -73,8 +84,15 @@ async function setupFetch(options: HarnessOptions = {}) {
   let topicsStatus = options.topicsStatus ?? 200
   let departmentsStatus = options.departmentsStatus ?? 200
 
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input)
+    if (url.pathname === '/api/v1/favorites' && (init?.method ?? 'GET').toUpperCase() === 'POST') {
+      if (options.onCreateFavorite) return options.onCreateFavorite(init)
+      return Response.json(
+        { id: '9000', targetType: 'document', targetId: '0', title: '测试文档', available: true },
+        { status: 201 },
+      )
+    }
     if (url.pathname === '/api/v1/kb/departments') {
       if (departmentsStatus !== 200) {
         return Response.json({ code: 'UNAVAILABLE', message: '部门字典不可用' }, { status: departmentsStatus })
@@ -423,6 +441,54 @@ test('方案 A：提问引导跳转 /chat?q=...，全程绝不请求 /kb/search�
     expect(router.currentRoute.value.query.q).toBe('缓考怎么申请？')
     const calledPaths = fetchMock.mock.calls.map((call) => requestUrl(call[0] as RequestInfo | URL).pathname)
     expect(calledPaths).not.toContain('/api/v1/kb/search')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('文档卡片挂载 FavoriteButton：deferred 挂起期防连点、不冒泡跳详情、成功后回显已收藏', async () => {
+  const gate = deferred<Response>()
+  const postBodies: unknown[] = []
+  const postKeys: string[] = []
+  const { fetchMock } = await setupFetch({
+    onCreateFavorite: (init) => {
+      postBodies.push(JSON.parse(String(init?.body)))
+      const headers = new Headers(init?.headers as HeadersInit)
+      postKeys.push(headers.get('Idempotency-Key') ?? '')
+      return gate.promise
+    },
+  })
+  const { wrapper, router } = await mountKb()
+  try {
+    const card = wrapper.findAll('.kb-card')[0]
+    const favBtn = card.get('button.favorite-btn')
+    expect(favBtn.attributes('aria-pressed')).toBe('false')
+
+    await favBtn.trigger('click')
+    await flushPromises()
+    expect(favBtn.text()).toContain('处理中…')
+    expect(favBtn.attributes('disabled')).toBeDefined()
+
+    // 挂起期再次触发点击：不发出重复 POST
+    await favBtn.trigger('click')
+    expect(postBodies.length).toBe(1)
+    expect(postBodies[0]).toEqual({ targetType: 'document', targetId: '101' })
+    expect(postKeys[0]).not.toBe('')
+    expect(router.currentRoute.value.path).toBe('/kb')
+
+    gate.resolve(
+      Response.json(
+        { id: '778', targetType: 'document', targetId: '101', title: '测试制度文档 1 号', available: true },
+        { status: 201 },
+      ),
+    )
+    await flushPromises()
+
+    expect(favBtn.attributes('aria-pressed')).toBe('true')
+    expect(favBtn.text()).toContain('已收藏')
+    expect(router.currentRoute.value.path).toBe('/kb')
+    const calledPaths = fetchMock.mock.calls.map((call) => requestUrl(call[0] as RequestInfo | URL).pathname)
+    expect(calledPaths.filter((p) => p === '/api/v1/favorites')).toHaveLength(1)
   } finally {
     wrapper.unmount()
   }

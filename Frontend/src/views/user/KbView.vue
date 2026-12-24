@@ -7,11 +7,13 @@ import {
   fetchDepartments,
   fetchKbDocuments,
   fetchTopics,
+  firstQueryValue,
   sanitizeKbIdQuery,
   sanitizePageQuery,
 } from '@/api/knowledge'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import FavoriteButton from '@/components/FavoriteButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
@@ -52,7 +54,8 @@ const topicOptionsError = ref('')
 
 // URL query 是筛选与页码的唯一数据源：改下拉框立即生效并回第 1 页，返回/刷新不丢条件。
 const departmentId = computed<string>({
-  get: () => sanitizeKbIdQuery(route.query.deptId),
+  get: () =>
+    auth.isPreview ? firstQueryValue(route.query.deptId) : sanitizeKbIdQuery(route.query.deptId),
   set: (value) => updateFilters(value, topicId.value),
 })
 const topicId = computed<string>({
@@ -368,7 +371,7 @@ void loadTopics()
               <div><dt>当前版本</dt><dd>{{ document.versionLabel }}</dd></div>
             </dl>
             <div class="kb-card__foot">
-              <span />
+              <FavoriteButton target-type="document" :target-id="document.id" />
               <RouterLink :to="`/kb/${document.id}`" class="kb-card__link" @click.stop>
                 阅读文档
                 <AppIcon name="arrow-up-right" :size="15" />
