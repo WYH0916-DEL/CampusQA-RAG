@@ -340,7 +340,16 @@ async def chunk_env(
                     )
                 )
                 user_ids.append(uid)
-            user_a, user_b = user_ids
+            admin_id = int(
+                await admin.fetchval(
+                    "INSERT INTO public.users(username,password_hash,role,nickname) "
+                    "VALUES ($1,'synthetic','admin',$2) RETURNING id",
+                    f"api030_admin_{suffix}",
+                    "API030管理员",
+                )
+            )
+            user_ids.append(admin_id)
+            user_a, user_b = user_ids[0], user_ids[1]
 
             # 1. DOC_LIVE：线上 v1 可用，候选 v2 processing（主表 status='processing'）
             doc_live, title_live = await _insert_doc_with_version(
@@ -689,14 +698,23 @@ async def chunk_env(
         get_settings.cache_clear()
         # original_store 已在 fixture 入口保存
         store = AsyncMock(spec=AuthStore)
-        store.resolve.return_value = User(
-            id=user_a, username="api030_actor", role="user", nickname="甲"
-        )
+
+        def _resolve_user(uid: int, _jti: Any) -> User:
+            is_admin = int(uid) == admin_id
+            return User(
+                id=int(uid),
+                username=f"api030_u{uid}",
+                role="admin" if is_admin else "user",
+                nickname="管理员" if is_admin else "普通用户",
+            )
+
+        store.resolve.side_effect = _resolve_user
         app.state.auth_store = store
 
         yield {
             "user_a": user_a,
             "user_b": user_b,
+            "admin_id": admin_id,
             "admin": admin,
             "runtime_url": suite.runtime_url,
             "chunks": {
@@ -832,9 +850,9 @@ async def test_pg_03_cross_account_and_soft_deleted_session_isolation(
     # 管理员角色访问他人会话引用同样 404（会话本人隔离）
     r4 = client.get(
         f"/api/v1/kb/chunks/{a2}?citationId={chunk_env['cits']['of_b']}",
-        headers=_headers_for(chunk_env["user_a"], role="admin"),
+        headers=_headers_for(chunk_env["admin_id"], role="admin"),
     )
-    assert r4.status_code == 404
+    assert r4.status_code == 404 and r4.json()["code"] == "NOT_FOUND"
 
 
 @pytest.mark.asyncio
