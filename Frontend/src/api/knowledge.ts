@@ -1,5 +1,5 @@
 import { apiGet } from '@/api/http'
-import type { KbDocumentItem, KbOption } from '@/types/domain'
+import type { KbDocumentItem, KbOption, KbSearchItem } from '@/types/domain'
 
 const MAX_INT64_ID = '9223372036854775807'
 
@@ -16,6 +16,22 @@ export interface KbDocumentQuery {
   topicId?: string
   page: number
   pageSize: number
+}
+
+export interface KbSearchQuery {
+  q: string
+  deptId?: string
+  topicId?: string
+  page: number
+  pageSize: number
+}
+
+/** API-031 `GET /kb/search` 分页响应（与后端 KbSearchPage 对齐）。 */
+export interface KbSearchPageResult {
+  items: KbSearchItem[]
+  page: number
+  pageSize: number
+  total: number
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -118,6 +134,70 @@ export async function fetchKbDocuments(query: KbDocumentQuery): Promise<KbDocume
       typeof record.pageSize === 'number' && record.pageSize >= 1
         ? record.pageSize
         : query.pageSize,
+    total: typeof record.total === 'number' && record.total >= 0 ? record.total : items.length,
+  }
+}
+
+function parseHighlights(raw: unknown): number[][] {
+  if (!Array.isArray(raw)) return []
+  const ranges: number[][] = []
+  for (const item of raw) {
+    if (!Array.isArray(item) || item.length !== 2) continue
+    const [start, end] = item
+    if (
+      typeof start !== 'number' ||
+      typeof end !== 'number' ||
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < 0 ||
+      end <= start
+    ) {
+      continue
+    }
+    ranges.push([start, end])
+  }
+  return ranges
+}
+
+function positivePage(raw: unknown): number | null {
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 ? raw : null
+}
+
+function mapSearchItem(raw: unknown): KbSearchItem | null {
+  if (!isRecord(raw)) return null
+  if (!isKbId(raw.documentId) || !isKbId(raw.chunkId)) return null
+  if (typeof raw.title !== 'string' || typeof raw.snippet !== 'string') return null
+  const section = typeof raw.section === 'string' && raw.section ? raw.section : raw.title
+  return {
+    documentId: raw.documentId,
+    title: raw.title,
+    chunkId: raw.chunkId,
+    section,
+    pageStart: positivePage(raw.pageStart),
+    pageEnd: positivePage(raw.pageEnd),
+    snippet: raw.snippet,
+    highlights: parseHighlights(raw.highlights),
+  }
+}
+
+/** API-031 全文检索：仅拼接 q/deptId/topicId/page/pageSize，返回经字段校验的安全片段 DTO。 */
+export async function fetchKbSearch(query: KbSearchQuery): Promise<KbSearchPageResult> {
+  const params = new URLSearchParams()
+  params.set('q', query.q)
+  if (query.deptId && isKbId(query.deptId)) params.set('deptId', query.deptId)
+  if (query.topicId && isKbId(query.topicId)) params.set('topicId', query.topicId)
+  params.set('page', String(query.page))
+  params.set('pageSize', String(query.pageSize))
+
+  const payload = await apiGet<unknown>(`/kb/search?${params.toString()}`)
+  const record = isRecord(payload) ? payload : {}
+  const items = Array.isArray(record.items)
+    ? record.items.map(mapSearchItem).filter((item): item is KbSearchItem => item !== null)
+    : []
+  return {
+    items,
+    page: positivePage(record.page) ?? query.page,
+    pageSize: positivePage(record.pageSize) ?? query.pageSize,
     total: typeof record.total === 'number' && record.total >= 0 ? record.total : items.length,
   }
 }

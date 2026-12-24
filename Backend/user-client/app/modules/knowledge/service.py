@@ -6,8 +6,16 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 
 from app.core.errors import AppError
+from app.modules.knowledge.preview import (
+    OpenPreview,
+    PreviewStorageError,
+    PreviewUnavailableError,
+    choose_preview_relative_path,
+    open_preview_file,
+)
 from app.modules.knowledge.repository import (
     DepartmentRow,
+    DocumentDetailRow,
     DocumentRow,
     KnowledgeRepository,
     KnowledgeStoreUnavailable,
@@ -19,12 +27,16 @@ from app.modules.knowledge.schemas import (
     KbDocumentDetail,
     KbDocumentItem,
     KbDocumentPage,
+    KbSearchItem,
+    KbSearchPage,
     PolicyInfo,
     TopicItem,
 )
+from app.modules.knowledge.search import SearchQueryError, build_snippet, clean_query, query_tokens
 
 # 北京时间固定 UTC+8，无夏令时；不依赖 Windows 上的 IANA 时区数据库。
 CHINA_TZ = timezone(timedelta(hours=8), name="Asia/Shanghai")
+SEARCH_MAX_RESULTS = 20
 
 
 def current_business_date() -> date:
@@ -64,9 +76,31 @@ class KnowledgeService:
         self,
         repository: KnowledgeRepository,
         today_provider: Callable[[], date] = current_business_date,
+        file_root_provider: Callable[[], str] | None = None,
     ) -> None:
         self._repository = repository
         self._today_provider = today_provider
+        self._file_root_provider = file_root_provider
+
+    def _file_root(self) -> str:
+        if self._file_root_provider is not None:
+            return self._file_root_provider()
+        from app.core.config import get_settings
+
+        return get_settings().file_root
+
+    async def _visible_detail_row(self, document_id: str) -> DocumentDetailRow:
+        today = self._today_provider()
+        try:
+            row = await self._repository.get_visible_document_detail(
+                document_id=int(document_id), today=today
+            )
+        except KnowledgeStoreUnavailable as exc:
+            raise _unavailable_error() from exc
+        if row is None:
+            # 防探测：草稿/未发布候选/停用/已删/过期/解析未就绪统一返回 404。
+            raise AppError(404, "NOT_FOUND", "文档不存在或当前不可查看")
+        return row
 
     async def list_departments(self) -> list[DepartmentItem]:
         try:
@@ -109,16 +143,7 @@ class KnowledgeService:
         )
 
     async def get_document_detail(self, document_id: str) -> KbDocumentDetail:
-        today = self._today_provider()
-        try:
-            row = await self._repository.get_visible_document_detail(
-                document_id=int(document_id), today=today
-            )
-        except KnowledgeStoreUnavailable as exc:
-            raise _unavailable_error() from exc
-        if row is None:
-            # 防探测：草稿/未发布候选/停用/已删/过期/解析未就绪统一返回 404。
-            raise AppError(404, "NOT_FOUND", "文档不存在或当前不可查看")
+        row = await self._visible_detail_row(document_id)
         preview_available = bool(row.preview_path) or (
             row.file_type == "pdf" and bool(row.storage_path)
         )
@@ -152,4 +177,91 @@ class KnowledgeService:
             updated_at=row.updated_at,
             source=row.source_url,
             file_type=row.file_type,
+        )
+
+    async def open_document_preview(
+        self, document_id: str, version_no: int | None = None
+    ) -> OpenPreview:
+        """API-029：解析当前可见线上版本的 PDF 预览并打开受控文件。"""
+
+        row = await self._visible_detail_row(document_id)
+        if version_no is not None and version_no != row.version_no:
+            raise AppError(
+                409,
+                "VERSION_CHANGED",
+                "文档版本已变化，请刷新后查看当前版本",
+                {"currentVersion": str(row.version_no)},
+            )
+        try:
+            relative_path = choose_preview_relative_path(
+                file_type=row.file_type,
+                storage_path=row.storage_path,
+                preview_path=row.preview_path,
+            )
+            return open_preview_file(
+                file_root=self._file_root(),
+                relative_path=relative_path,
+                version_no=row.version_no,
+            )
+        except PreviewUnavailableError as exc:
+            raise AppError(409, "PREVIEW_UNAVAILABLE", "该文档暂无可用的 PDF 预览") from exc
+        except PreviewStorageError as exc:
+            raise _unavailable_error() from exc
+
+    async def search_documents(
+        self,
+        *,
+        q: str,
+        dept_id: str | None,
+        topic_id: str | None,
+        page: int,
+        page_size: int,
+    ) -> KbSearchPage:
+        """API-031：清理关键词、按当前可见文档全文检索并生成安全片段与高亮区间。"""
+
+        try:
+            cleaned = clean_query(q)
+        except SearchQueryError as exc:
+            raise AppError(
+                422,
+                "VALIDATION_ERROR",
+                "请求参数校验失败",
+                [{"loc": ["query", "q"], "msg": str(exc), "type": "value_error"}],
+            ) from exc
+        tokens = query_tokens(cleaned)
+        if not tokens:
+            return KbSearchPage(items=[], page=page, page_size=page_size, total=0)
+        today = self._today_provider()
+        try:
+            rows, total = await self._repository.search_visible_chunks(
+                tokens=tokens,
+                dept_id=int(dept_id) if dept_id is not None else None,
+                topic_id=int(topic_id) if topic_id is not None else None,
+                page=page,
+                page_size=page_size,
+                today=today,
+                max_results=SEARCH_MAX_RESULTS,
+            )
+        except KnowledgeStoreUnavailable as exc:
+            raise _unavailable_error() from exc
+        items: list[KbSearchItem] = []
+        for row in rows:
+            snippet = build_snippet(row.content, cleaned, tokens)
+            items.append(
+                KbSearchItem(
+                    document_id=str(row.document_id),
+                    title=row.title,
+                    chunk_id=str(row.chunk_id),
+                    section=row.section,
+                    page_start=row.page_no,
+                    page_end=row.page_end,
+                    snippet=snippet.snippet,
+                    highlights=[[start, end] for start, end in snippet.highlights],
+                )
+            )
+        return KbSearchPage(
+            items=items,
+            page=page,
+            page_size=page_size,
+            total=total,
         )

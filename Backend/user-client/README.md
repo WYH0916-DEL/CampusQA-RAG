@@ -4,8 +4,7 @@ CampusQA-RAG 用户端 FastAPI 服务，提供 `/api/v1` 前缀下的用户端�
 
 ## 当前状态
 
-- 已登记 31 个用户端契约接口，其中 **19 项已按 8.4 解除 TODO 标为 `已实现`、12 项保持 `TODO`**（4 项仓储 API-025～028、4 项挂载保留 API-010/014/023/024、4 项受保护 501 API-021/029～031，详见 `docs/Api/api-todo.csv`）。当前最新主干运行态（已合入 #30 的 API-011 与 #31 的 API-023/024）：用户端已挂载 23 项非仓储实现 + 4 项真实 PG 仓储可查询（仅未配置/连接失败 503、不可见 404）+ 4 项受保护 501 = 31，全库运行态 **`57+4+23=84`**（用户挂载 23＋管理挂载 34＝57，仓储 4，用户 501 4＋管理 501 19＝23），公开直接 501 已清零。本合并树隔离 PG16 真库实测（`CAMPUSQA_REQUIRE_DB_TESTS=1`、运行角色 `campusqa_app`、4 套隔离测试库）：用户端 **595 passed / 0 skipped**、管理端 **193 passed / 0 skipped**、平台 **113 passed / 0 skipped**，迁移链单 head 为 `0010_notifications`，`generate_contracts.py --check` 与 `check_docs_consistency.py` 均通过。
-- 用户端本分支与 #28 功能要点：API-011（本分支 `feat/chat-cancel-recovery`）为两段短事务取消（保留已生成片段与非破坏 CAS、不调用模型 provider），前端新增 `chatRecovery.ts` 断流/取消恢复轮询；API-012/013（#28 `app/modules/questions/`）为热榜 Top10 与主题/历史推荐（不足用启用标准问补足，不返回用户原话）；API-062～064（#28）为标准问分页、幂等新建与 `If-Match` 乐观锁修改。下方为历史 PR 快照对照。
+- 已登记 31 个用户端契约接口，其中 **19 项已按 8.4 解除 `TODO` 标为 `已实现`、12 项保持 `TODO`**（12 项 `TODO`＝4 项 PG 仓储 `API-025～028` + 6 项已挂载仍 `TODO`（`API-010/014/023/024/029/031`）+ 2 项受保护 501（`API-021、API-030`），`19+12=31`；用户端非仓储挂载共 25 项含 19 项 `已实现`）。测试证据以合并后实跑记录为准。
 - 用户端增量要点：API-011（#30）为两段短事务取消与非破坏 CAS、前端 `chatRecovery.ts` 断流/取消恢复轮询；API-012/013（#28）为热榜 Top10 与主题/历史推荐；API-023/024（#31，已合入主干）为站内通知查询（`unreadOnly`）与首次已读保留（ProfileView 按 `summary`/`readAt` 渲染并定位本人纠错，仍保留 TODO）。
 - `/livez` 仅检查进程存活；`GET /api/v1/health`（API-001）在 PR #6 已实现真实就绪探测：校验 `JWT_SECRET` 非空并读取认证相关表，就绪返回 200 `{"status":"ok"}`，依赖未就绪返回 503 `{"status":"unavailable"}`，不泄露密钥、地址或堆栈。CSV 已按 8.4 解除 `TODO`（收口 PR #35），勿将 `/livez` 当作就绪探针。
 - 认证接口已接入 PostgreSQL：密码校验使用共享包 `campusqa_platform.passwords`（Argon2id 带盐哈希与等时占位校验），登录态/锁定/撤销使用 `campusqa_platform.auth` 与 `login_sessions`；用户端 `app/core/security.py` 只做令牌校验与错误映射，不承载密码散列实现。

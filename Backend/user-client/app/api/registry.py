@@ -473,7 +473,14 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G4',
   'owner': '曾谞炫',
   'status': 'TODO',
-  'notes': ''},
+  'notes': '分支 feat/g3b-kb-pdf-preview 已挂载真实路由（本分支增量，CSV 仍 TODO）：鉴权读取当前可见线上版本的 PDF 预览流；优先 preview_path，原生 '
+           'PDF 缺预览件时回退 storage_path，DOCX/PPTX 无预览 PDF 返回 409 PREVIEW_UNAVAILABLE；支持单段 bytes Range（206/416 + '
+           'Content-Range）与 versionNo 版本校验（409 '
+           'VERSION_CHANGED）；受控文件卷解析并拒绝绝对路径/盘符/UNC/../NUL/越界符号链接，流式分块读取且不泄露路径；Cache-Control private no-store '
+           '与 nosniff；无文件卷或不可访问 503；不可见/未就绪统一 '
+           '404。证据：Backend/user-client/tests/test_kb_document_preview.py、Frontend/src/api/__tests__/preview.spec.ts、Frontend/src/components/__tests__/PdfPreview.spec.ts、Frontend/src/views/__tests__/DocumentReaderPdf.spec.ts '
+           '与 docs/API-029-PDF预览实施记录.md；合并 #31 后离线用户端 585 passed/74 skipped、管理端 159 passed/34 skipped、前端 26 '
+           'files/164 passed；隔离 PG 未在本机复跑（DGLZR 已对合并前 head 103d60c 复核 628 passed/0 skipped，新 head 待复审）'},
  {'id': 'API-030',
   'group': '知识库只读',
   'method': 'GET',
@@ -495,4 +502,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G4',
   'owner': '曾谞炫',
   'status': 'TODO',
-  'notes': ''})
+  'notes': '分支 feat/g4b-kb-search 已挂载真实实现（本分支增量，CSV 仍 TODO）：鉴权全文检索当前可见已发布有效文档知识块；q 清洗后 2～100 字，可叠加 '
+           'deptId/topicId/page/pageSize；复用中文二元切分 search_vector 与 ts_rank_cd 相关度排序并按 chunkId '
+           '稳定排序；仅查当前发布版本未软删块并按今日过滤有效期；结果总数上限 20、pageSize 1～20；返回 '
+           'documentId/title/chunkId/section/pageStart/pageEnd/snippet/highlights（片段内码点左闭右开区间且纯文本不返回 '
+           'HTML）；未登录 401、非法参数 422、存储不可用 503。证据 tests/test_kb_search.py；离线用户端 608 passed/74 skipped；隔离 PG '
+           '未在本机复跑；前端交互分支 feat/g4b-kb-search-ui 实现 KbView 全文检索表单/结果/码点安全高亮/筛选分页/迟到响应防护/空态与去智能咨询（证据 '
+           'KbViewSearch.spec.ts 与 highlight.spec.ts；前端全量 29 files/172 passed；CSV 仍 TODO）'})
