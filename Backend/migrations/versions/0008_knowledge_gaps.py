@@ -2,8 +2,8 @@
 
 from alembic import op
 
-revision = "0007_knowledge_gaps"
-down_revision = "0006_feedbacks_quality"
+revision = "0008_knowledge_gaps"
+down_revision = "0007_favorites"
 branch_labels = None
 depends_on = None
 
