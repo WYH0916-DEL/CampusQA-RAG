@@ -182,7 +182,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'outcome/errorCode、DUPLICATE_REQUEST 查原轮），ChatView.vue 接入取消收敛/提前 EOF/传输异常恢复与手动刷新状态按钮，绝不自动重发模型 '
            'POST；测试文件 tests/test_chat_cancel_contract.py（纯单测）、tests/test_chat_cancel_postgres.py（真实 PG）与前端 '
            'chatRecovery.spec.ts、ChatView.spec.ts；另修复 test_chat_ask_postgres 主题字典清理与主干 '
-           'FavoritesAndButton.spec 的 3 处 oxlint 告警；实测数字由独立测试模型执行后回填：【待测试模型回填实测数字】'},
+           'FavoritesAndButton.spec 的 3 处 oxlint 告警；实测数字由独立测试模型执行后回填：2026-12-24 独立测试模型在提交 73bc6f9 复测：用户端无库全量 '
+           '416 passed/61 skipped （61 条均为缺 A08_USER 测试库 DSN 的预期跳过）、独立 PG16 以 campusqa_app 运行 '
+           'CAMPUSQA_REQUIRE_DB_TESTS=1 全量 477 passed/0 skipped/0 failed（含 API-011 新增 14 项纯单测、14 项真实 PG '
+           '测试），用户端与管理端 Ruff 0 错误，管理端无库 74 passed/29 skipped/0 failed；前端 Node 24 Vitest 17 files/113 '
+           'passed（含 chatRecovery 10 项、ChatView 6 项，guards.spec.ts 全量并行 360ms），vue-tsc/oxlint/eslint/build '
+           '全过；独立 PG16 容器 campusqa-cancel-verify 端口 55497、库 test_cancel_chat、迁移 0007_favorites。'},
  {'id': 'API-012',
   'group': '推荐、反馈与收藏',
   'method': 'GET',
