@@ -2,11 +2,11 @@
 
 基于大语言模型与检索增强生成（RAG）的校园智能咨询系统。仓库包含 Vue 3 双端前端、FastAPI 用户端/管理端 API 脚手架，以及企业级软件开发基线文档。
 
-> **当前状态（2026-12-24，主干已合入至 PR #30 `fec5dc4`，另已完成 31 项接口台账收口签署）**：界面、认证/健康探针、模型路由、API-005～020（含会话、SSE 发问、取消、热榜推荐、个人资料与纠错）及 API-022 已挂载真实实现，API-025～028 已接真实 PostgreSQL 仓储；按基线 8.4 复核签署口径，31 项接口已解除 TODO 标为 `已实现`（19 用户＋12 管理），其余 53 项保持 `TODO`，G3-B 与 G3-A 任务状态为 `进行中`，G4-D 为 `进行中`（详见 `docs/Api/delivery-plan.csv`）。
+> **当前状态（2026-12-24，主干已合入至 PR #31 `5420993`（含 #30、#33），并完成 31 项接口台账收口签署）**：界面、认证/健康探针、模型路由、API-005～020（含会话、SSE 发问、取消、热榜推荐、个人资料与纠错）及 API-022～024（含已合入 PR #31 的站内通知查询与已读）已挂载真实实现，API-025～028 已接真实 PostgreSQL 仓储；按基线 8.4 复核签署口径，31 项接口已解除 TODO 标为 `已实现`（19 用户＋12 管理），其余 53 项保持 `TODO`，G3-B 与 G3-A 任务状态为 `进行中`，G4-D 为 `进行中`（详见 `docs/Api/delivery-plan.csv`）。
 >
-> - **运行态与实测口径**：当前合并后运行态为 **`55+4+25=84`**（55 项已挂载真实实现＝用户 21＋管理 34，API-025～028 4 项 PG 仓储，25 项受保护 501＝用户 6＋管理 19，公开直接 501 清零）。本合并树隔离 PG16 真库（`CAMPUSQA_REQUIRE_DB_TESTS=1`、0 skipped）实测：用户端 **564 passed**、管理端 **193 passed**、平台 **109 passed**，三端 Ruff 通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链往返通过且单 head 为 `0009_standard_questions`；`generate_contracts.py --check` 与 `check_docs_consistency.py` 均通过。
+> - **运行态与实测口径**：当前合并后运行态为 **`57+4+23=84`**（55 项已挂载真实实现＝用户 21＋管理 34，API-025～028 4 项 PG 仓储，25 项受保护 501＝用户 6＋管理 19，公开直接 501 清零）。本合并树隔离 PG16 真库（`CAMPUSQA_REQUIRE_DB_TESTS=1`、0 skipped）实测：用户端 **595 passed**、管理端 **193 passed**、平台 **113 passed**，三端 Ruff 通过；前端 Vitest 与 `vue-tsc --build` 在各合入 PR 实测通过（#31 记录 23 files / 152 passed）；迁移链往返通过且单 head 为 `0010_notifications`；`generate_contracts.py --check` 与 `check_docs_consistency.py` 均通过。
 > - 前端用户端、管理端页面和交互已可运行；示意数据仅限开发预览，**不代表真实校园政策**。历史分支合并快照保留于各实施记录（如 [G3-B 实施记录](docs/G3-B-标准问与推荐实施记录.md)），不作为当前合并树运行态口径。
-> - 真实 BGE-M3/重排、正式语料、FAQ 联动与 200 题正式问答验收仍未闭环；API-011/012/013/023/024 等新增实现待合并主干并完成负责人、复核人签署后方可解除 `TODO`。
+> - 真实 BGE-M3/重排、正式语料、FAQ 联动与 200 题正式问答验收仍未闭环；API-011（PR #30）、API-012/013（PR #28）已合入主干并在本批解除 `TODO`；API-023/024 已随 PR #31 合入主干但因触发源 API-056 未挂载仍保留 `TODO`，API-030 待 PR #32 合入与复核签署。
 
 ## 文档导航
 
@@ -92,7 +92,7 @@ VITE_API_BASE_URL=/api/v1
 VITE_SCAFFOLD_PREVIEW=true
 ```
 
-`VITE_SCAFFOLD_PREVIEW=true` 仅在 Vite 开发模式下生效；生产构建永远不显示预览入口，也不能用它绕过鉴权。该开关为 `false` 时，登录调用已挂载的真实 API-002（CSV 按 8.4 待复核签署回填）：需先按 [平台说明](Backend/platform/README.md) 与 [用户端说明](Backend/user-client/README.md) 配置数据库、执行迁移和种子后才能使用预置账号登录。
+`VITE_SCAFFOLD_PREVIEW=true` 仅在 Vite 开发模式下生效；生产构建永远不显示预览入口，也不能用它绕过鉴权。该开关为 `false` 时，登录调用已挂载的真实 API-002（CSV 已按 8.4 解除 TODO（收口 PR #35））：需先按 [平台说明](Backend/platform/README.md) 与 [用户端说明](Backend/user-client/README.md) 配置数据库、执行迁移和种子后才能使用预置账号登录。
 
 ### 5. 启动服务
 
@@ -119,12 +119,12 @@ Vite 开发代理会将 `/api/v1/admin/*` 转发到管理端 `8002`，其余 `/a
 | 地址 | 说明 |
 |---|---|
 | <http://localhost:5173> | 前端入口。登录页点击“学生预览”或“管理员预览”进入 |
-| <http://127.0.0.1:8001/docs> | 用户端 Swagger UI（31 个 TODO 接口） |
-| <http://127.0.0.1:8002/docs> | 管理端 Swagger UI（53 个 TODO 接口） |
+| <http://127.0.0.1:8001/docs> | 用户端 Swagger UI（19 个已实现 + 12 个 TODO 接口） |
+| <http://127.0.0.1:8002/docs> | 管理端 Swagger UI（12 个已实现 + 41 个 TODO 接口） |
 | <http://127.0.0.1:8001/livez> | 用户端进程存活探针，返回 `{"status":"alive","service":"user-client"}` |
 | <http://127.0.0.1:8002/livez> | 管理端进程存活探针，返回 `{"status":"alive","service":"ctr-client"}` |
 
-> `/livez` 只检查进程存活；契约中的 `/api/v1/health`（API-001）代码已挂载真实就绪探测（校验 JWT 配置并检查认证表可读；200 `ok` / 503 `unavailable`），CSV 按 8.4 在复核签署前保持 `TODO`，与前者不同。
+> `/livez` 只检查进程存活；契约中的 `/api/v1/health`（API-001）代码已挂载真实就绪探测（校验 JWT 配置并检查认证表可读；200 `ok` / 503 `unavailable`），CSV 已按 8.4 由收口 PR #35 复核签署解除 `TODO`（复核人梁展榕，以本 PR Approve 生效），与前者不同。
 
 可用 HTTP 客户端快速确认服务已启动：
 
@@ -226,7 +226,7 @@ uv run --locked pytest
 ## 常见问题
 
 **点击登录后提示“登录接口尚未实现（TODO · API-002）”？**
-代码已挂载真实登录（CSV 按 8.4 待复核签署回填）：需启动用户端 API、准备数据库并执行迁移与种子；未就绪返回 503，凭据错误返回 401。仅做界面预览时请确认 `Frontend/.env.local` 中 `VITE_SCAFFOLD_PREVIEW=true`，重启 `pnpm dev` 后从登录页的预览入口进入。
+代码已挂载真实登录（CSV 已按 8.4 解除 TODO（收口 PR #35））：需启动用户端 API、准备数据库并执行迁移与种子；未就绪返回 503，凭据错误返回 401。仅做界面预览时请确认 `Frontend/.env.local` 中 `VITE_SCAFFOLD_PREVIEW=true`，重启 `pnpm dev` 后从登录页的预览入口进入。
 
 **登录页没有出现预览按钮？**
 确认修改的是 `Frontend/.env.local`（不是 `.env.example`），开关值为 `true`，并且通过 `pnpm dev` 启动。生产构建不会启用预览。
@@ -235,7 +235,7 @@ uv run --locked pytest
 预览会话与页面操作只保存在内存或当前页面，属于有意设计，不会写入真实服务。
 
 **Swagger 中的业务接口返回 401 或 501？**
-已登记 84 个契约接口（用户端 31、管理端 53），CSV 当前 **31 项 `已实现`、53 项 `TODO`**。当前运行态基于最新主干（已合入至 PR #30，merge commit `fec5dc4`）：**31 项已按基线 8.4 复核签署解除 TODO**（用户端 19 项：API-001～009、API-011～013、API-015～020、API-022；管理端 12 项：API-048、API-051、API-053、API-057～064、API-079），**其余 53 项保持 TODO**（常规挂载未解除 24 项、API-025～028 仓储 4 项、受保护 501 25 项；24+4+25=53，全局 `31+53=84` 闭合，运行态 `55+4+25=84` 不变且公开直接 501 已清零）。接口级解除不代表任务阶段门禁通过（收口 PR #35）。 合并树真库全量实测见本分支最新复跑记录：用户端 **564 passed / 0 skipped / 0 failed**、管理端 **193 passed / 0 skipped / 0 failed**、平台 **109 passed / 0 skipped / 0 failed**（0 skipped 为真实非跳过），三端 Ruff 全部通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链 `upgrade head → downgrade 0008_knowledge_gaps → upgrade head` 往返通过且 `alembic heads` 单 head 为 `0009_standard_questions`。
+已登记 84 个契约接口（用户端 31、管理端 53），CSV 当前 **31 项 `已实现`、53 项 `TODO`**。当前运行态基于最新主干（已合入至 PR #31（merge commit `5420993`）与 PR #33（merge commit `35130c6`））：**31 项已按基线 8.4 复核签署解除 TODO**（用户端 19 项：API-001～009、API-011～013、API-015～020、API-022；管理端 12 项：API-048、API-051、API-053、API-057～064、API-079），**其余 53 项保持 TODO**（常规挂载未解除 26 项（用户 4＝API-010、014、023、024，管理 22）、API-025～028 仓储 4 项、受保护 501 共 23 项；26+4+23=53，全局 `31+53=84` 闭合，运行态 `57+4+23=84`且公开直接 501 已清零）。接口级解除不代表任务阶段门禁通过（收口 PR #35）。 合并树真库全量实测见本分支最新复跑记录：用户端 **595 passed / 0 skipped / 0 failed**、管理端 **193 passed / 0 skipped / 0 failed**、平台 **113 passed / 0 skipped / 0 failed**（0 skipped 为真实非跳过），三端 Ruff 全部通过；前端 Vitest 与 `vue-tsc --build` 在各合入 PR 实测通过（#31 记录 23 files / 152 passed）；迁移链 `upgrade head → downgrade 0009_standard_questions → upgrade head` 往返通过且 `alembic heads` 单 head 为 `0010_notifications`。
 
 **端口被占用或页面访问异常？**
 确保 5173、8001、8002 未被占用，并按“启动服务”一节同时启动三个进程；前端开发代理依赖两个后端分别运行在 8001 与 8002。

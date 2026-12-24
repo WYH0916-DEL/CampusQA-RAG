@@ -16,10 +16,11 @@ import { notifyApiError } from '@/utils/feedback'
 
 interface NotificationItem {
   id: string
-  title: string
-  body: string
+  kind: 'correction_result'
+  correctionId: string | null
+  summary: string
   createdAt: string
-  read: boolean
+  readAt: string | null
 }
 
 type ProfileIdentity = 'undergraduate' | 'graduate' | 'staff' | 'unset'
@@ -65,6 +66,9 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const saving = ref(false)
 const uploading = ref(false)
 const markBusyId = ref<string | null>(null)
+const unreadOnly = ref(false)
+const highlightedCorrectionId = ref<string | null>(null)
+const locateHint = ref('')
 
 const previewCorrections: CorrectionRecord[] = [
   {
@@ -79,10 +83,11 @@ const previewCorrections: CorrectionRecord[] = [
 const previewNotifications: NotificationItem[] = [
   {
     id: 'note-preview-01',
-    title: '你的纠错已进入审核',
-    body: '示例通知：你提交的补充依据已受理，处理结果会在这里通知你。',
+    kind: 'correction_result',
+    correctionId: 'corr-preview-01',
+    summary: '示例通知：你提交的补充依据已受理，处理结果会在这里通知你。',
     createdAt: '2026-12-20 14:22',
-    read: false,
+    readAt: null,
   },
 ]
 
@@ -107,7 +112,7 @@ const { state, data, reload } = profileData
 
 const correctionsData = useApiData<CorrectionRecord[]>(async () => {
   if (auth.isPreview) return previewCorrections
-  const rawItems = extractItems<Record<string, unknown>>(await apiGet('/profile/corrections'))
+  const rawItems = extractItems<Record<string, unknown>>(await apiGet('/profile/corrections?page=1&pageSize=100'))
   return rawItems.map((item) => {
     const statusRaw = typeof item.status === 'string' ? item.status : 'pending'
     return {
@@ -122,14 +127,20 @@ const correctionsData = useApiData<CorrectionRecord[]>(async () => {
 })
 
 const notificationsData = useApiData<NotificationItem[]>(async () => {
-  if (auth.isPreview) return previewNotifications.map((item) => ({ ...item }))
-  const items = extractItems<Record<string, unknown>>(await apiGet('/notifications'))
+  if (auth.isPreview) {
+    return previewNotifications
+      .filter((item) => !unreadOnly.value || item.readAt === null)
+      .map((item) => ({ ...item }))
+  }
+  const query = unreadOnly.value ? 'unreadOnly=true&' : ''
+  const items = extractItems<Record<string, unknown>>(await apiGet(`/notifications?${query}page=1&pageSize=100`))
   return items.map((item) => ({
     id: String(item.id ?? ''),
-    title: String(item.title ?? '通知'),
-    body: String(item.content ?? item.body ?? ''),
-    createdAt: String(item.createdAt ?? ''),
-    read: Boolean(item.read ?? item.isRead),
+    kind: 'correction_result' as const,
+    correctionId: item.correctionId !== null && item.correctionId !== undefined ? String(item.correctionId) : null,
+    summary: typeof item.summary === 'string' ? item.summary : '',
+    createdAt: formatMinute(String(item.createdAt ?? '')),
+    readAt: typeof item.readAt === 'string' && item.readAt ? item.readAt : null,
   }))
 })
 
@@ -246,18 +257,44 @@ async function onAvatarChange(event: Event): Promise<void> {
   }
 }
 
+function setUnreadFilter(value: boolean): void {
+  if (unreadOnly.value === value) return
+  unreadOnly.value = value
+  void notificationsData.reload()
+}
+
+function focusNotification(item: NotificationItem): void {
+  highlightedCorrectionId.value = item.correctionId
+  if (!item.correctionId) {
+    locateHint.value = '关联纠错已到期清理或暂不可定位，通知摘要已保留在上方。'
+    return
+  }
+  const target = (correctionsData.data.value ?? []).find((row) => row.id === item.correctionId)
+  if (!target) {
+    locateHint.value = '对应纠错不在当前已加载列表中，请在下方“我的纠错记录”核对处理状态。'
+    return
+  }
+  locateHint.value = `已定位本人对应纠错（#${target.id}）的处理结果，未跳至管理端。`
+  const el = document.getElementById(`correction-${item.correctionId}`)
+  el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+}
+
 async function markRead(item: NotificationItem): Promise<void> {
-  if (item.read || markBusyId.value) return
+  if (item.readAt !== null || markBusyId.value !== null) return
   if (auth.isPreview) {
-    item.read = true
+    item.readAt = '2026-12-20T14:30:00+08:00'
     notificationsData.data.value = [...(notificationsData.data.value ?? [])]
     ElMessage.success('已在本地预览中标记为已读')
     return
   }
   markBusyId.value = item.id
   try {
-    await apiPatch(`/notifications/${item.id}`)
-    item.read = true
+    const updated = await apiPatch<Record<string, unknown>>(`/notifications/${item.id}`, { read: true })
+    item.readAt = typeof updated?.readAt === 'string' && updated.readAt ? updated.readAt : item.createdAt
+    notificationsData.data.value = [...(notificationsData.data.value ?? [])]
+    if (unreadOnly.value) {
+      await notificationsData.reload()
+    }
   } catch (error) {
     notifyApiError(error, '标记通知已读')
   } finally {
@@ -376,10 +413,14 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
                 <h2>站内通知</h2>
               </div>
               <StatusChip
-                v-if="notificationsData.data.value?.some((item) => !item.read)"
-                :label="`${notificationsData.data.value?.filter((item) => !item.read).length} 条未读`"
+                v-if="notificationsData.data.value?.some((item) => item.readAt === null)"
+                :label="`${notificationsData.data.value?.filter((item) => item.readAt === null).length} 条未读`"
                 tone="gold"
               />
+            </div>
+            <div class="filter-tabs" role="group" aria-label="通知筛选">
+              <button type="button" class="filter-tab" :class="{ 'is-active': !unreadOnly }" :aria-pressed="!unreadOnly" @click="setUnreadFilter(false)">全部</button>
+              <button type="button" class="filter-tab" :class="{ 'is-active': unreadOnly }" :aria-pressed="unreadOnly" @click="setUnreadFilter(true)">仅看未读</button>
             </div>
             <ApiState
               :state="notificationsData.state"
@@ -388,15 +429,17 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
               @retry="notificationsData.reload"
             >
               <ul v-if="notificationsData.data.value?.length" class="record-list">
-                <li v-for="item in notificationsData.data.value" :key="item.id" class="notification-item" :class="{ 'is-unread': !item.read }">
+                <li v-for="item in notificationsData.data.value" :key="item.id" class="notification-item" :class="{ 'is-unread': item.readAt === null }">
                   <span class="notification-dot"></span>
                   <div class="notification-copy">
-                    <strong>{{ item.title }}</strong>
-                    <p>{{ item.body }}</p>
-                    <time>{{ item.createdAt }}</time>
+                    <button type="button" class="notification-open" :data-test="`open-notification-${item.id}`" @click="focusNotification(item)">
+                      <strong>{{ item.summary }}</strong>
+                      <p v-if="item.correctionId" class="notification-locate-note">纠错处理结果 · 点击定位下方对应记录</p>
+                      <time>{{ item.createdAt }}</time>
+                    </button>
                   </div>
-                  <button v-if="!item.read" type="button" class="text-button" :disabled="markBusyId === item.id" @click="markRead(item)">
-                    标为已读
+                  <button v-if="item.readAt === null" type="button" class="text-button mark-read-btn" :disabled="markBusyId !== null" @click="markRead(item)">
+                    {{ markBusyId === item.id ? '标记中…' : '标为已读' }}
                   </button>
                 </li>
               </ul>
@@ -420,8 +463,15 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
               hint="纠错记录接口尚未接入。"
               @retry="correctionsData.reload"
             >
+              <p v-if="locateHint" class="locate-hint" role="status">{{ locateHint }}</p>
               <ul v-if="correctionsData.data.value?.length" class="record-list">
-                <li v-for="item in correctionsData.data.value" :key="item.id" class="correction-item">
+                <li
+                  v-for="item in correctionsData.data.value"
+                  :id="`correction-${item.id}`"
+                  :key="item.id"
+                  class="correction-item"
+                  :class="{ 'is-highlighted': highlightedCorrectionId === item.id }"
+                >
                   <div class="correction-head">
                     <StatusChip :label="item.messageId ? `关联消息 #${item.messageId}` : '纠错记录'" tone="neutral" />
                     <StatusChip :label="item.statusLabel" :tone="correctionTone(item.statusLabel)" />
@@ -715,11 +765,62 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
   min-width: 0;
 }
 
-.notification-copy strong {
+.notification-open {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.filter-tabs {
+  display: inline-flex;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+  padding: 0.15rem;
+  border-radius: 999px;
+  background: #f4efe6;
+}
+
+.filter-tab {
+  padding: 0.2rem 0.65rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.filter-tab.is-active {
+  background: #fff;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.notification-open strong {
   display: block;
   color: var(--ink);
   font-size: 0.77rem;
   font-weight: 600;
+}
+
+.notification-locate-note {
+  font-size: 0.68rem;
+}
+
+.locate-hint {
+  margin: 0.2rem 0 0.4rem;
+  color: var(--ink-soft);
+  font-size: 0.74rem;
+}
+
+.correction-item.is-highlighted {
+  padding: 0.7rem;
+  border: 1px solid var(--gold);
+  border-radius: 0.65rem;
+  background: rgb(176 138 74 / 8%);
 }
 
 .notification-copy p {
