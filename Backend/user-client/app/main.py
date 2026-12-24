@@ -71,7 +71,7 @@ def create_app() -> FastAPI:
             "openapi": "/openapi.json",
             "liveness": "/livez",
             "note": (
-                "认证、就绪接口与模型路由管理已接入；API-025～027 知识库只读接口已接真实仓储；"
+                "认证与就绪接口已接入；API-025～027 知识库只读接口已接真实仓储；"
                 "其余业务接口为 TODO。"
             ),
         }

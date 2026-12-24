@@ -4,7 +4,7 @@ CampusQA-RAG 用户端 FastAPI 服务，提供 `/api/v1` 前缀下的用户端�
 
 ## 当前状态
 
-- 已登记 31 个用户端契约接口，**全部保持 `TODO`**。主干当前运行态（PR #9～#12 已合入，含 G1-D DTO 与 G3-C 反馈接口挂载）：API-001～004 已挂载真实现（PR #6 已合入主干，`/health` 就绪探针、登录、退出、`/auth/me`，CSV 待复核签署回填）；API-025 `GET /api/v1/kb/departments`、API-027 `GET /api/v1/kb/documents` 已由 G2-C 接入真实 PostgreSQL 仓储（`PostgresKnowledgeRepository`，只读 `departments/topics/documents/document_versions`，按发布指针 `current_version` 返回已发布/ready/有块/有效期覆盖当天的文档，支持 deptId/topicId 交集、排序与分页），**仅未配置 `DATABASE_URL` 或数据库连接失败时返回 `503 UNAVAILABLE`**，当前可实际查询且保持 TODO；其余 24 项为受保护 501 TODO（鉴权通过后返回 `501 NOT_IMPLEMENTED`）。全库口径：27 项已挂载真实现仍 TODO（API-001～004、014、032～047、049～050、075～078）+ API-025/027 真实仓储可查询仍 TODO（2 项）+ 55 项受保护 501 TODO（用户端 24 + 管理端 31），公开直接 501 已清零；CSV 84 项全部 TODO，G2-C 仍进行中、未复核签字。历史 PR #6 隔离实测与 G2-C 本轮待回填测试数见 [G1-C 验收记录](../../docs/G1-C-验收记录.md) 与 [G2-C 实施记录](../../docs/G2-C-入库与发布实施记录.md)。
+- 已登记 31 个用户端契约接口，**全部保持 `TODO`**。主干当前运行态（PR #9～#12 已合入，含 G1-D DTO 与 G3-C 反馈接口挂载）：API-001～004 已挂载真实现（PR #6 已合入主干，`/health` 就绪探针、登录、退出、`/auth/me`，CSV 待复核签署回填）；API-025 `GET /api/v1/kb/departments`、API-026 `GET /api/v1/kb/topics`（G3-B / PR #16 主题选项，仅启用项按 sortOrder 与 id 升序）与 API-027 `GET /api/v1/kb/documents` 已由 G2-C / PR #16 接入真实 PostgreSQL 仓储（`PostgresKnowledgeRepository`，只读 `departments/topics/documents/document_versions`，按发布指针 `current_version` 返回已发布/ready/有块/有效期覆盖当天的文档，支持 deptId/topicId 交集、排序与分页），**仅未配置 `DATABASE_URL` 或数据库连接失败时返回 `503 UNAVAILABLE`**，当前可实际查询且保持 TODO；其余 23 项为受保护 501 TODO（鉴权通过后返回 `501 NOT_IMPLEMENTED`）。全库口径：27 项已挂载真实现仍 TODO（API-001～004、014、032～047、049～050、075～078）+ API-025～027 真实仓储可查询仍 TODO（3 项）+ 54 项受保护 501 TODO（用户端 23 + 管理端 31），公开直接 501 已清零；CSV 84 项全部 TODO，G2-C 仍进行中、未复核签字。历史 PR #6 隔离实测与 G2-C 本轮待回填测试数见 [G1-C 验收记录](../../docs/G1-C-验收记录.md) 与 [G2-C 实施记录](../../docs/G2-C-入库与发布实施记录.md)。
 - `/livez` 仅检查进程存活；`GET /api/v1/health`（API-001）在 PR #6 已实现真实就绪探测：校验 `JWT_SECRET` 非空并读取认证相关表，就绪返回 200 `{"status":"ok"}`，依赖未就绪返回 503 `{"status":"unavailable"}`，不泄露密钥、地址或堆栈。CSV 按 8.4 保持 `TODO`，勿将 `/livez` 当作就绪探针。
 - 认证接口已接入 PostgreSQL：密码校验使用共享包 `campusqa_platform.passwords`（Argon2id 带盐哈希与等时占位校验），登录态/锁定/撤销使用 `campusqa_platform.auth` 与 `login_sessions`；用户端 `app/core/security.py` 只做令牌校验与错误映射，不承载密码散列实现。
 - 环境变量与模型密钥边界（D-22）：`Settings` 继承 `ModelRouteKeySettings`，统一声明并严格校验 `CAMPUSQA_MODEL_ROUTE_KEYS`；`apiKeyRef` 仅允许 `LLM_*` 或显式允许的 `DEEPSEEK_API_KEY`/`AGNES_API_KEY`，`JWT_SECRET`/`DATABASE_URL`/`CAMPUSQA_*`/`A08_*` 等硬黑名单绝不读取。密钥读取源由 `Settings` 统一合并 `.env` 与进程环境并以 `SecretStr` 保存，保存、启用探测、`/test` 与运行时共用同一逻辑，探测接收已解析密钥、不二次读 env。
@@ -77,7 +77,7 @@ uv run python -m app.integrations.self_check --route all --json
 | `app/api/deps.py` | 当前登录态与管理端角色依赖 |
 | `app/core/` | 配置（含 D-24 JWT 校验与 D-22 Settings 密钥源）、统一错误、请求标识、`security.py` 令牌校验辅助；密码散列在 `campusqa_platform.passwords` |
 | `app/modules/auth/` | API-002～004 登录、退出、当前用户真实实现 |
-| `app/modules/knowledge/` | G2-D（PR #7）API-025/027 `kb/departments`、`kb/documents` 契约、参数校验、可见性规则与查询路由；G2-C 已接真实 PostgreSQL 仓储，仅未配置或连接失败返回 503，不再以待 G2-C 为由占位 |
+| `app/modules/knowledge/` | G2-D（PR #7）API-025/027 与 G3-B（PR #16）API-026 `kb/topics` 契约、参数校验、可见性规则与查询路由；G2-C 已接真实 PostgreSQL 仓储，仅未配置或连接失败返回 503，不再占位 |
 | `app/modules/` | 问答、推荐、用户等其余业务模块占位（知识库只读其余接口仍为 TODO） |
 | `app/rag/` | RAG 各阶段入口与类型边界（均为 TODO） |
 | `app/integrations/` | LLM OpenAI 兼容适配器与主备路由（已实现）、自检工具，Embedding/Reranker 端口（TODO） |
