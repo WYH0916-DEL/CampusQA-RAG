@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field
 
 from app.schemas.common import Page, Schema
 
@@ -93,16 +93,3 @@ class QualityMarkCreated(Schema):
 
 class QualityMarkPage(Page[QualityMarkItem]):
     pass
-
-
-class QualityMarkUpdateRequest(Schema):
-    status: Literal["open", "resolved"]
-    note: str = Field(min_length=1, max_length=1000)
-
-    @field_validator("note")
-    @classmethod
-    def note_clean(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("note 不得为空")
-        return cleaned

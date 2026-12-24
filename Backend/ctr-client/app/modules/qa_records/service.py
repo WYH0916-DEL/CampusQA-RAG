@@ -20,7 +20,6 @@ from app.modules.qa_records.schemas import (
     QualityMarkCreateRequest,
     QualityMarkItem,
     QualityMarkPage,
-    QualityMarkUpdateRequest,
 )
 
 # 中国自 1991 年起无夏令时；使用固定 UTC+8 避免运行环境缺少 IANA tzdata。
@@ -466,104 +465,4 @@ async def list_quality_marks(
         page=page,
         pageSize=page_size,
         total=total,
-    )
-
-
-async def update_quality_mark(
-    *,
-    raw_mark_id: str,
-    body: QualityMarkUpdateRequest,
-    if_match: str | None,
-    actor_id: int,
-    request_id: str,
-) -> QualityMarkItem:
-    """API-054：标记处理/重开；If-Match 乐观锁，重开不得与同轮同原因开放标记冲突。"""
-
-    from app.modules.documents.service import _audit, _db, _require_revision, parse_if_match
-
-    expected = parse_if_match(if_match)
-    if (
-        not raw_mark_id.isdigit()
-        or raw_mark_id.startswith("0")
-        or len(raw_mark_id) > 19
-        or int(raw_mark_id) > 2**63 - 1
-    ):
-        raise AppError(404, "NOT_FOUND", "质量标记不存在")
-    mark_id = int(raw_mark_id)
-    async with _db() as connection:
-        async with connection.transaction():
-            row = await connection.fetchrow(
-                "SELECT * FROM public.quality_marks WHERE id=$1 FOR UPDATE", mark_id
-            )
-            if row is None:
-                raise AppError(404, "NOT_FOUND", "质量标记不存在")
-            _require_revision(int(row["revision"]), expected)
-            current, target = str(row["status"]), body.status
-            if current == target:
-                raise AppError(
-                    409,
-                    "ALREADY_HANDLED" if target == "resolved" else "INVALID_TRANSITION",
-                    "标记已处于目标状态",
-                )
-            if target == "open":
-                conflict = await connection.fetchval(
-                    "SELECT id FROM public.quality_marks "
-                    "WHERE message_id=$1 AND reason=$2 AND status='open' AND id<>$3",
-                    row["message_id"],
-                    row["reason"],
-                    mark_id,
-                )
-                if conflict is not None:
-                    raise AppError(409, "MARK_EXISTS", "该回答已存在同原因开放标记")
-                updated = await connection.fetchrow(
-                    "UPDATE public.quality_marks SET status='open',resolved_by=NULL,"
-                    "resolved_at=NULL,note=$2,revision=revision+1,updated_at=now() "
-                    "WHERE id=$1 RETURNING *",
-                    mark_id,
-                    body.note,
-                )
-            else:
-                updated = await connection.fetchrow(
-                    "UPDATE public.quality_marks SET status='resolved',resolved_by=$2,"
-                    "resolved_at=now(),note=$3,revision=revision+1,updated_at=now() "
-                    "WHERE id=$1 RETURNING *",
-                    mark_id,
-                    actor_id,
-                    body.note,
-                )
-            await _audit(
-                connection,
-                actor_id=actor_id,
-                action="quality_mark.transition",
-                target_type="quality_mark",
-                target_id=mark_id,
-                request_id=request_id,
-                detail={
-                    "from": current,
-                    "to": target,
-                    "note": body.note,
-                    "before": {
-                        "status": current,
-                        "note": row["note"],
-                        "resolvedBy": row["resolved_by"],
-                        "resolvedAt": row["resolved_at"].isoformat()
-                        if row["resolved_at"] is not None
-                        else None,
-                        "revision": row["revision"],
-                    },
-                    "afterRevision": updated["revision"],
-                },
-            )
-    return QualityMarkItem(
-        id=str(updated["id"]),
-        messageId=str(updated["message_id"]),
-        adminId=str(updated["admin_id"]),
-        reason=updated["reason"],
-        note=updated["note"],
-        status=updated["status"],
-        resolvedBy=str(updated["resolved_by"]) if updated["resolved_by"] is not None else None,
-        resolvedAt=updated["resolved_at"],
-        createdAt=updated["created_at"],
-        updatedAt=updated["updated_at"],
-        revision=updated["revision"],
     )

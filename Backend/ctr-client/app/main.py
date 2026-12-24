@@ -65,7 +65,7 @@ def create_app() -> FastAPI:
         version="0.1.0",
         description=(
             "CampusQA-RAG 管理端 API。已登记 53 项管理员契约；"
-            "API-075～API-078 模型路由、API-032～API-047 文档治理与 API-049/050 问答审计已接入，"
+            "模型路由、文档/版本治理、问答审计、质量标记、脱敏审计日志与知识缺口已接入，"
             "其余 TODO 接口返回 501 NOT_IMPLEMENTED。"
         ),
         docs_url="/docs",

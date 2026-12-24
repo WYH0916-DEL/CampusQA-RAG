@@ -111,9 +111,12 @@ def upgrade() -> None:
         "GRANT SELECT ON public.feedbacks, public.corrections, public.quality_marks TO campusqa_app"
     )
     # 撤票是契约要求的物理删除该用户本人 feedback 行；仅开放此表的 DELETE，不授予 TRUNCATE。
-    op.execute("GRANT INSERT, UPDATE, DELETE ON public.feedbacks TO campusqa_app")
+    op.execute("GRANT INSERT, DELETE ON public.feedbacks TO campusqa_app")
+    # 运行账号只可修改票型列；身份/消息外键列和创建时间不可改。
+    op.execute("GRANT UPDATE (type) ON public.feedbacks TO campusqa_app")
     op.execute("GRANT USAGE ON SEQUENCE public.feedbacks_id_seq TO campusqa_app")
-    # P1 的纠错/标记写接口后续与负责人一并接入，运行账号仅先获得 select。
+    # P1 纠错/标记写入后续由负责人接入；当前运行账号按任务需要授予 INSERT/UPDATE，
+    # 不授予 DELETE/TRUNCATE。
     op.execute(
         "GRANT INSERT, UPDATE ON public.corrections, public.quality_marks TO campusqa_app"
     )

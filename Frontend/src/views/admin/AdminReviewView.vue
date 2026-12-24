@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
-import { ApiError, apiGet, apiPatch, apiPost } from '@/api/http'
+import { apiGet, apiPost } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -531,87 +531,15 @@ async function submitMark(): Promise<void> {
 }
 
 async function resolveFlag(flag: ReviewFlag): Promise<void> {
+  if (!auth.isPreview) {
+    ElMessage.info('标记处理接口待 P1 API-054 实现，本次未发送请求')
+    return
+  }
   if (resolvingId.value) return
-  if (auth.isPreview) {
-    if (flag.status !== 'open') return
-    flagsResult.data.value = (flagsResult.data.value ?? []).map((item) =>
-      item.id === flag.id ? { ...item, status: 'resolved' } : item,
-    )
-    ElMessage.success('本地预览：已将该标记移入已处理')
-    return
-  }
-  const targetStatus =
-    flag.status === 'open' ? 'resolved' : flag.status === 'resolved' ? 'open' : null
-  if (!targetStatus) {
-    ElMessage.warning('当前标记状态不支持处理或重开')
-    return
-  }
-  if (flag.revision == null) {
-    ElMessage.warning('标记修订号未返回，请刷新后重试')
-    return
-  }
-  const actionText = targetStatus === 'resolved' ? '处理低质量标记' : '重开低质量标记'
-  let note = ''
-  try {
-    const promptResult = await ElMessageBox.prompt(
-      targetStatus === 'resolved'
-        ? '请填写处理/解决说明（必填，≤1000 字），提交后将该低质量标记标记为已处理。'
-        : '请填写重开说明（必填，≤1000 字），提交后将该标记重新开放。',
-      targetStatus === 'resolved' ? '处理/解决低质量标记' : '重开低质量标记',
-      {
-        inputType: 'textarea',
-        inputPlaceholder: '填写处理依据或重开原因（必填，≤1000 字）',
-        inputValidator: (value) => {
-          const cleaned = String(value ?? '').trim()
-          if (!cleaned) return '请填写说明'
-          if (cleaned.length > 1000) return '说明不能超过 1000 字'
-          return true
-        },
-        type: 'warning',
-      },
-    )
-    note = String(promptResult.value ?? '').trim()
-  } catch {
-    return
-  }
-  if (!note) {
-    ElMessage.warning('请填写处理/重开说明')
-    return
-  }
-  if (note.length > 1000) {
-    ElMessage.warning('说明不能超过 1000 字')
-    return
-  }
-  const previousFlags = flags.value
-  resolvingId.value = flag.id
-  try {
-    const response = await apiPatch<unknown>(
-      `/admin/quality-marks/${encodeURIComponent(flag.id)}`,
-      { status: targetStatus, note },
-      { headers: { 'If-Match': String(flag.revision) } },
-    )
-    const updated = isRecord(response) ? mapRealFlag(response, 0) : null
-    selectedMarkId.value = flag.id
-    await Promise.all([flagsResult.reload(), recordsResult.reload()])
-    if (updated && updated.id === flag.id) {
-      const currentList = flagsResult.data.value ?? []
-      const baseList = currentList.length ? currentList : previousFlags
-      flagsResult.data.value = baseList.map((item) =>
-        item.id === flag.id ? { ...updated, question: item.question } : item,
-      )
-      selectedMarkId.value = flag.id
-    } else if (!flagsResult.data.value) {
-      flagsResult.data.value = previousFlags
-    }
-    ElMessage.success(targetStatus === 'resolved' ? '低质量标记已处理' : '低质量标记已重开')
-  } catch (error) {
-    notifyApiError(error, actionText)
-    if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') {
-      await flagsResult.reload()
-    }
-  } finally {
-    resolvingId.value = ''
-  }
+  flagsResult.data.value = (flagsResult.data.value ?? []).map((item) =>
+    item.id === flag.id ? { ...item, status: 'resolved' } : item,
+  )
+  ElMessage.success('本地预览：已将该标记移入已处理')
 }
 
 function formatMs(ms: number): string {
@@ -813,23 +741,15 @@ function formatRank(value: number | null): string {
                 <span v-if="!auth.isPreview">管理员 #{{ flag.adminId || '—' }} · r{{ flag.revision ?? '—' }}</span>
                 <span>{{ flag.createdAt }}</span>
                 <button
-                  v-if="flag.status === 'open' || (!auth.isPreview && flag.status === 'resolved')"
+                  v-if="flag.status === 'open'"
                   type="button"
                   class="btn btn-ghost btn-sm"
-                  :disabled="resolvingId === flag.id"
-                  :title="flag.status === 'open' ? '处理/解决该低质量标记' : '重开该低质量标记'"
+                  :disabled="!auth.isPreview || resolvingId === flag.id"
+                  :title="!auth.isPreview ? '处理接口待 P1 API-054，当前不发送请求' : undefined"
                   @click="resolveFlag(flag)"
                 >
-                  <AppIcon :name="flag.status === 'open' ? 'check' : 'refresh'" :size="14" />
-                  {{
-                    resolvingId === flag.id
-                      ? '提交中…'
-                      : auth.isPreview
-                        ? '标记已处理'
-                        : flag.status === 'open'
-                          ? '处理/解决'
-                          : '重开'
-                  }}
+                  <AppIcon name="check" :size="14" />
+                  {{ auth.isPreview ? '标记已处理' : '待 P1 API-054' }}
                 </button>
               </footer>
             </div>
