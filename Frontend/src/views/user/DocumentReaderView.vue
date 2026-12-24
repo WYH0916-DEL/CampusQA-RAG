@@ -38,6 +38,51 @@ function unwrapRecord(payload: unknown): Record<string, unknown> {
   return {}
 }
 
+type ReaderDocument = KbDocument & { topicName?: string; previewAvailable?: boolean }
+
+function asOptionalString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined
+}
+
+/** 将 API-028 详情 DTO（deptName/policy/versionNo 等）映射为阅读页视图模型，缺失展示字段安全兜底。 */
+function mapReaderDocument(payload: unknown): ReaderDocument {
+  const record = unwrapRecord(payload)
+  const policy =
+    record.policy && typeof record.policy === 'object' ? (record.policy as Record<string, unknown>) : {}
+  const chapters = Array.isArray(record.chapters)
+    ? record.chapters
+        .map((item) => {
+          const chapter = item && typeof item === 'object' ? (item as Record<string, unknown>) : {}
+          return { title: String(chapter.title ?? ''), page: Number(chapter.page ?? 1) || 1 }
+        })
+        .filter((chapter) => chapter.title.length > 0)
+    : []
+  const versionNo = Number(record.versionNo ?? 0) || 0
+  const department = String(record.department ?? record.deptName ?? '')
+  return {
+    id: String(record.id ?? ''),
+    title: String(record.title ?? ''),
+    department,
+    topicId: String(record.topicId ?? ''),
+    topicName: asOptionalString(record.topicName),
+    versionLabel: String(record.versionLabel || (versionNo > 0 ? `第 ${versionNo} 版` : '')),
+    issuedOn: String(record.issuedOn ?? policy.issuedOn ?? ''),
+    validFrom: asOptionalString(record.validFrom ?? policy.validFrom),
+    validTo: asOptionalString(record.validTo ?? policy.validTo),
+    updatedAt: String(record.updatedAt ?? ''),
+    pages: Number(record.pages ?? 0) || 0,
+    chunkCount: Number(record.chunkCount ?? 0) || 0,
+    summary: String(record.summary ?? ''),
+    source: String(record.source || policy.sourceUrl || ''),
+    owner: String(record.owner ?? department),
+    parseStatus: 'ready',
+    publishStatus: 'published',
+    chapters,
+    fileType: asOptionalString(record.fileType),
+    previewAvailable: typeof record.previewAvailable === 'boolean' ? record.previewAvailable : undefined,
+  }
+}
+
 function asPreviewPage(raw: unknown, index: number): PreviewPage {
   const record = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const paragraphs = Array.isArray(record.paragraphs)
@@ -52,13 +97,13 @@ function asPreviewPage(raw: unknown, index: number): PreviewPage {
   }
 }
 
-const documentData = useApiData<KbDocument>(async () => {
+const documentData = useApiData<ReaderDocument>(async () => {
   if (auth.isPreview) {
     const found = findDocument(documentId.value)
     if (!found || found.publishStatus !== 'published') throw new Error('文档不存在或尚未发布，请返回知识库重新选择。')
     return found
   }
-  return unwrapRecord(await apiGet(`/kb/documents/${documentId.value}`)) as unknown as KbDocument
+  return mapReaderDocument(await apiGet(`/kb/documents/${documentId.value}`))
 })
 
 const pagesData = useApiData<PreviewPage[]>(async () => {
@@ -249,7 +294,7 @@ watch(
       </template>
     </PageHeader>
 
-    <ApiState :state="documentData.state" :api-ids="['API-028']" :hint="'文档详情接口尚未接入。'" @retry="documentData.reload">
+    <ApiState :state="documentData.state" :api-ids="['API-028']" :hint="'文档详情加载失败、已被停用或不在有效期内（API-028）。'" @retry="documentData.reload">
       <div v-if="currentDocument" class="reader-layout">
         <aside class="reader-side">
           <section class="toc-card panel">
@@ -302,7 +347,7 @@ watch(
             <span>PUBLIC DOCUMENT · {{ currentDocument.fileType || 'FILE' }}</span>
               </div>
               <div class="paper__labels">
-                <StatusChip :label="topic?.name || '综合咨询'" tone="gold" :dot="false" />
+                <StatusChip :label="topic?.name || currentDocument.topicName || '综合咨询'" tone="gold" :dot="false" />
             <StatusChip :label="currentDocument.issuedOn ? `发布 ${currentDocument.issuedOn}` : '发布日期待确认'" tone="neutral" :dot="false" />
               </div>
             <h1>{{ currentDocument.title }}</h1>
@@ -313,7 +358,7 @@ watch(
                 <div><dt>有效期</dt><dd>{{ validity }}</dd></div>
               <div><dt>最新更新</dt><dd>{{ currentDocument.updatedAt || '—' }}</dd></div>
               <div><dt>来源</dt><dd>{{ currentDocument.source || '—' }}</dd></div>
-              <div><dt>规模</dt><dd>{{ currentDocument.pages }} 页 · {{ currentDocument.chunkCount }} 个检索片段</dd></div>
+              <div><dt>规模</dt><dd>{{ currentDocument.pages > 0 ? `${currentDocument.pages} 页 · ` : '' }}{{ currentDocument.chunkCount }} 个检索片段</dd></div>
               </dl>
             </header>
 
