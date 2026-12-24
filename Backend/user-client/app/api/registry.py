@@ -491,7 +491,16 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': ''},
+  'notes': '分支 feat/kb-chunk-detail 已挂载真实 PostgreSQL 实现（已合并最新主干含 #33/#31/#34/#36，CSV 暂保持 TODO 待按 8.4 '
+           '复核签署）：默认返回当前线上可用块原文 content（publish_status=published、current_version=version_no、ready、未软删、有效期按 '
+           'Asia/Shanghai 当天含首尾，不读 documents.status 候选任务态），snapshot=false 且附线上版本 policy；带 citationId '
+           '时校验本人未软删会话归属、assistant done 且 outcome 为 answered/partial、原块与路径块 ID 匹配（FK 置空后防跨文档错配）及 365 天保留期 '
+           'SQL 硬过滤，失效/停用/版本更新/软删/物理清理时降级返回引用快照 '
+           'excerpt（snapshot=true、stale=true、staleReason、policy=null、保留历史 versionNo 不改跳新版）；无合法引用或越权/错配统一 404 '
+           'NOT_FOUND，未知/重复查询参数或非法 ID 422，无库/连接异常 503 UNAVAILABLE；响应 Cache-Control: no-store，不写 '
+           'audit_logs，零新增迁移；证据 tests/test_kb_chunk_detail.py、test_kb_chunk_detail_postgres.py 与前端 '
+           'ChunkDetailApi030.spec.ts；本合并树隔离 PG16 实测：用户端 724 passed/0 skipped/0 '
+           'failed（CAMPUSQA_REQUIRE_DB_TESTS=1）'},
  {'id': 'API-031',
   'group': '知识库只读',
   'method': 'GET',

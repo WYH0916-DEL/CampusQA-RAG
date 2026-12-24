@@ -1,8 +1,7 @@
-"""知识库只读用例的仓库端口与行模型。
+"""知识库只读用例的仓库端口、行模型与真实 PostgreSQL 实现。
 
-G2-D 阶段数据库迁移尚未合并到 feature-x，因此这里只冻结端口与行结构；
-真实 Postgres 实现由 G2-C/梁展榕的迁移落地后接入，未就绪时由
-UnavailableKnowledgeRepository 明确返回 503 UNAVAILABLE，绝不伪造成功数据。
+可见性过滤、排序、快照读取与只读事务由实现方保证；未配置数据库或连接异常时
+由 UnavailableKnowledgeRepository / KnowledgeStoreUnavailable 明确报告 503，绝不伪造成功数据。
 """
 
 from __future__ import annotations
@@ -16,6 +15,38 @@ import asyncpg
 from campusqa_platform.db import normalize_database_url
 
 from app.core.config import get_settings
+from app.modules.knowledge.chunk_policy import CITATION_RETENTION_DAYS
+
+_DB_ERRORS = (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError)
+
+_CITATION_FOR_USER_SQL = """
+    SELECT mc.id, mc.chunk_id, mc.document_id, mc.version_no, mc.doc_title,
+           mc.section_title, mc.page_no, mc.page_end, mc.excerpt, mc.score, mc.created_at
+    FROM public.message_citations AS mc
+    JOIN public.chat_messages AS m ON m.id = mc.message_id
+    JOIN public.chat_sessions AS s ON s.id = m.session_id
+    WHERE mc.id = $1::bigint
+      AND s.user_id = $2::bigint
+      AND s.is_deleted = false
+      AND m.role = 'assistant'
+      AND m.status = 'done'
+      AND m.outcome IN ('answered', 'partial')
+      AND mc.created_at >= statement_timestamp() - ($3::int * interval '1 day')
+"""
+
+_CHUNK_SOURCE_SQL = """
+    SELECT c.id, c.document_id, c.version_no, c.chunk_index, c.section_title,
+           c.page_no, c.page_end, c.content, c.is_deleted,
+           v.title AS doc_title, d.publish_status, d.current_version,
+           v.status AS version_status, v.chunk_count,
+           v.valid_from, v.valid_to, v.audiences, v.grades, v.campuses,
+           v.policy_no, v.source_url, v.issued_on
+    FROM public.chunks AS c
+    JOIN public.documents AS d ON d.id = c.document_id
+    JOIN public.document_versions AS v
+      ON v.document_id = c.document_id AND v.version_no = c.version_no
+    WHERE c.id = $1::bigint
+"""
 
 
 class KnowledgeStoreUnavailable(RuntimeError):
@@ -93,6 +124,51 @@ class DocumentDetailRow:
     chapters: tuple[ChapterRow, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class CitationSnapshotRow:
+    """当前用户本人未软删会话中合法证据消息的引用快照行。"""
+
+    id: int
+    chunk_id: int | None
+    document_id: int
+    version_no: int
+    doc_title: str
+    section_title: str | None
+    page_no: int | None
+    page_end: int | None
+    excerpt: str
+    score: float | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ChunkSourceRow:
+    """目标知识块及其所属版本/文档可见性原始字段（不在 SQL 预过滤，交由纯函数判定）。"""
+
+    id: int
+    document_id: int
+    version_no: int
+    chunk_index: int
+    section_title: str | None
+    page_no: int | None
+    page_end: int | None
+    content: str
+    is_deleted: bool
+    doc_title: str
+    publish_status: str
+    current_version: int | None
+    version_status: str
+    chunk_count: int
+    valid_from: date | None
+    valid_to: date | None
+    audiences: tuple[str, ...]
+    grades: tuple[int, ...]
+    campuses: tuple[str, ...]
+    policy_no: str | None
+    source_url: str | None
+    issued_on: date | None
+
+
 class KnowledgeRepository(Protocol):
     """知识库只读查询端口，实现方负责排序、过滤、分页与事务一致性。"""
 
@@ -128,6 +204,16 @@ class KnowledgeRepository(Protocol):
         today: date,
     ) -> DocumentDetailRow | None:
         """返回当前可见文档的线上版本详情与章节；不可见（停用/草稿/过期/未发布）返回 None。"""
+        ...
+
+    async def get_chunk_read_context(
+        self,
+        *,
+        chunk_id: int,
+        citation_id: int | None,
+        user_id: int,
+    ) -> tuple[CitationSnapshotRow | None, ChunkSourceRow | None]:
+        """在同一 REPEATABLE READ READ ONLY 事务内读取本人引用快照与目标块行。"""
         ...
 
     async def search_visible_chunks(
@@ -171,6 +257,15 @@ class UnavailableKnowledgeRepository:
         document_id: int,
         today: date,
     ) -> DocumentDetailRow | None:
+        raise KnowledgeStoreUnavailable("知识库存储尚未就绪")
+
+    async def get_chunk_read_context(
+        self,
+        *,
+        chunk_id: int,
+        citation_id: int | None,
+        user_id: int,
+    ) -> tuple[CitationSnapshotRow | None, ChunkSourceRow | None]:
         raise KnowledgeStoreUnavailable("知识库存储尚未就绪")
 
     async def search_visible_chunks(
@@ -494,6 +589,93 @@ class PostgresKnowledgeRepository:
             for row in rows
         ]
         return items, total
+
+
+    async def get_chunk_read_context(
+        self,
+        *,
+        chunk_id: int,
+        citation_id: int | None,
+        user_id: int,
+    ) -> tuple[CitationSnapshotRow | None, ChunkSourceRow | None]:
+        """同事务只读取数：引用不可见时直接短路返回，不再查询块行以收敛时序侧信道。"""
+
+        citation_row: asyncpg.Record | None = None
+        try:
+            connection = await self._connect()
+            try:
+                async with connection.transaction(isolation="repeatable_read", readonly=True):
+                    if citation_id is not None:
+                        citation_row = await connection.fetchrow(
+                            _CITATION_FOR_USER_SQL,
+                            citation_id,
+                            user_id,
+                            CITATION_RETENTION_DAYS,
+                        )
+                        if citation_row is None:
+                            return None, None
+                    chunk_row = await connection.fetchrow(_CHUNK_SOURCE_SQL, chunk_id)
+            finally:
+                await connection.close()
+        except KnowledgeStoreUnavailable:
+            raise
+        except _DB_ERRORS:
+            raise KnowledgeStoreUnavailable("知识库存储暂不可用") from None
+
+        citation = (
+            CitationSnapshotRow(
+                id=int(citation_row["id"]),
+                chunk_id=(
+                    int(citation_row["chunk_id"])
+                    if citation_row["chunk_id"] is not None
+                    else None
+                ),
+                document_id=int(citation_row["document_id"]),
+                version_no=int(citation_row["version_no"]),
+                doc_title=str(citation_row["doc_title"]),
+                section_title=citation_row["section_title"],
+                page_no=citation_row["page_no"],
+                page_end=citation_row["page_end"],
+                excerpt=str(citation_row["excerpt"]),
+                score=float(citation_row["score"]) if citation_row["score"] is not None else None,
+                created_at=citation_row["created_at"],
+            )
+            if citation_row is not None
+            else None
+        )
+        chunk = (
+            ChunkSourceRow(
+                id=int(chunk_row["id"]),
+                document_id=int(chunk_row["document_id"]),
+                version_no=int(chunk_row["version_no"]),
+                chunk_index=int(chunk_row["chunk_index"]),
+                section_title=chunk_row["section_title"],
+                page_no=chunk_row["page_no"],
+                page_end=chunk_row["page_end"],
+                content=str(chunk_row["content"]),
+                is_deleted=bool(chunk_row["is_deleted"]),
+                doc_title=str(chunk_row["doc_title"]),
+                publish_status=str(chunk_row["publish_status"]),
+                current_version=(
+                    int(chunk_row["current_version"])
+                    if chunk_row["current_version"] is not None
+                    else None
+                ),
+                version_status=str(chunk_row["version_status"]),
+                chunk_count=int(chunk_row["chunk_count"]),
+                valid_from=chunk_row["valid_from"],
+                valid_to=chunk_row["valid_to"],
+                audiences=tuple(str(x) for x in chunk_row["audiences"] or []),
+                grades=tuple(int(x) for x in chunk_row["grades"] or []),
+                campuses=tuple(str(x) for x in chunk_row["campuses"] or []),
+                policy_no=chunk_row["policy_no"],
+                source_url=chunk_row["source_url"],
+                issued_on=chunk_row["issued_on"],
+            )
+            if chunk_row is not None
+            else None
+        )
+        return citation, chunk
 
 
 def get_knowledge_repository() -> KnowledgeRepository:

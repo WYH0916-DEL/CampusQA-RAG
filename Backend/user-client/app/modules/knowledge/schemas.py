@@ -10,12 +10,14 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
 
 from pydantic import Field
 
 from app.schemas.common import IdStr, Page, Schema, Timestamp
 
 __all__ = [
+    "ChunkDetail",
     "DepartmentItem",
     "DocumentChapterItem",
     "IdStr",
@@ -120,3 +122,31 @@ class KbDocumentDetail(Schema):
     updated_at: Timestamp = Field(alias="updatedAt")
     source: str | None = None
     file_type: str = Field(alias="fileType")
+
+
+class ChunkDetail(Schema):
+    """API-030 `GET /kb/chunks/{id}` 块原文与引用快照统一 DTO。
+
+    模式 A（`snapshot=false`）返回当前线上可用块正文 `content` 与线上版本 `policy`；
+    模式 B（`snapshot=true`）只返回本人合法引用保留的摘录 `excerpt` 作为 `content` 降级展示，
+    严格保留历史 `versionNo` 与快照元数据，绝不返回已下线块原文或改写跳新版。
+    """
+
+    chunk_id: IdStr = Field(alias="chunkId")
+    id: IdStr
+    document_id: IdStr = Field(alias="documentId")
+    version_no: int = Field(alias="versionNo", ge=1)
+    chunk_index: int | None = Field(default=None, alias="chunkIndex", ge=1)
+    doc_title: str = Field(alias="docTitle")
+    section: str
+    page: int | None = None
+    page_end: int | None = Field(default=None, alias="pageEnd")
+    content: str
+    excerpt: str | None = None
+    snapshot: bool
+    content_source: Literal["chunk", "citation_snapshot"] = Field(alias="contentSource")
+    stale: bool
+    stale_reason: str | None = Field(default=None, alias="staleReason")
+    score: float | None = None
+    current_version_no: int | None = Field(default=None, alias="currentVersionNo")
+    policy: PolicyInfo | None = None
