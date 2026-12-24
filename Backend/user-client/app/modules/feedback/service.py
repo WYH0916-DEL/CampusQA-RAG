@@ -70,7 +70,7 @@ async def submit_feedback(
                         INSERT INTO public.feedbacks (message_id, user_id, type)
                         VALUES ($1, $2, $3)
                         ON CONFLICT (message_id, user_id)
-                        DO UPDATE SET type = EXCLUDED.type, updated_at = now()
+                        DO UPDATE SET type = EXCLUDED.type
                         """,
                         message_id,
                         actor_id,

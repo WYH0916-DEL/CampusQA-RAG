@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -179,6 +180,10 @@ def feedback_env(
                     [uid_a, uid_b],
                 )
                 await connection.execute(
+                    "DELETE FROM public.operation_keys WHERE actor_id = ANY($1::bigint[])",
+                    [uid_a, uid_b],
+                )
+                await connection.execute(
                     "DELETE FROM public.chat_sessions WHERE user_id = ANY($1::bigint[])",
                     [uid_a, uid_b],
                 )
@@ -191,29 +196,48 @@ def feedback_env(
         asyncio.run(cleanup())
 
 
+def _vote(
+    client: TestClient,
+    url: str,
+    value: str | None,
+    headers: dict[str, str],
+    *,
+    key: str | None = None,
+) -> Any:
+    return client.post(
+        url,
+        json={"type": value},
+        headers={**headers, "Idempotency-Key": key or str(uuid4())},
+    )
+
+
 def test_feedback_vote_change_cancel_idempotency_and_denominator_row(
     feedback_env: tuple[TestClient, dict[str, str], dict[str, int], int],
 ) -> None:
     client, headers, ids, uid = feedback_env
     url = f"/api/v1/messages/{ids['own_answer']}/feedback"
     assert client.post(url, json={"type": "up"}).status_code == 401
-    up = client.post(url, json={"type": "up"}, headers=headers)
+    assert client.post(url, json={"type": "up"}, headers=headers).status_code == 400
+    key = str(uuid4())
+    up = _vote(client, url, "up", headers, key=key)
     assert up.status_code == 200, up.text
     assert up.json() == {"messageId": str(ids["own_answer"]), "type": "up"}
     assert asyncio.run(_count_feedback(ids["own_answer"], uid)) == (1, "up", 1)
-    duplicate = client.post(url, json={"type": "up"}, headers=headers)
+    duplicate = _vote(client, url, "up", headers, key=key)
     assert duplicate.status_code == 200 and duplicate.json()["type"] == "up"
-    # 同票幂等：仍只有一行、不追加无意义审计。
+    # 同键同体协议回放 + 同票业务幂等：仍只有一行、不追加无意义审计。
     assert asyncio.run(_count_feedback(ids["own_answer"], uid)) == (1, "up", 1)
-    down = client.post(url, json={"type": "down"}, headers=headers)
+    conflict = _vote(client, url, "down", headers, key=key)
+    assert conflict.status_code == 409 and conflict.json()["code"] == "IDEMPOTENCY_CONFLICT"
+    down = _vote(client, url, "down", headers)
     assert down.status_code == 200 and down.json()["type"] == "down"
     # 赞改踩只更新同一行；撤票物理删除后分母自然减少一。
     assert asyncio.run(_count_feedback(ids["own_answer"], uid)) == (1, "down", 2)
-    cancelled = client.post(url, json={"type": None}, headers=headers)
+    cancelled = _vote(client, url, None, headers)
     assert cancelled.status_code == 200
     assert cancelled.json() == {"messageId": str(ids["own_answer"]), "type": None}
     assert asyncio.run(_count_feedback(ids["own_answer"], uid)) == (0, None, 3)
-    again = client.post(url, json={"type": None}, headers=headers)
+    again = _vote(client, url, None, headers)
     assert again.status_code == 200 and asyncio.run(_count_feedback(ids["own_answer"], uid))[0] == 0
 
 
@@ -221,35 +245,20 @@ def test_feedback_rejects_not_ready_wrong_owner_question_and_invalid_body(
     feedback_env: tuple[TestClient, dict[str, str], dict[str, int], int],
 ) -> None:
     client, headers, ids, _ = feedback_env
-    own_question = client.post(
-        f"/api/v1/messages/{ids['own_question']}/feedback", json={"type": "up"}, headers=headers
-    )
+    own_question = _vote(client, f"/api/v1/messages/{ids['own_question']}/feedback", "up", headers)
     assert own_question.status_code == 409
     assert own_question.json()["code"] == "MESSAGE_NOT_READY"
-    pending = client.post(
-        f"/api/v1/messages/{ids['pending_answer']}/feedback",
-        json={"type": "up"},
-        headers=headers,
-    )
+    pending = _vote(client, f"/api/v1/messages/{ids['pending_answer']}/feedback", "up", headers)
     assert pending.status_code == 409 and pending.json()["code"] == "MESSAGE_NOT_READY"
-    deleted = client.post(
-        f"/api/v1/messages/{ids['deleted_answer']}/feedback",
-        json={"type": "up"},
-        headers=headers,
-    )
+    deleted = _vote(client, f"/api/v1/messages/{ids['deleted_answer']}/feedback", "up", headers)
     assert deleted.status_code == 409 and deleted.json()["code"] == "MESSAGE_NOT_READY"
-    other = client.post(
-        f"/api/v1/messages/{ids['other_answer']}/feedback", json={"type": "up"}, headers=headers
-    )
+    other = _vote(client, f"/api/v1/messages/{ids['other_answer']}/feedback", "up", headers)
     assert other.status_code == 404 and other.json()["code"] == "NOT_FOUND"
-    assert (
-        client.post(
-            "/api/v1/messages/999999/feedback", json={"type": "up"}, headers=headers
-        ).status_code
-        == 404
-    )
+    assert _vote(client, "/api/v1/messages/999999/feedback", "up", headers).status_code == 404
     for body in ({"type": "ok"}, {}, {"type": 1}):
         bad = client.post(
-            f"/api/v1/messages/{ids['own_answer']}/feedback", json=body, headers=headers
+            f"/api/v1/messages/{ids['own_answer']}/feedback",
+            json=body,
+            headers={**headers, "Idempotency-Key": str(uuid4())},
         )
         assert bad.status_code == 422 and bad.json()["code"] == "VALIDATION_ERROR"

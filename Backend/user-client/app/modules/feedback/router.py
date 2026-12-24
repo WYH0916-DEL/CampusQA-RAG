@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi.responses import JSONResponse
 
 from app.api.deps import get_current_principal
+from app.core.errors import AppError
 from app.core.security import Principal
+from app.modules.feedback.idempotency import parse_idempotency_key, run_idempotent
 from app.modules.feedback.schemas import FeedbackRequest, FeedbackResponse
 from app.modules.feedback.service import submit_feedback
 
@@ -27,10 +30,26 @@ async def feedback(
     body: FeedbackRequest,
     request: Request,
     principal: Annotated[Principal, Depends(get_current_principal)],
-) -> FeedbackResponse:
-    return await submit_feedback(
-        raw_message_id=id,
-        value=body.type,
-        actor_id=int(principal.subject),
-        request=request,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> Response:
+    if len(request.headers.getlist("Idempotency-Key")) > 1:
+        raise AppError(400, "BAD_REQUEST", "Idempotency-Key 请求头只能提供一次")
+    key = parse_idempotency_key(idempotency_key)
+    actor_id = int(principal.subject)
+
+    async def operation() -> tuple[int, FeedbackResponse]:
+        return 200, await submit_feedback(
+            raw_message_id=id,
+            value=body.type,
+            actor_id=actor_id,
+            request=request,
+        )
+
+    status_code, result = await run_idempotent(
+        actor_id=actor_id,
+        path=request.url.path,
+        key=key,
+        payload={"messageId": id, "type": body.type},
+        operation=operation,
     )
+    return JSONResponse(status_code=status_code, content=result)
