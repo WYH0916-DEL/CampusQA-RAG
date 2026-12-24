@@ -450,7 +450,6 @@ async def ask_env(
             topic_ids=topic_ids,
             owned_topic_ids=created_topic_ids,
             owned_dept_ids=[dept_id],
-            owned_topic_ids=created_topic_ids,
         )
         with TestClient(app) as client:
             env.client = client
