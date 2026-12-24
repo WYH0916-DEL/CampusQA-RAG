@@ -117,8 +117,8 @@ async def _done_assistant(
 async def test_schema_indexes_triggers_and_orm_alignment(chat_db) -> None:
     owner, _, _, _ = chat_db
     version = await owner.fetchval("SELECT version_num FROM public.alembic_version")
-    # 前置链继续追加 0005_documents、0006_feedbacks_quality、0007_knowledge_gaps。
-    assert version == "0007_knowledge_gaps"
+    # 前置链追加 0005_documents、0006_feedbacks_quality、0007_favorites、0008_knowledge_gaps。
+    assert version == "0008_knowledge_gaps"
 
     for model in _MODELS:
         table = model.__table__

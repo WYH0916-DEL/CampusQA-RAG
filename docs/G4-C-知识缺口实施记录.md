@@ -8,7 +8,7 @@
 本分支实现梁展榕名下 7 个接口（相对主干新增挂载 7 项），按 D-11 分工**不包含** API-054（标记处置）、API-055/056（纠错查询与裁决，归曾谞炫）及 API-052（检索 trace，归王祎豪）。P1 预留表 `corrections/quality_marks` 已在 `0006` 建立，其中 API-051/053 在本分支落地。
 
 - **新增挂载 7 项接口**：`API-051`、`API-053`、`API-057`、`API-058`、`API-059`、`API-060`、`API-061`。
-- **迁移 `0007_knowledge_gaps`**：`down_revision=0006_feedbacks_quality`，唯一 Alembic head `0007_knowledge_gaps`。`knowledge_gaps` 运行角色 `campusqa_app` 授 `SELECT/INSERT/UPDATE`；`gap_occurrences` 为只追加发生事实，仅授 `SELECT/INSERT`（无 UPDATE/DELETE/TRUNCATE）；无任何新表 DELETE/TRUNCATE 授权。
+- **迁移 `0008_knowledge_gaps`**：`down_revision=0007_favorites`（按拍板排在 #20 `0007_favorites` 之后），线性链尾部 `0006_feedbacks_quality → 0007_favorites → 0008_knowledge_gaps`，唯一 Alembic head `0008_knowledge_gaps`。`knowledge_gaps` 运行角色 `campusqa_app` 授 `SELECT/INSERT/UPDATE`；`gap_occurrences` 为只追加发生事实，仅授 `SELECT/INSERT`（无 UPDATE/DELETE/TRUNCATE）；无任何新表 DELETE/TRUNCATE 授权。
 
 ## 2. 接口实现要点
 
@@ -35,7 +35,7 @@
 
 - 后端环境：Python 3.13.12 + PostgreSQL 16.16（pgvector 0.8.6、pg_trgm 1.6），D-24 四套隔离测试库，`CAMPUSQA_REQUIRE_DB_TESTS=1`（0 skipped）：
   - 管理端 `ctr-client`：Ruff 通过，全量 **102 passed / 0 skipped**（相对主干 PR12 的 98 项净增 4 个测试函数，覆盖 QA 详情/筛选、标记创建与并发 MARK_EXISTS/软删排除、脱敏审计键级+内容级正则、缺口状态机/来源排除/复测新证据/重开历史）。
-  - 已恢复 PR #11 `419c8f2` 在 `test_prune_script_cascades_and_clears_clarify_pointer` 中的 32 行跨 365 天临界断言（仅从 main 恢复并保留，迁移头断言适配为 `0007_knowledge_gaps`），未减少任何原有回归保护。
+  - 已恢复 PR #11 `419c8f2` 在 `test_prune_script_cascades_and_clears_clarify_pointer` 中的 32 行跨 365 天临界断言（仅从 main 恢复并保留，迁移头断言适配为 `0008_knowledge_gaps`），未减少任何原有回归保护。
   - 用户端 `user-client`：全量 **259 passed / 0 skipped**（含主干 G1-D、0004 契约与反馈测试）。
 - 前端（Node 24.22.3）：前端 Vitest 5 files/23 passed；`pnpm type-check`、`pnpm test --pool=threads`、`pnpm exec oxlint .`、`pnpm exec eslint .`、`pnpm build-only` 通过。聚合 `pnpm lint`/`pnpm build` 在沙箱因 `spawn EPERM` 不作通过声明。
 - 可复跑命令（在对应后端目录，配好 D-24 测试库环境变量）：`pytest -o addopts='' -q`、`ruff check app tests`；前端在 `Frontend` 下执行上述独立命令。

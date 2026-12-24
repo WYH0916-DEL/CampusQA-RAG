@@ -23,12 +23,14 @@ _OPERATION_REVISION = "0003_operation_records"
 _CHAT_REVISION = "0004_chat_core"
 _DOCUMENT_REVISION = "0005_documents"
 _G3_REVISION = "0006_feedbacks_quality"
-_GAP_REVISION = "0007_knowledge_gaps"
+_FAVORITES_REVISION = "0007_favorites"
+_GAP_REVISION = "0008_knowledge_gaps"
 _G1_TABLES = ["users", "login_sessions", "login_attempt_buckets", "departments", "topics"]
 _OPERATION_TABLES = ["audit_logs", "operation_keys"]
 _CHAT_TABLES = ["chat_sessions", "chat_messages", "message_citations"]
 _DOCUMENT_TABLES = ["documents", "document_versions", "chunks"]
 _G3_TABLES = ["feedbacks", "corrections", "quality_marks"]
+_FAVORITES_TABLES = ["favorites"]
 _GAP_TABLES = ["knowledge_gaps", "gap_occurrences"]
 _ROUTE_TABLE = "model_routes"
 _INSERT_ROUTE = (
@@ -337,6 +339,7 @@ async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> N
             *_CHAT_TABLES,
             *_DOCUMENT_TABLES,
             *_G3_TABLES,
+            *_FAVORITES_TABLES,
             *_GAP_TABLES,
         ]
         await _assert_schema(owner, _GAP_REVISION, all_tables)
@@ -351,6 +354,18 @@ async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> N
             """
         )
         assert citation_fk is not None and citation_fk["confdeltype"] == b"n"
+        assert (
+            await runtime.fetchval(
+                "SELECT has_table_privilege('campusqa_app','public.favorites','DELETE')"
+            )
+            is True
+        )
+        assert (
+            await runtime.fetchval(
+                "SELECT has_table_privilege('campusqa_app','public.favorites','TRUNCATE')"
+            )
+            is False
+        )
         assert (
             await runtime.fetchval(
                 "SELECT has_table_privilege('campusqa_app','public.gap_occurrences','UPDATE')"
