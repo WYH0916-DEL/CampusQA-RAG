@@ -117,7 +117,8 @@ async def _done_assistant(
 async def test_schema_indexes_triggers_and_orm_alignment(chat_db) -> None:
     owner, _, _, _ = chat_db
     version = await owner.fetchval("SELECT version_num FROM public.alembic_version")
-    assert version == "0004_chat_core"
+    # 本分支以 0004_chat_core 为前置继续追加 0005_documents，唯一 head 为 0005。
+    assert version == "0005_documents"
 
     for model in _MODELS:
         table = model.__table__
@@ -127,6 +128,9 @@ async def test_schema_indexes_triggers_and_orm_alignment(chat_db) -> None:
             if isinstance(c, (CheckConstraint, UniqueConstraint, ForeignKeyConstraint))
             and c.name is not None
         }
+        if table.name == "message_citations":
+            # PR #11 交接的跨模块外键由后续 0005_documents 在 chunks 建表后补建。
+            expected_constraints.add("fk_message_citations_chunk_id")
         db_constraints = {
             r["conname"]
             for r in await owner.fetch(
@@ -352,7 +356,7 @@ async def test_terminal_immutability_and_deferred_citation_consistency(chat_db) 
 
     # 同事务先插引用再切 done：提交成功；之后迟到内容/二次终态覆盖一律拒绝（含所有者）
     async with runtime.transaction():
-        await runtime.fetchval(_INSERT_CITATION, stream1, 501, 12, "携带本人身份证", 1, 0.91)
+        await runtime.fetchval(_INSERT_CITATION, stream1, None, 12, "携带本人身份证", 1, 0.91)
         await runtime.execute(
             "UPDATE public.chat_messages SET status = 'done', outcome = 'answered', "
             "content = '凭证件办理[1]', latency_ms = 800, first_token_ms = 300, "
@@ -443,7 +447,7 @@ async def test_terminal_immutability_and_deferred_citation_consistency(chat_db) 
 
     # 快照不可变：所有者仅可改 chunk_id（模拟 FK SET NULL），其余列禁改；应用角色无 UPDATE
     async with runtime.transaction():
-        c5 = await runtime.fetchval(_INSERT_CITATION, stream5, 502, 12, "借阅需凭校园卡", 1, None)
+        c5 = await runtime.fetchval(_INSERT_CITATION, stream5, None, 12, "借阅需凭校园卡", 1, None)
         await runtime.execute(
             "UPDATE public.chat_messages SET status = 'done', outcome = 'answered', "
             "content = '借阅需凭校园卡[1]', finished_at = now() WHERE id = $1",

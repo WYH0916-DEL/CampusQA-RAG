@@ -42,15 +42,20 @@ def run_alembic(database_url: str, *args: str) -> None:
     validate_test_database_url(database_url, environment_name="Alembic migration URL")
     verify_current_database_sync(database_url, environment_name="Alembic migration URL")
     env = {**os.environ, "CAMPUSQA_MIGRATION_DATABASE_URL": database_url}
-    subprocess.run(
+    completed = subprocess.run(
         [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), *args],
         cwd=str(BACKEND_DIR),
         env=env,
-        check=True,
+        check=False,
         capture_output=True,
         encoding="utf-8",
         errors="replace",
     )
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"Alembic {args!r} failed rc={completed.returncode}: "
+            f"stdout={completed.stdout[-1500:]!r} stderr={completed.stderr[-1500:]!r}"
+        )
 
 
 @pytest.fixture(scope="session")

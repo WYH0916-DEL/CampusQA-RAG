@@ -1,0 +1,134 @@
+"""G2-C 解析/分块/向量逻辑与输入校验纯单测。"""
+
+from __future__ import annotations
+
+import io
+import zipfile
+
+import pytest
+
+from app.modules.documents.parsing import (
+    CHUNK_TARGET,
+    EMBEDDING_DIMENSION,
+    DocumentParseError,
+    chunk_document,
+    embed_text,
+    parse_document,
+    vector_literal,
+)
+from app.modules.documents.schemas import DocumentPatch, Policy
+
+
+def _docx(text: str) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            (
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                f"<w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>"
+            ),
+        )
+    return buffer.getvalue()
+
+
+def _pptx(text: str) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "ppt/slides/slide1.xml",
+            (
+                '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                f"<a:t>{text}</a:t></p:sld>"
+            ),
+        )
+    return buffer.getvalue()
+
+
+def _pdf(text: str) -> bytes:
+    stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET"
+    objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        "/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    output = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(output))
+        output += f"{number} 0 obj\n{body}\nendobj\n".encode()
+    xref = len(output)
+    output += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    for offset in offsets[1:]:
+        output += f"{offset:010d} 00000 n \n".encode()
+    output += (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    ).encode()
+    return bytes(output)
+
+
+@pytest.mark.parametrize(
+    ("file_type", "payload"),
+    [
+        ("pdf", _pdf("Campus scholarship policy for undergraduate students.")),
+        ("docx", _docx("第一条 校园政策说明")),
+        ("pptx", _pptx("第一章 图书馆借阅规则")),
+    ],
+)
+def test_parse_and_chunk_three_formats(file_type: str, payload: bytes) -> None:
+    parsed = parse_document(file_type, payload)
+    chunks = chunk_document(parsed)
+    assert parsed.text
+    assert chunks and chunks[0].chunk_index == 1
+    assert all(item.content.strip() for item in chunks)
+    assert all(parsed.text[item.char_start : item.char_end] == item.content for item in chunks)
+    if file_type == "pdf":
+        assert chunks[0].page_start == 1 and chunks[0].page_end == 1
+    if file_type == "pptx":
+        assert chunks[0].page_start == 1
+
+
+def test_long_document_chunks_are_bounded_with_overlap() -> None:
+    text = "。".join(f"第{index}条 校园服务说明" for index in range(120))
+    parsed = parse_document("docx", _docx(text))
+    chunks = chunk_document(parsed)
+    assert len(chunks) >= 2
+    assert all(len(item.content) <= CHUNK_TARGET for item in chunks)
+    for left, right in zip(chunks, chunks[1:], strict=False):
+        assert left.char_end - right.char_start <= 80
+        assert right.chunk_index == left.chunk_index + 1
+
+
+def test_embedding_is_deterministic_normalized_and_1024_dimension() -> None:
+    first = embed_text("校园政策与奖学金")
+    second = embed_text("校园政策与奖学金")
+    assert first == second and len(first) == EMBEDDING_DIMENSION
+    assert abs(sum(value * value for value in first) - 1.0) < 1e-9
+    assert vector_literal(first).startswith("[") and "::" not in vector_literal(first)
+
+
+@pytest.mark.parametrize(
+    ("file_type", "payload", "code"),
+    [
+        ("pdf", b"not a pdf", "OCR_REQUIRED"),
+        ("docx", b"PKnotzip", "UNSUPPORTED_TYPE"),
+        ("pptx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"0" * 8, "ENCRYPTED_FILE"),
+    ],
+)
+def test_invalid_or_encrypted_document_rejected(file_type: str, payload: bytes, code: str) -> None:
+    with pytest.raises(DocumentParseError) as error:
+        parse_document(file_type, payload)
+    assert error.value.code == code
+
+
+def test_policy_metadata_rejects_reversed_dates_and_blank_campus() -> None:
+    with pytest.raises(ValueError):
+        Policy(validFrom="2026-12-01", validTo="2026-01-01")
+    with pytest.raises(ValueError):
+        Policy(campuses=[" "])
+    with pytest.raises(ValueError):
+        DocumentPatch()

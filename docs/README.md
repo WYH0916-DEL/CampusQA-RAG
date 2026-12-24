@@ -12,6 +12,7 @@
 | 需求追踪矩阵 | [requirements-traceability.csv](Api/requirements-traceability.csv) | 29 项 FR（14 P0/15 P1）、133 条 AC、TC01～TC62（62 个回归场景）映射与整项验收结论 |
 | 模型连通与适配契约记录 | [G1-A 模型脱敏连通记录](G1-A-模型脱敏连通记录.md) | G1-A 脱敏自检与首句前主备切换实测证据；模型环境变量、重试边界与 `attempts` 口径说明；含 PR #8 复核复验记录（2026-12-23 代码与替身测试复核通过并签署，任务正式关闭待 G1 阶段门禁及当前提交真实模型自检重放闭环） |
 | G1-C 认证与工程基础复核记录 | [G1-C 验收记录](G1-C-验收记录.md) | PR #6（已合入 `main`，`d30b3c4`）的认证/健康探针、模型路由修正、测试库护栏、隔离测试记录与 TC03/U02/真实备用资源/签字阻塞；2026-12-23 合并前树 `e00cb12`（含 PR #7、PR #8）隔离实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过 |
+| G2-C 文档入库与发布实施记录 | [G2-C-入库与发布实施记录](G2-C-入库与发布实施记录.md) | 本轮 G2-C 整改：候选稿/发布指针分离、发布前必填元数据、If-Match 必填、8 个 POST operation_keys 幂等、chunks 全文/向量字段、独立后台 Worker 与租约回收、约束错误映射、存储忽略；G2-D 已接真实 PostgreSQL 仓储；真实模型/语料/FAQ 联动与复核签字待闭环；隔离实测管理端 96 passed、用户端 179 passed、平台 96 passed/17 subtests，全部 0 skipped |
 | 会话与消息表迁移设计 | [会话消息表迁移工程设计](会话消息表迁移工程设计.md) | `0004_chat_core`（`chat_sessions/chat_messages/message_citations`）字段/约束/触发器/列级权限/并发事务与跨表 FK 分期补建设计说明；规则 SSOT 仍为基线 B.2/B.3/8.3 |
 | 项目运行与启动说明 | [根 README.md](../README.md) | 本地依赖安装、开发预览、三个进程启动命令、质量检查命令与四套测试库配置 |
 | 历史资料归档 | [archive/main-baseline/](../archive/main-baseline/) | 01～07 Markdown（`Markdown/` 子目录，已按 v1.1 基线与 D-22～D-24 同步相关条款）；08 Word、V3.0 工作簿与课程要求 PDF **只读保留**；开发统一以基线与 CSV 为准 |
@@ -25,9 +26,9 @@
 
 ## 3. 状态与完成口径（防虚报）
 
-- **接口 `实现状态`**：在“代码合并 + 契约/权限正反向实测证据 + 负责人和复核人签字”三者闭环前统一为 `TODO`。当前 [api-todo.csv](Api/api-todo.csv) **84 项全部为 `TODO`**：代码已挂载实现（`PR #6` 已合入 `main`，`d30b3c4`，待 8.4 复核签署回填状态） API-001～004（`/health` 就绪探针、登录、退出、当前用户）与 API-075～078（模型路由 A08，含 D-22/D-23 修正）共 8 项并附隔离测试记录，仍不解除 TODO；PR #7 G2-D 已为 API-025、API-027 挂载知识库部门/文档查询契约与路由实现（真实 PostgreSQL 仓储待 G2-C 接入，接入前带鉴权请求返回 `503 UNAVAILABLE`，不返回伪造数据），同样保留 TODO；其余 74 项为鉴权后 501 的脚手架 TODO（公开直接 501 已清零）。合并前测试树 `e00cb12` 隔离实测（含 PR #7 G2-D、PR #8 G1-A 复核修正，与合并提交 `d30b3c4` 代码树一致）：用户端 173 passed/0 skipped（ruff 通过）、管理端 79 passed/0 skipped（ruff 通过）、平台 96 passed/17 subtests/0 skipped（ruff 通过）、前端 12 passed（3 test files；type-check 与 build 通过），详见 [G1-C 验收记录](G1-C-验收记录.md)；隔离测试通过不等于正式验收或签字。
+- **接口 `实现状态`**：在“代码合并 + 契约/权限正反向实测证据 + 负责人和复核人签字”三者闭环前统一为 `TODO`。当前 [api-todo.csv](Api/api-todo.csv) **84 项全部为 `TODO`**。本 PR 工作区（G2-C 整改，未合并、未签字）运行态：**24 项已挂载真实实现仍为 TODO**（API-001～004 认证/健康探针、API-032～047 文档入库/发布/知识块/版本、API-075～078 A08 模型路由）；**API-025、API-027（G2-D）已接入真实 PostgreSQL 仓储并可查询**（仅未配置数据库或连接失败才返回 `503 UNAVAILABLE`，仍为 TODO）；**58 项受保护 501 TODO**（用户端 25 项 + 管理端 33 项，其中管理端为总 53 项减去模型路由 4 项与文档 16 项）；**公开直接 501 已清零**（`/health` 与 `/login` 已实现）。CSV 84 项全部 `TODO`，不代替复核签署。G2-C：G2-C 整改新增 documents.candidate_version/current_version 指针分离、发布前必填 issuedOn/sourceUrl/grades/campuses、If-Match 必填、8 个 POST 的 operation_keys 幂等、chunks 的 page_no/search_text/search_vector/token_count/source_text/source_locator/edit_reason、独立后台 Worker（app/workers/document_worker.py，lifespan 在配置 DATABASE_URL 时启动）及约束错误映射；`file_root` 为不依赖 cwd 的包内绝对 storage 路径（当前 `Backend/ctr-client/storage`），`.gitignore` 忽略 `**/storage/`。真实 BGE-M3/重排、≥30 份核验语料、FAQ 发布失效/停用转复核联动（上游无 faqs 表/接口）与复核签字未闭环；API-037/038 不得宣称 FAQ 联动已完整落地，G2-C 仍进行中。最新测试数字与证据以 [G2-C 实施记录](G2-C-入库与发布实施记录.md) 本轮隔离复跑为准（管理端 96 passed、用户端 179 passed、平台 96 passed/17 subtests，全部 0 skipped）（历史 PR #6 隔离数据保留在 [G1-C 验收记录](G1-C-验收记录.md)，不改写）。
 - **进程探针 vs 契约探针**：`GET /livez` 是已实现的进程存活探针；`GET /api/v1/health`（API-001）是目标就绪契约，代码已挂载真实就绪探测（校验 JWT 配置并检查认证表可读；200 `status=ok` / 503 `status=unavailable`），CSV 按 8.4 在复核签署前保持 `TODO`，不得把 `/livez` 冒充契约就绪能力。
-- **任务与需求状态**：任务状态词表为 `未开始 / 进行中 / 待复核 / 已完成 / 阻塞`（定义见基线 6.1）。当前交付计划中 G1-A `待复核`（2026-12-23 复核人已签署，任务正式关闭待 G1 阶段门禁及当前提交真实模型自检重放闭环）、G2-D `待复核`（G2-D 契约/样例/单测已提交，DB 仓储待 G2-C 接入）、G1-B、G1-C、G4-A08 `进行中`，其余 `未开始`。FR 的 `当前结论` 只允许 `未执行 / 通过 / 失败 / 阻塞`；当前为 27 项 `未执行`（含已改回 `未执行` 的 FR-C01）、FR-C02 与 FR-A08 `阻塞`，无 FR 记通过。外部资源缺失或未执行记未执行/阻塞，不计入通过。
+- **任务与需求状态**：任务状态词表为 `未开始 / 进行中 / 待复核 / 已完成 / 阻塞`（定义见基线 6.1）。当前交付计划中 G1-A `待复核`（2026-12-23 复核人已签署，任务正式关闭待 G1 阶段门禁及当前提交真实模型自检重放闭环）、G2-D `待复核`（G2-C 已接 PostgreSQL 仓储，前端真实联调/复核待签字）、G2-C/G1-B/G1-C/G4-A08 `进行中`，其余 `未开始`。FR 的 `当前结论` 只允许 `未执行 / 通过 / 失败 / 阻塞`；当前为 27 项 `未执行`（含已改回 `未执行` 的 FR-C01）、FR-C02 与 FR-A08 `阻塞`，无 FR 记通过。外部资源缺失或未执行记未执行/阻塞，不计入通过。
 
 ## 4. 修改与校验流程（提交前必做）
 
@@ -42,7 +43,7 @@ python Backend/scripts/generate_contracts.py --check
 python Backend/scripts/check_docs_consistency.py --fix
 python Backend/scripts/check_docs_consistency.py
 
-# 3. 后端代码/生成物变更后运行静态检查与隔离测试（须按 D-24 配置四套测试库；最新实测：用户端 173 passed、管理端 79 passed、平台 96 passed/17 subtests、前端 12 passed（3 test files），ruff/type-check/build 通过，详见 G1-C 验收记录）
+# 3. 后端代码/生成物变更后运行静态检查与隔离测试（须按 D-24 配置四套测试库；PR #6 历史实测见 G1-C 记录；G2-C 本轮整改（并入 PR #11 前置）隔离实测：管理端 96 passed/0 skipped、用户端 179 passed/0 skipped、平台 96 passed/17 subtests/0 skipped；其中新增文档 API/幂等自动化 2 项、PostgreSQL 仓储 2 项、前端 4 项；前端 type-check/oxlint/eslint/build-only 通过，pnpm 聚合脚本受沙箱 spawn EPERM 限制不写全量 lint/build 成功）
 cd Backend/user-client && uv run --locked ruff check app tests && uv run --locked pytest
 cd ../ctr-client && uv run --locked ruff check app tests && uv run --locked pytest
 cd ../platform && uv run --locked ruff check src tests && uv run --locked --extra migrations pytest

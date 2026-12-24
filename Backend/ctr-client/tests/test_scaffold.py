@@ -93,7 +93,7 @@ def test_admin_token_reaches_todo_handler(authenticated_client) -> None:
     account = User(id=3, username="admin", role="admin", nickname="管理员")
     store.resolve.return_value = account
     response = test_client.get(
-        "/api/v1/admin/documents",
+        "/api/v1/admin/faqs",
         headers={**_session_headers(account, secret), "X-Request-Id": "req-admin-001"},
     )
     assert response.status_code == 501
@@ -102,9 +102,9 @@ def test_admin_token_reaches_todo_handler(authenticated_client) -> None:
     assert body["code"] == "NOT_IMPLEMENTED"
     assert body["requestId"] == response.headers["X-Request-Id"]
     assert body["details"] == {
-        "apiId": "API-033",
+        "apiId": "API-065",
         "status": "TODO",
-        "purpose": ENDPOINTS[1]["purpose"],
+        "purpose": next(row["purpose"] for row in ENDPOINTS if row["id"] == "API-065"),
     }
 
 
@@ -113,10 +113,10 @@ def test_extant_token_requires_a_current_admin_login_session(authenticated_clien
     account = User(id=3, username="admin", role="admin", nickname="管理员")
     headers = _session_headers(account, secret)
     store.resolve.return_value = None
-    assert test_client.get("/api/v1/admin/documents", headers=headers).status_code == 401
+    assert test_client.get("/api/v1/admin/faqs", headers=headers).status_code == 401
 
     store.resolve.return_value = User(id=3, username="admin", role="user", nickname="普通用户")
-    assert test_client.get("/api/v1/admin/documents", headers=headers).status_code == 401
+    assert test_client.get("/api/v1/admin/faqs", headers=headers).status_code == 401
 
 
 def test_rag_config_has_exactly_the_seven_a07_keys() -> None:
