@@ -13,10 +13,10 @@
 ## 验证（2026-12-24 隔离 PostgreSQL 16）
 
 - 管理端 Ruff 通过；全量 **102 passed / 0 skipped**。新增 `test_qa_records_api.py` 第5项覆盖：规范化合并与多回答贡献频次、同键回放/已有200、脱敏列表、状态筛选/主题/日期/422/404、open直接verified拒绝、缺验证/流式/无据验证422、working→verified证据快照、verified→closed、非法closed→working、重开清空本轮并保留history旧处置、再次验证及复测不通过退回working。
-- 用户端 Ruff 通过，**181 passed / 0 skipped**（迁移头断言更新为0007）；平台前轮96 passed/17 subtests；前端18 passed为既有回归，本轮未改前端。
+- 用户端 Ruff 通过，**181 passed / 0 skipped**（迁移头断言更新为0007）；平台前轮96 passed/17 subtests；前端 type-check/oxlint/eslint/build-only通过，Vitest **5 files/23 passed**，AdminGaps 真实列表/create幂等键/状态机If-Match/history组件测试纳入。
 - `alembic heads` 唯一 `0007_knowledge_gaps`；生成物与文档一致性检查通过。
 
 ## 尚未完成
 
-- G4-C 的纠错/补充提交与审核接口（API-055/056、054，其他负责人范围）、AdminReview/Gap 前端真实 API 联调、缺口自动聚合触发（从拒答/点踩/纠错事件自动写入）、真实问答流与 RAG 主链仍待集成。
+- G4-C 的纠错/补充提交与审核接口（API-055/056、054，其他负责人范围）、缺口自动聚合触发（从拒答/点踩/纠错事件自动写入）、真实问答流与 RAG 主链仍待集成；AdminGaps/AdminReview 已做真实API字段与交互对齐及Mock组件测试，但尚未完成真实前后端全栈人工走查/视觉验收。
 - 真实 BGE-M3/重排与正式语料未接入；全部84 API CSV仍TODO，本记录不表示正式验收或签字。
