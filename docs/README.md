@@ -82,3 +82,5 @@ CAMPUSQA_REQUIRE_DB_TESTS=1 uv run --locked pytest
 - 生成文件（两份 `app/api/registry.py`、`Frontend/src/api/generated/endpoints.ts`）**禁止手工编辑**。
 - `archive/main-baseline/` 的 08 Word、V3.0 工作簿与课程 PDF **禁止修改**；01～07 Markdown 已按 D-22～D-24 同步密钥命名空间、`/test` 语义与测试库/安全条款。后续改变规则时在本基线正文修改并在附录 C 顺序追加下一个 `D-xx`（当前已用到 D-25，下一个为 D-26），写明原条款与影响的 AC/TC，并同步清理分册旧字面。编号 `API-080` 永久作废不复用。
 - 不得提交 `.env`、密钥、个人数据、盲题金标、文件卷产物或临时脚本；`CAMPUSQA_MODEL_ROUTE_KEYS` 与模型密钥只经 Settings 严格校验读取，`apiKeyRef` 仅允许 `LLM_*` 或显式 `DEEPSEEK_API_KEY`/`AGNES_API_KEY`，硬黑名单 `JWT_SECRET`/`DATABASE_URL`/`CAMPUSQA_*`/`A08_*` 绝不读取，所有模型 HTTP 客户端 `follow_redirects=False`。
+
+| G5-C 迁移备份恢复演练 | [G5-C-迁移备份恢复演练记录](G5-C-迁移备份恢复演练记录.md) | PostgreSQL custom备份/SHA-256/独立空白库单事务恢复校验；实测 head 0006、18表62索引165约束、扩展与运行角色权限；金标/生产RPO未完成 |
