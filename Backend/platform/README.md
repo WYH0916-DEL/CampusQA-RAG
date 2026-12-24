@@ -42,7 +42,7 @@ uv run --locked --extra migrations alembic -c ../alembic.ini current
 
 ## 迁移约定
 
-两个服务共用 [Alembic 配置](../alembic.ini)和版本链 `20261223_a08_routes` → `0001_platform` → `0002_auth_boundaries` → `0003_operation_records`。从空库升级时依次建立模型路由、认证、分类、节流、审计和幂等记录。新迁移沿本链追加并明确授权。部署和种子使用 `CAMPUSQA_MIGRATION_DATABASE_URL`。Alembic 也支持旧测试通过 `DATABASE_URL` 提供迁移凭据，或从自定义配置的 `sqlalchemy.url` 读取该凭据；两个环境变量同时设置时优先使用 `CAMPUSQA_MIGRATION_DATABASE_URL`。
+两个服务共用 [Alembic 配置](../alembic.ini)和版本链 `20261223_a08_routes` → `0001_platform` → `0002_auth_boundaries` → `0003_operation_records` → `0004_chat_core`。从空库升级时依次建立模型路由、认证、分类、节流、审计/幂等记录，以及会话、消息和引用快照核心表。新迁移沿本链追加并明确授权。部署和种子使用 `CAMPUSQA_MIGRATION_DATABASE_URL`。Alembic 也支持旧测试通过 `DATABASE_URL` 提供迁移凭据，或从自定义配置的 `sqlalchemy.url` 读取该凭据；两个环境变量同时设置时优先使用 `CAMPUSQA_MIGRATION_DATABASE_URL`。
 
 未登记登录名的失败计数使用 `login_attempt_buckets` 中最多 65,536 个循环槽位，每个槽位存储登录名摘要和计数状态。滚动窗口最多保存最近五次失败的时刻。升级旧 G1 库时，以旧窗口起点近似回填这些时刻，保留仍有效的锁定。登录重试摘要与登录态存放在同一行。账号停用、角色变更和密码哈希变更都会在同一事务内永久撤销现有登录态。建库、扩展管理、DDL 以及用户和登录态的物理删除由部署角色处理。
 
@@ -59,7 +59,7 @@ uv run --locked --extra migrations alembic -c ../alembic.ini current
 
 ## 清理过期记录
 
-由部署人员定期使用**迁移角色**执行 [登录态清理](deploy/prune-login-sessions.sql) 和 [幂等键清理](deploy/prune-operation-keys.sql)。先在相应表核对 `expires_at <= statement_timestamp()` 的待清理量，使用 PostgreSQL 的受保护连接配置运行以下命令。每次最多删除 1,000 条已到期记录并返回实际数量。运行角色 `campusqa_app` 只能读取/追加审计记录，不具备物理清理所需 `DELETE`/`TRUNCATE`；清理使用迁移账号独立连接，未过期的撤销记录保留到令牌过期。审计归档另按学校学年执行。
+由部署人员定期使用**迁移角色**执行 [登录态清理](deploy/prune-login-sessions.sql) 和 [幂等键清理](deploy/prune-operation-keys.sql)。先在相应表核对 `expires_at <= statement_timestamp()` 的待清理量，使用 PostgreSQL 的受保护连接配置运行以下命令。每次最多删除 1,000 条已到期记录并返回实际数量。运行角色 `campusqa_app` 只能读取/追加审计记录，不具备物理清理所需 `DELETE`/`TRUNCATE`；清理使用迁移账号独立连接，未过期的撤销记录保留到令牌过期。会话消息与引用快照按一学年（365 天）保留，到期由迁移角色执行 `deploy/prune-chat-messages.sql` 分批物理清理（每批最多 1,000 条，级联成对回复与引用快照、续问指针置 NULL 后清理空会话壳）。审计归档另按学校学年执行。
 
 ```sh
 psql -X -w --file deploy/prune-login-sessions.sql
