@@ -22,6 +22,8 @@ from app.modules.audit_logs.router import router as audit_logs_router
 from app.modules.documents.router import router as documents_router
 from app.modules.gaps.router import GAP_ENDPOINT_IDS
 from app.modules.gaps.router import router as gaps_router
+from app.modules.governance.router import GOVERNANCE_ENDPOINT_IDS
+from app.modules.governance.router import router as governance_router
 from app.modules.model_routes.router import router as model_routes_router
 from app.modules.qa_records.router import QA_RECORD_ENDPOINT_IDS
 from app.modules.qa_records.router import router as qa_records_router
@@ -44,6 +46,7 @@ IMPLEMENTED_ADMIN_ENDPOINT_IDS = (
     | GAP_ENDPOINT_IDS
     | STANDARD_QUESTION_ENDPOINT_IDS
     | RAG_CONFIG_ENDPOINT_IDS
+    | GOVERNANCE_ENDPOINT_IDS
 )
 
 
@@ -73,7 +76,8 @@ def create_app() -> FastAPI:
             "CampusQA-RAG 管理端 API。已登记 53 项管理员契约；"
             "API-075～API-078 模型路由、API-032～API-048 文档治理、API-079 版本差异"
             "、API-049/050 问答审计、API-051/053/057～061 治理与缺口"
-            "API-062～064 标准问题、API-070/071 RAG 参数配置已接入，"
+            "、API-062～064 标准问题、API-070/071 RAG 参数配置、"
+            "API-054～056 治理复核已接入，"
             "其余 TODO 接口返回 501 NOT_IMPLEMENTED。"
         ),
         docs_url="/docs",
@@ -129,6 +133,7 @@ def create_app() -> FastAPI:
         standard_questions_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin"
     )
     app.include_router(rag_configs_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
+    app.include_router(governance_router, prefix=settings.api_v1_prefix)
     return app
 
 
