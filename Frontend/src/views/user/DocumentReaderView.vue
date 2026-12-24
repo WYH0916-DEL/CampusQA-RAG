@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
-import { extractItems } from '@/api/adapters'
 import { listFavorites, type FavoriteViewRecord } from '@/api/favorites'
 import { apiGet } from '@/api/http'
+import { fetchPreviewPdf } from '@/api/preview'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import FavoriteButton from '@/components/FavoriteButton.vue'
@@ -19,6 +19,7 @@ import type { DocumentChapter, KbDocument, PreviewPage } from '@/types/domain'
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const PdfPreview = defineAsyncComponent(() => import('@/components/PdfPreview.vue'))
 
 const documentId = computed(() => String(route.params.documentId ?? ''))
 const chunkId = computed(() => (typeof route.query.chunk === 'string' ? route.query.chunk : ''))
@@ -28,6 +29,7 @@ const citationId = computed(() =>
     : '',
 )
 const currentPage = ref(1)
+const pdfPageCount = ref(0)
 
 function unwrapRecord(payload: unknown): Record<string, unknown> {
   let current: unknown = payload
@@ -88,20 +90,6 @@ function mapReaderDocument(payload: unknown): ReaderDocument {
   }
 }
 
-function asPreviewPage(raw: unknown, index: number): PreviewPage {
-  const record = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
-  const paragraphs = Array.isArray(record.paragraphs)
-    ? record.paragraphs.map((item) => String(item))
-    : typeof record.content === 'string'
-      ? [record.content]
-      : []
-  return {
-    page: Number(record.page ?? index + 1),
-    heading: String(record.heading ?? record.title ?? `第 ${index + 1} 页`),
-    paragraphs,
-  }
-}
-
 const documentData = useApiData<ReaderDocument>(async () => {
   if (auth.isPreview) {
     const found = findDocument(documentId.value)
@@ -111,21 +99,15 @@ const documentData = useApiData<ReaderDocument>(async () => {
   return mapReaderDocument(await apiGet(`/kb/documents/${documentId.value}`))
 })
 
-const pagesData = useApiData<PreviewPage[]>(async () => {
-  if (auth.isPreview) {
-    const found = findDocument(documentId.value)
-    return found?.publishStatus === 'published' ? getPreviewPages(found) : []
-  }
-  const payload = await apiGet<unknown>(`/kb/documents/${documentId.value}/preview`)
-  const record = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload as Record<string, unknown>) : {}
-  const rawPages = Array.isArray(payload)
-    ? payload
-    : Array.isArray(record.pages)
-      ? record.pages
-      : Array.isArray(record.items)
-        ? record.items
-        : extractItems<unknown>(payload)
-  return rawPages.map(asPreviewPage).sort((left, right) => left.page - right.page)
+const previewPages = computed<PreviewPage[]>(() => {
+  if (!auth.isPreview) return []
+  const found = findDocument(documentId.value)
+  return found?.publishStatus === 'published' ? getPreviewPages(found) : []
+})
+
+const pdfData = useApiData<Uint8Array>(async () => {
+  if (auth.isPreview) return new Uint8Array()
+  return fetchPreviewPdf(documentId.value)
 })
 
 const chunkData = useApiData<Record<string, unknown> | null>(async () => {
@@ -192,7 +174,6 @@ function onDocFavoriteSaved(item: FavoriteViewRecord): void {
 function onDocFavoriteRemoved(favoriteId: string): void {
   if (docFavorite.value?.id === favoriteId) docFavorite.value = null
 }
-const pages = computed(() => pagesData.data.value ?? [])
 const topic = computed(() => findTopic(currentDocument.value?.topicId))
 const chapterList = computed<DocumentChapter[]>(() => currentDocument.value?.chapters ?? [])
 const validity = computed(() => {
@@ -204,20 +185,34 @@ const validity = computed(() => {
   return '以原文及最新通知为准'
 })
 
-function resolveInitialPage(): void {
-  const fromQuery = Number(route.query.page)
-  if (Number.isInteger(fromQuery) && fromQuery > 0) {
-    currentPage.value = fromQuery
-    return
+function onPdfLoaded(total: number): void {
+  pdfPageCount.value = Math.max(0, total)
+  if (total > 0 && currentPage.value > total) {
+    currentPage.value = total
+    void router.replace({ query: { ...route.query, page: String(total) } })
   }
-  currentPage.value = pages.value[0]?.page ?? 1
+}
+
+function onPdfPageChange(page: number): void {
+  if (!Number.isInteger(page) || page < 1) return
+  currentPage.value = page
+  if (Number(route.query.page) !== page) {
+    void router.replace({ query: { ...route.query, page: String(page) } })
+  }
 }
 
 async function goToPage(page: number): Promise<void> {
-  currentPage.value = page
-  await router.replace({ query: { ...route.query, page: String(page) } })
+  const maxPage = auth.isPreview
+    ? Math.max(1, previewPages.value.at(-1)?.page ?? 1)
+    : Math.max(1, pdfPageCount.value)
+  const target = Math.min(Math.max(1, page), maxPage)
+  currentPage.value = target
+  await router.replace({ query: { ...route.query, page: String(target) } })
   await nextTick()
-  document.getElementById(`reader-page-${page}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  document.getElementById(`reader-page-${target}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  if (!auth.isPreview) {
+    document.querySelector('.pdf-preview')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 }
 
 async function copyLink(): Promise<void> {
@@ -242,9 +237,10 @@ watch(
   () => route.params.documentId,
   () => {
     currentPage.value = 1
+    pdfPageCount.value = 0
     void loadDocFavorite()
     documentData.reload()
-    pagesData.reload()
+    pdfData.reload()
     chunkData.reload()
   },
 )
@@ -257,14 +253,21 @@ watch(
   () => route.query.page,
   (value) => {
     const page = Number(value)
-    if (Number.isInteger(page) && page > 0) currentPage.value = page
+    if (Number.isInteger(page) && page > 0) {
+      currentPage.value = page
+    } else if (auth.isPreview && !value) {
+      currentPage.value = previewPages.value[0]?.page ?? 1
+    }
   },
+  { immediate: true },
 )
 
 watch(
-  pages,
-  () => {
-    resolveInitialPage()
+  previewPages,
+  (pages) => {
+    if (auth.isPreview && !route.query.page && pages.length) {
+      currentPage.value = pages[0]?.page ?? 1
+    }
   },
   { immediate: true },
 )
@@ -322,11 +325,11 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
               </button>
             </nav>
             <p v-else class="toc-empty">该文档未提供章节目录，可从右侧/下方页码逐页阅读。</p>
-            <div class="toc-pages" v-if="pages.length">
+            <div class="toc-pages" v-if="auth.isPreview && previewPages.length">
               <span class="toc-pages__label">预览页码</span>
               <div class="toc-pages__buttons">
                 <button
-                  v-for="page in pages"
+                  v-for="page in previewPages"
                   :key="page.page"
                   type="button"
                   :class="{ 'is-current': currentPage === page.page }"
@@ -393,10 +396,10 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
               </div>
             </div>
 
-            <ApiState :state="pagesData.state" :api-ids="['API-029']" :hint="'文档正文预览接口尚未接入。'" @retry="pagesData.reload">
-              <div v-if="pages.length" class="paper__pages">
+            <template v-if="auth.isPreview">
+              <div v-if="previewPages.length" class="paper__pages">
                 <section
-                  v-for="page in pages"
+                  v-for="page in previewPages"
                   :id="`reader-page-${page.page}`"
                   :key="page.page"
                   class="paper-page"
@@ -420,9 +423,25 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
               </div>
               <div v-else class="panel empty-block reader-empty">
                 <AppIcon name="file" :size="32" class="empty-block__icon" />
-                <h3>预览接口尚未返回正文</h3>
-                <p>当前仍可查看文档摘要和版本信息。文档处理完成后，页面将按原文页码展示正文。</p>
+                <h3>预览示例暂无正文内容</h3>
+                <p>当前仍可查看文档摘要和版本信息，真实模式将展示已发布的 PDF 预览。</p>
               </div>
+            </template>
+            <ApiState
+              v-else
+              :state="pdfData.state"
+              :api-ids="['API-029']"
+              hint="当前文档暂无可用的 PDF 预览（API-029），可稍后重试或返回知识库选择其他文档。"
+              @retry="pdfData.reload"
+            >
+              <PdfPreview
+                v-if="pdfData.data.value"
+                :data="pdfData.data.value"
+                :page="currentPage"
+                :document-key="documentId"
+                @update:page="onPdfPageChange"
+                @loaded="onPdfLoaded"
+              />
             </ApiState>
 
             <footer class="paper__footer">

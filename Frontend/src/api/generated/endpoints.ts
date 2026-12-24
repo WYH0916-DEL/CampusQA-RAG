@@ -391,7 +391,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "分支 feat/g3b-kb-pdf-preview 已挂载真实路由（本分支增量，CSV 仍 TODO）：鉴权读取当前可见线上版本的 PDF 预览流；优先 preview_path，原生 PDF 缺预览件时回退 storage_path，DOCX/PPTX 无预览 PDF 返回 409 PREVIEW_UNAVAILABLE；支持单段 bytes Range（206/416 + Content-Range）与 versionNo 版本校验（409 VERSION_CHANGED）；受控文件卷解析并拒绝绝对路径/盘符/UNC/../NUL/越界符号链接，流式分块读取且不泄露路径；Cache-Control private no-store 与 nosniff；无文件卷或不可访问 503；不可见/未就绪统一 404。证据：Backend/user-client/tests/test_kb_document_preview.py、Frontend/src/api/__tests__/preview.spec.ts、Frontend/src/components/__tests__/PdfPreview.spec.ts、Frontend/src/views/__tests__/DocumentReaderPdf.spec.ts 与 docs/API-029-PDF预览实施记录.md；合并 #31 后离线用户端 585 passed/74 skipped、管理端 159 passed/34 skipped、前端 26 files/164 passed；隔离 PG 未在本机复跑（DGLZR 已对合并前 head 103d60c 复核 628 passed/0 skipped，新 head 待复审）"
   },
   {
     "id": "API-030",
@@ -404,7 +404,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "分支 feat/kb-chunk-detail 已挂载真实 PostgreSQL 实现（本分支已合并最新主干解冲突，CSV 暂保持 TODO 待按 8.4 复核签署）：默认返回当前线上可用块原文 content（publish_status=published、current_version=version_no、ready、未软删、有效期按 Asia/Shanghai 当天含首尾，不读 documents.status 候选任务态），snapshot=false 且附线上版本 policy；带 citationId 时校验本人未软删会话归属、assistant done 且 outcome 为 answered/partial、原块与路径块 ID 匹配（FK 置空后防跨文档错配）及 365 天保留期 SQL 硬过滤，失效/停用/版本更新/软删/物理清理时降级返回引用快照 excerpt （snapshot=true、stale=true、staleReason、policy=null、保留历史 versionNo 不改跳新版）；无合法引用或越权/错配统一 404 NOT_FOUND，未知/重复查询参数或非法 ID 422，无库/连接异常 503 UNAVAILABLE；响应 Cache-Control: no-store，不写 audit_logs，零新增迁移；证据 tests/test_kb_chunk_detail.py、test_kb_chunk_detail_postgres.py 与前端 ChunkDetailApi030.spec.ts；实测（当前值为旧合并前记录，最新合并树实测：b250f53 合并树实测：user 无库 552 passed, 77 skipped, 0 failed，user 真库严格 629 passed, 0 skipped, 0 failed，ctr 无库 159 passed, 34 skipped, 0 failed，平台测试 102 passed, 7 skipped, 0 failed（另 17 subtests passed）；前端 Vitest 24 files / 151 tests passed 与 vue-tsc/oxlint/eslint/vite build 四项门禁全过；容器 campusqa-chunk-verify（端口 55496）实测 alembic_version=0009_standard_questions，角色 campusqa_app/campusqa_migrate；Ruff 与契约/文档校验通过）"
+    "notes": "分支 feat/kb-chunk-detail 已挂载真实 PostgreSQL 实现（已合并最新主干含 #33/#31/#34/#36，CSV 暂保持 TODO 待按 8.4 复核签署）：默认返回当前线上可用块原文 content（publish_status=published、current_version=version_no、ready、未软删、有效期按 Asia/Shanghai 当天含首尾，不读 documents.status 候选任务态），snapshot=false 且附线上版本 policy；带 citationId 时校验本人未软删会话归属、assistant done 且 outcome 为 answered/partial、原块与路径块 ID 匹配（FK 置空后防跨文档错配）及 365 天保留期 SQL 硬过滤，失效/停用/版本更新/软删/物理清理时降级返回引用快照 excerpt（snapshot=true、stale=true、staleReason、policy=null、保留历史 versionNo 不改跳新版）；无合法引用或越权/错配统一 404 NOT_FOUND，未知/重复查询参数或非法 ID 422，无库/连接异常 503 UNAVAILABLE；响应 Cache-Control: no-store，不写 audit_logs，零新增迁移；证据 tests/test_kb_chunk_detail.py、test_kb_chunk_detail_postgres.py 与前端 ChunkDetailApi030.spec.ts；本合并树隔离 PG16 实测：用户端 724 passed/0 skipped/0 failed（CAMPUSQA_REQUIRE_DB_TESTS=1）"
   },
   {
     "id": "API-031",
