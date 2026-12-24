@@ -86,7 +86,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'REPEATABLE READ 只读快照分页/标题与正文 ILIKE 搜索（转义反斜杠、百分号、下划线），置顶优先排序与 query 白名单，证据 '
+           'tests/test_chat_sessions_postgres.py PG-09/PG-10；分支 feat/chat-sessions-crud 已挂载真实实现（CSV 仍 '
+           'TODO，待合并与复核签署）；实测：无库用户端 334 passed/28 skipped，独立 PG16 容器迁移至 0006_feedbacks_quality 并以 '
+           'campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 362 passed/0 skipped'},
  {'id': 'API-006',
   'group': '会话与流式问答',
   'method': 'POST',
@@ -97,7 +100,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': '手动标题（1～80字）不被自动改名覆盖；默认标题规则见 04 会话节与基线 B.2'},
+  'notes': '手动标题（1～80字）不被自动改名覆盖；默认标题规则见 04 会话节与基线 B.2；operation_keys 同事务预留+result_ref 存会话 ID+同事务标 done（不写 '
+           'audit_logs），支持空体/默认新会话/201 回放/409 异体冲突/5 路并发只建 1 行，证据 PG-02～PG-04；分支 feat/chat-sessions-crud '
+           '已挂载真实实现（CSV 仍 TODO，待合并与复核签署）；实测：无库用户端 334 passed/28 skipped，独立 PG16 容器迁移至 0006_feedbacks_quality '
+           '并以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 362 passed/0 skipped'},
  {'id': 'API-007',
   'group': '会话与流式问答',
   'method': 'PATCH',
@@ -108,7 +114,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'If-Match（裸数字或引号）先 FOR UPDATE 锁会话行再校验 revision，只改 title/is_pinned 并由触发器刷新 updated_at，证据 '
+           'PG-06/PG-07；分支 feat/chat-sessions-crud 已挂载真实实现（CSV 仍 TODO，待合并与复核签署）；实测：无库用户端 334 passed/28 '
+           'skipped，独立 PG16 容器迁移至 0006_feedbacks_quality 并以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 '
+           '362 passed/0 skipped'},
  {'id': 'API-008',
   'group': '会话与流式问答',
   'method': 'DELETE',
@@ -119,7 +128,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'If-Match 乐观锁+锁内 streaming 忙碌检查 409 SESSION_BUSY+软删写 is_deleted/deleted_at 返回 204，重复删 404，证据 '
+           'PG-05/PG-08；分支 feat/chat-sessions-crud 已挂载真实实现（CSV 仍 TODO，待合并与复核签署）；实测：无库用户端 334 passed/28 '
+           'skipped，独立 PG16 容器迁移至 0006_feedbacks_quality 并以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 '
+           '362 passed/0 skipped'},
  {'id': 'API-009',
   'group': '会话与流式问答',
   'method': 'GET',
@@ -130,7 +142,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'seq_no 升序分页与 clientRequestId 整轮查询（助手行回填提问键）、引用批量一次 SQL 且 citationId 取引用 id、section 回退、清理后 '
+           'chunkId=null/excerpt 保留，证据 PG-11/PG-12；分支 feat/chat-sessions-crud 已挂载真实实现（CSV 仍 '
+           'TODO，待合并与复核签署）；实测：无库用户端 334 passed/28 skipped，独立 PG16 容器迁移至 0006_feedbacks_quality 并以 '
+           'campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 362 passed/0 skipped'},
  {'id': 'API-010',
   'group': '会话与流式问答',
   'method': 'POST',
