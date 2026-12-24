@@ -27,6 +27,7 @@
 | API-031 全文检索实施记录 | [API-031-全文检索实施记录](API-031-全文检索实施记录.md) | 分支 `feat/g4b-kb-search` 实现用户端 API-031 `GET /kb/search`：查询清洗（2～100 字）、可见已发布有效块过滤、部门/主题筛选、`ts_rank_cd` 相关度与 chunkId 稳定排序、20 条上限分页、纯文本命中片段与码点高亮区间；无新增迁移；离线用户端 608 passed/74 skipped、管理端 213 passed/49 skipped、前端 29 files/172 passed；CSV 仍 TODO、G4-B 进行中 |
 | G4-C 治理与知识缺口实施记录 | [G4-C-知识缺口实施记录](G4-C-知识缺口实施记录.md) | PR #14 实现 API-051/053/057/058～061（API-054～056 按 D-11 归曾谞炫）：标记/审计/缺口规则、字符串内容级脱敏、稳定 claimed_at 与复测审计绑定、标题脱敏与并发原子归并；0008_knowledge_gaps 迁移（挂 0007_favorites）；前端 AdminReview/AdminGaps 对齐 |
 | G4-D 站内通知消费端实施记录 | [G4-D-站内通知消费端实施记录](G4-D-站内通知消费端实施记录.md) | API-023/024 本人通知查询/未读筛选/保留首次已读、0010_notifications 迁移（顺接已合入的 0009_standard_questions）与列级权限、ProfileView DTO 修复与 AC-U10-09 本人纠错区定位（不含 API-056 触发源） |
+| 知识块原文与引用核对接口详细设计 | [知识块原文与引用核对接口详细设计](知识块原文与引用核对接口详细设计.md) | API-030 企业级详细设计（Q1～Q6 按推荐默认值执行）：当前线上可用原文与本人合法引用降级快照双模式、365 天快照保留期 SQL 硬过滤、FK `ON DELETE SET NULL` 后防越权匹配规则、`staleReason` 与 `policy` 边界、前端阅读页/引用跳转接线与真库测试矩阵；规则 SSOT 仍为基线/CSV |
 | 项目运行与启动说明 | [根 README.md](../README.md) | 本地依赖安装、开发预览、三个进程启动命令、质量检查命令与四套测试库配置 |
 | 历史资料归档 | [archive/main-baseline/](../archive/main-baseline/) | 01～07 Markdown（`Markdown/` 子目录，已按 v1.1 基线与 D-22～D-24 同步相关条款）；08 Word、V3.0 工作簿与课程要求 PDF **只读保留**；开发统一以基线与 CSV 为准 |
 | G5-C 迁移备份恢复演练 | [G5-C-迁移备份恢复演练记录](G5-C-迁移备份恢复演练记录.md) | `pg_export_snapshot` 同一快照 dump 与四表清单/独立空白库恢复/`cleanup-restore.sh` 护栏；并发写入实测备份与恢复 rc0、快照/恢复各 56 文档而源库当前 111；清理 DROP 受本地沙箱 signal 限制如实记录；文件卷、人工抽样引用、金标与生产 RPO 未完成 |

@@ -1209,7 +1209,14 @@ onBeforeUnmount(() => {
         <div class="evidence-drawer__actions">
           <RouterLink
             class="btn btn-primary btn-sm"
-            :to="{ path: `/kb/${selectedCitation.documentId}`, query: { page: selectedCitation.page ?? 1, chunk: selectedCitation.chunkId } }"
+            :to="{
+              path: `/kb/${selectedCitation.documentId}`,
+              query: {
+                page: selectedCitation.page ?? 1,
+                chunk: selectedCitation.chunkId ?? undefined,
+                citationId: selectedCitation.citationId,
+              },
+            }"
             @click="closeCitation"
           >
             <AppIcon name="external" :size="15" />
