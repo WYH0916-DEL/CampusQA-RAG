@@ -18,6 +18,28 @@ export interface Citation {
   excerpt?: string | null
 }
 
+/**
+ * 引用证据抽屉的政策适用信息（03 L88-96）。
+ * API-009/SSE 引用快照仅含文档/版本/页/摘录，政策字段由页面接入方按文档元数据传入；
+ * 空 audiences 表示适用全部，两端均明确为空表示有效期不限。未传入的政策区或字段按缺失处理。
+ */
+export interface EvidencePolicyInfo {
+  department?: string | null
+  audiences?: string[]
+  validFrom?: string | null
+  validTo?: string | null
+}
+
+/** EvidenceDrawer `preview` 事件载荷：始终携带引用时点的 versionNo，防止把历史快照当当前版。 */
+export interface EvidencePreviewJump {
+  citationId: string
+  documentId: string
+  versionNo: number
+  page: number | null
+  pageEnd: number | null
+  chunkId: string | null
+}
+
 export type StageKey = 'rewrite' | 'retrieve' | 'rerank' | 'generate' | 'verify'
 export type StageState = 'pending' | 'active' | 'done' | 'skipped'
 
@@ -78,6 +100,22 @@ export interface KbOption {
   id: string
   name: string
   sortOrder?: number
+}
+
+export interface TopicOption {
+  id: string
+  name: string
+  sortOrder: number
+}
+
+export type RecommendationSource = 'hot' | 'topic' | 'preset'
+
+/** API-012/013 推荐问题项（04 契约：id、question、topicId、source）。 */
+export interface RecommendedQuestion {
+  id: string
+  question: string
+  topicId: string
+  source: RecommendationSource
 }
 
 /** API-027 `GET /kb/documents` 列表卡片 DTO（与后端 KbDocumentItem 及 docs/mock/kb-documents.json 一致）。 */

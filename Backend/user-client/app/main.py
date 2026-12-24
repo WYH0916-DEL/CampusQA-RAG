@@ -42,7 +42,7 @@ def create_app() -> FastAPI:
         description=(
             "CampusQA-RAG 用户端 API。已登记 31 项契约；登录、退出、当前账号与就绪探测已接入"
             "统一认证基础设施；API-005～009（会话管理与历史消息）已挂载真实 PostgreSQL 实现"
-            "（CSV 仍 TODO）；API-025、API-027 已接入真实 PostgreSQL 仓储"
+            "（CSV 仍 TODO）；API-025～027 已接入真实 PostgreSQL 仓储"
             "（未配置数据库或连接失败返回 503 UNAVAILABLE）；"
             "其余未实现业务接口为 TODO，调用返回 501 NOT_IMPLEMENTED，不返回伪造的业务数据。"
         ),
@@ -74,8 +74,8 @@ def create_app() -> FastAPI:
             "openapi": "/openapi.json",
             "liveness": "/livez",
             "note": (
-                "认证、就绪接口与模型路由管理已接入；API-005～009 会话管理与历史消息已挂载"
-                "真实实现（仍 TODO）；API-025、API-027 已接真实 DB 仓储；"
+                "认证与就绪接口已接入；API-005～009 会话管理与历史消息已挂载"
+                "真实实现（仍 TODO）；API-025～027 已接真实 DB 仓储；"
                 "其余未实现业务接口为 TODO。"
             ),
         }
