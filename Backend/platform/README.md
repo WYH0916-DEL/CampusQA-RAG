@@ -83,7 +83,7 @@ psql -X -w --file deploy/prune-operation-keys.sql
 - 执行破坏性 SQL 或 `alembic downgrade` 前验证测试库 URL：库名须匹配 `test_*` 或 `*_test`；主机仅允许本机回环地址，或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 中逐项列明的精确主机/主机端口白名单（禁止通配符 `*`）；不得与生产目标 `DATABASE_URL`/`CAMPUSQA_MIGRATION_DATABASE_URL` 指向同一 host/port/db。
 - 四套测试库 DSN 目标两两互斥（不得多套复用同一数据库）；同一套的迁移/清理连接与运行连接必须指向同一测试库、账号不同（迁移/清理账号不得为 `campusqa_app`，运行账号必须为 `campusqa_app`）。
 - 建立连接后核对 `current_database()` 与 `current_user`，确认实际连接与已验证目标/角色一致后再执行 SQL。
-- 运行角色 `campusqa_app` 无 `TRUNCATE`/`DELETE` 权限，审计表仅允许 `INSERT`；测试清理使用迁移账号的独立 engine 执行 `TRUNCATE`/删除，不复用运行角色会话。
+- 运行角色 `campusqa_app` 无 `TRUNCATE`/`DELETE` 权限（`feedbacks` 本人撤票 DELETE 例外见 D-25；测试清理仍仅用迁移账号），审计表仅允许 `INSERT`；测试清理使用迁移账号的独立 engine 执行 `TRUNCATE`/删除，不复用运行角色会话。
 
 从各自服务目录执行（最新隔离实测（合并 main 7e48b42..22a6f9c，含 PR #7/PR #8 与 G1-A 复核）见 [G1-C 验收记录](../../docs/G1-C-验收记录.md)：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过）：
 
