@@ -184,13 +184,15 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'chatRecovery.spec.ts、ChatView.spec.ts；另修复 test_chat_ask_postgres 主题字典清理与主干 '
            'FavoritesAndButton.spec 的 3 处 oxlint 告警；合并主干前旧记录（提交 73bc6f9，仅作历史对照）：用户端无库全量 416 passed/61 '
            'skipped、独立 PG16 全量 477 passed/0 skipped/0 failed、管理端无库 74 passed/29 skipped/0 failed、前端 Vitest '
-           '17 files/113 passed；本轮合并后最新实测：本轮合并主干后实测（2026-12-24，提交 9f376cf）：用户端无库 pytest 441 passed/64 '
-           'skipped/0 failed（64 条均为缺 A08_USER 测试库 DSN 的预期跳过）；独立 PG16 容器 campusqa-cancel-verify（端口 55497，库 '
-           'test_cancel_chat，业务角色 campusqa_app，迁移版本 0007_favorites）下 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 505 '
-           'passed/0 skipped/0 failed（含 API-011 新增 14 项纯单测与 14 项真 PG 测试、主干 API-028 25 项契约测试与 3 项真 PG '
-           '测试）；用户端与管理端 Ruff 0 错误，管理端 ctr-client 无库 74 passed/29 skipped/0 failed；前端 Node v24.22.3 Vitest 19 '
-           '文件/128 用例全部通过（含 KbView 12 项、guards 2 项、chatRecovery 10 项、ChatView 6 项、DocumentDetailApi028 3 '
-           '项），vue-tsc、oxlint、eslint、vite build 四项门禁全部通过。CSV 84 项实现状态仍全为 TODO，不代表已上线或通过验收。'},
+           '17 files/113 passed；旧记录（提交 9f376cf，仅作历史参考）：用户端无库 441 passed, 64 skipped, 0 failed、真库严格 505 '
+           'passed, 0 skipped, 0 failed（当时迁移 0007_favorites）、管理端无库 74 passed, 29 skipped, 0 failed、前端 Vitest '
+           '19 files / 128 tests passed；本轮最新实测：本轮实测（提交 c7ff724，2026-12-24）：用户端无库 472 passed, 68 skipped, 0 '
+           'failed（68 条均为缺 A08_USER 测试库 DSN 的预期跳过）；独立 PG16 容器 campusqa-cancel-verify（端口 55497，库 '
+           'test_cancel_chat，实测 alembic_version=0008_knowledge_gaps，运行角色 campusqa_app，实测 '
+           'current_user=campusqa_app）下 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 540 passed, 0 skipped, 0 failed（含 '
+           'API-011 14 项纯单测与 14 项真 PG 测试，以及主干 API-028、资料纠错等新增测试）；用户端与管理端 Ruff 0 错误，管理端 ctr-client 无库 74 '
+           'passed, 34 skipped, 0 failed；前端 Node v24.22.3 Vitest 21 files / 140 tests passed（guards.spec.ts '
+           '全量并行 189ms），vue-tsc、oxlint、eslint、vite build 四项门禁全部通过。CSV 84 项实现状态仍全为 TODO，不代表已上线或通过验收。'},
  {'id': 'API-012',
   'group': '推荐、反馈与收藏',
   'method': 'GET',
