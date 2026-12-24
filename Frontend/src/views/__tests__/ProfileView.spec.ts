@@ -384,3 +384,222 @@ test('仅切换通知开关时 PATCH 只提交 notifyEnabled，不夹带未修�
     wrapper.unmount()
   }
 })
+
+const notificationItems = [
+  {
+    id: '701',
+    kind: 'correction_result',
+    correctionId: '301',
+    summary: '你的纠错已采纳并修订说明',
+    createdAt: '2026-09-01T10:01:00+08:00',
+    readAt: null,
+  },
+  {
+    id: '702',
+    kind: 'correction_result',
+    correctionId: '300',
+    summary: '你的补充已审核通过',
+    createdAt: '2026-08-31T09:00:00+08:00',
+    readAt: '2026-08-31T10:00:00+08:00',
+  },
+  {
+    id: '703',
+    kind: 'correction_result',
+    correctionId: null,
+    summary: '关联纠错清理后的历史摘要',
+    createdAt: '2026-08-30T09:00:00+08:00',
+    readAt: null,
+  },
+]
+
+test('通知按 summary/readAt/correctionId DTO 渲染，点击在本人纠错区定位且不跳管理端（AC-U10-09）', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.includes('/profile/corrections')) {
+      return Response.json({ items: correctionItems, total: 2, page: 1, pageSize: 100 })
+    }
+    if (url.includes('/notifications')) {
+      return Response.json({ items: notificationItems, total: 3, page: 1, pageSize: 100 })
+    }
+    return Response.json(baseProfile)
+  }))
+
+  const wrapper = mountProfile()
+  try {
+    await flushPromises()
+    expect(wrapper.text()).toContain('你的纠错已采纳并修订说明')
+    expect(wrapper.text()).toContain('关联纠错清理后的历史摘要')
+    expect(wrapper.text()).toContain('2 条未读')
+    expect(wrapper.text()).not.toContain('undefined')
+    expect(wrapper.text()).not.toContain('通知接口尚未接入')
+    expect(wrapper.findAll('.mark-read-btn')).toHaveLength(2)
+
+    const openBtn = wrapper.get('[data-test="open-notification-701"]')
+    expect(openBtn.text()).toContain('你的纠错已采纳并修订说明')
+    expect(openBtn.text()).toContain('2026-09-01 10:01')
+    await openBtn.trigger('click')
+
+    expect(wrapper.get('#correction-301').classes()).toContain('is-highlighted')
+    expect(wrapper.get('#correction-300').classes()).not.toContain('is-highlighted')
+    expect(wrapper.get('.locate-hint').text()).toContain('已定位本人对应纠错（#301）的处理结果')
+    expect(wrapper.text()).not.toContain('请前往管理端')
+    expect(window.location.pathname).not.toContain('/admin')
+
+    await wrapper.get('[data-test="open-notification-703"]').trigger('click')
+    expect(wrapper.get('.locate-hint').text()).toContain('关联纠错已到期清理')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('标为已读 deferred 挂起期间禁用并防重复，传 { read: true } body 后采用服务端 readAt', async () => {
+  const patchGate = deferred<Response>()
+  const patchCalls: Array<{ url: string; body: unknown }> = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    const method = init?.method ?? 'GET'
+    if (method === 'PATCH' && url.endsWith('/notifications/701')) {
+      patchCalls.push({ url, body: JSON.parse(String(init?.body)) })
+      return patchGate.promise
+    }
+    if (url.includes('/profile/corrections')) {
+      return Response.json({ items: correctionItems, total: 2, page: 1, pageSize: 100 })
+    }
+    if (url.includes('/notifications')) {
+      return Response.json({ items: notificationItems, total: 3, page: 1, pageSize: 100 })
+    }
+    return Response.json(baseProfile)
+  }))
+
+  const wrapper = mountProfile()
+  try {
+    await flushPromises()
+    const firstBtn = wrapper.findAll('.mark-read-btn')[0]
+    await firstBtn.trigger('click')
+    await flushPromises()
+
+    expect(patchCalls).toEqual([{ url: expect.stringContaining('/notifications/701'), body: { read: true } }])
+    const busyBtns = wrapper.findAll('.mark-read-btn')
+    expect(busyBtns).toHaveLength(2)
+    expect(busyBtns[0].text()).toContain('标记中…')
+    expect(busyBtns[0].attributes('disabled')).toBeDefined()
+    expect(busyBtns[1].attributes('disabled')).toBeDefined()
+
+    await busyBtns[0].trigger('click')
+    await flushPromises()
+    expect(patchCalls).toHaveLength(1)
+
+    patchGate.resolve(Response.json({
+      ...notificationItems[0],
+      readAt: '2026-09-01T12:34:00+08:00',
+    }))
+    await flushPromises()
+
+    const afterBtns = wrapper.findAll('.mark-read-btn')
+    expect(afterBtns).toHaveLength(1)
+    expect(wrapper.get('.notification-item.is-unread').attributes('data-test')).toBeUndefined()
+    expect(wrapper.findAll('.notification-item.is-unread')).toHaveLength(1)
+    expect(wrapper.text()).not.toContain('标记中…')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('unreadOnly 筛选切换遇到 deferred 乱序返回时丢弃过期慢响应', async () => {
+  const firstUnreadGate = deferred<Response>()
+  const backAllGate = deferred<Response>()
+  const requestedUrls: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    requestedUrls.push(url)
+    if (url.includes('/profile/corrections')) {
+      return Response.json({ items: [], total: 0, page: 1, pageSize: 100 })
+    }
+    if (url.includes('unreadOnly=true')) {
+      return firstUnreadGate.promise
+    }
+    if (requestedUrls.filter((u) => u.includes('/notifications')).length >= 3) {
+      return backAllGate.promise
+    }
+    if (url.includes('/notifications')) {
+      return Response.json({ items: notificationItems, total: 3, page: 1, pageSize: 100 })
+    }
+    return Response.json(baseProfile)
+  }))
+
+  const wrapper = mountProfile()
+  try {
+    await flushPromises()
+    expect(wrapper.findAll('.notification-item')).toHaveLength(3)
+
+    const tabs = wrapper.findAll('.filter-tab')
+    await tabs[1].trigger('click')
+    await flushPromises()
+    expect(requestedUrls.some((u) => u.includes('unreadOnly=true'))).toBe(true)
+
+    await tabs[0].trigger('click')
+    await flushPromises()
+
+    const freshItems = [{ ...notificationItems[0], summary: '最新全部列表里的摘要' }]
+    backAllGate.resolve(Response.json({ items: freshItems, total: 1, page: 1, pageSize: 100 }))
+    await flushPromises()
+    expect(wrapper.text()).toContain('最新全部列表里的摘要')
+
+    firstUnreadGate.resolve(Response.json({ items: notificationItems, total: 3, page: 1, pageSize: 100 }))
+    await flushPromises()
+    expect(wrapper.text()).toContain('最新全部列表里的摘要')
+    expect(wrapper.findAll('.notification-item')).toHaveLength(1)
+    expect(wrapper.text()).not.toContain('关联纠错清理后的历史摘要')
+
+    const beforeRepeat = requestedUrls.length
+    await tabs[0].trigger('click')
+    await flushPromises()
+    expect(requestedUrls.length).toBe(beforeRepeat)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('仅看未读模式下标记已读成功后重新拉取未读列表', async () => {
+  let unreadGetCount = 0
+  const patchBodies: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    const method = init?.method ?? 'GET'
+    if (method === 'PATCH' && url.endsWith('/notifications/701')) {
+      patchBodies.push(JSON.parse(String(init?.body)))
+      return Response.json({ ...notificationItems[0], readAt: '2026-09-01T12:00:00+08:00' })
+    }
+    if (url.includes('unreadOnly=true')) {
+      unreadGetCount += 1
+      const remaining = unreadGetCount === 1 ? [notificationItems[0]] : []
+      return Response.json({ items: remaining, total: remaining.length, page: 1, pageSize: 100 })
+    }
+    if (url.includes('/profile/corrections')) {
+      return Response.json({ items: correctionItems, total: 2, page: 1, pageSize: 100 })
+    }
+    if (url.includes('/notifications')) {
+      return Response.json({ items: notificationItems, total: 3, page: 1, pageSize: 100 })
+    }
+    return Response.json(baseProfile)
+  }))
+
+  const wrapper = mountProfile()
+  try {
+    await flushPromises()
+    await wrapper.findAll('.filter-tab')[1].trigger('click')
+    await flushPromises()
+    expect(unreadGetCount).toBe(1)
+    expect(wrapper.findAll('.notification-item')).toHaveLength(1)
+
+    await wrapper.get('.mark-read-btn').trigger('click')
+    await flushPromises()
+
+    expect(patchBodies).toEqual([{ read: true }])
+    expect(unreadGetCount).toBe(2)
+    expect(wrapper.findAll('.notification-item')).toHaveLength(0)
+    expect(wrapper.text()).toContain('暂时没有通知。')
+  } finally {
+    wrapper.unmount()
+  }
+})

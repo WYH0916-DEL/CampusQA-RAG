@@ -196,7 +196,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "type取up/down/null；撤票删投票行；仅本人status=done助手消息可投，否则409 MESSAGE_NOT_READY；已随 PR #12 合入主干（合并提交 23f5946）API：POST /messages/{id}/feedback，up/down/null 同票幂等/改票单行/撤票删行，仅本人未删会话 done 助手，409 MESSAGE_NOT_READY，422 校验；真实库测试2项，仍 TODO 待复核签字"
+    "notes": "type取up/down/null；撤票删投票行；仅本人status=done助手消息可投，否则409 MESSAGE_NOT_READY；已随 PR #12 合入主干（合并提交 23f5946）API：POST /messages/{id}/feedback，up/down/null 同票幂等/改票单行/撤票删行，仅本人未删会话 done 助手，409 MESSAGE_NOT_READY，422 校验；真实库测试2项，仍 TODO 待复核签字；feat/g4c-auto-gap-events（基于 main fec5dc4，待复核合入）补强：真实投票从非down改为down且发生变化时，自动以脱敏提问摘要归并 knowledge_gaps 并写 gap_occurrences(reason=down) 与 gap.create/contribute 审计（detail.source=auto）；up/撤票/同票重放不新增，历史发生事实只追加；自动旁路异常不阻断点踩主事务；CSV仍TODO待复核签字"
   },
   {
     "id": "API-015",
@@ -313,7 +313,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "廖沅恒",
     "status": "TODO",
-    "notes": ""
+    "notes": "G4-D 通知消费端本 PR：0010_notifications 迁移建表与 campusqa_app 列级权限（SELECT、UPDATE(read_at)、限定列 INSERT，无 DELETE/TRUNCATE，(user_id,event_key) 唯一）；unreadOnly 严格布尔、page/pageSize 分页按 created_at DESC/id DESC、仅本人可见、未知/重复查询参数 422、Cache-Control no-store；ProfileView 改按 summary/readAt/correctionId 渲染并支持仅看未读；触发源 API-056 不在本切片，仍为 TODO 待复核签署；详见 docs/G4-D-站内通知消费端实施记录.md"
   },
   {
     "id": "API-024",
@@ -326,7 +326,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "廖沅恒",
     "status": "TODO",
-    "notes": ""
+    "notes": "G4-D 通知消费端本 PR：严格只收 {\"read\": true}（read=false/1/字符串或多余字段均 422）；notifications 无 revision 列且依 G1-D ISO-17 不要求 If-Match 或 Idempotency-Key，SQL COALESCE(read_at,...) 保留首次 readAt（ISO-17）；非本人/不存在/非法 ID 统一 404（AC-U10-08/ISO-13），notifyEnabled=false 不影响查询与已读；前端点击在本人纠错区定位不跳管理端（AC-U10-09）；仍 TODO"
   },
   {
     "id": "API-025",
@@ -404,7 +404,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "分支 feat/kb-chunk-detail 已挂载真实 PostgreSQL 实现（CSV 仍 TODO，待合并与复核签署）：默认返回当前线上可用块原文 content（publish_status=published、current_version=version_no、ready、未软删、有效期按 Asia/Shanghai 当天含首尾，不读 documents.status 候选任务态），snapshot=false 且附线上版本 policy；带 citationId 时校验本人未软删会话归属、assistant done 且 outcome 为 answered/partial、原块与路径块 ID 匹配（FK 置空后防跨文档错配）及 365 天保留期 SQL 硬过滤，失效/停用/版本更新/软删/物理清理时降级返回引用快照 excerpt （snapshot=true、stale=true、staleReason、policy=null、保留历史 versionNo 不改跳新版）；无合法引用或越权/错配统一 404 NOT_FOUND，未知/重复查询参数或非法 ID 422，无库/连接异常 503 UNAVAILABLE；响应 Cache-Control: no-store，不写 audit_logs，零新增迁移；证据 tests/test_kb_chunk_detail.py、test_kb_chunk_detail_postgres.py 与前端 ChunkDetailApi030.spec.ts；实测（当前值为旧合并前记录，最新合并树实测：b250f53 合并树实测：user 无库 552 passed, 77 skipped, 0 failed，user 真库严格 629 passed, 0 skipped, 0 failed，ctr 无库 159 passed, 34 skipped, 0 failed，平台测试 102 passed, 7 skipped, 0 failed（另 17 subtests passed）；前端 Vitest 24 files / 151 tests passed 与 vue-tsc/oxlint/eslint/vite build 四项门禁全过；容器 campusqa-chunk-verify（端口 55496）实测 alembic_version=0009_standard_questions，角色 campusqa_app/campusqa_migrate；Ruff 与契约/文档校验通过）"
+    "notes": "分支 feat/kb-chunk-detail 已挂载真实 PostgreSQL 实现（本分支已合并最新主干解冲突，CSV 暂保持 TODO 待按 8.4 复核签署）：默认返回当前线上可用块原文 content（publish_status=published、current_version=version_no、ready、未软删、有效期按 Asia/Shanghai 当天含首尾，不读 documents.status 候选任务态），snapshot=false 且附线上版本 policy；带 citationId 时校验本人未软删会话归属、assistant done 且 outcome 为 answered/partial、原块与路径块 ID 匹配（FK 置空后防跨文档错配）及 365 天保留期 SQL 硬过滤，失效/停用/版本更新/软删/物理清理时降级返回引用快照 excerpt （snapshot=true、stale=true、staleReason、policy=null、保留历史 versionNo 不改跳新版）；无合法引用或越权/错配统一 404 NOT_FOUND，未知/重复查询参数或非法 ID 422，无库/连接异常 503 UNAVAILABLE；响应 Cache-Control: no-store，不写 audit_logs，零新增迁移；证据 tests/test_kb_chunk_detail.py、test_kb_chunk_detail_postgres.py 与前端 ChunkDetailApi030.spec.ts；实测（当前值为旧合并前记录，最新合并树实测：b250f53 合并树实测：user 无库 552 passed, 77 skipped, 0 failed，user 真库严格 629 passed, 0 skipped, 0 failed，ctr 无库 159 passed, 34 skipped, 0 failed，平台测试 102 passed, 7 skipped, 0 failed（另 17 subtests passed）；前端 Vitest 24 files / 151 tests passed 与 vue-tsc/oxlint/eslint/vite build 四项门禁全过；容器 campusqa-chunk-verify（端口 55496）实测 alembic_version=0009_standard_questions，角色 campusqa_app/campusqa_migrate；Ruff 与契约/文档校验通过）"
   },
   {
     "id": "API-031",
@@ -677,7 +677,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "PR #14分支已实现挂载 POST：UUID Idempotency-Key必填；reason四值白名单/note≤1000；仅未软删会话助手消息可标（否则404）；同消息同原因open冲突含并发唯一冲突统一409 MARK_EXISTS；写quality_mark.create审计。证据 docs/G4-C-知识缺口实施记录.md 与 tests/test_qa_records_api.py；实现状态仍TODO待复核签字"
+    "notes": "PR #14分支已实现挂载 POST：UUID Idempotency-Key必填；reason四值白名单/note≤1000；仅未软删会话助手消息可标（否则404）；同消息同原因open冲突含并发唯一冲突统一409 MARK_EXISTS；写quality_mark.create审计。证据 docs/G4-C-知识缺口实施记录.md 与 tests/test_qa_records_api.py；实现状态仍TODO待复核签字；feat/g4c-auto-gap-events（基于 main fec5dc4，待复核合入）补强：新建开放质量标记后自动将对应done回答（outcome answered/refused/partial、启用主题、脱敏提问摘要）归并进 knowledge_gaps 并写 gap_occurrences(reason=quality) 与 gap.create/contribute 审计；同回答多个质量原因只记一条quality occurrence且不重复递增revision；自动旁路保存点隔离不阻断标记事务；CSV仍TODO待复核签字"
   },
   {
     "id": "API-052",
@@ -781,7 +781,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "PR #14分支已实现挂载 POST：OpenAPI显式201新建与200合并响应模型、标题先校验并脱敏（手机号/学号/邮箱等脱敏占位，纯手机号422），UUID Idempotency-Key；拒绝clarify/unsupported返回422，answered须有点踩/纠错/开放质量标记信号；同主题规范化摘要合并、同消息同原因不重复计数；证据 docs/G4-C-知识缺口实施记录.md；实现状态仍TODO；同主题同归一键采用ON CONFLICT原子行锁并发自动归并（独立幂等键不抛409给客户端）"
+    "notes": "PR #14分支已实现挂载 POST：OpenAPI显式201新建与200合并响应模型、标题先校验并脱敏（手机号/学号/邮箱等脱敏占位，纯手机号422），UUID Idempotency-Key；拒绝clarify/unsupported返回422，answered须有点踩/纠错/开放质量标记信号；同主题规范化摘要合并、同消息同原因不重复计数；证据 docs/G4-C-知识缺口实施记录.md；实现状态仍TODO；同主题同归一键采用ON CONFLICT原子行锁并发自动归并（独立幂等键不抛409给客户端）；feat/g4c-auto-gap-events（基于 main fec5dc4，待复核合入）补强：真实拒答/partial终态（G3-A）、点踩down、管理员开放质量标记自动调用同一规范化脱敏归并逻辑写入knowledge_gaps/gap_occurrences；clarify/unsupported/error/cancel与待审纠错不自动登记；correction待API-055/056管理员裁决确认后接入；CSV仍TODO待复核签字"
   },
   {
     "id": "API-060",
