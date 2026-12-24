@@ -607,3 +607,35 @@ async def test_prune_script_cascades_and_clears_clarify_pointer(chat_db) -> None
         "SELECT id, clarifies_message_id FROM public.chat_messages WHERE id = $1", follow_new
     )
     assert row is not None and row["clarifies_message_id"] is None
+
+    # 跨 365 天临界点：用户提问刚超期、助手回复尚未满 365 天时，两条都不得提前删除
+    sid_boundary = await _new_session(runtime, uid_a, "跨边界未到期回复")
+    boundary_user = await owner.fetchval(
+        "INSERT INTO public.chat_messages "
+        "(session_id, role, seq_no, client_request_id, content, status, created_at, updated_at) "
+        "VALUES ($1, 'user', 1, $2, '临界提问', 'done', "
+        "now() - interval '365 days' - interval '10 seconds', "
+        "now() - interval '365 days' - interval '10 seconds') RETURNING id",
+        sid_boundary,
+        str(uuid4()),
+    )
+    boundary_answer = await owner.fetchval(
+        "INSERT INTO public.chat_messages "
+        "(session_id, role, seq_no, reply_to, status, outcome, content, "
+        "finished_at, created_at, updated_at) "
+        "VALUES ($1, 'assistant', 2, $2, 'done', 'refused', '未到期回答', "
+        "now() - interval '365 days' + interval '5 seconds', "
+        "now() - interval '365 days' + interval '5 seconds', "
+        "now() - interval '365 days' + interval '5 seconds') RETURNING id",
+        sid_boundary,
+        boundary_user,
+    )
+    await owner.execute(sql_text)
+    assert (
+        await owner.fetchval(
+            "SELECT count(*) FROM public.chat_messages WHERE id IN ($1, $2)",
+            boundary_user,
+            boundary_answer,
+        )
+        == 2
+    )
