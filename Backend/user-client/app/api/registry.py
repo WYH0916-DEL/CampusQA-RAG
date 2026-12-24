@@ -317,7 +317,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G4',
   'owner': '廖沅恒',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'G4-D 通知消费端本 PR：0010_notifications 迁移建表与 campusqa_app 列级权限（SELECT、UPDATE(read_at)、限定列 INSERT，无 '
+           'DELETE/TRUNCATE，(user_id,event_key) 唯一）；unreadOnly 严格布尔、page/pageSize 分页按 created_at DESC/id '
+           'DESC、仅本人可见、未知/重复查询参数 422、Cache-Control no-store；ProfileView 改按 summary/readAt/correctionId '
+           '渲染并支持仅看未读；触发源 API-056 不在本切片，仍为 TODO 待复核签署；详见 docs/G4-D-站内通知消费端实施记录.md'},
  {'id': 'API-024',
   'group': '个人中心与通知',
   'method': 'PATCH',
@@ -328,7 +331,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G4',
   'owner': '廖沅恒',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'G4-D 通知消费端本 PR：严格只收 {"read": true}（read=false/1/字符串或多余字段均 422）；notifications 无 revision 列且依 G1-D '
+           'ISO-17 不要求 If-Match 或 Idempotency-Key，SQL COALESCE(read_at,...) 保留首次 readAt（ISO-17）；非本人/不存在/非法 '
+           'ID 统一 404（AC-U10-08/ISO-13），notifyEnabled=false 不影响查询与已读；前端点击在本人纠错区定位不跳管理端（AC-U10-09）；仍 TODO'},
  {'id': 'API-025',
   'group': '知识库只读',
   'method': 'GET',

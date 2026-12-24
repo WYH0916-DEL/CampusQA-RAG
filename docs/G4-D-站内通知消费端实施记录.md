@@ -1,0 +1,64 @@
+# G4-D 站内通知消费端实施记录（API-023 / API-024）
+
+> 范围：本人站内通知的查询、未读筛选、标记已读与前端个人中心通知区真实 DTO 联调，不含通知触发源。
+> 关联需求：`FR-U10`（`AC-U10-07` 后半句已有通知查询、`AC-U10-08` 跨账号已读隔离、`AC-U10-09` 点击定位本人纠错处理结果）。
+
+## 1. 最小切片边界与未声称闭环项
+
+- **本切片做**：
+  - 迁移 `0010_notifications` 建表 `public.notifications`、`campusqa_app` 列级最小权限、`(user_id, event_key)` 唯一约束与本人查询索引。
+  - `API-023 GET /api/v1/notifications`（`unreadOnly` 布尔筛选、`page`/`pageSize` 分页、`created_at DESC, id DESC` 排序）。
+  - `API-024 PATCH /api/v1/notifications/{id}`（严格 `{"read": true}`，保留首次 `readAt`，跨账号/不存在/非法 ID 统一 404）。
+  - 前端 `ProfileView.vue` 通知区改用冻结契约 `summary` / `readAt` / `correctionId` 字段，修复旧代码漏传 `{ read: true }` body（原实现必 422）与错误读取 `content/body`/`read/isRead` 的问题；增加“全部 / 仅看未读”筛选与点击通知在下方“我的纠错记录”列表定位高亮（AC-U10-09，不跳转管理端）。
+- **本切片不做、不声称闭环**：
+  - 通知触发源 `API-056`（`POST /internal/notifications`，归曾谞炫）及 AC-U10-05（办结自动生成通知）、AC-U10-06（同一事件自动去重触发）。
+  - `AC-U10-07` 前半句“关闭通知开关后办结不新增提醒”属于触发端职责；本切片只验证后半句“关闭开关的账号已有通知与处理状态仍可查询”（乙账号 `notify_enabled=false` 仍可查询本人已有通知）。
+  - `api-todo.csv` 的 `实现状态` 按基线 8.4 保持 `TODO`（未解除 TODO 三要件中的复核签署）；任务台账 `delivery-plan.csv` 不在代码 PR 中夹带回填。
+
+## 2. 数据表与权限设计
+
+- 表字段对齐《05 数据库设计与数据字典》`notifications` 与 G1-D 数据映射：
+  - `id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY`
+  - `user_id bigint NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT`
+  - `event_key varchar(128) NOT NULL`，`UNIQUE (user_id, event_key)`（供后续触发端按事件幂等去重）
+  - `category` / `kind` 固定 `'correction_result'` 且 `kind = category`，`content varchar(300)` 去空白后 1～300 字（对应 DTO `summary`）
+  - `correction_id bigint REFERENCES public.corrections(id) ON DELETE SET NULL`（纠错到期清理后保留通知摘要、`correctionId` 变 null）
+  - `read_at timestamptz` 可空（未读为 null），约束 `read_at IS NULL OR read_at >= created_at`；`created_at timestamptz NOT NULL DEFAULT now()`
+- 索引：`ix_notifications_user_created (user_id, created_at DESC, id DESC)` 与部分索引 `ix_notifications_unread_user_created ... WHERE read_at IS NULL`。
+- 运行角色 `campusqa_app` 授权：
+  - `SELECT`
+  - 列级 `UPDATE (read_at)`（无表级 UPDATE；`content` / `user_id` / `event_key` 更新均被数据库拒绝）
+  - 列级 `INSERT (user_id, event_key, category, content, correction_id, kind)`（不含 `read_at` / `id` / `created_at`，防止伪造已读时间）
+  - 序列 `USAGE`；**无 `DELETE` / `TRUNCATE`**。
+
+## 3. 接口契约与幂等口径
+
+- `GET /notifications`：
+  - 鉴权后只按 `principal.subject` 过滤，不接受前端传 `userId`；`unreadOnly` 缺省 `false`（显式布尔参数），`page>=1`、`pageSize` 1～100（默认 20）。
+  - 未知或重复查询参数返回 422 `VALIDATION_ERROR`；响应头 `Cache-Control: no-store`。
+- `PATCH /notifications/{id}`：
+  - 严格接收 `{"read": true}`：`read=false`、`read=1`、字符串或多余字段均 422。
+  - `notifications` 无 `revision` 列，04 写入规则只强制非豁免 POST 带 `Idempotency-Key`、有 `revision` 的更新带 `If-Match`；G1-D ISO-17 直接重复发送同一 PATCH，因此本接口**不强制** `Idempotency-Key` / `If-Match`，靠 SQL `COALESCE(read_at, GREATEST(statement_timestamp(), created_at))` 原子保留首次已读时间。
+  - 非数字、前导零、超 bigint 范围路径参数与“他人通知/不存在”统一 404 `NOT_FOUND`（防枚举）。
+
+## 4. 测试与迁移验证证据
+
+测试环境：本机 Windows + Docker `campusqa-pg16-local`（PostgreSQL 16，`127.0.0.1:55432`），运行角色 `campusqa_app`，`CAMPUSQA_REQUIRE_DB_TESTS=1`；user / ctr / migration / auth 四组使用互不相同的隔离测试库（D-24）。验证 commit SHA 见本 PR 描述。
+
+- Alembic：`alembic heads` 单行输出 `0010_notifications (head)`；在独立干净库实测 `upgrade head` → `downgrade 0008_knowledge_gaps`（`notifications` 表删除）→ `upgrade head` 全部 `rc=0`。
+- 真 PostgreSQL 全套（0 skipped）：
+  - user-client：**543 passed / 0 skipped**（含新增 `tests/test_notifications_postgres.py` 6 项：排序分页与 `unreadOnly`、关闭通知开关账号仍可查本人通知、双向跨账号 PATCH 404 且目标 `read_at` 不变、ISO-17 重复已读 `readAt` 不变、删除纠错后 `correctionId` 置 null 摘要保留、`campusqa_app` 列级权限与 `event_key` 唯一；并同步更新 `test_two_account_isolation.py` 为 `/notifications` 返回 200 且互不含对方摘要）。测后 `notifications` 表 0 行、测试种子用户 0 残留。
+  - ctr-client：**108 passed / 0 skipped**（`test_model_routes_migration.py` 与 `test_chat_core_migration.py` 的全库升降级断言同步更新为 `0010_notifications` 并校验 `notifications` 表存在）。
+  - platform：**96 passed / 0 skipped**。
+- 离线 pytest 与 lint：
+  - user-client 离线（不配 PG 环境）：**483 passed / 60 skipped**；新增 `tests/test_notifications_api.py` 覆盖契约字段/时间格式/查询参数与 body 负例/ID 404/503/401 与 0010 迁移 SQL 权限断言。后端改动与新增文件 Ruff `check` 与 `format --check` 全通过。
+- 前端：`pnpm test` **21 files / 136 passed**（`ProfileView.spec.ts` 11 passed，原有 7 项保持通过，新增 4 项：真实 DTO 与 AC-U10-09 本人纠错区定位不跳管理端、标已读 deferred 挂起防重复且传 `{ read: true }` body 回填服务端 `readAt`、`unreadOnly` 切换 deferred 乱序丢弃过期慢响应、仅看未读下标记已读后刷新列表）；`type-check`、改动文件 `eslint` 与 `build-only` 通过。
+
+## 5. 与未合 PR #28 的迁移链合并顺序说明
+
+当前 `main` 的 Alembic head 为 `0008_knowledge_gaps`，本分支 `0010_notifications` 挂在其后（不堆叠未合分支）。远端 PR #28（G3-B 标准问）另含 `0009_standard_questions`（`down_revision="0008_knowledge_gaps"`）：
+
+- **本 PR 先合并**：#28 合入前须把 `0009_standard_questions` 的 `down_revision` 改指 `0010_notifications`。
+- **#28 先合并**：本 PR 合入前 merge 最新 `origin/main`，把 `0010_notifications` 的 `down_revision` 改指 `0009_standard_questions`，同步更新测试中的版本断言并在隔离真 PG 重跑迁移往返后合入。
+
+PR 的合并前维护方应按当时 `main` 实际合并状态二选一执行，保证任意时刻 Alembic 单链、单 head。
