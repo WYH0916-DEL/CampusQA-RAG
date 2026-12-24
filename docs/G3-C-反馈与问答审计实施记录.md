@@ -8,7 +8,7 @@
 
 - **迁移 `0006_feedbacks_quality`**：文件 `Backend/migrations/versions/0006_feedbacks_quality.py`，`revision = "0006_feedbacks_quality"`，`down_revision = "0005_documents"`；在 PR #11 前置 `0004_chat_core` 与本分支 `0005_documents` 之后形成单链，预期唯一 head 为 `0006_feedbacks_quality`（如后续无更新迁移）。
   - 新建 `feedbacks`、`corrections`、`quality_marks` 三表：`feedbacks` 对 `(message_id, user_id)` 唯一、`type ∈ up/down`，带创建/更新时间与查询索引；`corrections` 预留 kind/content/status/handled_by/handled_at/resolution/revision 及 CHECK；`quality_marks` 预留 reason/note/status/resolved_by/resolved_at/revision、部分唯一 `(message_id, reason) WHERE status='open'`。
-  - 权限边界：运行角色 `campusqa_app` 对三表有 `SELECT`；`feedbacks` 额外授予 `INSERT, UPDATE, DELETE` 及序列使用权限，**DELETE 仅用于本人撤票物理删除该 feedbacks 行**；`corrections`/`quality_marks` 仅授予 `INSERT, UPDATE`（无 DELETE/TRUNCATE）；任何表均不授予 TRUNCATE。P1 API-051～056 等纠错/质量标记接口尚未实现，表结构预留不等于接口交付。
+  - 权限边界：运行角色 `campusqa_app` 对三表有 `SELECT`；`feedbacks` 额外授予 `INSERT, DELETE` 及序列使用权限，UPDATE 仅列级 `(type)`（不得改 `message_id`/`user_id`/`created_at`）；**DELETE 仅用于本人撤票物理删除该 feedbacks 行（D-25 例外；其余表仍无 DELETE/TRUNCATE）**；`corrections`/`quality_marks` 仅授予 `INSERT, UPDATE`（无 DELETE/TRUNCATE）；任何表均不授予 TRUNCATE。P1 API-051～056 等纠错/质量标记接口尚未实现，表结构预留不等于接口交付。
 - **API-014 `POST /messages/{id}/feedback`（用户端真实现，CSV 仍 TODO）**：请求 `type` 取 `up`/`down`/`null`（`null` 撤票）；同一用户对同一消息始终至多一行，up/down 互改更新该单行，撤票物理删除 `feedbacks` 行；仅本人未删除会话中的 `status=done` 助手消息可投票，本人提问、流式/未完成、已删会话等返回 409 `MESSAGE_NOT_READY`；他人消息与不存在消息统一 404 `NOT_FOUND`；同票重复提交幂等且不追加审计；票型变更/撤票写 `audit_logs action='feedback.vote'`；请求体非法或 `type` 不在枚举返回 422 `VALIDATION_ERROR`。响应 `messageId/type`，投票与撤票即时影响满意度分母。
 - **API-049 `GET /admin/qa-records`（管理端只读审计，CSV 仍 TODO）**：管理员 JWT；支持 `from`、`to`、`userId`、`topicId`、`keyword`、`satisfaction`（`up/down/none`）、`outcome`、`status`、`page`、`pageSize` 的交集筛选；`from/to` 纯日期按北京时间（UTC+8）整日闭区间（`to` 次日零点半开上界避免重复），含时区时间按实际瞬间；时间过滤按提问时刻（`q.created_at`），结果按提问时间倒序、助手消息 ID 稳定排序；`total` 与分页项同一快照；软删会话仍可审计读取并返回 `sessionDeleted=true`；每次成功列表查询写 `audit_logs action='qa_record.list'`（记录筛选条件、结果数与请求号，关键词仅记录 hasKeyword 不落原文）。非法筛选/分页返回 422。
 - **API-050 `GET /admin/qa-records/{messageId}`（管理端只读详情，CSV 仍 TODO）**：仅助手消息 ID 可查，用户行/不存在统一 404；管理员只读返回完整提问/回答、引用快照 `citations`、已有 `qualityMarks` 与 `corrections`、以及软删标识 `sessionDeleted`；每次成功详情读取写 `audit_logs action='qa_record.read'`。不返回内部提示词、隐藏推理或密钥。
@@ -29,3 +29,7 @@
 3. **前端未接真实 API**：`AdminReview` 等管理端页面仍待接真实问答审计 API；本分支没有前端改动，前端 18 项测试只是既有回归，不是 G3-C 页面验收。
 4. **外部资源与模型**：真实 BGE-M3/重排、正式公开语料 ≥30 份、真实模型端到端问答仍未完成；与本轮反馈/审计接口无直接依赖，但不能写成已达成。
 5. **验收与签字**：G3-C 保持 `进行中`；API-014/049/050 及全部 84 项仍 `TODO`，待 G3-A/B 真实主链合入、P1/前端边界明确、负责人与复核人按 8.4 复核签署后再讨论解除。
+
+## 非阻塞技术债
+
+- `feedback/idempotency.py` 与 G2-C 相同，将响应 JSON 暂存于只追加 `audit_logs`（`action=idempotency.result`）；业务已提交但标记 done 前进程崩溃会在 24h 窗口内返回 409 `IN_PROGRESS`，且缓存审计行不随过期幂等键清理。后续应统一复用同事务资源指针模式；当前回放/异体/处理中/失败释放已有真实库测试覆盖。

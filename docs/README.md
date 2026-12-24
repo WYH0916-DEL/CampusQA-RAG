@@ -12,7 +12,7 @@
 | 需求追踪矩阵 | [requirements-traceability.csv](Api/requirements-traceability.csv) | 29 项 FR（14 P0/15 P1）、133 条 AC、TC01～TC62（62 个回归场景）映射与整项验收结论 |
 | 模型连通与适配契约记录 | [G1-A 模型脱敏连通记录](G1-A-模型脱敏连通记录.md) | G1-A 脱敏自检与首句前主备切换实测证据；模型环境变量、重试边界与 `attempts` 口径说明；含 PR #8 复核复验记录（2026-12-23 代码与替身测试复核通过并签署，任务正式关闭待 G1 阶段门禁及当前提交真实模型自检重放闭环） |
 | G1-C 认证与工程基础复核记录 | [G1-C 验收记录](G1-C-验收记录.md) | PR #6（已合入 `main`，`d30b3c4`）的认证/健康探针、模型路由修正、测试库护栏、隔离测试记录与 TC03/U02/真实备用资源/签字阻塞；2026-12-23 合并前树 `e00cb12`（含 PR #7、PR #8）隔离实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过 |
-| G2-C 文档入库与发布实施记录 | [G2-C-入库与发布实施记录](G2-C-入库与发布实施记录.md) | 本轮 G2-C 整改：候选稿/发布指针分离、发布前必填元数据、If-Match 必填、8 个 POST operation_keys 幂等、chunks 全文/向量字段、独立后台 Worker 与租约回收、约束错误映射、存储忽略；G2-D 已接真实 PostgreSQL 仓储；真实模型/语料/FAQ 联动与复核签字待闭环；隔离实测管理端 98 passed、用户端 181 passed、平台 96 passed/17 subtests，全部 0 skipped |
+| G2-C 文档入库与发布实施记录 | [G2-C-入库与发布实施记录](G2-C-入库与发布实施记录.md) | 本轮 G2-C 整改：候选稿/发布指针分离、发布前必填元数据、If-Match 必填、8 个 POST operation_keys 幂等、chunks 全文/向量字段、独立后台 Worker 与租约回收、约束错误映射、存储忽略；G2-D 已接真实 PostgreSQL 仓储；真实模型/语料/FAQ 联动与复核签字待闭环；隔离实测管理端 96 passed、用户端 179 passed、平台 96 passed/17 subtests，全部 0 skipped |
 | G3-C 反馈与问答审计实施记录 | [G3-C-反馈与问答审计实施记录](G3-C-反馈与问答审计实施记录.md) | 反馈投票与问答只读审计 API-014/049/050、0006 迁移、真实库 98/181 passed 与 G3-A/B/P1/前端/签字未闭环 |
 | 会话与消息表迁移设计 | [会话消息表迁移工程设计](会话消息表迁移工程设计.md) | `0004_chat_core`（`chat_sessions/chat_messages/message_citations`）字段/约束/触发器/列级权限/并发事务与跨表 FK 分期补建设计说明；规则 SSOT 仍为基线 B.2/B.3/8.3 |
 | 项目运行与启动说明 | [根 README.md](../README.md) | 本地依赖安装、开发预览、三个进程启动命令、质量检查命令与四套测试库配置 |
@@ -77,7 +77,7 @@ CAMPUSQA_REQUIRE_DB_TESTS=1 uv run --locked pytest
 
 规则提醒：
 
-- **测试库护栏（D-24）**：同套两连接须指向同一测试库且账号不同，运行账号必须为 `campusqa_app`；四套测试库目标两两互斥；库名须匹配 `test_*` 或 `*_test`；主机限本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`）；不得与生产目标 `DATABASE_URL`/`CAMPUSQA_MIGRATION_DATABASE_URL` 同 host/port/db。执行破坏性 SQL/downgrade 前校验目标，连接后核对 `current_database()`/`current_user`；`campusqa_app` 无 `TRUNCATE`/`DELETE`、审计仅 `INSERT`；测试清理使用迁移账号独立 engine。不得把缺少数据库时的 `SKIPPED` 写成全量通过；真实 `PASSED/SKIPPED` 与已完成范围以 [G1-C 验收记录](G1-C-验收记录.md)（2026-12-23 合并前测试树 `e00cb12` 实测）为准。
+- **测试库护栏（D-24）**：同套两连接须指向同一测试库且账号不同，运行账号必须为 `campusqa_app`；四套测试库目标两两互斥；库名须匹配 `test_*` 或 `*_test`；主机限本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`）；不得与生产目标 `DATABASE_URL`/`CAMPUSQA_MIGRATION_DATABASE_URL` 同 host/port/db。执行破坏性 SQL/downgrade 前校验目标，连接后核对 `current_database()`/`current_user`；`campusqa_app` 无 `TRUNCATE`/`DELETE`（`feedbacks` 本人撤票 DELETE 例外见 D-25；测试清理仍仅用迁移账号）、审计仅 `INSERT`；测试清理使用迁移账号独立 engine。不得把缺少数据库时的 `SKIPPED` 写成全量通过；真实 `PASSED/SKIPPED` 与已完成范围以 [G1-C 验收记录](G1-C-验收记录.md)（2026-12-23 合并前测试树 `e00cb12` 实测）为准。
 - 生成文件（两份 `app/api/registry.py`、`Frontend/src/api/generated/endpoints.ts`）**禁止手工编辑**。
 - `archive/main-baseline/` 的 08 Word、V3.0 工作簿与课程 PDF **禁止修改**；01～07 Markdown 已按 D-22～D-24 同步密钥命名空间、`/test` 语义与测试库/安全条款。后续改变规则时在本基线正文修改并在附录 C 顺序追加下一个 `D-xx`（当前已用到 D-25，下一个为 D-26），写明原条款与影响的 AC/TC，并同步清理分册旧字面。编号 `API-080` 永久作废不复用。
 - 不得提交 `.env`、密钥、个人数据、盲题金标、文件卷产物或临时脚本；`CAMPUSQA_MODEL_ROUTE_KEYS` 与模型密钥只经 Settings 严格校验读取，`apiKeyRef` 仅允许 `LLM_*` 或显式 `DEEPSEEK_API_KEY`/`AGNES_API_KEY`，硬黑名单 `JWT_SECRET`/`DATABASE_URL`/`CAMPUSQA_*`/`A08_*` 绝不读取，所有模型 HTTP 客户端 `follow_redirects=False`。

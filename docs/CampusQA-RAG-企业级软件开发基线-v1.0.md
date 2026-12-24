@@ -1113,7 +1113,7 @@ CampusQA-RAG/
 │  ├─ user-client/                    # 用户端 FastAPI（:8001，31 项契约：API-001～004 已挂载真实现仍 TODO；API-025/027 已接真实 PostgreSQL 仓储可查询仍 TODO（仅未配置/连接失败 503）；其余 24 项受保护 501 TODO）
 │  │  ├─ app/{main.py,api/,core/,schemas/,modules/,rag/,integrations/} # integrations 复用 shared，含 health_gate / route_resolver / self_check
 │  │  └─ tests/                       # 契约 501/鉴权、LLM 适配/路由/重试边界/健康门测试
-│  ├─ ctr-client/                     # 管理端 FastAPI（:8002，53 项契约：API-014、032～047、049～050 与 075～078 共 23 项已挂载真实现仍 TODO；其余 31 项受保护 501 TODO）
+│  ├─ ctr-client/                     # 管理端 FastAPI（:8002，53 项契约：032～047、049～050 与 075～078 共 22 项已挂载真实现仍 TODO；其余 31 项受保护 501 TODO）
 │  │  ├─ app/{main.py,api/,core/,schemas/,db/,modules/,workers/,rag/} # modules/documents（G2-C API-032～047）与 workers/document_worker.py 已实现；model_routes 已实现；其余占位
 │  │  └─ tests/                       # 契约测试 + 真实 PG 迁移/并发/约束测试（需测试库 55432）
 │  ├─ platform/                       # campusqa_platform 共享包：认证存储、Argon2id/JWT、测试库护栏与配置安全
@@ -1171,7 +1171,7 @@ CampusQA-RAG/
   python Backend/scripts/generate_contracts.py        # 仅在改过 api-todo.csv 时必跑；其余时候执行确认无未同步生成物
   python Backend/scripts/check_docs_consistency.py    # 校验 CSV↔基线表格、84 集合、FR/AC/TC、D 编号、断链与禁用旧口径
   ```
-  后端改动另需在 `Backend/user-client`、`Backend/ctr-client`、`Backend/platform` 运行 ruff 与 pytest；测试库按 D-24 配置四套互斥的隔离测试库（迁移/清理连接 + 运行连接）：`A08_USER_DATABASE_URL`/`A08_USER_RUNTIME_DATABASE_URL`、`A08_CTR_DATABASE_URL`/`A08_CTR_RUNTIME_DATABASE_URL`、`A08_MIG_DATABASE_URL`/`A08_MIG_RUNTIME_DATABASE_URL`、`CAMPUSQA_AUTH_TEST_DATABASE_URL`/`CAMPUSQA_AUTH_TEST_APP_DATABASE_URL`；同套两连接须指向同一测试库且账号不同，运行账号必须为 `campusqa_app`，库名须匹配 `test_*` 或 `*_test`，主机限本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`），且不得与生产目标 `DATABASE_URL`/`CAMPUSQA_MIGRATION_DATABASE_URL` 同 host/port/db；执行破坏性 SQL/downgrade 前须通过校验并在连接后核对 `current_database()`/`current_user`，运行角色无 TRUNCATE/DELETE、审计仅 INSERT，测试清理使用迁移账号独立 engine。设置 `CAMPUSQA_REQUIRE_DB_TESTS=1` 时缺库或集成用例 skip 直接失败；纯单元/契约测试须明确标注并单独运行，最终 PASSED/SKIPPED 数字与证据如实回填 `docs/G1-C-验收记录.md`，不得把 skip 写成全量通过。
+  后端改动另需在 `Backend/user-client`、`Backend/ctr-client`、`Backend/platform` 运行 ruff 与 pytest；测试库按 D-24 配置四套互斥的隔离测试库（迁移/清理连接 + 运行连接）：`A08_USER_DATABASE_URL`/`A08_USER_RUNTIME_DATABASE_URL`、`A08_CTR_DATABASE_URL`/`A08_CTR_RUNTIME_DATABASE_URL`、`A08_MIG_DATABASE_URL`/`A08_MIG_RUNTIME_DATABASE_URL`、`CAMPUSQA_AUTH_TEST_DATABASE_URL`/`CAMPUSQA_AUTH_TEST_APP_DATABASE_URL`；同套两连接须指向同一测试库且账号不同，运行账号必须为 `campusqa_app`（`feedbacks` 本人撤票 DELETE 例外见 D-25；测试清理仍仅用迁移账号），库名须匹配 `test_*` 或 `*_test`，主机限本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`），且不得与生产目标 `DATABASE_URL`/`CAMPUSQA_MIGRATION_DATABASE_URL` 同 host/port/db；执行破坏性 SQL/downgrade 前须通过校验并在连接后核对 `current_database()`/`current_user`，运行角色无 TRUNCATE/DELETE、审计仅 INSERT，测试清理使用迁移账号独立 engine。设置 `CAMPUSQA_REQUIRE_DB_TESTS=1` 时缺库或集成用例 skip 直接失败；纯单元/契约测试须明确标注并单独运行，最终 PASSED/SKIPPED 数字与证据如实回填 `docs/G1-C-验收记录.md`，不得把 skip 写成全量通过。
 - **TODO 与版本标识**：文档版本号写在本文件封面并维护“修订记录”表；任务状态按 6.1 词表流转，接口 `实现状态` 解除按 8.4 三要件；README 只提供已验证可执行的安装/启动/检查命令，预览模式必须显式标注示意数据。
 
 ### 9.5 提交前检查（开发人员执行清单）

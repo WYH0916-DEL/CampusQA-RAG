@@ -179,7 +179,7 @@ uv run --locked --extra migrations pytest
 | auth | `CAMPUSQA_AUTH_TEST_DATABASE_URL` | `CAMPUSQA_AUTH_TEST_APP_DATABASE_URL` |
 
 - 库名须匹配 `test_*` 或 `*_test`；数据库主机只能是本机回环地址，或逐项列入 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 的精确白名单（禁止 `*` 通配）；测试库不得与生产目标 `DATABASE_URL`/`CAMPUSQA_MIGRATION_DATABASE_URL` 同 host/port/db。
-- 执行破坏性 SQL 或 `alembic downgrade` 前必须通过上述校验；连接后核对 `current_database()`/`current_user` 与目标一致。运行角色 `campusqa_app` 无 `TRUNCATE`/`DELETE` 权限、审计表仅允许 `INSERT`；测试清理使用迁移账号的独立 engine。
+- 执行破坏性 SQL 或 `alembic downgrade` 前必须通过上述校验；连接后核对 `current_database()`/`current_user` 与目标一致。运行角色 `campusqa_app` 无 `TRUNCATE`/`DELETE`（`feedbacks` 本人撤票 DELETE 例外见 D-25；测试清理仍仅用迁移账号）权限、审计表仅允许 `INSERT`；测试清理使用迁移账号的独立 engine。
 - 设置 `CAMPUSQA_REQUIRE_DB_TESTS=1` 时，缺少测试库配置或任何集成用例 `skip` 直接失败。PowerShell：
 
 ```pwsh
