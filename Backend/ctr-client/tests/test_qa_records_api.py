@@ -583,6 +583,12 @@ def test_quality_mark_create_idempotency_conflict_and_list_filters(
         headers={**admin, "Idempotency-Key": str(uuid4())},
     )
     assert conflict_body.status_code == 201 and conflict_body.json()["id"] != mark["id"]
+    auto_gap = asyncio.run(_auto_quality_gap(ids["a2"]))
+    assert auto_gap is not None
+    assert auto_gap["summary"] == "可以申请海外交流奖学金吗?"
+    assert auto_gap["topic_id"] == _TOPIC_B and auto_gap["revision"] == 1
+    # 同一回答的多个开放质量标记只贡献一次质量事件，不扩张 occurrence 或 revision。
+    assert auto_gap["occurrences"] == 1 and auto_gap["source"] == "auto"
     assert (
         client.post(
             f"/api/v1/admin/qa-records/{ids['q1']}/mark",
@@ -644,6 +650,27 @@ def test_quality_mark_create_idempotency_conflict_and_list_filters(
     )
     detail = client.get(f"/api/v1/admin/qa-records/{ids['a2']}", headers=admin).json()
     assert {item["reason"] for item in detail["qualityMarks"]} == {"incomplete", "off_topic"}
+
+
+async def _auto_quality_gap(message_id: int) -> dict[str, Any] | None:
+    connection = await asyncpg.connect(_OWNER_DSN, timeout=10)
+    try:
+        row = await connection.fetchrow(
+            "SELECT g.summary, g.topic_id, g.revision, "
+            "(SELECT count(*) FROM public.gap_occurrences o "
+            " WHERE o.gap_id = g.id AND o.message_id = $1 "
+            "   AND o.reason = 'quality') AS occurrences, "
+            "(SELECT (a.detail->>'source') FROM public.audit_logs a "
+            " WHERE a.target_type = 'gap' AND a.target_id = g.id "
+            "   AND a.detail->>'source' = 'auto' ORDER BY a.id DESC LIMIT 1) AS source "
+            "FROM public.knowledge_gaps g "
+            "JOIN public.gap_occurrences o ON o.gap_id = g.id "
+            "WHERE o.message_id = $1 AND o.reason = 'quality' LIMIT 1",
+            message_id,
+        )
+        return dict(row) if row is not None else None
+    finally:
+        await connection.close()
 
 
 def test_audit_log_filters_pagination_and_redaction(

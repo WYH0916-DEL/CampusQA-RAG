@@ -465,6 +465,30 @@ async def ask_env(
             finally:
                 user_ids = [acc.id for acc in accounts.values()]
                 async with owner.transaction():
+                    gap_rows = await owner.fetch(
+                        """
+                        SELECT DISTINCT g.id
+                        FROM public.knowledge_gaps AS g
+                        LEFT JOIN public.gap_occurrences AS o ON o.gap_id = g.id
+                        LEFT JOIN public.chat_messages AS m ON m.id = o.message_id
+                        LEFT JOIN public.chat_sessions AS s ON s.id = m.session_id
+                        WHERE g.topic_id = ANY($1::bigint[])
+                           OR s.user_id = ANY($2::bigint[])
+                        """,
+                        list(env.owned_topic_ids),
+                        user_ids,
+                    )
+                    gap_ids = [int(row["id"]) for row in gap_rows]
+                    if gap_ids:
+                        await owner.execute(
+                            "DELETE FROM public.audit_logs "
+                            "WHERE target_type = 'gap' AND target_id = ANY($1::bigint[])",
+                            gap_ids,
+                        )
+                        await owner.execute(
+                            "DELETE FROM public.knowledge_gaps WHERE id = ANY($1::bigint[])",
+                            gap_ids,
+                        )
                     await owner.execute(
                         "DELETE FROM public.chat_sessions WHERE user_id = ANY($1::bigint[])",
                         user_ids,
@@ -737,6 +761,15 @@ async def test_pg06_unverified_sentence_never_emitted_or_saved(ask_env: AskPgEnv
         and "2027" not in ans["content"]
     )
     assert ans["outcome"] == "partial"  # 部分句被拦截 → partial（且引用 >=1）
+    gap = await ask_env.owner.fetchrow(
+        "SELECT g.summary, g.topic_id, o.reason "
+        "FROM public.gap_occurrences o JOIN public.knowledge_gaps g ON g.id = o.gap_id "
+        "JOIN public.chat_messages m ON m.id = o.message_id "
+        "WHERE m.session_id = $1 AND o.reason = 'partial'",
+        int(s["id"]),
+    )
+    assert gap is not None and gap["summary"] == "蓝桥奖申请条件"
+    assert gap["reason"] == "partial"
 
 
 async def test_pg07_clarify_then_supplement_audience(ask_env: AskPgEnv) -> None:
@@ -808,6 +841,23 @@ async def test_pg08_unsupported_refused_and_partial(ask_env: AskPgEnv) -> None:
     assert r_ref.status_code == 200 and ev_ref[-1][1]["outcome"] == "refused"
     assert not [d for e, d in ev_ref if e == "citation"]
     assert "".join(d["delta"] for e, d in ev_ref if e == "token").strip()
+    gap = await ask_env.owner.fetchrow(
+        "SELECT g.summary, o.reason FROM public.gap_occurrences o "
+        "JOIN public.knowledge_gaps g ON g.id = o.gap_id "
+        "JOIN public.chat_messages m ON m.id = o.message_id "
+        "WHERE m.session_id = $1 AND o.reason = 'refused'",
+        int(s["id"]),
+    )
+    assert gap is not None and gap["reason"] == "refused"
+    assert gap["summary"] == "量子力学黑洞曲率飞船轨道ZZZQ"
+    # clarify / unsupported 不自动归为知识缺口。
+    gap_count = await ask_env.owner.fetchval(
+        "SELECT count(*) FROM public.gap_occurrences o "
+        "JOIN public.chat_messages m ON m.id = o.message_id "
+        "WHERE m.session_id = $1 AND o.reason IN ('clarify', 'unsupported')",
+        int(s["id"]),
+    )
+    assert gap_count == 0
 
 
 async def test_pg09_context_turns_limit_and_cross_session_isolation(ask_env: AskPgEnv) -> None:

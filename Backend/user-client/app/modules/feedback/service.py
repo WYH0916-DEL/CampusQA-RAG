@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from campusqa_platform.db import Database
+from campusqa_platform.gap_events import record_auto_gap_event_safe
 from fastapi import Request
 
 from app.core.config import get_settings
@@ -92,4 +93,12 @@ async def submit_feedback(
                         ensure_ascii=False,
                     ),
                 )
+                if value == "down":
+                    await record_auto_gap_event_safe(
+                        connection,
+                        assistant_message_id=message_id,
+                        reason="down",
+                        actor_id=actor_id,
+                        request_id=str(request.state.request_id),
+                    )
     return FeedbackResponse(messageId=str(message_id), type=value)

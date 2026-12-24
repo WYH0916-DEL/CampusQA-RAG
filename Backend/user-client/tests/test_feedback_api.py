@@ -45,15 +45,18 @@ async def _seed() -> dict[str, int | str]:
                 user_id,
             )
 
-        async def question(session_id: int, seq: int, text: str) -> int:
+        async def question(
+            session_id: int, seq: int, text: str, *, topic_id: int | None = None
+        ) -> int:
             return await connection.fetchval(
                 "INSERT INTO public.chat_messages "
-                "(session_id,role,seq_no,client_request_id,content,status) "
-                "VALUES ($1,'user',$2,$3,$4,'done') RETURNING id",
+                "(session_id,role,seq_no,client_request_id,content,topic_id,status) "
+                "VALUES ($1,'user',$2,$3,$4,$5,'done') RETURNING id",
                 session_id,
                 seq,
                 str(uuid4()),
                 text,
+                topic_id,
             )
 
         async def assistant(session_id: int, seq: int, reply_to: int, status: str) -> int:
@@ -77,7 +80,11 @@ async def _seed() -> dict[str, int | str]:
             )
 
         own = await session(uid_a)
-        own_question = await question(own, 1, "可以投票的回答")
+        topic_id = await connection.fetchval(
+            "INSERT INTO public.topics (name, sort_order) VALUES ($1, 0) RETURNING id",
+            f"feedback-auto-gap-{uuid4().hex[:10]}",
+        )
+        own_question = await question(own, 1, "可以投票的回答", topic_id=topic_id)
         own_answer = await assistant(own, 2, own_question, "done")
         pending_question = await question(own, 3, "处理中的回答")
         pending_answer = await assistant(own, 4, pending_question, "streaming")
@@ -99,11 +106,17 @@ async def _seed() -> dict[str, int | str]:
             "pending_answer": pending_answer,
             "other_answer": other_answer,
             "deleted_answer": deleted_answer,
+            "topic_id": topic_id,
         }
     except Exception:
         await connection.execute(
+            "DELETE FROM public.knowledge_gaps WHERE topic_id IN "
+            "(SELECT id FROM public.topics WHERE name LIKE 'feedback-auto-gap-%')"
+        )
+        await connection.execute(
             "DELETE FROM public.chat_sessions WHERE user_id = ANY($1::bigint[])", users
         )
+        await connection.execute("DELETE FROM public.topics WHERE name LIKE 'feedback-auto-gap-%'")
         await connection.execute("DELETE FROM public.users WHERE id = ANY($1::bigint[])", users)
         raise
     finally:
@@ -184,8 +197,14 @@ def feedback_env(
                     [uid_a, uid_b],
                 )
                 await connection.execute(
+                    "DELETE FROM public.knowledge_gaps WHERE topic_id = $1", int(ids["topic_id"])
+                )
+                await connection.execute(
                     "DELETE FROM public.chat_sessions WHERE user_id = ANY($1::bigint[])",
                     [uid_a, uid_b],
+                )
+                await connection.execute(
+                    "DELETE FROM public.topics WHERE id = $1", int(ids["topic_id"])
                 )
                 await connection.execute(
                     "DELETE FROM public.users WHERE id = ANY($1::bigint[])", [uid_a, uid_b]
@@ -231,6 +250,16 @@ def test_feedback_vote_change_cancel_idempotency_and_denominator_row(
     assert conflict.status_code == 409 and conflict.json()["code"] == "IDEMPOTENCY_CONFLICT"
     down = _vote(client, url, "down", headers)
     assert down.status_code == 200 and down.json()["type"] == "down"
+    gap = asyncio.run(_down_gap(ids["own_answer"], int(ids["topic_id"])))
+    assert gap is not None
+    assert gap["reason"] == "down" and gap["source"] == "auto"
+    assert gap["summary"] == "可以投票的回答"
+    assert gap["occurrences"] == 1
+    # 同票重放不重复追加发生记录或递增 revision。
+    assert _vote(client, url, "down", headers).status_code == 200
+    again_gap = asyncio.run(_down_gap(ids["own_answer"], int(ids["topic_id"])))
+    assert again_gap is not None
+    assert again_gap["occurrences"] == 1 and again_gap["revision"] == gap["revision"]
     # 赞改踩只更新同一行；撤票物理删除后分母自然减少一。
     assert asyncio.run(_count_feedback(ids["own_answer"], uid)) == (1, "down", 2)
     cancelled = _vote(client, url, None, headers)
@@ -262,3 +291,24 @@ def test_feedback_rejects_not_ready_wrong_owner_question_and_invalid_body(
             headers={**headers, "Idempotency-Key": str(uuid4())},
         )
         assert bad.status_code == 422 and bad.json()["code"] == "VALIDATION_ERROR"
+
+
+async def _down_gap(message_id: int, topic_id: int) -> dict[str, Any] | None:
+    connection = await asyncpg.connect(_OWNER_DSN, timeout=10)
+    try:
+        row = await connection.fetchrow(
+            "SELECT g.summary, g.revision, o.reason, "
+            "(SELECT count(*) FROM public.gap_occurrences o2 "
+            " WHERE o2.gap_id = g.id AND o2.reason = 'down') AS occurrences, "
+            "(SELECT (a.detail->>'source') FROM public.audit_logs a "
+            " WHERE a.target_type = 'gap' AND a.target_id = g.id "
+            "   AND a.detail->>'source' = 'auto' ORDER BY a.id DESC LIMIT 1) AS source "
+            "FROM public.knowledge_gaps g "
+            "JOIN public.gap_occurrences o ON o.gap_id = g.id "
+            "WHERE g.topic_id = $1 AND o.message_id = $2 AND o.reason = 'down'",
+            topic_id,
+            message_id,
+        )
+        return dict(row) if row is not None else None
+    finally:
+        await connection.close()
