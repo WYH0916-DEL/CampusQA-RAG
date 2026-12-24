@@ -42,6 +42,7 @@ watch(
   () => {
     currentFavoriteId.value = props.favoriteId
     saved.value = Boolean(props.favoriteId) || props.initiallySaved
+    addIdempotencyKey = null
   },
 )
 
@@ -54,10 +55,19 @@ const label = computed(() => {
 async function findOwnFavoriteId(): Promise<string | undefined> {
   if (currentFavoriteId.value) return currentFavoriteId.value
   if (!saved.value) return undefined
-  const page = await listFavorites({ targetType: props.targetType, page: 1, pageSize: 100 })
-  const found = page.items.find((item) => item.targetId === props.targetId)
-  currentFavoriteId.value = found?.id
-  return found?.id
+  const pageSize = 100
+  let page = 1
+  for (;;) {
+    const result = await listFavorites({ targetType: props.targetType, page, pageSize })
+    const found = result.items.find((item) => item.targetId === props.targetId)
+    if (found) {
+      currentFavoriteId.value = found.id
+      return found.id
+    }
+    if (result.items.length === 0 || page * pageSize >= result.total) break
+    page += 1
+  }
+  return undefined
 }
 
 async function handleAdd(): Promise<void> {

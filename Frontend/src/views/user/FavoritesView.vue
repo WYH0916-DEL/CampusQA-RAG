@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
-import { cancelFavorite, listFavorites } from '@/api/favorites'
+import { cancelFavorite, listFavorites, type FavoritePageResult } from '@/api/favorites'
 import { ApiError } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -14,25 +14,53 @@ import { useAuthStore } from '@/stores/auth'
 import type { FavoriteItem } from '@/types/domain'
 import { notifyApiError } from '@/utils/feedback'
 
+const PAGE_SIZE = 20
 const auth = useAuthStore()
 const items = ref<FavoriteItem[]>([])
+const total = ref(0)
+const currentPage = ref(1)
 const keyword = ref('')
 const typeFilter = ref<'all' | 'qa' | 'document'>('all')
 const removingId = ref<string | null>(null)
 
-const { state, data, reload } = useApiData<FavoriteItem[]>(async () => {
-  if (auth.isPreview) return PREVIEW_FAVORITES.map((item) => ({ ...item }))
-  const page = await listFavorites({ page: 1, pageSize: 100 })
-  return page.items
+const { state, data, reload } = useApiData<FavoritePageResult>(async () => {
+  const targetType =
+    typeFilter.value === 'all' ? undefined : typeFilter.value === 'qa' ? 'message' : 'document'
+  if (auth.isPreview) {
+    const matched = PREVIEW_FAVORITES.filter(
+      (item) => typeFilter.value === 'all' || item.type === typeFilter.value,
+    ).map((item) => ({ ...item, targetId: item.documentId ?? '' }))
+    const start = (currentPage.value - 1) * PAGE_SIZE
+    return {
+      items: matched.slice(start, start + PAGE_SIZE),
+      page: currentPage.value,
+      pageSize: PAGE_SIZE,
+      total: matched.length,
+    }
+  }
+  return listFavorites({ targetType, page: currentPage.value, pageSize: PAGE_SIZE })
 })
 
 watch(
   data,
   (value) => {
-    items.value = value ?? []
+    items.value = value?.items ?? []
+    total.value = value?.total ?? 0
   },
   { immediate: true },
 )
+
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
+
+watch([currentPage, typeFilter], () => {
+  void reload()
+})
+
+function setTypeFilter(value: 'all' | 'qa' | 'document'): void {
+  if (typeFilter.value === value) return
+  typeFilter.value = value
+  currentPage.value = 1
+}
 
 const filtered = computed(() => {
   const query = keyword.value.trim().toLowerCase()
@@ -54,13 +82,18 @@ async function remove(item: FavoriteItem): Promise<void> {
   removingId.value = item.id
   if (auth.isPreview) {
     items.value = items.value.filter((entry) => entry.id !== item.id)
+    total.value = Math.max(0, total.value - 1)
     ElMessage.success('已在本地预览中取消收藏')
     removingId.value = null
     return
   }
   try {
     await cancelFavorite(item.id)
-    await reload()
+    if (items.value.length === 1 && currentPage.value > 1) {
+      currentPage.value -= 1
+    } else {
+      await reload()
+    }
     ElMessage.success('已取消收藏')
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) {
@@ -109,12 +142,12 @@ async function remove(item: FavoriteItem): Promise<void> {
             class="segmented__item"
             :class="{ 'is-active': typeFilter === option.id }"
             :aria-selected="typeFilter === option.id"
-            @click="typeFilter = option.id as 'all' | 'qa' | 'document'"
+            @click="setTypeFilter(option.id as 'all' | 'qa' | 'document')"
           >
             {{ option.label }}
           </button>
         </div>
-        <span class="result-count">{{ filtered.length }} 条收藏</span>
+        <span class="result-count">共 {{ total }} 条收藏</span>
       </div>
 
       <div v-if="filtered.length" class="favorite-grid">
@@ -166,6 +199,28 @@ async function remove(item: FavoriteItem): Promise<void> {
         <h3>把有用的内容留在这里</h3>
         <p>在回答或文档页面点击收藏，下次就能快速找到。</p>
         <RouterLink to="/kb" class="btn btn-primary btn-sm">去知识库看看</RouterLink>
+      </div>
+
+      <div v-if="total > PAGE_SIZE" class="pagination-bar" aria-label="收藏分页">
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          data-testid="fav-prev-page"
+          :disabled="currentPage <= 1 || state.loading"
+          @click="currentPage -= 1"
+        >
+          上一页
+        </button>
+        <span class="pagination-info">第 {{ currentPage }} / {{ totalPages }} 页 · 共 {{ total }} 条</span>
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          data-testid="fav-next-page"
+          :disabled="currentPage >= totalPages || state.loading"
+          @click="currentPage += 1"
+        >
+          下一页
+        </button>
       </div>
     </ApiState>
   </div>
@@ -349,6 +404,20 @@ async function remove(item: FavoriteItem): Promise<void> {
 
 .bookmark-remove {
   color: var(--muted);
+}
+
+.pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  margin-top: 1.1rem;
+}
+
+.pagination-info {
+  color: var(--muted);
+  font-size: 0.78rem;
 }
 
 @media (max-width: 760px) {

@@ -34,7 +34,7 @@ CampusQA-RAG 管理端（运营管理）FastAPI 服务，提供 `/api/v1/admin` 
 - `POST /{id}/test`（**D-23 新语义**）：仅接受空对象 `{}` 与 UUID `Idempotency-Key`，不要求 `If-Match`；同键 24 小时内幂等回放原四字段。探测只做单次检查，**不递增 `revision`**：开始时记录起始 `revision`，健康状态写回条件为 `id + revision`，若不匹配则丢弃本次写回并返回 409 `REVISION_CONFLICT`，同时释放该幂等预留。停用路由重置 `health_status=unknown`。前置鉴权/参数失败按真实 HTTP 码返回（401/403/400/404/422）；探测执行完成返回 **200** 与 `{healthy, latencyMs, checkedAt, errorCode}`（成功 `errorCode=null`，失败 `LLM_UNAVAILABLE` 或 `INVALID_ROUTE`，不返回供应商原文）。查询该路径的 GET 返回 405。
 - 写入、追加审计与幂等结果指针在同一事务提交；两个 POST 按操作者、方法、路径与键登记 24 小时幂等，同体重试回放原结果，内容不一致或原请求处理中返回 409。
 - 启用实际备用路由前，在用户端与管理端进程环境中设置 `CAMPUSQA_MODEL_ROUTE_KEYS`：值为 JSON 对象（密钥环境变量名到获授权模型地址），只接受符合 D-22 命名空间的引用并严格校验地址，例如 `{"AGNES_API_KEY":"https://api.agnes-ai.cn/v1"}`；对应模型密钥通过 `Settings` 的密钥源提供。配置表只保存引用名，手动探测与运行时调用都按 Settings 解析结果复核对应地址。
-- **迁移与权限**请按 [数据库初始化说明](../platform/README.md) 接入同一迁移链；自 `0001` 起运行账号统一为 `campusqa_app`，旧 `campusqa_runtime` 双轨授权在升级时撤销，旧角色不再保留 `model_routes`/序列权限。应用运行账号 `campusqa_app` 无 `TRUNCATE`/`DELETE`（`feedbacks` 本人撤票 DELETE 例外见 D-25；测试清理仍仅用迁移账号），审计仅 `INSERT`。
+- **迁移与权限**请按 [数据库初始化说明](../platform/README.md) 接入同一迁移链；自 `0001` 起运行账号统一为 `campusqa_app`，旧 `campusqa_runtime` 双轨授权在升级时撤销，旧角色不再保留 `model_routes`/序列权限。应用运行账号 `campusqa_app` 无 `TRUNCATE`/`DELETE`（`feedbacks` 本人撤票 DELETE 例外见 D-25、`favorites` 取消收藏 DELETE 与 `invalidated_at` 列级更新例外见 D-26；测试清理仍仅用迁移账号），审计仅 `INSERT`。
 
 ## 环境与安装
 
@@ -77,7 +77,7 @@ $env:CAMPUSQA_REQUIRE_DB_TESTS = "1"
 uv run --locked pytest
 ```
 
-测试库名须匹配 `test_*` 或 `*_test`，仅本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`），不得与生产目标或其它套件复用同一测试库；同套两连接指向同一测试库且账号不同，连接后核对 `current_database()`/`current_user`。`campusqa_app` 无 `TRUNCATE`/`DELETE`（`feedbacks` 本人撤票 DELETE 例外见 D-25；测试清理仍仅用迁移账号）、审计仅 `INSERT`；测试清理使用迁移账号独立 engine，破坏性 SQL/downgrade 前先通过护栏校验。管理端测试覆盖角色守卫、契约、A07 参数、A08 并发/事务/审计/幂等、迁移回退与 G2-C 文档 API；PR #6 历史合并前树 `e00cb12` 隔离实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过；G2-C 本轮新增 `tests/test_documents_api.py` 2 项状态机/幂等回归，合并 PR #11 前置后的隔离实测管理端 98 passed/0 skipped、用户端 181 passed/0 skipped、平台 96 passed/17 subtests/0 skipped，详见 [G2-C 实施记录](../../docs/G2-C-入库与发布实施记录.md)，不得把 skip 写成全量通过。
+测试库名须匹配 `test_*` 或 `*_test`，仅本机回环或 `CAMPUSQA_TEST_DB_ALLOWED_HOSTS` 精确白名单（禁止 `*`），不得与生产目标或其它套件复用同一测试库；同套两连接指向同一测试库且账号不同，连接后核对 `current_database()`/`current_user`。`campusqa_app` 无 `TRUNCATE`/`DELETE`（`feedbacks` 本人撤票 DELETE 例外见 D-25、`favorites` 取消收藏 DELETE 与 `invalidated_at` 列级更新例外见 D-26；测试清理仍仅用迁移账号）、审计仅 `INSERT`；测试清理使用迁移账号独立 engine，破坏性 SQL/downgrade 前先通过护栏校验。管理端测试覆盖角色守卫、契约、A07 参数、A08 并发/事务/审计/幂等、迁移回退与 G2-C 文档 API；PR #6 历史合并前树 `e00cb12` 隔离实测：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files），ruff/type-check/build 通过；G2-C 本轮新增 `tests/test_documents_api.py` 2 项状态机/幂等回归，合并 PR #11 前置后的隔离实测管理端 98 passed/0 skipped、用户端 181 passed/0 skipped、平台 96 passed/17 subtests/0 skipped，详见 [G2-C 实施记录](../../docs/G2-C-入库与发布实施记录.md)，不得把 skip 写成全量通过。
 
 ## 代码地图
 

@@ -12,6 +12,7 @@ import { cancelFavorite } from '@/api/favorites'
 import { clearStoredAuth } from '@/api/http'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import FavoritesView from '../user/FavoritesView.vue'
+import DocumentReaderView from '../user/DocumentReaderView.vue'
 
 beforeEach(() => {
   localStorage.clear()
@@ -207,3 +208,210 @@ test('FavoritesView 非预览：渲染列表、失效卡片仅给提示与取消
   expect(wrapper.findAll('.favorite-card').length).toBe(1)
   wrapper.unmount()
 })
+
+test('FavoriteButton 切换收藏目标时重置未完成的幂等键', async () => {
+  const fetchMock = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError('network down'))
+    .mockResolvedValueOnce(
+      Response.json(backendItem({ id: '610', targetId: '9002' }), { status: 201 }),
+    )
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mount(FavoriteButton, {
+    props: { targetType: 'message', targetId: '9001' },
+    global: { plugins: [createPinia()] },
+  })
+  await wrapper.get('button').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('button').attributes('aria-pressed')).toBe('false')
+
+  await wrapper.setProps({ targetId: '9002' })
+  await wrapper.get('button').trigger('click')
+  await flushPromises()
+
+  const firstKey = new Headers((fetchMock.mock.calls[0]?.[1] as RequestInit).headers).get(
+    'Idempotency-Key',
+  )
+  const secondInit = fetchMock.mock.calls[1]?.[1] as RequestInit
+  const secondKey = new Headers(secondInit.headers).get('Idempotency-Key')
+  expect(firstKey).toBeTruthy()
+  expect(secondKey).toBeTruthy()
+  expect(secondKey).not.toBe(firstKey)
+  expect(JSON.parse(String(secondInit.body))).toEqual({
+    targetType: 'message',
+    targetId: '9002',
+  })
+  expect(wrapper.get('button').attributes('aria-pressed')).toBe('true')
+  wrapper.unmount()
+})
+
+test('FavoriteButton 取消收藏可跨页找到第 100 条之后的本人收藏 ID', async () => {
+  const otherItems = Array.from({ length: 100 }, (_, i) =>
+    backendItem({ id: String(1000 + i), targetId: String(5000 + i) }),
+  )
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (init?.method === 'DELETE') return new Response(null, { status: 204 })
+    const parsed = new URL(url, 'http://localhost')
+    if (parsed.searchParams.get('page') === '2') {
+      return Response.json(
+        { items: [backendItem({ id: '1888', targetId: '9001' })], page: 2, pageSize: 100, total: 101 },
+        { status: 200 },
+      )
+    }
+    return Response.json(
+      { items: otherItems, page: 1, pageSize: 100, total: 101 },
+      { status: 200 },
+    )
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mount(FavoriteButton, {
+    props: { targetType: 'message', targetId: '9001', initiallySaved: true },
+    global: { plugins: [createPinia()] },
+  })
+  expect(wrapper.get('button').attributes('aria-pressed')).toBe('true')
+  await wrapper.get('button').trigger('click')
+  await flushPromises()
+
+  const urls = fetchMock.mock.calls.map((call) => String(call[0]))
+  expect(urls.some((url) => url.includes('page=2'))).toBe(true)
+  const deleteCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'DELETE')
+  expect(String(deleteCall?.[0])).toBe('/api/v1/favorites/1888')
+  expect(wrapper.get('button').attributes('aria-pressed')).toBe('false')
+  wrapper.unmount()
+})
+
+test('FavoritesView 分页控件通过 API-016 page 参数加载第 2 页并回退', async () => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const parsed = new URL(String(input), 'http://localhost')
+    expect(parsed.searchParams.get('pageSize')).toBe('20')
+    if (parsed.searchParams.get('page') === '2') {
+      return Response.json(
+        {
+          items: [backendItem({ id: '701', targetId: '9050' })],
+          page: 2,
+          pageSize: 20,
+          total: 21,
+        },
+        { status: 200 },
+      )
+    }
+    const firstPageItems = Array.from({ length: 20 }, (_, i) =>
+      backendItem({ id: String(800 + i), targetId: String(6000 + i) }),
+    )
+    return Response.json(
+      { items: firstPageItems, page: 1, pageSize: 20, total: 21 },
+      { status: 200 },
+    )
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  const blank = { template: '<div />' }
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/favorites', component: FavoritesView },
+      { path: '/kb', component: blank },
+      { path: '/chat/:sessionId?', component: blank },
+    ],
+  })
+  await router.push('/favorites')
+  await router.isReady()
+  const wrapper = mount(FavoritesView, {
+    global: { plugins: [createPinia(), router] },
+  })
+  await flushPromises()
+
+  expect(wrapper.findAll('.favorite-card')).toHaveLength(20)
+  await wrapper.get('[data-testid="fav-next-page"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.findAll('.favorite-card')).toHaveLength(1)
+  expect(wrapper.text()).toContain('第 2 / 2 页')
+  expect(
+    fetchMock.mock.calls.some((call) =>
+      String(call[0]).includes('page=2'),
+    ),
+  ).toBe(true)
+
+  await wrapper.get('[data-testid="fav-prev-page"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.findAll('.favorite-card')).toHaveLength(20)
+  wrapper.unmount()
+})
+
+test('DocumentReaderView 回显文档已收藏状态，首次点击直接取消而非重复新增', async () => {
+  const docFav = backendItem({
+    id: '777',
+    targetType: 'document',
+    targetId: '3002',
+    title: '本科生课程考核与缓考管理办法',
+    summary: null,
+  })
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (init?.method === 'DELETE' && url.endsWith('/api/v1/favorites/777')) {
+      return new Response(null, { status: 204 })
+    }
+    if (url.startsWith('/api/v1/favorites?')) {
+      return Response.json(
+        { items: [docFav], page: 1, pageSize: 100, total: 1 },
+        { status: 200 },
+      )
+    }
+    if (url.includes('/preview')) {
+      return Response.json({ pages: [] }, { status: 200 })
+    }
+    if (url.endsWith('/api/v1/kb/documents/3002')) {
+      return Response.json(
+        {
+          id: '3002',
+          title: '本科生课程考核与缓考管理办法',
+          department: '教务处',
+          topicId: '1',
+          publishStatus: 'published',
+          pages: 1,
+          chunkCount: 1,
+        },
+        { status: 200 },
+      )
+    }
+    return Response.json({}, { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  const blank = { template: '<div />' }
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/kb/:documentId', component: DocumentReaderView },
+      { path: '/kb', component: blank },
+      { path: '/chat', component: blank },
+    ],
+  })
+  await router.push('/kb/3002')
+  await router.isReady()
+  const wrapper = mount(DocumentReaderView, {
+    global: { plugins: [createPinia(), router] },
+  })
+  await flushPromises()
+  await flushPromises()
+
+  const btn = wrapper.get('.favorite-btn')
+  expect(btn.attributes('aria-pressed')).toBe('true')
+  expect(btn.text()).toContain('已收藏')
+
+  await btn.trigger('click')
+  await flushPromises()
+  const postCalls = fetchMock.mock.calls.filter((call) => call[1]?.method === 'POST')
+  expect(postCalls).toHaveLength(0)
+  expect(
+    fetchMock.mock.calls.some(
+      (call) => call[1]?.method === 'DELETE' && String(call[0]).endsWith('/api/v1/favorites/777'),
+    ),
+  ).toBe(true)
+  expect(wrapper.get('.favorite-btn').attributes('aria-pressed')).toBe('false')
+  wrapper.unmount()
+})
+

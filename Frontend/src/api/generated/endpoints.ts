@@ -222,7 +222,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "廖沅恒",
     "status": "TODO",
-    "notes": ""
+    "notes": "G3-D 已在 PR #20 挂载真实代码（favorites/router.py GET，D-26）：targetType/page/pageSize 参数校验与实时重鉴权；最小 5 字段外补 createdAt/invalidatedAt/sessionId/summary（互斥与失效清空规则已经曾谞炫复核确认），响应 Cache-Control: no-store；真 PG16 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 0 skip 通过；契约实现状态仍 TODO，正式接口验收归 P1/G4"
   },
   {
     "id": "API-017",
@@ -235,7 +235,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "廖沅恒",
     "status": "TODO",
-    "notes": ""
+    "notes": "G3-D 已在 PR #20 挂载真实代码（favorites/router.py POST，D-26）：body {targetType,targetId}，须单个 UUID Idempotency-Key（24h 幂等回放），首次 201、重复同目标 200 原项不取消；message 非 done 或本人已删会话 409 MESSAGE_NOT_READY，越权/草稿/停用文档 404 NOT_FOUND；补 4 响应字段（D-26），Cache-Control: no-store；幂等审计存完整响应快照已登记技术债；契约实现状态仍 TODO，正式验收归 P1/G4"
   },
   {
     "id": "API-018",
@@ -248,7 +248,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "廖沅恒",
     "status": "TODO",
-    "notes": ""
+    "notes": "G3-D 已在 PR #20 挂载真实代码（favorites/router.py DELETE，D-26）：204 空响应，仅物理删除本人 favorites 关系行（不删原问答/文档），他人或不存在 404 NOT_FOUND；campusqa_app 对 favorites 具 DELETE 与列级 UPDATE(invalidated_at)、无 TRUNCATE（D-26）；响应 Cache-Control: no-store；契约实现状态仍 TODO，正式验收归 P1/G4"
   },
   {
     "id": "API-019",

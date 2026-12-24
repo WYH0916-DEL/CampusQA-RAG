@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
+import { listFavorites, type FavoriteViewRecord } from '@/api/favorites'
 import { apiGet } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -84,6 +85,38 @@ const chunkData = useApiData<Record<string, unknown> | null>(async () => {
 })
 
 const currentDocument = computed(() => documentData.data.value)
+const docFavoriteId = ref<string | undefined>(undefined)
+
+async function loadDocFavorite(): Promise<void> {
+  const targetDocId = documentId.value
+  docFavoriteId.value = undefined
+  if (auth.isPreview || !targetDocId) return
+  try {
+    const pageSize = 100
+    let page = 1
+    for (;;) {
+      const result = await listFavorites({ targetType: 'document', page, pageSize })
+      const found = result.items.find((item) => item.targetId === targetDocId)
+      if (documentId.value !== targetDocId) return
+      if (found) {
+        docFavoriteId.value = found.id
+        return
+      }
+      if (result.items.length === 0 || page * pageSize >= result.total) return
+      page += 1
+    }
+  } catch {
+    // 初始收藏态查询失败不阻塞正文阅读，按钮仍按未收藏态可用
+  }
+}
+
+function onDocFavoriteSaved(item: FavoriteViewRecord): void {
+  if (item.targetId === documentId.value) docFavoriteId.value = item.id
+}
+
+function onDocFavoriteRemoved(): void {
+  docFavoriteId.value = undefined
+}
 const pages = computed(() => pagesData.data.value ?? [])
 const topic = computed(() => findTopic(currentDocument.value?.topicId))
 const chapterList = computed<DocumentChapter[]>(() => currentDocument.value?.chapters ?? [])
@@ -134,11 +167,16 @@ watch(
   () => route.params.documentId,
   () => {
     currentPage.value = 1
+    void loadDocFavorite()
     documentData.reload()
     pagesData.reload()
     chunkData.reload()
   },
 )
+
+onMounted(() => {
+  void loadDocFavorite()
+})
 
 watch(
   () => route.query.page,
@@ -178,6 +216,10 @@ watch(
           v-if="currentDocument"
           target-type="document"
           :target-id="currentDocument.id"
+          :favorite-id="docFavoriteId"
+          :initially-saved="Boolean(docFavoriteId)"
+          @saved="onDocFavoriteSaved"
+          @removed="onDocFavoriteRemoved"
         />
         <button type="button" class="btn btn-ghost btn-sm" @click="copyLink">
           <AppIcon name="link" :size="15" />

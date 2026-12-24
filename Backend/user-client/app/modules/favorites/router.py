@@ -88,6 +88,7 @@ _ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
     responses=_ERROR_RESPONSES,
 )
 async def list_favorites(
+    response: Response,
     service: Annotated[FavoritesService, Depends(get_favorites_service)],
     principal: Annotated[Principal, Depends(get_current_principal)],
     target_type: Annotated[
@@ -97,6 +98,7 @@ async def list_favorites(
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(alias="pageSize", ge=1, le=100)] = 20,
 ) -> FavoritePage:
+    response.headers["Cache-Control"] = "no-store"
     return await service.list_favorites(
         actor_id=int(principal.subject),
         target_type=target_type,
@@ -155,7 +157,11 @@ async def create_favorite(
         payload=body.model_dump(mode="json", by_alias=True),
         operation=operation,
     )
-    return JSONResponse(status_code=status_code, content=result)
+    return JSONResponse(
+        status_code=status_code,
+        content=result,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.delete(
@@ -184,4 +190,4 @@ async def remove_favorite(
         favorite_id=id,
         request_id=str(getattr(request.state, "request_id", "unknown")),
     )
-    return Response(status_code=204)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})

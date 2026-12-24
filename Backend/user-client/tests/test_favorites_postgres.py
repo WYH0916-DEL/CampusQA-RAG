@@ -29,9 +29,7 @@ _TODAY = date(2026, 12, 24)
 
 
 async def _next_doc_id(connection: asyncpg.Connection) -> int:
-    seq_name = await connection.fetchval(
-        "SELECT pg_get_serial_sequence('public.documents', 'id')"
-    )
+    seq_name = await connection.fetchval("SELECT pg_get_serial_sequence('public.documents', 'id')")
     return int(await connection.fetchval("SELECT nextval($1::regclass)", seq_name))
 
 
@@ -92,156 +90,181 @@ async def _seed(owner_dsn: str) -> dict[str, Any]:
     connection = await asyncpg.connect(owner_dsn, timeout=10)
     suffix = uuid4().hex[:8]
     try:
-        uid_a = await connection.fetchval(
-            "INSERT INTO public.users (username, password_hash, nickname) "
-            "VALUES ($1, 'synthetic-hash', '甲') RETURNING id",
-            f"fav-test-{suffix}-a",
-        )
-        uid_b = await connection.fetchval(
-            "INSERT INTO public.users (username, password_hash, nickname) "
-            "VALUES ($1, 'synthetic-hash', '乙') RETURNING id",
-            f"fav-test-{suffix}-b",
-        )
-        dept_id = await connection.fetchval(
-            "INSERT INTO public.departments (name, sort_order, enabled) "
-            "VALUES ($1, 99, true) RETURNING id",
-            f"收藏测试部门-{suffix}",
-        )
-        topic_id = await connection.fetchval(
-            "INSERT INTO public.topics (name, sort_order, enabled) "
-            "VALUES ($1, 99, true) RETURNING id",
-            f"收藏测试主题-{suffix}",
-        )
+        async with connection.transaction():
+            uid_a = await connection.fetchval(
+                "INSERT INTO public.users (username, password_hash, nickname) "
+                "VALUES ($1, 'synthetic-hash', '甲') RETURNING id",
+                f"fav-test-{suffix}-a",
+            )
+            uid_b = await connection.fetchval(
+                "INSERT INTO public.users (username, password_hash, nickname) "
+                "VALUES ($1, 'synthetic-hash', '乙') RETURNING id",
+                f"fav-test-{suffix}-b",
+            )
+            dept_id = await connection.fetchval(
+                "INSERT INTO public.departments (name, sort_order, enabled) "
+                "VALUES ($1, 99, true) RETURNING id",
+                f"收藏测试部门-{suffix}",
+            )
+            topic_id = await connection.fetchval(
+                "INSERT INTO public.topics (name, sort_order, enabled) "
+                "VALUES ($1, 99, true) RETURNING id",
+                f"收藏测试主题-{suffix}",
+            )
 
-        async def make_session(user_id: int, title: str) -> int:
-            return int(
-                await connection.fetchval(
-                    "INSERT INTO public.chat_sessions (user_id, title) "
-                    "VALUES ($1, $2) RETURNING id",
-                    user_id,
-                    title,
+            async def make_session(user_id: int, title: str) -> int:
+                return int(
+                    await connection.fetchval(
+                        "INSERT INTO public.chat_sessions (user_id, title) "
+                        "VALUES ($1, $2) RETURNING id",
+                        user_id,
+                        title,
+                    )
                 )
+
+            async def make_msg(
+                session_id: int,
+                role: str,
+                seq_no: int,
+                content: str | None,
+                status: str,
+                reply_to: int | None = None,
+                explicit_id: int | None = None,
+            ) -> int:
+                is_user = role == "user"
+                columns = [
+                    "session_id",
+                    "role",
+                    "seq_no",
+                    "reply_to",
+                    "client_request_id",
+                    "content",
+                    "status",
+                    "outcome",
+                ]
+                values: list[Any] = [
+                    session_id,
+                    role,
+                    seq_no,
+                    None if is_user else reply_to,
+                    str(uuid4()) if is_user else None,
+                    "" if (content is None and status == "streaming") else (content or "助手回复"),
+                    status,
+                    None if (is_user or status != "done") else "refused",
+                ]
+                finished_expr = "now()" if (not is_user and status != "streaming") else "NULL"
+                base_ph = ", ".join(f"${i}" for i in range(1, len(values) + 1))
+                columns.append("finished_at")
+                value_exprs = f"{base_ph}, {finished_expr}"
+                overriding = ""
+                if explicit_id is not None:
+                    columns.insert(0, "id")
+                    values.append(explicit_id)
+                    value_exprs = f"${len(values)}, {value_exprs}"
+                    overriding = "OVERRIDING SYSTEM VALUE "
+                cols_sql = ", ".join(columns)
+                query = (
+                    f"INSERT INTO public.chat_messages ({cols_sql}) "
+                    f"{overriding}VALUES ({value_exprs}) RETURNING id"
+                )
+                return int(await connection.fetchval(query, *values))
+
+            session_a = await make_session(uid_a, "甲的收藏测试会话")
+            q1 = await make_msg(session_a, "user", 1, "甲专属问题标记ABC", "done")
+            a1 = await make_msg(session_a, "assistant", 2, "甲专属回答正文XYZ", "done", q1)
+            streaming_q = await make_msg(session_a, "user", 3, "流式问题", "done")
+            streaming_a = await make_msg(session_a, "assistant", 4, None, "streaming", streaming_q)
+
+            session_b = await make_session(uid_b, "乙的会话")
+            qb = await make_msg(session_b, "user", 1, "乙的问题", "done")
+            b_answer = await make_msg(session_b, "assistant", 2, "乙的私密答案", "done", qb)
+
+            flow_session = await make_session(uid_a, "稍后会软删的会话")
+            q_flow = await make_msg(flow_session, "user", 1, "流程删除问题FLOWQ", "done")
+            flow_answer = await make_msg(
+                flow_session, "assistant", 2, "流程删除答案FLOWA", "done", q_flow
             )
 
-        async def make_msg(
-            session_id: int,
-            role: str,
-            seq_no: int,
-            content: str | None,
-            status: str,
-            reply_to: int | None = None,
-            explicit_id: int | None = None,
-        ) -> int:
-            status_value = status if status == "streaming" else "done"
-            outcome = "'normal'" if status_value == "done" else "NULL"
-            finished = "now()" if status_value == "done" else "NULL"
-            id_expr = "$7" if explicit_id is not None else "DEFAULT"
-            query = (
-                "INSERT INTO public.chat_messages "
-                f"(id, session_id, role, seq_no, reply_to, status, outcome, content, finished_at) "
-                f"VALUES ({id_expr}, $1, $2, $3, $4, $5, {outcome}, $6, {finished}) RETURNING id"
-            )
-            params: tuple[Any, ...] = (
-                session_id,
-                role,
-                seq_no,
-                reply_to,
-                status_value,
-                content,
-            )
-            if explicit_id is not None:
-                params = (*params, explicit_id)
-            return int(await connection.fetchval(query, *params))
+            q_shared = await make_msg(session_a, "user", 5, "与文档同号问题", "done")
 
-        session_a = await make_session(uid_a, "甲的收藏测试会话")
-        q1 = await make_msg(session_a, "user", 1, "甲专属问题标记ABC", "done")
-        a1 = await make_msg(session_a, "assistant", 2, "甲专属回答正文XYZ", "done", q1)
-        streaming_q = await make_msg(session_a, "user", 3, "流式问题", "done")
-        streaming_a = await make_msg(session_a, "assistant", 4, None, "streaming", streaming_q)
-
-        session_b = await make_session(uid_b, "乙的会话")
-        qb = await make_msg(session_b, "user", 1, "乙的问题", "done")
-        b_answer = await make_msg(session_b, "assistant", 2, "乙的私密答案", "done", qb)
-
-        flow_session = await make_session(uid_a, "稍后会软删的会话")
-        q_flow = await make_msg(flow_session, "user", 1, "流程删除问题FLOWQ", "done")
-        flow_answer = await make_msg(
-            flow_session, "assistant", 2, "流程删除答案FLOWA", "done", q_flow
-        )
-
-        doc_visible = await _next_doc_id(connection)
-        doc_draft = await _next_doc_id(connection)
-        doc_disabled = await _next_doc_id(connection)
-        shared_target_id = await _next_doc_id(connection)
-        while await connection.fetchval(
-            "SELECT EXISTS (SELECT 1 FROM public.chat_messages WHERE id=$1)", shared_target_id
-        ):
+            doc_visible = await _next_doc_id(connection)
+            doc_draft = await _next_doc_id(connection)
+            doc_disabled = await _next_doc_id(connection)
             shared_target_id = await _next_doc_id(connection)
-        await _seed_doc(
-            connection,
-            doc_id=doc_visible,
-            title="收藏测试可见制度文档",
-            publish_status="published",
-            dept_id=dept_id,
-            topic_id=topic_id,
-            uploaded_by=uid_b,
-        )
-        await _seed_doc(
-            connection,
-            doc_id=doc_draft,
-            title="收藏测试未发布草稿文档",
-            publish_status="draft",
-            dept_id=dept_id,
-            topic_id=topic_id,
-            uploaded_by=uid_b,
-        )
-        await _seed_doc(
-            connection,
-            doc_id=doc_disabled,
-            title="收藏测试停用文档",
-            publish_status="disabled",
-            dept_id=dept_id,
-            topic_id=topic_id,
-            uploaded_by=uid_b,
-        )
-        # 与文档 ID 完全相同的数值造一条助手消息，验证 AC-U09-02 跨类型并存
-        shared_msg = await make_msg(
-            session_a,
-            "assistant",
-            5,
-            "与文档同号的回答内容",
-            "done",
-            q1,
-            explicit_id=shared_target_id,
-        )
-        await _seed_doc(
-            connection,
-            doc_id=shared_target_id,
-            title="与消息ID同号的文档",
-            publish_status="published",
-            dept_id=dept_id,
-            topic_id=topic_id,
-            uploaded_by=uid_b,
-        )
-        assert shared_msg == shared_target_id
+            while await connection.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM public.chat_messages WHERE id=$1)", shared_target_id
+            ):
+                shared_target_id = await _next_doc_id(connection)
+            await _seed_doc(
+                connection,
+                doc_id=doc_visible,
+                title="收藏测试可见制度文档",
+                publish_status="published",
+                dept_id=dept_id,
+                topic_id=topic_id,
+                uploaded_by=uid_b,
+            )
+            await _seed_doc(
+                connection,
+                doc_id=doc_draft,
+                title="收藏测试未发布草稿文档",
+                publish_status="draft",
+                dept_id=dept_id,
+                topic_id=topic_id,
+                uploaded_by=uid_b,
+            )
+            await _seed_doc(
+                connection,
+                doc_id=doc_disabled,
+                title="收藏测试停用文档",
+                publish_status="disabled",
+                dept_id=dept_id,
+                topic_id=topic_id,
+                uploaded_by=uid_b,
+            )
+            # 与文档 ID 完全相同的数值造一条助手消息，验证 AC-U09-02 跨类型并存
+            shared_msg = await make_msg(
+                session_a,
+                "assistant",
+                6,
+                "与文档同号的回答内容",
+                "done",
+                q_shared,
+                explicit_id=shared_target_id,
+            )
+            await _seed_doc(
+                connection,
+                doc_id=shared_target_id,
+                title="与消息ID同号的文档",
+                publish_status="published",
+                dept_id=dept_id,
+                topic_id=topic_id,
+                uploaded_by=uid_b,
+            )
+            assert shared_msg == shared_target_id
+            await connection.execute(
+                "SELECT setval(pg_get_serial_sequence('public.chat_messages', 'id'), "
+                "GREATEST($1, (SELECT COALESCE(MAX(id), 1) FROM public.chat_messages)))",
+                shared_target_id,
+            )
 
-        return {
-            "uid_a": int(uid_a),
-            "uid_b": int(uid_b),
-            "dept_id": int(dept_id),
-            "topic_id": int(topic_id),
-            "session_a": int(session_a),
-            "session_b": int(session_b),
-            "flow_session": int(flow_session),
-            "a1": int(a1),
-            "streaming_a": int(streaming_a),
-            "b_answer": int(b_answer),
-            "doc_visible": int(doc_visible),
-            "doc_draft": int(doc_draft),
-            "doc_disabled": int(doc_disabled),
-            "shared_target": int(shared_target_id),
-            "flow_answer": int(flow_answer),
-        }
+            return {
+                "uid_a": int(uid_a),
+                "uid_b": int(uid_b),
+                "dept_id": int(dept_id),
+                "topic_id": int(topic_id),
+                "session_a": int(session_a),
+                "session_b": int(session_b),
+                "flow_session": int(flow_session),
+                "a1": int(a1),
+                "streaming_a": int(streaming_a),
+                "b_answer": int(b_answer),
+                "doc_visible": int(doc_visible),
+                "doc_draft": int(doc_draft),
+                "doc_disabled": int(doc_disabled),
+                "shared_target": int(shared_target_id),
+                "flow_answer": int(flow_answer),
+            }
     finally:
         await connection.close()
 
@@ -307,44 +330,56 @@ def fav_pg_env(
         async def cleanup() -> None:
             conn = await asyncpg.connect(_OWNER_DSN, timeout=10)
             try:
-                users = [uid_a, uid_b]
-                await conn.execute(
-                    "DELETE FROM public.audit_logs WHERE actor_id = ANY($1::bigint[])", users
-                )
-                await conn.execute(
-                    "DELETE FROM public.operation_keys WHERE actor_id = ANY($1::bigint[])", users
-                )
-                await conn.execute(
-                    "DELETE FROM public.favorites WHERE user_id = ANY($1::bigint[])", users
-                )
-                doc_ids = [
-                    ids["doc_visible"],
-                    ids["doc_draft"],
-                    ids["doc_disabled"],
-                    ids["shared_target"],
-                ]
-                await conn.execute(
-                    "DELETE FROM public.document_versions WHERE document_id = ANY($1::bigint[])",
-                    doc_ids,
-                )
-                await conn.execute(
-                    "DELETE FROM public.documents WHERE id = ANY($1::bigint[])", doc_ids
-                )
-                session_ids = [
-                    ids["session_a"],
-                    ids["session_b"],
-                    ids["flow_session"],
-                ]
-                await conn.execute(
-                    "DELETE FROM public.chat_messages WHERE session_id = ANY($1::bigint[])",
-                    session_ids,
-                )
-                await conn.execute(
-                    "DELETE FROM public.chat_sessions WHERE id = ANY($1::bigint[])", session_ids
-                )
-                await conn.execute("DELETE FROM public.topics WHERE id = $1", ids["topic_id"])
-                await conn.execute("DELETE FROM public.departments WHERE id = $1", ids["dept_id"])
-                await conn.execute("DELETE FROM public.users WHERE id = ANY($1::bigint[])", users)
+                async with conn.transaction():
+                    users = [uid_a, uid_b]
+                    await conn.execute(
+                        "DELETE FROM public.audit_logs WHERE actor_id = ANY($1::bigint[])", users
+                    )
+                    await conn.execute(
+                        "DELETE FROM public.operation_keys WHERE actor_id = ANY($1::bigint[])",
+                        users,
+                    )
+                    await conn.execute(
+                        "DELETE FROM public.favorites WHERE user_id = ANY($1::bigint[])", users
+                    )
+                    doc_ids = [
+                        ids["doc_visible"],
+                        ids["doc_draft"],
+                        ids["doc_disabled"],
+                        ids["shared_target"],
+                    ]
+                    await conn.execute(
+                        "UPDATE public.documents SET current_version = NULL "
+                        "WHERE id = ANY($1::bigint[])",
+                        doc_ids,
+                    )
+                    await conn.execute(
+                        "DELETE FROM public.document_versions "
+                        "WHERE document_id = ANY($1::bigint[])",
+                        doc_ids,
+                    )
+                    await conn.execute(
+                        "DELETE FROM public.documents WHERE id = ANY($1::bigint[])", doc_ids
+                    )
+                    session_ids = [
+                        ids["session_a"],
+                        ids["session_b"],
+                        ids["flow_session"],
+                    ]
+                    await conn.execute(
+                        "DELETE FROM public.chat_messages WHERE session_id = ANY($1::bigint[])",
+                        session_ids,
+                    )
+                    await conn.execute(
+                        "DELETE FROM public.chat_sessions WHERE id = ANY($1::bigint[])", session_ids
+                    )
+                    await conn.execute("DELETE FROM public.topics WHERE id = $1", ids["topic_id"])
+                    await conn.execute(
+                        "DELETE FROM public.departments WHERE id = $1", ids["dept_id"]
+                    )
+                    await conn.execute(
+                        "DELETE FROM public.users WHERE id = ANY($1::bigint[])", users
+                    )
             finally:
                 await conn.close()
 
@@ -473,10 +508,10 @@ def test_favorites_real_pg_isolation_idempotency_and_invalidation(
     assert client.get("/api/v1/favorites", headers=ha).json()["total"] == 4
 
     # 6. ISO-16 会话软删 + 文档停用后：占位不泄露正文，并持久化 invalidated_at
+    before_count = int(client.get("/api/v1/favorites", headers=ha).json()["total"])
     flow_fav = _post_fav(client, ha, "message", ids["flow_answer"])
     assert flow_fav.status_code == 201
     # 将原先的那条 doc_visible 收藏排除干扰：乙的保持不变，甲的 doc_visible 收藏一并验证失效
-    before_count = int(client.get("/api/v1/favorites", headers=ha).json()["total"])
 
     async def _soft_delete_and_disable() -> None:
         conn = await asyncpg.connect(_OWNER_DSN, timeout=10)
@@ -524,24 +559,19 @@ def test_favorites_real_pg_isolation_idempotency_and_invalidation(
     assert cancel_ok.status_code == 204 and cancel_ok.content == b""
     assert client.get("/api/v1/favorites", headers=ha).json()["total"] == before_count
     assert (
-        client.delete(f"/api/v1/favorites/{flow_fav.json()['id']}", headers=ha).status_code
-        == 404
+        client.delete(f"/api/v1/favorites/{flow_fav.json()['id']}", headers=ha).status_code == 404
     )
 
     async def _assert_origin_rows_exist() -> None:
         conn = await asyncpg.connect(_OWNER_DSN, timeout=10)
         try:
-            assert (
-                await conn.fetchval(
-                    "SELECT EXISTS (SELECT 1 FROM public.chat_messages WHERE id=$1)",
-                    ids["flow_answer"],
-                )
+            assert await conn.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM public.chat_messages WHERE id=$1)",
+                ids["flow_answer"],
             )
-            assert (
-                await conn.fetchval(
-                    "SELECT EXISTS (SELECT 1 FROM public.documents WHERE id=$1)",
-                    ids["doc_visible"],
-                )
+            assert await conn.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM public.documents WHERE id=$1)",
+                ids["doc_visible"],
             )
         finally:
             await conn.close()

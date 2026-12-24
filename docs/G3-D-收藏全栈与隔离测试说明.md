@@ -1,6 +1,6 @@
 # G3-D 收藏全栈与隔离测试说明（FR-U09）
 
-> 实施分支：`feat/g3-d-favorites`（基于 `origin/main` `23f5946`）
+> 实施分支：`feat/g3-d-favorites`（已合并最新 `origin/main` 解冲突，无 G1-D 净变更，独立 G1-D 台账见单独文档 PR）
 > 牵头：廖沅恒；指定复核人：曾谞炫
 > 口径红线：本交付为 **G3-D 中期代码与组件交付**；`api-todo.csv` 中 API-016/017/018 的 `实现状态` **继续保持 `TODO`**，`requirements-traceability.csv` 中 FR-U09 的验收结论 **继续保持 `未执行`**，正式接口验收归 P1/G4（见基线 6.3 / 8.4）。
 
@@ -15,11 +15,11 @@
 ### 前端（Frontend）
 
 - `src/api/favorites.ts`：收藏接口封装与 `mapFavoriteItem` 字段适配（后端 `message/document`、`available`、`summary` → 前端 `qa/document`、`valid`、`excerpt`），失效项强制清空摘要与跳转参数。
-- `src/components/FavoriteButton.vue`：可复用收藏按钮，处理收藏/取消状态回显、`Idempotency-Key` 生命周期（同一次网络/5xx 失败重试复用同一 UUID，成功或 4xx 后重置）、409 `MESSAGE_NOT_READY` 与 404 提示、预览模式本地切换；可挂载到文档卡片/阅读页，问答气泡侧仅需在 `status === 'done'` 的助手消息上传 `:target-type="'message'" :target-id="message.id"`。
-- `src/views/user/FavoritesView.vue`：接入真实列表接口与字段适配；类型筛选/关键词搜索；问答有效项跳转 `/chat/{sessionId}`，文档有效项跳转 `/kb/{documentId}`；失效项仅保留失效提示与“取消收藏”按钮；取消后重新拉取列表回显，404 时自动刷新同步状态。
-- `src/views/user/DocumentReaderView.vue`：在页头操作区挂载文档侧 `FavoriteButton`（未改动问答主链 `ChatView.vue`、冻结路由 `router/index.ts`、公共 `http.ts` 与任何生成物）。
+- `src/components/FavoriteButton.vue`：可复用收藏按钮，处理收藏/取消状态回显、`Idempotency-Key` 生命周期（同一次网络/5xx 失败重试复用同一 UUID，成功或 4xx 后重置）、409 `MESSAGE_NOT_READY` 与 404 提示、预览模式本地切换；可挂载到文档卡片/阅读页，问答气泡侧仅需在 `status === 'done'` 的助手消息上传 `:target-type="'message'" :target-id="message.id"`。已按复核意见修复：监听 `targetType/targetId` 变化重置未决 `addIdempotencyKey`（防跨对象重放/错 409）；`favoriteId` 缺失时跨页遍历本人收藏列表（每页 100，直到找到或扫完 `total`）定位真实收藏 ID，避免取消误发 POST。
+- `src/views/user/FavoritesView.vue`：接入真实列表接口与字段适配；类型筛选透传后端 `targetType` 并使用服务端分页（`PAGE_SIZE=20`，上一页/下一页与总数回显，切筛选重置页码，删除当前页最后一条自动退页；预览模式同样按页切片）；问答有效项跳转 `/chat/{sessionId}`，文档有效项跳转 `/kb/{documentId}`；失效项仅保留失效提示与“取消收藏”按钮；取消后重新拉取列表回显，404 时自动刷新同步状态。
+- `src/views/user/DocumentReaderView.vue`：在页头操作区挂载文档侧 `FavoriteButton`（进入页面与路由 `documentId` 变化时跨页查询本人收藏，回显已收藏态与 `favorite-id` 并响应 saved/removed 事件，首次点击已收藏项直接发 DELETE；未改动问答主链 `ChatView.vue`、冻结路由 `router/index.ts`、公共 `http.ts`；`endpoints.ts` 仅由 `generate_contracts.py` 依据 CSV 契约备注生成）。
 
-## 2. 接口与错误码口径（待曾谞炫复核确认）
+## 2. 接口与错误码口径（D-26 权限/字段/409/204 已于 2026-12-24 经曾谞炫 review 复核确认）
 
 | 接口 | 成功状态码 | 业务与边界口径 |
 |---|---|---|
@@ -33,11 +33,13 @@
 
 `document` 目标规则：可见性谓词与 `PostgresKnowledgeRepository` 完全一致（`publish_status='published'`、已设 `current_version`、版本 `ready` 且 `chunk_count>0`、在有效期 `valid_from/valid_to` 内，按北京时间当天日期）；草稿、停用、删除、过有效期文档一律返回 404 `NOT_FOUND`（对齐 ISO-15）。
 
-### 响应字段扩展说明（D-26 已登记，待复核确认）
+三个接口的响应均显式携带 **`Cache-Control: no-store`**，防止个人收藏数据被浏览器或中间代理缓存（已在 `test_favorites_api.py` 对 GET/POST/DELETE 逐项断言）。
+
+### 响应字段扩展说明（D-26 已登记并已经曾谞炫复核确认）
 
 除 04 册最小 5 字段 `id, targetType, targetId, title, available` 外，补充 `createdAt, invalidatedAt, sessionId, summary`：
 - `invalidatedAt` 与 `available` 严格互斥（`available=false ⇔ invalidatedAt 非空`），由 Pydantic 模型校验保证；
-- `sessionId` 仅有效问答收藏返回，供 03 册 U03“从收藏页定位原问题和答案”跳转 `/chat/{sessionId}`；若复核决定收紧为最小 5 字段，需同步明确前端定位方式。
+- `sessionId` 仅有效问答收藏返回，供 03 册 U03“从收藏页定位原问题和答案”跳转 `/chat/{sessionId}`（4 字段扩展已于 2026-12-24 经曾谞炫 PR #20 review 明确确认保留）。
 
 ## 3. 权限裁决 D-26（衔接 D-25）
 
@@ -56,38 +58,53 @@
 | ISO-15 | 甲收藏乙的助手消息、草稿或停用文档 → 404 不新增 | `test_post_target_boundaries_and_isolation` | 同上 |
 | ISO-16 | 会话删除/文档停用后读取收藏只返回失效占位不返回正文 | `test_iso16_invalidated_targets_return_placeholder_only` | 同上（含 `invalidated_at` 落库断言） |
 
-### 已在本机实跑的命令与真实结果（2026-12-24）
+### 已在本机实跑的命令与真实结果（2026-12-24，含真 PG16 全量 0 skip）
 
-在仓库根目录：
+文档与契约生成（仓库根目录）：
 ```bash
-python Backend/scripts/check_docs_consistency.py
-python Backend/scripts/generate_contracts.py --check
+python Backend/scripts/generate_contracts.py          # 按 api-todo.csv 契约备注重新生成两份 registry.py 与 endpoints.ts
+python Backend/scripts/generate_contracts.py --check  # 通过
+python Backend/scripts/check_docs_consistency.py      # [OK] 全部一致性校验通过（6.3/8.1/8.2 已同步）
 ```
 
-在 `Backend/user-client`：
-```bash
-python -m ruff check app tests   # All checks passed!
-python -m pytest                 # 264 passed, 17 skipped
-```
-其中 `tests/test_favorites_api.py` 新增 20 项纯离线测试**全部 passed**（模型校验、迁移 DDL 权限文本检查、ISO-09/10/15/16、幂等键回放与 409、OpenAPI 31 项检查、503 映射）；3 项真实 PG 测试在本机因未配置 `A08_USER_DATABASE_URL` / `A08_USER_RUNTIME_DATABASE_URL` 按 D-24 护栏自动 **skipped**（未设置 `CAMPUSQA_REQUIRE_DB_TESTS=1`）。管理端迁移测试 `test_model_routes_migration.py`、`test_chat_core_migration.py` 的版本与表清单断言已同步到 `0007_favorites`，本机同样因无测试库配置 skip。
+真实 PostgreSQL 16 环境：本地 Docker 容器 `pgvector/pgvector:pg16`（端口 55432），按 `Backend/platform/deploy/bootstrap.sql` 初始化 `campusqa_migrate` / `campusqa_app` 角色与 `vector`/`pg_trgm` 扩展，四套隔离测试库 `campusqa_user_test`、`campusqa_ctr_test`、`campusqa_mig_test`、`campusqa_auth_test` 两两互斥；迁移/清理连接用迁移管理员账号，运行连接用 `campusqa_app`；迁移链 `alembic upgrade head` 至 `0007_favorites`（`0007_favorites.py` 编号按王祎豪拍板不改）。
 
-在 `Frontend`：
+在 `CAMPUSQA_REQUIRE_DB_TESTS=1` 下三端全量真库实测（均 **0 skipped、0 failed**）：
+
+| 套件 | ruff | pytest（`CAMPUSQA_REQUIRE_DB_TESTS=1`） | 无库离线对照（未设库环境变量） |
+|---|---|---|---|
+| `Backend/user-client` | All checks passed! | **384 passed / 0 skipped** | 354 passed, 30 skipped |
+| `Backend/ctr-client` | All checks passed! | **98 passed / 0 skipped** | 纯单测可单独运行，真库全量 0 skip 已验证迁移升降级链 |
+| `Backend/platform` | All checks passed! | **96 passed / 0 skipped** | 含 7 项 `auth_store` 真库用例，auth 库迁移至 head 后全过 |
+
+收藏专项测试构成：
+- `tests/test_favorites_api.py`：**20 项**纯离线 API/权限/契约测试全部 passed（含 ISO-09/10/15/16、幂等键回放与 409 `IDEMPOTENCY_CONFLICT`、OpenAPI 31 项检查、503 映射、`Cache-Control: no-store` 断言）；无库时它们同样运行（用户端无库 30 项 skipped 来自其他模块的 PG 集成测试，不含收藏离线测试）。
+- `tests/test_favorites_postgres.py`：**2 项**真 PG 测试（`test_migration_version_and_runtime_role_privileges`、`test_favorites_real_pg_isolation_idempotency_and_invalidation`），真库全量中实际执行且 passed（非 skip）。覆盖迁移版本 `0007_favorites`、`campusqa_app` 列级权限（`INSERT` 仅三列、`UPDATE` 仅 `invalidated_at`、`DELETE` 允许、`TRUNCATE` 拒绝）、归属列不可改，以及 ISO-09/10/15/16、跨类型同 ID 并存、幂等回放、重复 POST 200、取消 204、失效占位与 `invalidated_at` 落库。
+- PG 测试种子已按真实约束修复并通过：种子整体包裹在单事务中（失败整体回滚、断言前后零残留）；`chat_messages` 显式 bigint 主键使用 `OVERRIDING SYSTEM VALUE` 并 `setval` 对齐序列；`user` 行带唯一 `client_request_id` 且终态字段满足 CHECK，`assistant` 行满足 `reply_to` 唯一及同会话关联；`done` 助手种子使用 `outcome='refused'`（满足 0 引用约束）与 `finished_at`，`streaming` 助手 `content=''`、`outcome=NULL`；清理时先将 `documents.current_version` 置 `NULL` 解除 `ON DELETE RESTRICT` 再删版本；软删会话目标测试前移到目标创建前记录 `before_count` 基准，确保计数断言口径正确。
+- 另修复 `tests/test_auth.py` 中以 `/api/v1/favorites` 充当“未实现 501”示例的旧假设，改用仍属 501 骨架的 `/api/v1/profile`（API-019）验证 501 行为，不削弱原断言强度。
+
+前端（在 `Frontend`）：
 ```bash
-pnpm test         # 5 个测试文件、23 passed（含新增 FavoritesAndButton.spec.ts 5 项）
+pnpm test         # 5 个测试文件、27 passed（其中 FavoritesAndButton.spec.ts 9 项，含新增幂等键切换重置、跨页定位 ID、收藏页服务端分页、阅读页回显 DELETE 4 项）
 pnpm type-check   # vue-tsc --build 通过
 pnpm build-only   # vite build 通过
-pnpm exec eslint src/api/favorites.ts src/components/FavoriteButton.vue src/views/user/FavoritesView.vue src/views/user/DocumentReaderView.vue src/views/__tests__/FavoritesAndButton.spec.ts   # 通过
+pnpm exec eslint src/components/FavoriteButton.vue src/views/user/FavoritesView.vue src/views/user/DocumentReaderView.vue src/views/__tests__/FavoritesAndButton.spec.ts   # 通过
 ```
 
 ### 有测试库环境时的复跑步骤（交复核人 / CI）
 
-1. 设置 `A08_USER_DATABASE_URL`（迁移账号）与 `A08_USER_RUNTIME_DATABASE_URL`（`campusqa_app`），指向隔离的 `test_*` 库；若强约束所有 PG 测试必须运行再设 `CAMPUSQA_REQUIRE_DB_TESTS=1`。
-2. 执行 `python -m pytest tests/test_favorites_postgres.py tests/test_chat_core_schema.py`（内部自动 `alembic upgrade head` 至 `0007_favorites`）。
-3. 执行 `Backend/ctr-client` 下 `pytest tests/test_model_routes_migration.py`，验证完整 upgrade→downgrade→upgrade 链与 D-26 权限矩阵。
+1. 设置四套互斥测试库环境变量：`A08_USER_DATABASE_URL`/`A08_USER_RUNTIME_DATABASE_URL`、`A08_CTR_DATABASE_URL`/`A08_CTR_RUNTIME_DATABASE_URL`、`A08_MIG_DATABASE_URL`/`A08_MIG_RUNTIME_DATABASE_URL`、`CAMPUSQA_AUTH_TEST_DATABASE_URL`/`CAMPUSQA_AUTH_TEST_APP_DATABASE_URL`（运行连接账号必须为 `campusqa_app`，同套两连接指向同一测试库）；对 `auth` 测试库先以迁移连接执行 `alembic -c Backend/alembic.ini upgrade head`（在 `Backend` 目录）。
+2. 设置 `CAMPUSQA_REQUIRE_DB_TESTS=1` 后分别在 `Backend/user-client`、`Backend/ctr-client`、`Backend/platform` 执行 `python -m pytest`，收藏定向复跑可执行 `python -m pytest tests/test_favorites_postgres.py tests/test_favorites_api.py`。
+
+### 技术债登记与脱敏口径（按复核人允许的非阻塞选项登记）
+
+- **幂等审计快照口径（`run_idempotent`）**：收藏新增复用 `app/modules/feedback/idempotency.py` 的 `run_idempotent`，其机制会把首次成功响应体（完整 `FavoriteItem`，含 `title`/`summary` 等字段）作为 `idempotency.result` 快照持久化进 `audit_logs.detail`，用于 24h 同 `Idempotency-Key` 回放。
+- **现有边界与风险**：① `audit_logs` 为运行角色 `campusqa_app` 仅可 `INSERT`/`SELECT`、不可 `UPDATE`/`DELETE` 的只追加审计表，普通接口不直接暴露该 detail；② 但 24h 幂等窗口内同键回放返回的是历史快照，若原目标在窗口内被删除或停用，回放体不会重新触发实时可见性重算（主动 `GET /favorites` 与 `DELETE` 均实时鉴权/按行操作，且三接口已加 `Cache-Control: no-store`）。
+- **处置结论**：按复核人“不强行改共享幂等组件、或在 G3-D 说明中登记为技术债与脱敏口径”的建议，**本期不改共享 `run_idempotent`**，正式登记为后续技术债：后续将收藏幂等缓存体收窄为最小 ID/状态引用（或回放前实时重查目标可见性并裁剪 `summary` 等敏感字段），并在审计查询侧统一脱敏过滤。
 
 ## 5. 外部协调项（不阻塞本分支代码评审，阻塞端到端闭环）
 
-1. **迁移链协调（梁展榕）**：`0007_favorites` 的 `down_revision` 当前为 `0006_feedbacks_quality`。若合入主干前出现其他并行 `0007_*` 迁移，需由梁协调串链并调整 `down_revision`。
-2. **复核签署（曾谞炫）**：确认 D-26 中响应字段扩展（尤其 `sessionId` 与取消 204）与 `message` 已删会话 409 口径；在真实测试库跑通 `test_favorites_postgres.py` 后签署。
+1. **迁移编号与顺序（王祎豪已拍板，2026-12-24）**：`0007_favorites` 编号不改（`revision='0007_favorites'`、`down_revision='0006_feedbacks_quality'`），归本 PR #20 先合入主干；并行 PR #14 的 `0007_knowledge_gaps` 由王祎豪顺延改为 `0008`。
+2. **复核复审签署（曾谞炫）**：D-26 权限边界、4 响应字段扩展、`message` 非 `done`/已删会话 409 与取消 204 已在 PR #20 review 确认；本地真 PG16 `CAMPUSQA_REQUIRE_DB_TESTS=1` 全量 0 skip 已跑通（用户端 384 passed），现状态已按台账规则回到 `待复核`，待复审确认后签署台账。复审时如需指定复核环境，可使用上述本地隔离 PG16 测试库连接参数复跑。
 3. **问答页挂载（王祎豪 / 曾谞炫，G3-A/B 或 U01 页面侧）**：问答气泡收藏按钮接入需读取助手消息真实 `id`（依赖聊天主链接口），本交付已提供 `<FavoriteButton target-type="message" :target-id="..." />` 组件但未改动 `ChatView.vue` 主体。
 4. **文档阅读页非预览数据（API-028）**：`DocumentReaderView.vue` 非预览模式调用 `/kb/documents/{id}`（当前主干仍为 501 骨架），在 API-028 落地前，真实模式下的阅读页入口联调会受详情接口限制（按钮组件本身已通过单测与契约封装测试）。

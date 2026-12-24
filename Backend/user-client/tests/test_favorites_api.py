@@ -435,6 +435,7 @@ def test_post_201_then_duplicate_200_and_idempotency_replay(
         "/api/v1/favorites", json=payload, headers={"Idempotency-Key": key1}
     )
     assert first.status_code == 201, first.text
+    assert first.headers["cache-control"] == "no-store"
     item1 = first.json()
     assert item1["targetType"] == "message"
     assert item1["targetId"] == "1001"
@@ -563,6 +564,7 @@ def test_body_and_query_validation_and_list_filter(
 
     only_docs = client.get("/api/v1/favorites", params={"targetType": "document"})
     assert only_docs.status_code == 200
+    assert only_docs.headers["cache-control"] == "no-store"
     doc_body = only_docs.json()
     assert doc_body["total"] == 1
     assert all(row["targetType"] == "document" for row in doc_body["items"])
@@ -615,6 +617,7 @@ def test_iso09_iso10_cross_account_isolation_and_cancel(
     # AC-U09-04：取消仅解除关系，原问答数据保留，后续列表不再显示；再删 404
     remove_own = client.delete(f"/api/v1/favorites/{fav_a['id']}")
     assert remove_own.status_code == 204 and remove_own.content == b""
+    assert remove_own.headers["cache-control"] == "no-store"
     after = client.get("/api/v1/favorites").json()
     assert after["total"] == 0 and after["items"] == []
     assert repo.messages[1001]["answer"] == "按学年评审，秋季学期开学后启动申请。"
