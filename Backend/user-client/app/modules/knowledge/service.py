@@ -15,8 +15,11 @@ from app.modules.knowledge.repository import (
 )
 from app.modules.knowledge.schemas import (
     DepartmentItem,
+    DocumentChapterItem,
+    KbDocumentDetail,
     KbDocumentItem,
     KbDocumentPage,
+    PolicyInfo,
     TopicItem,
 )
 
@@ -103,4 +106,50 @@ class KnowledgeService:
             page=page,
             page_size=page_size,
             total=total,
+        )
+
+    async def get_document_detail(self, document_id: str) -> KbDocumentDetail:
+        today = self._today_provider()
+        try:
+            row = await self._repository.get_visible_document_detail(
+                document_id=int(document_id), today=today
+            )
+        except KnowledgeStoreUnavailable as exc:
+            raise _unavailable_error() from exc
+        if row is None:
+            # 防探测：草稿/未发布候选/停用/已删/过期/解析未就绪统一返回 404。
+            raise AppError(404, "NOT_FOUND", "文档不存在或当前不可查看")
+        preview_available = bool(row.preview_path) or (
+            row.file_type == "pdf" and bool(row.storage_path)
+        )
+        return KbDocumentDetail(
+            id=str(row.id),
+            title=row.title,
+            summary=row.summary,
+            policy=PolicyInfo(
+                policy_no=row.policy_no,
+                issued_on=row.issued_on,
+                valid_from=row.valid_from,
+                valid_to=row.valid_to,
+                audiences=list(row.audiences),
+                grades=list(row.grades),
+                campuses=list(row.campuses),
+                source_url=row.source_url,
+            ),
+            version_no=row.version_no,
+            preview_available=preview_available,
+            chapters=[DocumentChapterItem(title=c.title, page=c.page) for c in row.chapters],
+            dept_id=str(row.dept_id),
+            dept_name=row.dept_name,
+            topic_id=str(row.topic_id),
+            topic_name=row.topic_name,
+            version_label=f"第 {row.version_no} 版",
+            issued_on=row.issued_on,
+            valid_from=row.valid_from,
+            valid_to=row.valid_to,
+            pages=row.pages,
+            chunk_count=row.chunk_count,
+            updated_at=row.updated_at,
+            source=row.source_url,
+            file_type=row.file_type,
         )

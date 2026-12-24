@@ -119,8 +119,7 @@ class FakeKnowledgeRepository:
             key=lambda item: (item.sort_order, item.id),
         )
         return [
-            DepartmentRow(id=item.id, name=item.name, sort_order=item.sort_order)
-            for item in rows
+            DepartmentRow(id=item.id, name=item.name, sort_order=item.sort_order) for item in rows
         ]
 
     async def list_topics(self) -> list[TopicRow]:
@@ -128,9 +127,7 @@ class FakeKnowledgeRepository:
             (item for item in self._topics if item.enabled),
             key=lambda item: (item.sort_order, item.id),
         )
-        return [
-            TopicRow(id=item.id, name=item.name, sort_order=item.sort_order) for item in rows
-        ]
+        return [TopicRow(id=item.id, name=item.name, sort_order=item.sort_order) for item in rows]
 
     async def list_visible_documents(
         self,
@@ -344,7 +341,12 @@ def kb_client(kb_repo: FakeKnowledgeRepository) -> Any:
 
 
 def test_kb_read_endpoints_require_bearer_token() -> None:
-    for path in ("/api/v1/kb/departments", "/api/v1/kb/topics", "/api/v1/kb/documents"):
+    for path in (
+        "/api/v1/kb/departments",
+        "/api/v1/kb/topics",
+        "/api/v1/kb/documents",
+        "/api/v1/kb/documents/1",
+    ):
         response = client.get(path)
         assert response.status_code == 401
         assert response.json()["code"] == "AUTH_EXPIRED"
@@ -352,7 +354,12 @@ def test_kb_read_endpoints_require_bearer_token() -> None:
 
 
 def test_kb_read_endpoints_return_503_when_store_not_ready() -> None:
-    for path in ("/api/v1/kb/departments", "/api/v1/kb/topics", "/api/v1/kb/documents"):
+    for path in (
+        "/api/v1/kb/departments",
+        "/api/v1/kb/topics",
+        "/api/v1/kb/documents",
+        "/api/v1/kb/documents/1",
+    ):
         response = client.get(path, headers=_auth_headers())
         assert response.status_code == 503
         body = response.json()
@@ -369,7 +376,7 @@ def test_contract_registration_skips_implemented_endpoints() -> None:
     from app.api.routes import register_contract_routes
     from app.modules.knowledge.router import IMPLEMENTED_USER_ENDPOINT_IDS
 
-    assert IMPLEMENTED_USER_ENDPOINT_IDS == frozenset({"API-025", "API-026", "API-027"})
+    assert IMPLEMENTED_USER_ENDPOINT_IDS == frozenset({"API-025", "API-026", "API-027", "API-028"})
     probe = FastAPI()
     register_contract_routes(
         probe,
@@ -385,6 +392,8 @@ def test_contract_registration_skips_implemented_endpoints() -> None:
     assert len(registered) == len(ENDPOINTS) - len(IMPLEMENTED_USER_ENDPOINT_IDS)
     assert "/api/v1/kb/departments" not in registered
     assert "/api/v1/kb/documents" not in registered
+    assert "/api/v1/kb/documents/{id}" not in registered
+    assert "/api/v1/kb/documents/{id}/preview" in registered
     assert "/api/v1/kb/topics" not in registered
 
 
@@ -586,9 +595,7 @@ def test_departments_rejects_unknown_and_duplicate_query_parameters(
     assert body["code"] == "VALIDATION_ERROR"
     assert body["requestId"] == response.headers["X-Request-Id"]
     expected_name = "foo" if query.startswith("foo") else query.split("=")[0]
-    assert any(
-        detail["loc"] == ["query", expected_name] for detail in body["details"]
-    )
+    assert any(detail["loc"] == ["query", expected_name] for detail in body["details"])
 
 
 @pytest.mark.parametrize("query", ["foo=1", "topicId=1", "page=1", "foo=1&foo=2"])
@@ -601,9 +608,7 @@ def test_topics_rejects_unknown_and_duplicate_query_parameters(
     assert body["code"] == "VALIDATION_ERROR"
     assert body["requestId"] == response.headers["X-Request-Id"]
     expected_name = "foo" if query.startswith("foo") else query.split("=")[0]
-    assert any(
-        detail["loc"] == ["query", expected_name] for detail in body["details"]
-    )
+    assert any(detail["loc"] == ["query", expected_name] for detail in body["details"])
 
 
 def test_document_query_uses_beijing_business_date(kb_client: TestClient, kb_repo: Any) -> None:
