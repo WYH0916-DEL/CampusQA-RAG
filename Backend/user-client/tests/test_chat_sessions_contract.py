@@ -155,12 +155,26 @@ def test_openapi_keeps_31_operations_and_fixed_chat_operation_ids() -> None:
     )
 
 
-def test_api_011_mounted_and_other_contracts_keep_501() -> None:
-    # API-011 已由真实 cancel 路由替换；未实现契约（个人中心资料 /api/v1/profile）仍返回 501。
+def test_api_011_mounted_and_scaffold_501_semantics_preserved() -> None:
+    # API-011 已由真实路由替换（OpenAPI 不再声明脚手架 501）；skip_ids 机制对其余未实现契约仍保留 501。
+    # 动态从 OpenAPI 挑选带脚手架 501 响应声明的静态 GET 路径，避免其它 PR 挂载 /profile 等接口后硬编码失效。
     from app.modules.chat.ask_schemas import CancelTurnResponse
     from app.modules.chat.ask_service import get_chat_ask_service
 
     app = create_app()
+    spec = app.openapi()
+    cancel_op = spec["paths"]["/api/v1/chat/sessions/{id}/cancel"]["post"]
+    assert "501" not in cancel_op["responses"]
+
+    scaffold_get_paths = sorted(
+        path
+        for path, item in spec["paths"].items()
+        if "{" not in path
+        and "get" in item
+        and "501" in item["get"].get("responses", {})
+    )
+    assert scaffold_get_paths, "预期仍存在至少一个脚手架占位 GET 契约"
+
     app.dependency_overrides[get_current_principal] = lambda: Principal(
         subject="42", role="user", jti=str(uuid4()), exp=9999999999
     )
@@ -175,13 +189,11 @@ def test_api_011_mounted_and_other_contracts_keep_501() -> None:
             "/api/v1/chat/sessions/1/cancel",
             json={"clientRequestId": "k"},
         )
-        profile = client.get("/api/v1/profile")
-        detail = client.get("/api/v1/chat/sessions/1")
+        scaffold = client.get(scaffold_get_paths[0])
     assert cancel.status_code == 200
     assert cancel.json() == {"messageId": "93", "status": "cancelled"}
     assert cancel.headers["Cache-Control"] == "no-store"
-    assert profile.status_code == 501 and profile.json()["code"] == "NOT_IMPLEMENTED"
-    assert detail.status_code == 405
+    assert scaffold.status_code == 501 and scaffold.json()["code"] == "NOT_IMPLEMENTED"
 
 
 class SimpleStubAskService:
