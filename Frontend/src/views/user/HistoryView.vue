@@ -7,8 +7,7 @@ import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusChip from '@/components/StatusChip.vue'
-import { extractItems } from '@/api/adapters'
-import { apiDelete, apiGet, apiPatch } from '@/api/http'
+import { ApiError, apiDelete, apiGet, apiPatch } from '@/api/http'
 import { useApiData } from '@/composables/useApiData'
 import { topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
@@ -16,71 +15,131 @@ import { previewSessions } from '@/stores/previewChat'
 import type { ChatSession } from '@/types/domain'
 import { confirmAction, notifyApiError } from '@/utils/feedback'
 
+interface SessionSummary {
+  id: string
+  title: string
+  isPinned: boolean
+  revision: number
+  createdAt: string
+  updatedAt: string
+}
+
+interface SessionPage {
+  items: SessionSummary[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+type HistorySession = SessionSummary | ChatSession
+
 const auth = useAuthStore()
 const router = useRouter()
 
-const sessions = ref<ChatSession[]>([])
 const keyword = ref('')
+const appliedKeyword = ref('')
+const keywordError = ref('')
 const scope = ref<'all' | 'pinned' | 'unfinished'>('all')
+const page = ref(1)
+const pageSize = 20
 
-const { state, data, reload } = useApiData<ChatSession[]>(async () => {
-  if (auth.isPreview) return previewSessions.value
-  return extractItems<ChatSession>(await apiGet('/chat/sessions'))
+const { state, data, reload } = useApiData<SessionPage | null>(async () => {
+  if (auth.isPreview) return null
+  const params = new URLSearchParams({ page: String(page.value), pageSize: String(pageSize) })
+  if (appliedKeyword.value) params.set('keyword', appliedKeyword.value)
+  return apiGet<SessionPage>(`/chat/sessions?${params}`)
 })
 
-watch(
-  data,
-  (value) => {
-    sessions.value = value ?? []
-  },
-  { immediate: true },
-)
-
-const filtered = computed(() => {
+const filteredPreview = computed(() => {
   const query = keyword.value.trim().toLowerCase()
-  return sessions.value
+  return previewSessions.value
     .filter((session) => {
       const matchesKeyword =
         !query ||
         session.title.toLowerCase().includes(query) ||
         session.preview.toLowerCase().includes(query)
-      const unfinished = session.messages.some((message) => message.status !== 'done') || session.interrupted
-      if (scope.value === 'pinned') return matchesKeyword && session.isPinned
-      if (scope.value === 'unfinished') return matchesKeyword && Boolean(unfinished)
-      return matchesKeyword
+      if (!matchesKeyword) return false
+      if (scope.value === 'pinned') return session.isPinned
+      if (scope.value === 'unfinished') return isUnfinished(session)
+      return true
     })
-    .slice()
     .sort((a, b) => Number(b.isPinned) - Number(a.isPinned) || b.updatedAt.localeCompare(a.updatedAt))
 })
 
-const pinnedCount = computed(() => sessions.value.filter((session) => session.isPinned).length)
-const hasFilters = computed(() => Boolean(keyword.value.trim()) || scope.value !== 'all')
+const sessions = computed<HistorySession[]>(() =>
+  auth.isPreview ? filteredPreview.value : data.value?.items ?? [],
+)
+const pinnedCount = computed(() =>
+  previewSessions.value.filter((session) => session.isPinned).length,
+)
+const total = computed(() => (auth.isPreview ? filteredPreview.value.length : data.value?.total ?? 0))
+const totalPages = computed(() =>
+  Math.max(1, Math.ceil(total.value / (data.value?.pageSize ?? pageSize))),
+)
+const hasFilters = computed(() =>
+  auth.isPreview ? Boolean(keyword.value.trim()) || scope.value !== 'all' : Boolean(appliedKeyword.value),
+)
+
+watch(data, (result) => {
+  if (result && page.value > totalPages.value) goPage(totalPages.value)
+})
 
 function isUnfinished(session: ChatSession): boolean {
   return Boolean(session.interrupted) || session.messages.some((message) => message.status !== 'done')
 }
 
+function search(): void {
+  const next = keyword.value.trim()
+  if (Array.from(next).length > 80) {
+    keywordError.value = '关键词不能超过 80 个字符'
+    return
+  }
+  keywordError.value = ''
+  appliedKeyword.value = next
+  page.value = 1
+  void reload()
+}
+
+function goPage(next: number): void {
+  if (next < 1 || next > totalPages.value || next === page.value) return
+  page.value = next
+  void reload()
+}
+
 function clearFilters(): void {
   keyword.value = ''
   scope.value = 'all'
+  if (!auth.isPreview) search()
 }
 
-async function togglePin(session: ChatSession): Promise<void> {
-  const next = !session.isPinned
-  if (auth.isPreview) {
-    session.isPinned = next
-    ElMessage.success(next ? '已在本地预览中置顶' : '已取消本地预览置顶')
-    return
-  }
+async function mutateSession(
+  session: SessionSummary,
+  action: string,
+  patch?: { title: string } | { isPinned: boolean },
+): Promise<void> {
+  const path = `/chat/sessions/${session.id}`
+  const options = { headers: { 'If-Match': `"${session.revision}"` } }
   try {
-    await apiPatch(`/chat/sessions/${session.id}`, { isPinned: next })
+    if (patch) await apiPatch(path, patch, options)
+    else await apiDelete(path, options)
     await reload()
   } catch (error) {
-    notifyApiError(error, next ? '置顶会话' : '取消置顶')
+    notifyApiError(error, action)
+    if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') await reload()
   }
 }
 
-async function renameSession(session: ChatSession): Promise<void> {
+async function togglePin(session: HistorySession): Promise<void> {
+  const next = !session.isPinned
+  if ('revision' in session) {
+    await mutateSession(session, next ? '置顶会话' : '取消置顶', { isPinned: next })
+  } else {
+    session.isPinned = next
+    ElMessage.success(next ? '已在本地预览中置顶' : '已取消本地预览置顶')
+  }
+}
+
+async function renameSession(session: HistorySession): Promise<void> {
   let title: string
   try {
     const result = await ElMessageBox.prompt('请输入新的会话标题（1–50 个字符）。', '重命名会话', {
@@ -91,7 +150,7 @@ async function renameSession(session: ChatSession): Promise<void> {
       inputValidator: (value: string) => {
         const trimmed = value.trim()
         if (!trimmed) return '标题不能为空'
-        if (trimmed.length > 50) return '标题不能超过 50 个字符'
+        if (Array.from(trimmed).length > 50) return '标题不能超过 50 个字符'
         return true
       },
     })
@@ -100,41 +159,30 @@ async function renameSession(session: ChatSession): Promise<void> {
     return
   }
   if (!title || title === session.title) return
-  if (auth.isPreview) {
+  if ('revision' in session) {
+    await mutateSession(session, '重命名会话', { title })
+  } else {
     session.title = title
     ElMessage.success('标题已在本地预览中更新')
-    return
-  }
-  try {
-    await apiPatch(`/chat/sessions/${session.id}`, { title })
-    await reload()
-  } catch (error) {
-    notifyApiError(error, '重命名会话')
   }
 }
 
-async function deleteSession(session: ChatSession): Promise<void> {
+async function deleteSession(session: HistorySession): Promise<void> {
   const accepted = await confirmAction(
     `确定删除「${session.title}」吗？删除后会话不再出现在历史列表中；生成中的会话需先停止生成。`,
     '删除会话',
     '删除',
   )
   if (!accepted) return
-  if (auth.isPreview) {
+  if ('revision' in session) {
+    await mutateSession(session, '删除会话')
+  } else {
     previewSessions.value = previewSessions.value.filter((item) => item.id !== session.id)
-    sessions.value = previewSessions.value
     ElMessage.success('会话已在本地预览中删除')
-    return
-  }
-  try {
-    await apiDelete(`/chat/sessions/${session.id}`)
-    await reload()
-  } catch (error) {
-    notifyApiError(error, '删除会话')
   }
 }
 
-function openSession(session: ChatSession): void {
+function openSession(session: HistorySession): void {
   void router.push({ name: 'chat', params: { sessionId: session.id } })
 }
 </script>
@@ -154,41 +202,49 @@ function openSession(session: ChatSession): void {
       </template>
     </PageHeader>
 
-    <ApiState :state="state" :api-ids="['API-005']" :hint="'会话列表、搜索与同步尚未接入。'" @retry="reload">
-      <div class="history-toolbar panel">
-        <div class="search-box">
-          <AppIcon name="search" :size="18" class="search-box__icon" />
-          <input
-            v-model="keyword"
-            class="input"
-            type="search"
-            placeholder="搜索会话标题或提问内容"
-            aria-label="搜索历史会话"
-          />
-        </div>
-        <div class="segmented" role="tablist" aria-label="会话范围">
-          <button
-            v-for="option in [
-              { id: 'all', label: '全部' },
-              { id: 'pinned', label: `已置顶 ${pinnedCount}` },
-              { id: 'unfinished', label: '未完成' },
-            ]"
-            :key="option.id"
-            type="button"
-            role="tab"
-            class="segmented__item"
-            :class="{ 'is-active': scope === option.id }"
-            :aria-selected="scope === option.id"
-            @click="scope = option.id as 'all' | 'pinned' | 'unfinished'"
-          >
-            {{ option.label }}
-          </button>
-        </div>
-        <span class="result-count">{{ filtered.length }} 段会话</span>
+    <form class="history-toolbar panel" role="search" @submit.prevent="!auth.isPreview && search()">
+      <div class="search-box">
+        <AppIcon name="search" :size="18" class="search-box__icon" />
+        <input
+          v-model="keyword"
+          class="input"
+          type="search"
+          placeholder="搜索会话标题或问答正文"
+          aria-label="搜索历史会话"
+          :aria-invalid="keywordError ? 'true' : undefined"
+          :aria-describedby="keywordError ? 'history-keyword-error' : undefined"
+          @input="keywordError = ''"
+        />
       </div>
+      <button v-if="!auth.isPreview" type="submit" class="btn btn-primary btn-sm">搜索</button>
+      <button v-if="!auth.isPreview && hasFilters" type="button" class="btn btn-soft btn-sm" @click="clearFilters">
+        清除筛选
+      </button>
+      <div v-if="auth.isPreview" class="segmented" role="tablist" aria-label="会话范围">
+        <button
+          v-for="option in [
+            { id: 'all', label: '全部' },
+            { id: 'pinned', label: `已置顶 ${pinnedCount}` },
+            { id: 'unfinished', label: '未完成' },
+          ]"
+          :key="option.id"
+          type="button"
+          role="tab"
+          class="segmented__item"
+          :class="{ 'is-active': scope === option.id }"
+          :aria-selected="scope === option.id"
+          @click="scope = option.id as 'all' | 'pinned' | 'unfinished'"
+        >
+          {{ option.label }}
+        </button>
+      </div>
+      <span v-if="!state.loading && (auth.isPreview || data)" class="result-count">{{ total }} 段会话</span>
+      <p v-if="keywordError" id="history-keyword-error" class="keyword-error" role="alert">{{ keywordError }}</p>
+    </form>
 
-      <div v-if="filtered.length" class="session-list">
-        <article v-for="session in filtered" :key="session.id" class="session-row panel">
+    <ApiState :state="state" :api-ids="['API-005']" @retry="reload">
+      <div v-if="sessions.length" class="session-list">
+        <article v-for="session in sessions" :key="session.id" class="session-row panel">
           <button
             type="button"
             class="pin-button"
@@ -204,12 +260,14 @@ function openSession(session: ChatSession): void {
             <span class="session-main__top">
               <span class="session-title">{{ session.title }}</span>
               <StatusChip v-if="session.isPinned" label="已置顶" tone="gold" />
-              <StatusChip v-if="isUnfinished(session)" label="含未完成回答" tone="warn" />
+              <StatusChip v-if="'messages' in session && isUnfinished(session)" label="含未完成回答" tone="warn" />
             </span>
-            <span class="session-preview">{{ session.preview }}</span>
+            <span v-if="'preview' in session" class="session-preview">{{ session.preview }}</span>
             <span class="session-meta">
-              <span class="meta-item"><AppIcon name="chat" :size="14" /> {{ session.messages.length }} 条消息</span>
-              <span class="meta-item"><AppIcon name="folder" :size="14" /> {{ topicName(session.topicId) }}</span>
+              <template v-if="'messages' in session">
+                <span class="meta-item"><AppIcon name="chat" :size="14" /> {{ session.messages.length }} 条消息</span>
+                <span class="meta-item"><AppIcon name="folder" :size="14" /> {{ topicName(session.topicId) }}</span>
+              </template>
               <span class="meta-item"><AppIcon name="clock" :size="14" /> 更新于 {{ session.updatedAt }}</span>
             </span>
           </button>
@@ -235,11 +293,11 @@ function openSession(session: ChatSession): void {
         </article>
       </div>
 
-      <div v-else-if="sessions.length" class="empty-block">
+      <div v-else-if="hasFilters" class="empty-block">
         <span class="empty-block__icon"><AppIcon name="search" :size="23" /></span>
         <h3>没有符合条件的会话</h3>
         <p>试试更换关键词，或查看全部会话。</p>
-        <button v-if="hasFilters" type="button" class="btn btn-soft btn-sm" @click="clearFilters">清除筛选</button>
+        <button v-if="auth.isPreview" type="button" class="btn btn-soft btn-sm" @click="clearFilters">清除筛选</button>
       </div>
 
       <div v-else class="empty-block">
@@ -252,9 +310,19 @@ function openSession(session: ChatSession): void {
         </RouterLink>
       </div>
 
+      <nav v-if="!auth.isPreview && totalPages > 1" class="history-pagination" aria-label="会话分页">
+        <button type="button" class="btn btn-soft btn-sm" :disabled="page === 1" @click="goPage(page - 1)">
+          <AppIcon name="chevron-left" :size="15" /> 上一页
+        </button>
+        <span>第 {{ page }} / {{ totalPages }} 页</span>
+        <button type="button" class="btn btn-soft btn-sm" :disabled="page === totalPages" @click="goPage(page + 1)">
+          下一页 <AppIcon name="chevron-right" :size="15" />
+        </button>
+      </nav>
+
       <p class="history-note">
         <AppIcon name="info" :size="15" />
-        删除会话只移除你的会话记录，不会删除公共知识库文档。真实接口接入后以服务端返回为准。
+        删除会话只移除你的会话记录，不会删除公共知识库文档。
       </p>
     </ApiState>
   </div>
@@ -324,6 +392,23 @@ function openSession(session: ChatSession): void {
   color: var(--muted);
   font-size: 0.75rem;
   white-space: nowrap;
+}
+
+.keyword-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--danger);
+  font-size: 0.8rem;
+}
+
+.history-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.8rem;
+  margin-top: 1rem;
+  color: var(--muted);
+  font-size: 0.8rem;
 }
 
 .session-list {
