@@ -80,6 +80,22 @@ export interface KbOption {
   sortOrder?: number
 }
 
+export interface TopicOption {
+  id: string
+  name: string
+  sortOrder: number
+}
+
+export type RecommendationSource = 'hot' | 'topic' | 'preset'
+
+/** API-012/013 推荐问题项（04 契约：id、question、topicId、source）。 */
+export interface RecommendedQuestion {
+  id: string
+  question: string
+  topicId: string
+  source: RecommendationSource
+}
+
 /** API-027 `GET /kb/documents` 列表卡片 DTO（与后端 KbDocumentItem 及 docs/mock/kb-documents.json 一致）。 */
 export interface KbDocumentItem {
   id: string
