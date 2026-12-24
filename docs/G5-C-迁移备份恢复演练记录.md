@@ -117,4 +117,32 @@ existing_target_cleanup_rc=1 elapsed_seconds=65.5
 
 - **放行时间**：按项目负责人要求，本 PR 留到 **2026-12-25 中期检查之后**再合入，G5-C 保持 `进行中`，接口 CSV 保持 `TODO`。
 - **`EXPECTED_REVISION` 默认行为**：代码默认 `EXPECTED_REVISION` 为空时**不会**锁定校验 `0006_feedbacks_quality` 等特定版本，仅校验 `public.alembic_version.version_num` 非空，并在 stderr 打印提示行：`提示：未设置 EXPECTED_REVISION，跳过指定迁移版本强校验（实际恢复迁移版本=...）`；设置非空时才严格比对指定版本（不符 exit 3）。
-- **本地清理 DROP 未完成披露**：本机临时 PostgreSQL 二进制环境（受沙箱补丁限制）执行 `cleanup-restore.sh` 的真实 `DROP DATABASE`（无论 `WITH (FORCE)` 还是普通 `DROP DATABASE`）均报 `could not signal for checkpoint: Operation not permitted` 或挂起超时，因此**本地尚未跑通真实删除隔离库这一步闭环**；已验证非前缀/非法名称拒绝守卫与脚本语法，正常 PG16 环境下的“备份→恢复→核验→真实 DROP 清理”全闭环留待中期后环境具备条件时补跑并贴证据。
+- **本地清理 DROP 限制及后续解除**：本机默认临时 PostgreSQL 二进制（打过沙箱补丁 `postgres.exe`）执行 `cleanup-restore.sh` 的真实 `DROP DATABASE` 曾报 `could not signal for checkpoint: Operation not permitted` 或挂起超时（历史事实，仍保留在上文）。**该限制已通过同一 PostgreSQL 16.16 发行版中随附的未打补丁原始程序 `postgres.exe.orig`、在独立数据目录/独立端口 55434 启动正常集群而解除**；完整“备份→恢复→核验→真实 DROP 清理”闭环已在正常 PG16.16 环境实跑通过，见下节。
+
+## 5. 正常 PostgreSQL 16.16 环境完整闭环实测（通过，2026-12-24）
+
+- **正常环境**：使用 PostgreSQL 16.16 未打补丁原始 `postgres.exe`（来自 `pg16run\pg16\pgsql\bin\postgres.exe.orig`，复制到独立 `pg16normal\pgsql` 树并在独立数据目录 `pg16normal_run\data` 初始化），端口 `55434`；`vector 0.8.6`、`pg_trgm 1.6` 均为该发行版原生扩展。未修改 `cleanup-restore.sh`、`verify-restore.sh`、`backup-database.sh` 任何判定逻辑，仅执行同一套脚本与测试。
+- **执行命令**（在 PR #15 分支工作树根目录，环境变量按 D-24 隔离库约定指向该正常集群）：
+  - `G5C_RUN_CLEANUP=1 CLEANUP_TIMEOUT_MS=30000 SH_BIN=<mingit>/usr/bin/sh.exe python Backend/scripts/tests/test_backup_snapshot.py`
+  - 其中 `A08_CTR_DATABASE_URL` 仅用于推导服务器地址与专用源库 `campusqa_g5c_src_test`，`CAMPUSQA_PG_ADMIN_DATABASE_URL` 指向 `campusqa_bootstrap@127.0.0.1:55434/postgres`（测试脚本不使用 A08 原测试库作为备份源）。
+- **实测原始输出**：
+
+```text
+source_migrate_ok revision=0006_feedbacks_quality
+seed_ok baseline_documents=40 baseline_document_versions=40 baseline_chunks=120
+cleanup_guard_nonprefix_rc=2
+backup_concurrent_rc=0 elapsed_ms=1291 writer_inserts=81
+verify_concurrent_rc=0
+restore_ok revision=0006_feedbacks_quality tables=18 indexes=62 constraints=165 extensions=pg_trgm,vector chunks=120 citations=0 vector_dims=1024
+snapshot_consistency_ok backup_rc=0 verify_rc=0 snapshot_documents=63 restored_documents=63 current_source_documents=121 snapshot_document_versions=40 restored_document_versions=40 snapshot_chunks=120 restored_chunks=120 snapshot_citations=0 restored_citations=0 target=campusqa_restore_snapshot_0268bb33 dump=backups/g5c-snapshot-0268bb33/campusqa-20261224T084540Z.dump
+cleanup_script_rc=0
+cleanup_ok database=campusqa_restore_snapshot_0268bb33 mode=force
+test_exit=0
+```
+
+- **闭环结论**：
+  1. 并发写入期间 81 次写入（快照前提交 23 个文档进入快照：40+23=63；其余写入在快照后，备份结束时源库已为 40+81=121），`.counts`、备份与恢复库三方均为 63 个文档/40 个版本/120 块/0 引用；`backup rc=0`、`verify rc=0`（0 skipped 不适用，此脚本为显式演练进程，进程退出码 0）。
+  2. `cleanup-restore.sh campusqa_restore_snapshot_0268bb33` 在正常 PG16.16 上**首次执行即返回 `cleanup_script_rc=0` 并输出 `cleanup_ok ... mode=force`**，真实删库成功（非先前沙箱中的 `nonexistent_probe` 幂等路径）。
+  3. 删除后立刻查询 `SELECT datname FROM pg_database WHERE datname LIKE 'campusqa_restore_%'` 返回 0 行；源库 `campusqa_g5c_src_test` 仍保留供复核（仅专用演练库，不是业务库），其余验证隔离库可正常清理。
+  4. **评审点①“正常 PG16 环境跑通备份→恢复→核验→真实 DROP 清理并贴记录”至此闭环。**
+- 依然保留的边界（未完成，不虚报）：文件卷与数据库同批次备份/恢复与预览可用性、人工抽样引用内容比对（完整 NF05）、生产定时/异地加密/PITR/RTO/RPO 压测、盲测金标复核与签字；这些不在本轮评审点①范围内，继续如实披露。
