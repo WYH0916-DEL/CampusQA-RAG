@@ -55,7 +55,7 @@ def create_app() -> FastAPI:
             "CampusQA-RAG 用户端 API。已登记 31 项契约；登录、退出、当前账号与就绪探测已接入"
             "统一认证基础设施；API-005～013（会话管理、历史消息、SSE 发问、取消与热榜推荐）"
             "已挂载真实实现（CSV 仍 TODO）；API-012/013 已接入真实 PostgreSQL，"
-            "API-025～029 已接入真实 PostgreSQL 仓储/受控文件卷"
+            "API-025～029、API-031 已接入真实 PostgreSQL 仓储/受控文件卷/全文检索"
             "（未配置数据库、文件卷或连接失败返回 503 UNAVAILABLE）；"
             "其余未实现业务接口为 TODO，调用返回 501 NOT_IMPLEMENTED，不返回伪造的业务数据。"
         ),
@@ -89,7 +89,7 @@ def create_app() -> FastAPI:
             "note": (
                 "认证与就绪接口已接入；API-005～011 会话、历史、SSE 发问与取消，以及 "
                 "API-012/013 热榜与推荐均已挂载真实实现（仍 TODO）；"
-                "API-025～029 已接真实 DB/文件卷；"
+                "API-025～029、API-031 已接真实 DB/文件卷/全文检索；"
                 "其余未实现业务接口为 TODO。"
             ),
         }

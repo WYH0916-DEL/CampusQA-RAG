@@ -54,9 +54,7 @@ SESSION_ROW: dict[str, Any] = {
 }
 
 
-def _make_request(
-    headers: list[tuple[str, str]] | None = None, query: str = ""
-) -> Request:
+def _make_request(headers: list[tuple[str, str]] | None = None, query: str = "") -> Request:
     return Request(
         {
             "type": "http",
@@ -167,22 +165,22 @@ def test_api_011_mounted_and_scaffold_501_semantics_preserved() -> None:
     cancel_op = spec["paths"]["/api/v1/chat/sessions/{id}/cancel"]["post"]
     assert "501" not in cancel_op["responses"]
 
-    scaffold_get_paths = sorted(
-        path
+    scaffold_static = sorted(
+        (method, path)
         for path, item in spec["paths"].items()
         if "{" not in path
-        and "get" in item
-        and "501" in item["get"].get("responses", {})
+        for method, operation in item.items()
+        if method in {"get", "post", "put", "patch", "delete"}
+        and "501" in operation.get("responses", {})
     )
+    scaffold_get_paths = scaffold_static
     assert scaffold_get_paths, "预期仍存在至少一个脚手架占位 GET 契约"
 
     app.dependency_overrides[get_current_principal] = lambda: Principal(
         subject="42", role="user", jti=str(uuid4()), exp=9999999999
     )
     stub = SimpleNamespace(
-        cancel_turn=AsyncMock(
-            return_value=CancelTurnResponse(message_id="93", status="cancelled")
-        )
+        cancel_turn=AsyncMock(return_value=CancelTurnResponse(message_id="93", status="cancelled"))
     )
     app.dependency_overrides[get_chat_ask_service] = lambda: stub
     with TestClient(app) as client:
@@ -190,7 +188,8 @@ def test_api_011_mounted_and_scaffold_501_semantics_preserved() -> None:
             "/api/v1/chat/sessions/1/cancel",
             json={"clientRequestId": "k"},
         )
-        scaffold = client.get(scaffold_get_paths[0])
+        scaffold_method, scaffold_path = scaffold_static[0]
+        scaffold = client.request(scaffold_method.upper(), scaffold_path)
     assert cancel.status_code == 200
     assert cancel.json() == {"messageId": "93", "status": "cancelled"}
     assert cancel.headers["Cache-Control"] == "no-store"
@@ -307,9 +306,7 @@ def test_session_update_field_names_and_id_timestamp_formats() -> None:
     out = SessionOut.model_validate({**base, "updated_at": beijing})
     assert out.model_dump(mode="json", by_alias=True)["updatedAt"].endswith("+08:00")
 
-    naive_out = SessionOut.model_validate(
-        {**base, "created_at": datetime(2026, 12, 24, 10, 1, 0)}
-    )
+    naive_out = SessionOut.model_validate({**base, "created_at": datetime(2026, 12, 24, 10, 1, 0)})
     with pytest.raises(PydanticSerializationError):
         naive_out.model_dump(mode="json")
 
@@ -385,9 +382,7 @@ def test_parse_session_id_valid_and_max_bigint() -> None:
 
 def test_parse_idempotency_key_normalizes_and_rejects_bad_headers() -> None:
     raw_uuid = str(uuid4())
-    key = idempotency.parse_idempotency_key(
-        _make_request([("Idempotency-Key", raw_uuid.upper())])
-    )
+    key = idempotency.parse_idempotency_key(_make_request([("Idempotency-Key", raw_uuid.upper())]))
     assert key == raw_uuid
 
     for bad_headers in (
@@ -405,9 +400,7 @@ def test_parse_idempotency_key_normalizes_and_rejects_bad_headers() -> None:
 def test_request_hash_scope_and_stability() -> None:
     assert idempotency.SCOPE_PATH == "/api/v1/chat/sessions"
     assert idempotency.SCOPE_METHOD == "POST"
-    assert idempotency.compute_request_hash("新会话") == idempotency.compute_request_hash(
-        "新会话"
-    )
+    assert idempotency.compute_request_hash("新会话") == idempotency.compute_request_hash("新会话")
     assert idempotency.compute_request_hash("甲") != idempotency.compute_request_hash("乙")
     assert len(idempotency.compute_request_hash("甲")) == 64
 
@@ -466,9 +459,7 @@ async def test_list_sessions_keyword_validation_and_snapshot(monkeypatch) -> Non
         assert exc_info.value.status_code == 422
         assert exc_info.value.code == "VALIDATION_ERROR"
 
-    page = await service.list_sessions(
-        user_id=7, keyword="  缓考  ", page=2, page_size=10
-    )
+    page = await service.list_sessions(user_id=7, keyword="  缓考  ", page=2, page_size=10)
     assert seen == {"user_id": 7, "keyword": "缓考", "limit": 10, "offset": 10}
     assert captured[-1] == ("repeatable read", True)
     assert page.total == 1 and page.page == 2 and page.page_size == 10
@@ -491,9 +482,7 @@ async def test_update_session_service_branches(monkeypatch) -> None:
     assert exc_info.value.status_code == 404 and exc_info.value.code == "NOT_FOUND"
     repository.update_session.assert_not_called()
 
-    monkeypatch.setattr(
-        repository, "lock_owned_session", AsyncMock(return_value=dict(SESSION_ROW))
-    )
+    monkeypatch.setattr(repository, "lock_owned_session", AsyncMock(return_value=dict(SESSION_ROW)))
     with pytest.raises(AppError) as conflict:
         await service.update_session(
             user_id=8,
@@ -522,9 +511,7 @@ async def test_update_session_service_branches(monkeypatch) -> None:
 async def test_delete_session_service_busy_and_soft_delete(monkeypatch) -> None:
     _patch_fake_db(monkeypatch)
     service = ChatService(Settings())
-    monkeypatch.setattr(
-        repository, "lock_owned_session", AsyncMock(return_value=dict(SESSION_ROW))
-    )
+    monkeypatch.setattr(repository, "lock_owned_session", AsyncMock(return_value=dict(SESSION_ROW)))
     monkeypatch.setattr(repository, "soft_delete_session", AsyncMock())
     busy_mock = AsyncMock(return_value=True)
     monkeypatch.setattr(repository, "has_streaming_message", busy_mock)
@@ -642,9 +629,7 @@ async def test_create_session_service_idempotency_branches(monkeypatch) -> None:
 async def test_list_messages_service_mapping_and_pagination(monkeypatch) -> None:
     _patch_fake_db(monkeypatch)
     service = ChatService(Settings())
-    monkeypatch.setattr(
-        repository, "get_owned_session", AsyncMock(return_value=dict(SESSION_ROW))
-    )
+    monkeypatch.setattr(repository, "get_owned_session", AsyncMock(return_value=dict(SESSION_ROW)))
 
     base_msg = {
         "session_id": 101,
@@ -807,9 +792,7 @@ async def test_chat_db_maps_connect_and_sql_errors_to_503(monkeypatch) -> None:
 
     # 业务 AppError 原样穿透，不被 _chat_db 吞成 503。
     with pytest.raises(AppError) as passthrough:
-        async with repository._chat_db(
-            ok_settings, isolation="repeatable read", readonly=True
-        ):
+        async with repository._chat_db(ok_settings, isolation="repeatable read", readonly=True):
             raise AppError(409, "SESSION_BUSY", "忙")
     assert passthrough.value.code == "SESSION_BUSY" and passthrough.value.status_code == 409
     assert fake_conn.last_tx == {"isolation": "repeatable_read", "readonly": True}

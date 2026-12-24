@@ -22,6 +22,8 @@ __all__ = [
     "KbDocumentDetail",
     "KbDocumentItem",
     "KbDocumentPage",
+    "KbSearchItem",
+    "KbSearchPage",
     "PolicyInfo",
     "TopicItem",
 ]
@@ -50,6 +52,21 @@ class KbDocumentItem(Schema):
 
 
 class KbDocumentPage(Page[KbDocumentItem]):
+    pass
+
+
+class KbSearchItem(Schema):
+    document_id: IdStr = Field(alias="documentId")
+    title: str
+    chunk_id: IdStr = Field(alias="chunkId")
+    section: str
+    page_start: int | None = Field(default=None, alias="pageStart", ge=1)
+    page_end: int | None = Field(default=None, alias="pageEnd", ge=1)
+    snippet: str
+    highlights: list[list[int]] = Field(default_factory=list)
+
+
+class KbSearchPage(Page[KbSearchItem]):
     pass
 
 
