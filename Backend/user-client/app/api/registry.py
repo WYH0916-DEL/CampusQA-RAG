@@ -176,7 +176,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'status': 'TODO',
   'notes': '取消置cancelled（error_code=NULL），关闭SSE不再发done（D-15）；分支 feat/chat-cancel-recovery 已挂载真实取消实现（CSV 仍 '
            'TODO，待合并与复核签署）：两段短事务+会话行锁归属校验，本进程 ActiveTurnRegistry 信号优先+1.5s 有界等待让流侧自写已验证片段，跨进程/超时走非破坏式 CAS '
-           '兜底（content/latency CASE 保留、first_token_ms COALESCE、trace || 合并不丢字段，不持 DB 连接等待）；已终态幂等返回真实 '
+           '兜底（content/latency CASE 保留、first_token_ms COALESCE、trace 字段合并保留旧字段，不持 DB 连接等待）；已终态幂等返回真实 '
            'done/error/cancelled 不改写不发信号，响应 status 类型排除 streaming；取消不调用模型 provider/健康门，未登录 401、越权/软删/不存在键 '
            '404；前端新增 api/chatRecovery.ts 纯函数有界可中止轮询与权威快照字段合并（取消/断流强制 citations=[] 与清 '
            'outcome/errorCode、DUPLICATE_REQUEST 查原轮），ChatView.vue 接入取消收敛/提前 EOF/传输异常恢复与手动刷新状态按钮，绝不自动重发模型 '
