@@ -208,10 +208,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '梁展榕',
   'status': 'TODO',
-  'notes': '202 任务号，非原地覆盖；分支已挂载实现见 Backend/ctr-client/app/modules/documents/router.py 与 '
-           'service.py（rollback_document 复用源 file_size/file_hash 不在锁内整读原件），测试见 '
-           'tests/test_documents_api.py::test_version_diff_and_rollback_creates_new_candidate_without_rewriting_history '
-           '及前端 AdminDocDetailView.vue / AdminDocsView.spec.ts'},
+  'notes': '202 任务号，非原地覆盖；PR #13 分支实现见 Backend/ctr-client/app/modules/documents/router.py 与 '
+           'service.py（同事务复制历史 ready '
+           '活动块快照保留人工编辑/合并/拆分正文、chunkIndex、page_no/page_end/char_start/char_end/source_locator 与向量；资产不完整 409 '
+           'NOT_READY 不建新候选；Worker 对 rollback 校验快照收尾 ready 不重解析原件；跨文档同键按完整 path 独立作用域不回放他文档 taskId），测试见 '
+           'tests/test_documents_api.py（含人工块快照 Worker 与资产负例/跨文档同键用例）及 AdminDocDetailView.vue / '
+           'AdminDocsView.spec.ts'},
  {'id': 'API-049',
   'group': '管理端·审计与治理',
   'method': 'GET',
@@ -566,10 +568,11 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '梁展榕',
   'status': 'TODO',
-  'notes': 'V3.0 新增接口；分支已挂载实现见 Backend/ctr-client/app/modules/documents/router.py 与 service.py（from/to '
-           '必填正整数漏传422、VersionDiffOut 响应模型、FAQ 未接入 relatedFaqCount=null），测试见 '
-           'tests/test_documents_api.py::test_version_diff_and_rollback_creates_new_candidate_without_rewriting_history '
-           '及前端 AdminDocDetailView.vue / AdminDocsView.spec.ts'},
+  'notes': 'V3.0 新增接口；PR #13 分支实现见 router.py 与 service.py（from/to 必填正整数漏传 '
+           '422、response_model=VersionDiffOut；changed 按 chunkIndex 比较 '
+           'content/sectionTitle/pageStart/pageEnd/charStart/charEnd 并输出 changedFields 与前后定位 from/to；FAQ 未接入 '
+           'relatedFaqCount=null），测试见 tests/test_documents_api.py（含仅 pageEnd 与 charStart/charEnd 位置变化断言）及 '
+           'AdminDocsView.spec.ts'},
  {'id': 'API-081',
   'group': '管理端·版本差异与对比实验（V3.0 新增）',
   'method': 'GET',
