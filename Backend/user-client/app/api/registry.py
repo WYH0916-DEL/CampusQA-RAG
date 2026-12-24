@@ -36,8 +36,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            '7e48b42..22a6f9c，含 PR #7/PR #8 与 G1-A 复核）：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 '
            'passed/17 subtests/0 skipped、前端 12 passed（3 test files）；详见 docs/G1-C-验收记录.md）；已合入主干（d30b3c4）；解除 '
            'TODO 签署（基线 8.4）：负责人 王祎豪（实现合入 PR #6 由梁展榕提交，merge commit d30b3c4，2026-12-23，分支 head e00cb12），复核人 '
-           '梁展榕（本收口 PR #__PR_NUM__ 指定复核人，GitHub Review Approve 确认后生效），合并后隔离 PG16 真库用户端 564 passed / 0 '
-           'skipped 覆盖通过'},
+           '梁展榕（本收口 PR #35 指定复核人，GitHub Review Approve 确认后生效），合并后隔离 PG16 真库用户端 564 passed / 0 skipped 覆盖通过'},
  {'id': 'API-002',
   'group': '认证与权限',
   'method': 'POST',
@@ -53,7 +52,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 12 passed（3 test files）；详见 '
            'docs/G1-C-验收记录.md）；已合入主干（d30b3c4）；解除 TODO 签署（基线 8.4）：负责人 梁展榕（实现合入 PR #6，merge commit '
            'd30b3c4，2026-12-23，分支 head e00cb12），复核人 王祎豪（GitHub Review Approve 2026-12-23，commit e00cb12，PR '
-           '#6；并经本收口 PR #__PR_NUM__ 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / 平台 109 passed，0 skipped）'},
+           '#6；并经本收口 PR #35 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / 平台 109 passed，0 skipped）'},
  {'id': 'API-003',
   'group': '认证与权限',
   'method': 'POST',
@@ -68,8 +67,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            '#8 与 G1-A 复核）：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 '
            'skipped、前端 12 passed（3 test files）；详见 docs/G1-C-验收记录.md）；已合入主干（d30b3c4）；解除 TODO 签署（基线 8.4）：负责人 '
            '梁展榕（实现合入 PR #6，merge commit d30b3c4，2026-12-23，分支 head e00cb12），复核人 王祎豪（GitHub Review Approve '
-           '2026-12-23，commit e00cb12，PR #6；并经本收口 PR #__PR_NUM__ 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / '
-           '平台 109 passed，0 skipped）'},
+           '2026-12-23，commit e00cb12，PR #6；并经本收口 PR #35 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / 平台 109 '
+           'passed，0 skipped）'},
  {'id': 'API-004',
   'group': '认证与权限',
   'method': 'GET',
@@ -84,8 +83,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'G1-A 复核）：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 passed/17 subtests/0 skipped、前端 '
            '12 passed（3 test files）；详见 docs/G1-C-验收记录.md）；已合入主干（d30b3c4）；解除 TODO 签署（基线 8.4）：负责人 梁展榕（实现合入 PR '
            '#6，merge commit d30b3c4，2026-12-23，分支 head e00cb12），复核人 王祎豪（GitHub Review Approve '
-           '2026-12-23，commit e00cb12，PR #6；并经本收口 PR #__PR_NUM__ 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / '
-           '平台 109 passed，0 skipped）'},
+           '2026-12-23，commit e00cb12，PR #6；并经本收口 PR #35 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / 平台 109 '
+           'passed，0 skipped）'},
  {'id': 'API-005',
   'group': '会话与流式问答',
   'method': 'GET',
@@ -101,7 +100,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'passed/28 skipped，独立 PG16 容器迁移至 0006_feedbacks_quality 并以 campusqa_app 运行 '
            'CAMPUSQA_REQUIRE_DB_TESTS=1 全量 362 passed/0 skipped；解除 TODO 签署（基线 8.4）：负责人 王祎豪（实现合入 PR #19，merge '
            'commit 9cdc765，2026-12-24，分支 head f596ba9），复核人 曾谞炫（GitHub Review Approve 2026-12-24，commit '
-           'f596ba9，PR #19，另含契约对齐修复 PR #23（merge commit 4a4f9e8，曾谞炫 Approve on f942f5d）；并经本收口 PR #__PR_NUM__ '
+           'f596ba9，PR #19，另含契约对齐修复 PR #23（merge commit 4a4f9e8，曾谞炫 Approve on f942f5d）；并经本收口 PR #35 '
            '复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / 平台 109 passed，0 skipped）'},
  {'id': 'API-006',
   'group': '会话与流式问答',
@@ -118,7 +117,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            '已挂载真实实现；实测：无库用户端 334 passed/28 skipped，独立 PG16 容器迁移至 0006_feedbacks_quality 并以 campusqa_app 运行 '
            'CAMPUSQA_REQUIRE_DB_TESTS=1 全量 362 passed/0 skipped；解除 TODO 签署（基线 8.4）：负责人 王祎豪（实现合入 PR #19，merge '
            'commit 9cdc765，2026-12-24，分支 head f596ba9），复核人 曾谞炫（GitHub Review Approve 2026-12-24，commit '
-           'f596ba9，PR #19，另含契约对齐修复 PR #23（merge commit 4a4f9e8，曾谞炫 Approve on f942f5d）；并经本收口 PR #__PR_NUM__ '
+           'f596ba9，PR #19，另含契约对齐修复 PR #23（merge commit 4a4f9e8，曾谞炫 Approve on f942f5d）；并经本收口 PR #35 '
            '复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / 平台 109 passed，0 skipped）'},
  {'id': 'API-007',
   'group': '会话与流式问答',
@@ -135,8 +134,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            '0006_feedbacks_quality 并以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 362 passed/0 skipped；解除 '
            'TODO 签署（基线 8.4）：负责人 王祎豪（实现合入 PR #19，merge commit 9cdc765，2026-12-24，分支 head f596ba9），复核人 '
            '曾谞炫（GitHub Review Approve 2026-12-24，commit f596ba9，PR #19，另含契约对齐修复 PR #23（merge commit '
-           '4a4f9e8，曾谞炫 Approve on f942f5d）；并经本收口 PR #__PR_NUM__ 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / '
-           '平台 109 passed，0 skipped）'},
+           '4a4f9e8，曾谞炫 Approve on f942f5d）；并经本收口 PR #35 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / 平台 109 '
+           'passed，0 skipped）'},
  {'id': 'API-008',
   'group': '会话与流式问答',
   'method': 'DELETE',
@@ -152,8 +151,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            '0006_feedbacks_quality 并以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 362 passed/0 skipped；解除 '
            'TODO 签署（基线 8.4）：负责人 王祎豪（实现合入 PR #19，merge commit 9cdc765，2026-12-24，分支 head f596ba9），复核人 '
            '曾谞炫（GitHub Review Approve 2026-12-24，commit f596ba9，PR #19，另含契约对齐修复 PR #23（merge commit '
-           '4a4f9e8，曾谞炫 Approve on f942f5d）；并经本收口 PR #__PR_NUM__ 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / '
-           '平台 109 passed，0 skipped）'},
+           '4a4f9e8，曾谞炫 Approve on f942f5d）；并经本收口 PR #35 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / 平台 109 '
+           'passed，0 skipped）'},
  {'id': 'API-009',
   'group': '会话与流式问答',
   'method': 'GET',
@@ -169,8 +168,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'skipped，独立 PG16 容器迁移至 0006_feedbacks_quality 并以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 '
            '362 passed/0 skipped；解除 TODO 签署（基线 8.4）：负责人 王祎豪（实现合入 PR #19，merge commit 9cdc765，2026-12-24，分支 '
            'head f596ba9），复核人 曾谞炫（GitHub Review Approve 2026-12-24，commit f596ba9，PR #19，另含契约对齐修复 PR '
-           '#23（merge commit 4a4f9e8，曾谞炫 Approve on f942f5d）；并经本收口 PR #__PR_NUM__ 复核确认），合并树隔离 PG16 '
-           '真库回归通过（用户端 564 / 管理端 193 / 平台 109 passed，0 skipped）'},
+           '#23（merge commit 4a4f9e8，曾谞炫 Approve on f942f5d）；并经本收口 PR #35 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / '
+           '管理端 193 / 平台 109 passed，0 skipped）'},
  {'id': 'API-010',
   'group': '会话与流式问答',
   'method': 'POST',
@@ -189,7 +188,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'UNAVAILABLE；A07 表未建前 to_regclass 回退默认七键，嵌入默认 local-hash-v1 如实入 trace（未接真实 '
            'BGE-M3/reranker）；实测：无库用户端 367 passed/44 skipped（新增纯单测 33 项），独立 PG16 容器迁移至 0006_feedbacks_quality '
            '以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 411 passed/0 skipped（新增真实 PG 集成测试 16 '
-           '项）；收口复核补充（PR #__PR_NUM__）：已随 PR #21 合入主干（merge commit fd7b2f5，曾谞炫 Approve on 941a0ad），因嵌入仍为 '
+           '项）；收口复核补充（PR #35）：已随 PR #21 合入主干（merge commit fd7b2f5，曾谞炫 Approve on 941a0ad），因嵌入仍为 '
            'local-hash-v1 未接真实 BGE-M3/reranker 保留 TODO'},
  {'id': 'API-011',
   'group': '会话与流式问答',
@@ -221,8 +220,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'passed, 34 skipped, 0 failed；前端 Node v24.22.3 Vitest 21 files / 140 tests passed（guards.spec.ts '
            '全量并行 189ms），vue-tsc、oxlint、eslint、vite build 四项门禁全部通过。；解除 TODO 签署（基线 8.4）：负责人 王祎豪（实现合入 PR '
            '#30，merge commit fec5dc4，2026-12-24，分支 head 1e4657a），复核人 梁展榕（GitHub Review Approve '
-           '2026-12-24，commit 1e4657a，PR #30；并经本收口 PR #__PR_NUM__ 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 '
-           '/ 平台 109 passed，0 skipped）'},
+           '2026-12-24，commit 1e4657a，PR #30；并经本收口 PR #35 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / 平台 109 '
+           'passed，0 skipped）'},
  {'id': 'API-012',
   'group': '推荐、反馈与收藏',
   'method': 'GET',
@@ -238,7 +237,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            '的标准问以 source=preset 补足，有匹配为 hot；仅回 id/question/topicId/source，不返回用户原话；不接受任何 query 参数（未知/重复 '
            '422），未登录 401，未配置或连接失败 503；后续 G3 阶段门禁验收另按任务表推进；解除 TODO 签署（基线 8.4）：负责人 曾谞炫（实现合入 PR #28，merge '
            'commit 28b5ec7，2026-12-24，分支 head e773e3b），复核人 梁展榕（GitHub Review Approve 2026-12-24，commit '
-           'e773e3b，PR #28；并经本收口 PR #__PR_NUM__ 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / 平台 109 passed，0 '
+           'e773e3b，PR #28；并经本收口 PR #35 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / 平台 109 passed，0 '
            'skipped）'},
  {'id': 'API-013',
   'group': '推荐、反馈与收藏',
@@ -254,8 +253,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            '标准问，source=topic；未传时按本人未软删会话的历史提问主题频次/最近时间取候选（source=topic），不足按 hot 顺序去重补入 hot/preset 至最多 10 '
            '条；冷启动退回 hot/preset，不返回用户原话；未知/重复 query 与非法 topicId 422，未登录 401，未配置或连接失败 503；后续 G3 '
            '阶段门禁验收另按任务表推进；解除 TODO 签署（基线 8.4）：负责人 曾谞炫（实现合入 PR #28，merge commit 28b5ec7，2026-12-24，分支 head '
-           'e773e3b），复核人 梁展榕（GitHub Review Approve 2026-12-24，commit e773e3b，PR #28；并经本收口 PR #__PR_NUM__ '
-           '复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / 平台 109 passed，0 skipped）'},
+           'e773e3b），复核人 梁展榕（GitHub Review Approve 2026-12-24，commit e773e3b，PR #28；并经本收口 PR #35 复核确认），合并树隔离 '
+           'PG16 真库回归通过（用户端 564 / 管理端 193 / 平台 109 passed，0 skipped）'},
  {'id': 'API-014',
   'group': '推荐、反馈与收藏',
   'method': 'POST',
@@ -268,7 +267,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'status': 'TODO',
   'notes': 'type取up/down/null；撤票删投票行；仅本人status=done助手消息可投，否则409 MESSAGE_NOT_READY；已随 PR #12 合入主干（合并提交 '
            '23f5946）API：POST /messages/{id}/feedback，up/down/null 同票幂等/改票单行/撤票删行，仅本人未删会话 done 助手，409 '
-           'MESSAGE_NOT_READY，422 校验；真实库测试2项，仍 TODO 待复核签字；收口复核补充（PR #__PR_NUM__）：已随 PR #12 合入主干（merge commit '
+           'MESSAGE_NOT_READY，422 校验；真实库测试2项，仍 TODO 待复核签字；收口复核补充（PR #35）：已随 PR #12 合入主干（merge commit '
            '23f5946），但原 PR #12 无 GitHub Review Approve 记录，不满足 8.4 复核签署要件，保持 TODO 待复核人补确认'},
  {'id': 'API-015',
   'group': '推荐、反馈与收藏',
@@ -282,8 +281,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'status': '已实现',
   'notes': '提交纠错或补充依据，进入管理员审核；已由 PR #27 挂载真实 PostgreSQL 实现并通过隔离真库测试（merge commit 817ab1b）；解除 TODO 签署（基线 '
            '8.4）：负责人 廖沅恒（实现合入 PR #27，merge commit 817ab1b，2026-12-24，分支 head 5ee2252），复核人 曾谞炫（GitHub Review '
-           'Approve 2026-12-24，commit 5ee2252，PR #27；并经本收口 PR #__PR_NUM__ 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / '
-           '管理端 193 / 平台 109 passed，0 skipped）'},
+           'Approve 2026-12-24，commit 5ee2252，PR #27；并经本收口 PR #35 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 '
+           '/ 平台 109 passed，0 skipped）'},
  {'id': 'API-016',
   'group': '推荐、反馈与收藏',
   'method': 'GET',
@@ -298,8 +297,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            '字段外补 createdAt/invalidatedAt/sessionId/summary（互斥与失效清空规则已经曾谞炫复核确认），响应 Cache-Control: no-store；真 '
            'PG16 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 0 skip 通过，正式接口验收归 P1/G4；解除 TODO 签署（基线 8.4）：负责人 廖沅恒（实现合入 PR '
            '#20，merge commit 1c1416c，2026-12-24，分支 head 8d8f89e），复核人 王祎豪（GitHub Review Approve '
-           '2026-12-24，commit 8d8f89e，PR #20；并经本收口 PR #__PR_NUM__ 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 '
-           '/ 平台 109 passed，0 skipped）'},
+           '2026-12-24，commit 8d8f89e，PR #20；并经本收口 PR #35 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / 平台 109 '
+           'passed，0 skipped）'},
  {'id': 'API-017',
   'group': '推荐、反馈与收藏',
   'method': 'POST',
@@ -316,8 +315,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            '不取消；同键重放按当前归属与可见性实时组装原状态码与最新响应（失效目标回放为失效占位、原收藏已取消回放 404 NOT_FOUND，不新增收藏或审计）；message 非 done '
            '或本人已删会话 409 MESSAGE_NOT_READY，越权/草稿/停用文档 404 NOT_FOUND；补 4 响应字段（D-26），Cache-Control: '
            'no-store，正式验收归 P1/G4；解除 TODO 签署（基线 8.4）：负责人 廖沅恒（实现合入 PR #20，merge commit 1c1416c，2026-12-24，分支 '
-           'head 8d8f89e），复核人 王祎豪（GitHub Review Approve 2026-12-24，commit 8d8f89e，PR #20；并经本收口 PR '
-           '#__PR_NUM__ 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / 平台 109 passed，0 skipped）'},
+           'head 8d8f89e），复核人 王祎豪（GitHub Review Approve 2026-12-24，commit 8d8f89e，PR #20；并经本收口 PR #35 '
+           '复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 / 平台 109 passed，0 skipped）'},
  {'id': 'API-018',
   'group': '推荐、反馈与收藏',
   'method': 'DELETE',
@@ -332,8 +331,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            '关系行（不删原问答/文档），他人或不存在 404 NOT_FOUND；campusqa_app 对 favorites 具 DELETE 与列级 '
            'UPDATE(invalidated_at)、无 TRUNCATE（D-26）；响应 Cache-Control: no-store，正式验收归 P1/G4；解除 TODO 签署（基线 '
            '8.4）：负责人 廖沅恒（实现合入 PR #20，merge commit 1c1416c，2026-12-24，分支 head 8d8f89e），复核人 王祎豪（GitHub Review '
-           'Approve 2026-12-24，commit 8d8f89e，PR #20；并经本收口 PR #__PR_NUM__ 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / '
-           '管理端 193 / 平台 109 passed，0 skipped）'},
+           'Approve 2026-12-24，commit 8d8f89e，PR #20；并经本收口 PR #35 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 '
+           '/ 平台 109 passed，0 skipped）'},
  {'id': 'API-019',
   'group': '个人中心与通知',
   'method': 'GET',
@@ -346,8 +345,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'status': '已实现',
   'notes': '读取本人昵称、头像、咨询身份、通知偏好；已由 PR #27 挂载真实 PostgreSQL 实现并通过隔离真库测试（merge commit 817ab1b）；解除 TODO 签署（基线 '
            '8.4）：负责人 廖沅恒（实现合入 PR #27，merge commit 817ab1b，2026-12-24，分支 head 5ee2252），复核人 曾谞炫（GitHub Review '
-           'Approve 2026-12-24，commit 5ee2252，PR #27；并经本收口 PR #__PR_NUM__ 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / '
-           '管理端 193 / 平台 109 passed，0 skipped）'},
+           'Approve 2026-12-24，commit 5ee2252，PR #27；并经本收口 PR #35 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 '
+           '/ 平台 109 passed，0 skipped）'},
  {'id': 'API-020',
   'group': '个人中心与通知',
   'method': 'PATCH',
@@ -360,8 +359,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'status': '已实现',
   'notes': '修改昵称/咨询身份/通知开关；不能改账号或角色；已由 PR #27 挂载真实 PostgreSQL 实现并通过隔离真库测试（merge commit 817ab1b）；解除 TODO '
            '签署（基线 8.4）：负责人 廖沅恒（实现合入 PR #27，merge commit 817ab1b，2026-12-24，分支 head 5ee2252），复核人 曾谞炫（GitHub '
-           'Review Approve 2026-12-24，commit 5ee2252，PR #27；并经本收口 PR #__PR_NUM__ 复核确认），合并树隔离 PG16 真库回归通过（用户端 '
-           '564 / 管理端 193 / 平台 109 passed，0 skipped）'},
+           'Review Approve 2026-12-24，commit 5ee2252，PR #27；并经本收口 PR #35 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / '
+           '管理端 193 / 平台 109 passed，0 skipped）'},
  {'id': 'API-021',
   'group': '个人中心与通知',
   'method': 'POST',
@@ -385,8 +384,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'status': '已实现',
   'notes': '分页查看本人纠错/补充及处理结果；已由 PR #27 挂载真实 PostgreSQL 实现并通过隔离真库测试（merge commit 817ab1b）；解除 TODO 签署（基线 '
            '8.4）：负责人 廖沅恒（实现合入 PR #27，merge commit 817ab1b，2026-12-24，分支 head 5ee2252），复核人 曾谞炫（GitHub Review '
-           'Approve 2026-12-24，commit 5ee2252，PR #27；并经本收口 PR #__PR_NUM__ 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / '
-           '管理端 193 / 平台 109 passed，0 skipped）'},
+           'Approve 2026-12-24，commit 5ee2252，PR #27；并经本收口 PR #35 复核确认），合并树隔离 PG16 真库回归通过（用户端 564 / 管理端 193 '
+           '/ 平台 109 passed，0 skipped）'},
  {'id': 'API-023',
   'group': '个人中心与通知',
   'method': 'GET',
@@ -421,9 +420,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'status': 'TODO',
   'notes': '按FR-U11定P1（D-11）；G2-D仅做查询服务准备，正式接口验收归G4；裸数组，仅启用项按 sortOrder、id 升序；不接受任何查询参数，未知/重复参数 422；PR '
            '#7；G2-C 已接真实 PostgreSQL 仓储，仅数据库未配置或连接失败返回 503；证据 '
-           'tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py；收口复核补充（PR '
-           '#__PR_NUM__）：已随 PR #7 合入真实 PG 仓储查询（merge commit ed6120e，王祎豪 Approve on c35cc17），按基线仓储接口口径待 '
-           'G2-D/G4 正式验收统一解除，本批保持 TODO'},
+           'tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py；收口复核补充（PR #35）：已随 PR #7 '
+           '合入真实 PG 仓储查询（merge commit ed6120e，王祎豪 Approve on c35cc17），按基线仓储接口口径待 G2-D/G4 正式验收统一解除，本批保持 TODO'},
  {'id': 'API-026',
   'group': '知识库只读',
   'method': 'GET',
@@ -438,7 +436,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            '仓储（PostgresKnowledgeRepository.list_topics，仅 enabled=true 按 sort_order 与 id 升序，裸数组字段 '
            'id/name/sortOrder 且 id 为十进制字符串）；鉴权后可用，未配置数据库或连接失败 503，未知/重复查询参数 422；保持 TODO（待复核签署与 G3/P0 '
            '正式验收）；证据 tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py；收口复核补充（PR '
-           '#__PR_NUM__）：已随 PR #16 合入主题选项查询（merge commit 92707ff，王祎豪 Approve on fc4301b），按基线仓储接口口径待 G2-D '
+           '#35）：已随 PR #16 合入主题选项查询（merge commit 92707ff，王祎豪 Approve on fc4301b），按基线仓储接口口径待 G2-D '
            '正式验收统一解除，本批保持 TODO'},
  {'id': 'API-027',
   'group': '知识库只读',
@@ -452,9 +450,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'status': 'TODO',
   'notes': 'P1/G4 正式验收（D-11）；G2-D 可提前实现查询服务但不计入 G2 的 15 项接口验收；deptId/topicId 交集；未知/重复参数 422；按可见性规则读取当前发布且 '
            'ready、有块、有效期覆盖的文档（不读 documents.status）；PR #7；G2-C 已接真实 PostgreSQL 仓储，仅未配置或连接失败返回 503；证据 '
-           'tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py；收口复核补充（PR '
-           '#__PR_NUM__）：已随 PR #7 合入真实 PG 仓储查询（merge commit ed6120e，王祎豪 Approve on c35cc17），按基线仓储接口口径待 '
-           'G2-D/G4 正式验收统一解除，本批保持 TODO'},
+           'tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py；收口复核补充（PR #35）：已随 PR #7 '
+           '合入真实 PG 仓储查询（merge commit ed6120e，王祎豪 Approve on c35cc17），按基线仓储接口口径待 G2-D/G4 正式验收统一解除，本批保持 TODO'},
  {'id': 'API-028',
   'group': '知识库只读',
   'method': 'GET',
@@ -465,7 +462,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G4',
   'owner': '廖沅恒',
   'status': 'TODO',
-  'notes': '收口复核补充（PR #__PR_NUM__）：已随 PR #26 合入文档详情实现（merge commit 61f07aa，曾谞炫 Approve on '
+  'notes': '收口复核补充（PR #35）：已随 PR #26 合入文档详情实现（merge commit 61f07aa，曾谞炫 Approve on '
            '349b043），按基线仓储接口口径待正式验收统一解除，本批保持 TODO'},
  {'id': 'API-029',
   'group': '知识库只读',
