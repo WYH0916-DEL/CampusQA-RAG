@@ -6,8 +6,16 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 
 from app.core.errors import AppError
+from app.modules.knowledge.preview import (
+    OpenPreview,
+    PreviewStorageError,
+    PreviewUnavailableError,
+    choose_preview_relative_path,
+    open_preview_file,
+)
 from app.modules.knowledge.repository import (
     DepartmentRow,
+    DocumentDetailRow,
     DocumentRow,
     KnowledgeRepository,
     KnowledgeStoreUnavailable,
@@ -64,9 +72,31 @@ class KnowledgeService:
         self,
         repository: KnowledgeRepository,
         today_provider: Callable[[], date] = current_business_date,
+        file_root_provider: Callable[[], str] | None = None,
     ) -> None:
         self._repository = repository
         self._today_provider = today_provider
+        self._file_root_provider = file_root_provider
+
+    def _file_root(self) -> str:
+        if self._file_root_provider is not None:
+            return self._file_root_provider()
+        from app.core.config import get_settings
+
+        return get_settings().file_root
+
+    async def _visible_detail_row(self, document_id: str) -> DocumentDetailRow:
+        today = self._today_provider()
+        try:
+            row = await self._repository.get_visible_document_detail(
+                document_id=int(document_id), today=today
+            )
+        except KnowledgeStoreUnavailable as exc:
+            raise _unavailable_error() from exc
+        if row is None:
+            # 防探测：草稿/未发布候选/停用/已删/过期/解析未就绪统一返回 404。
+            raise AppError(404, "NOT_FOUND", "文档不存在或当前不可查看")
+        return row
 
     async def list_departments(self) -> list[DepartmentItem]:
         try:
@@ -109,16 +139,7 @@ class KnowledgeService:
         )
 
     async def get_document_detail(self, document_id: str) -> KbDocumentDetail:
-        today = self._today_provider()
-        try:
-            row = await self._repository.get_visible_document_detail(
-                document_id=int(document_id), today=today
-            )
-        except KnowledgeStoreUnavailable as exc:
-            raise _unavailable_error() from exc
-        if row is None:
-            # 防探测：草稿/未发布候选/停用/已删/过期/解析未就绪统一返回 404。
-            raise AppError(404, "NOT_FOUND", "文档不存在或当前不可查看")
+        row = await self._visible_detail_row(document_id)
         preview_available = bool(row.preview_path) or (
             row.file_type == "pdf" and bool(row.storage_path)
         )
@@ -153,3 +174,32 @@ class KnowledgeService:
             source=row.source_url,
             file_type=row.file_type,
         )
+
+    async def open_document_preview(
+        self, document_id: str, version_no: int | None = None
+    ) -> OpenPreview:
+        """API-029：解析当前可见线上版本的 PDF 预览并打开受控文件。"""
+
+        row = await self._visible_detail_row(document_id)
+        if version_no is not None and version_no != row.version_no:
+            raise AppError(
+                409,
+                "VERSION_CHANGED",
+                "文档版本已变化，请刷新后查看当前版本",
+                {"currentVersion": str(row.version_no)},
+            )
+        try:
+            relative_path = choose_preview_relative_path(
+                file_type=row.file_type,
+                storage_path=row.storage_path,
+                preview_path=row.preview_path,
+            )
+            return open_preview_file(
+                file_root=self._file_root(),
+                relative_path=relative_path,
+                version_no=row.version_no,
+            )
+        except PreviewUnavailableError as exc:
+            raise AppError(409, "PREVIEW_UNAVAILABLE", "该文档暂无可用的 PDF 预览") from exc
+        except PreviewStorageError as exc:
+            raise _unavailable_error() from exc

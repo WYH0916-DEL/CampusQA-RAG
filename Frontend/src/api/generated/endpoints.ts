@@ -391,7 +391,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "分支 feat/g3b-kb-pdf-preview 已挂载真实路由（本分支增量，CSV 仍 TODO）：鉴权读取当前可见线上版本的 PDF 预览流；优先 preview_path，原生 PDF 缺预览件时回退 storage_path，DOCX/PPTX 无预览 PDF 返回 409 PREVIEW_UNAVAILABLE；支持单段 bytes Range（206/416 + Content-Range）与 versionNo 版本校验（409 VERSION_CHANGED）；受控文件卷解析并拒绝绝对路径/盘符/UNC/../NUL/越界符号链接，流式分块读取且不泄露路径；Cache-Control private no-store 与 nosniff；无文件卷或不可访问 503；不可见/未就绪统一 404。证据：Backend/user-client/tests/test_kb_document_preview.py、Frontend/src/api/__tests__/preview.spec.ts、Frontend/src/components/__tests__/PdfPreview.spec.ts、Frontend/src/views/__tests__/DocumentReaderPdf.spec.ts 与 docs/API-029-PDF预览实施记录.md；离线用户端 560 passed/68 skipped、前端 26 files/160 passed；隔离 PG 未在本机复跑"
   },
   {
     "id": "API-030",

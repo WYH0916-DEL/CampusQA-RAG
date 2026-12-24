@@ -5,6 +5,7 @@ from __future__ import annotations
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -149,7 +150,12 @@ class _DetailRepo:
 
 
 def _client_for(specs: list[_Spec], *, fail: bool = False) -> TestClient:
-    service = KnowledgeService(_DetailRepo(specs, fail=fail), today_provider=lambda: TODAY)
+    missing_root = str(Path(__file__).parent / "__no_preview_storage__")
+    service = KnowledgeService(
+        _DetailRepo(specs, fail=fail),
+        today_provider=lambda: TODAY,
+        file_root_provider=lambda: missing_root,
+    )
     app.dependency_overrides[get_knowledge_service] = lambda: service
     return TestClient(app)
 
@@ -239,15 +245,17 @@ def test_detail_route_uses_business_date_and_does_not_swallow_preview_route() ->
     ok = client.get("/api/v1/kb/documents/301", headers=_auth_headers())
     assert ok.status_code == 200
 
-    # API-029 /preview 非本 PR 范围，继续由脚手架挂载并返回 501，不被 /kb/documents/{id} 吞掉
+    # API-029 /preview 已挂载为独立真实路由，不被 /kb/documents/{id} 吞掉；
+    # 此夹具没有真实文件卷，应返回业务错误而非脚手架 501。
     preview = client.get("/api/v1/kb/documents/301/preview", headers=_auth_headers())
-    assert preview.status_code == 501
-    assert preview.json()["code"] == "NOT_IMPLEMENTED"
-    assert preview.json()["details"]["apiId"] == "API-029"
+    assert preview.status_code == 409
+    assert preview.json()["code"] == "PREVIEW_UNAVAILABLE"
 
     spec = app.openapi()
     detail_op = spec["paths"]["/api/v1/kb/documents/{id}"]["get"]
     assert detail_op["operationId"] == "api_api_028_document_detail"
+    preview_op = spec["paths"]["/api/v1/kb/documents/{id}/preview"]["get"]
+    assert preview_op["operationId"] == "api_api_029_document_preview"
 
 
 def test_detail_requires_bearer_token() -> None:
