@@ -46,9 +46,8 @@ export class SseParser {
       this.buffer += '\n'
     }
     this.drainBlocks()
-    if (this.buffer.trim()) this.processBlock(this.buffer)
+    // EOF 时剩余数据缺少空行分隔，不能作为完整事件交付。
     this.buffer = ''
-    this.dispatch()
   }
 
   private drainBlocks(): void {

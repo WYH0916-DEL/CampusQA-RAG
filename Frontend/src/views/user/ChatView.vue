@@ -310,7 +310,7 @@ async function createRealSession(question: string, signal: AbortSignal): Promise
     id,
     title: typeof record.title === 'string' ? record.title : '新会话',
     isPinned: false,
-    topicId: detectTopicId(question),
+    topicId: typeof record.topicId === 'string' ? record.topicId : null,
     createdAt: now,
     updatedAt: now,
     preview: question,
@@ -390,7 +390,8 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
     try {
       await streamSse({
         path: `/chat/sessions/${target.id}/messages`,
-        body: { content: question, topicId: target.topicId ?? undefined, clientRequestId: requestId },
+        // 页面没有显式主题选项，交由服务端推断本轮主题。
+        body: { content: question, clientRequestId: requestId },
         signal: controller.signal,
         onOpen: clearSentDraft,
         onEvent: (event) => {
