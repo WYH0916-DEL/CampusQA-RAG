@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
+import { submitMessageFeedback } from '@/api/feedback'
 import { apiGet, apiPost, ApiError } from '@/api/http'
 import { isAbortError, streamSse } from '@/api/sse'
 import AppIcon from '@/components/AppIcon.vue'
@@ -314,7 +315,7 @@ async function createRealSession(question: string, signal: AbortSignal): Promise
     id,
     title: typeof record.title === 'string' ? record.title : '新会话',
     isPinned: false,
-    topicId: detectTopicId(question),
+    topicId: typeof record.topicId === 'string' ? record.topicId : null,
     createdAt: now,
     updatedAt: now,
     preview: question,
@@ -394,7 +395,8 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
     try {
       await streamSse({
         path: `/chat/sessions/${target.id}/messages`,
-        body: { content: question, topicId: target.topicId ?? undefined, clientRequestId: requestId },
+        // 页面没有显式主题选项，交由服务端推断本轮主题。
+        body: { content: question, clientRequestId: requestId },
         signal: controller.signal,
         onOpen: clearSentDraft,
         onEvent: (event) => {
@@ -538,7 +540,7 @@ async function toggleFeedback(message: ChatMessage, value: 'up' | 'down'): Promi
     return
   }
   try {
-    await apiPost(`/messages/${message.id}/feedback`, { value: next })
+    await submitMessageFeedback(message.id, next, newRequestId())
     message.feedback = next
     ElMessage.success(next ? '感谢反馈' : '已撤回反馈')
   } catch (error) {
