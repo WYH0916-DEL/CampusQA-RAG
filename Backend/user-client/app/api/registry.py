@@ -451,4 +451,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G4',
   'owner': '曾谞炫',
   'status': 'TODO',
-  'notes': ''})
+  'notes': '分支 feat/g4b-kb-search 已挂载真实实现（本分支增量，CSV 仍 TODO）：鉴权全文检索当前可见已发布有效文档知识块；q 清洗后 2～100 字，可叠加 '
+           'deptId/topicId/page/pageSize；复用中文二元切分 search_vector 与 ts_rank_cd 相关度排序并按 chunkId '
+           '稳定排序；仅查当前发布版本未软删块并按今日过滤有效期；结果总数上限 20、pageSize 1～20；返回 '
+           'documentId/title/chunkId/section/pageStart/pageEnd/snippet/highlights（片段内码点左闭右开区间且纯文本不返回 '
+           'HTML）；未登录 401、非法参数 422、存储不可用 503。证据 tests/test_kb_search.py；离线用户端 608 passed/74 skipped；隔离 PG '
+           '未在本机复跑'})
