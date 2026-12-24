@@ -23,6 +23,7 @@ def upgrade() -> None:
             verified_by bigint REFERENCES public.users(id) ON DELETE RESTRICT,
             verified_at timestamptz,
             closed_at timestamptz,
+            claimed_at timestamptz,
             last_seen_at timestamptz NOT NULL DEFAULT now(),
             revision integer NOT NULL DEFAULT 1,
             created_at timestamptz NOT NULL DEFAULT now(),
@@ -81,9 +82,7 @@ def upgrade() -> None:
         "CREATE TRIGGER maintain_timestamps BEFORE UPDATE ON public.knowledge_gaps "
         "FOR EACH ROW EXECUTE FUNCTION public.campusqa_maintain_timestamps('updated_at')"
     )
-    op.execute(
-        "GRANT SELECT, INSERT, UPDATE ON public.knowledge_gaps TO campusqa_app"
-    )
+    op.execute("GRANT SELECT, INSERT, UPDATE ON public.knowledge_gaps TO campusqa_app")
     # 发生记录为只追加事实（T），运行账号不得 UPDATE/DELETE/TRUNCATE。
     op.execute("GRANT SELECT, INSERT ON public.gap_occurrences TO campusqa_app")
     op.execute(

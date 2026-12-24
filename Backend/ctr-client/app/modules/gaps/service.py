@@ -20,6 +20,9 @@ from app.modules.gaps.schemas import (
 )
 from app.modules.qa_records.service import _date_bound
 
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_IDCARD_RE = re.compile(r"(?<!\d)\d{17}[\dXx](?!\d)")
+
 _STATUSES = {"open", "working", "verified", "closed"}
 _TRANSITIONS = {
     "open": {"working"},
@@ -41,6 +44,47 @@ def _normalized_title(title: str) -> str:
     if not normalized:
         raise AppError(422, "VALIDATION_ERROR", "title 规范化后为空，请填写可读摘要")
     return normalized[:500]
+
+
+def _redact_title_text(title: str) -> str:
+    from app.modules.audit_logs.service import _redact_text
+
+    text = _EMAIL_RE.sub("[REDACTED_EMAIL]", title)
+    text = _IDCARD_RE.sub("[REDACTED_ID]", text)
+    return _redact_text(text)
+
+
+def _sanitize_title(raw: str) -> str:
+    if len(raw) > 200:
+        raise AppError(422, "VALIDATION_ERROR", "title 长度不得超过 200 字")
+    text = _redact_title_text(raw)
+    # 去掉占位脱敏标签后仍须包含可辨识的业务摘要内容，纯手机号/纯数字学号不能单独作标题。
+    meaningful = re.sub(r"\[REDACTED[^\]]*\]|[\s，。、：:；;！!？?—\-]+", "", text)
+    if len(meaningful) < 2:
+        raise AppError(422, "VALIDATION_ERROR", "title 脱敏后缺乏有效业务摘要")
+    return text[:200]
+
+
+def _plain_norm(text: str | None) -> str:
+    if not text:
+        return ""
+    return re.sub(r"[^\w\u4e00-\u9fff]+", "", unicodedata.normalize("NFKC", text).casefold())
+
+
+def _lcs_len(a: str, b: str) -> int:
+    if not a or not b:
+        return 0
+    prev = [0] * (len(b) + 1)
+    best = 0
+    for ca in a:
+        cur = [0]
+        for j, cb in enumerate(b, start=1):
+            n = prev[j - 1] + 1 if ca == cb else 0
+            cur.append(n)
+            if n > best:
+                best = n
+        prev = cur
+    return best
 
 
 async def _detail(connection: Any, gap_id: int) -> GapDetail:
@@ -92,6 +136,7 @@ async def _detail(connection: Any, gap_id: int) -> GapDetail:
         status=row["status"],
         ownerId=str(row["assigned_to"]) if row["assigned_to"] is not None else None,
         revision=row["revision"],
+        claimedAt=row["claimed_at"],
         lastSeenAt=row["last_seen_at"],
         createdAt=row["created_at"],
         updatedAt=row["updated_at"],
@@ -132,7 +177,8 @@ async def create_gap(
 
     message_id = _id(body.message_id, "消息")
     topic_id = _id(body.topic_id, "主题")
-    normalized = _normalized_title(body.title)
+    title_clean = _sanitize_title(body.title)
+    normalized = _normalized_title(title_clean)
     async with _db() as connection:
         async with connection.transaction():
             source = await connection.fetchrow(
@@ -188,27 +234,22 @@ async def create_gap(
             reason = _reason_from_signals(
                 source["outcome"], feedback_type, has_correction, has_open_mark
             )
-            existing = await connection.fetchrow(
-                "SELECT id FROM public.knowledge_gaps WHERE topic_id=$1 AND normalized_key=$2 "
-                "FOR UPDATE",
+            # 用唯一约束 + ON CONFLICT 原子归并：并发独立幂等键同主题同摘要直接合并，
+            # 不让客户端收到唯一冲突再手工重试。
+            merged_row = await connection.fetchrow(
+                "INSERT INTO public.knowledge_gaps "
+                "(topic_id,summary,normalized_key,last_seen_at) VALUES ($1,$2,$3,$4) "
+                "ON CONFLICT (topic_id,normalized_key) DO UPDATE "
+                "SET last_seen_at=GREATEST(public.knowledge_gaps.last_seen_at,"
+                "EXCLUDED.last_seen_at) "
+                "RETURNING id,(xmax = 0) AS created",
                 topic_id,
+                title_clean,
                 normalized,
+                source["created_at"],
             )
-            created = existing is None
-            if created:
-                gap_id = int(
-                    await connection.fetchval(
-                        "INSERT INTO public.knowledge_gaps "
-                        "(topic_id,summary,normalized_key,last_seen_at) "
-                        "VALUES ($1,$2,$3,$4) RETURNING id",
-                        topic_id,
-                        body.title,
-                        normalized,
-                        source["created_at"],
-                    )
-                )
-            else:
-                gap_id = int(existing["id"])
+            gap_id = int(merged_row["id"])
+            created = bool(merged_row["created"])
             occurrence = await connection.fetchval(
                 "INSERT INTO public.gap_occurrences (gap_id,message_id,reason) "
                 "VALUES ($1,$2,$3) ON CONFLICT (gap_id,message_id,reason) DO NOTHING RETURNING id",
@@ -221,10 +262,10 @@ async def create_gap(
                 if created
                 else ("gap.contribute" if occurrence else "gap.contribute_duplicate")
             )
-            if not created and occurrence:
+            if occurrence and not created:
                 await connection.execute(
                     "UPDATE public.knowledge_gaps SET last_seen_at=GREATEST(last_seen_at,$2), "
-                    "revision=revision+1, updated_at=now() WHERE id=$1",
+                    "revision=revision+1 WHERE id=$1",
                     gap_id,
                     source["created_at"],
                 )
@@ -390,48 +431,125 @@ async def transition_gap(
             verified_by = row["verified_by"]
             verified_at = row["verified_at"]
             closed_at = row["closed_at"]
+            claimed_at = row["claimed_at"]
+            verify_request_audit_id: int | None = None
             if target == "verified":
                 if body.verification_message_id is None:
                     raise AppError(
                         422, "VALIDATION_ERROR", "verified 必须提供 verificationMessageId"
                     )
                 verify_id = _id(body.verification_message_id, "复测回答")
+                if claimed_at is None:
+                    raise AppError(422, "VALIDATION_ERROR", "缺口缺少稳定认领时间，不能验证")
                 proof = await connection.fetchrow(
-                    "SELECT m.id,m.outcome,m.content,"
+                    "SELECT m.id,m.outcome,m.content,m.created_at AS answer_created_at,"
+                    "q.id AS question_id,q.content AS question_content,"
+                    "q.created_at AS question_created_at,"
                     "(SELECT count(*) FROM public.message_citations c "
                     "WHERE c.message_id=m.id) AS citations "
                     "FROM public.chat_messages m JOIN public.chat_sessions s ON s.id=m.session_id "
                     "JOIN public.chat_messages q ON q.id=m.reply_to AND q.session_id=m.session_id "
                     "WHERE m.id=$1 AND m.role='assistant' AND m.status='done' "
                     "AND m.outcome = 'answered' AND NOT s.is_deleted "
-                    "AND m.created_at > $2 AND q.topic_id = $3",
+                    "AND q.created_at > $2 AND m.created_at > q.created_at "
+                    "AND q.topic_id = $3",
                     verify_id,
-                    row["updated_at"],
+                    claimed_at,
                     row["topic_id"],
                 )
                 if proof is None or int(proof["citations"]) <= 0:
                     raise AppError(
                         422,
                         "VALIDATION_ERROR",
-                        "复测必须是认领后新产生的同主题、有引用的 answered 回答",
+                        "复测必须是认领后新提问（问题与回答均在认领后）的"
+                        "同主题有引用 answered 回答",
                     )
+                original = await connection.fetchrow(
+                    "SELECT q.content AS orig_question FROM public.gap_occurrences o "
+                    "JOIN public.chat_messages am ON am.id=o.message_id "
+                    "LEFT JOIN public.chat_messages q ON q.id=am.reply_to "
+                    "WHERE o.gap_id=$1 ORDER BY o.id ASC LIMIT 1",
+                    gap_id,
+                )
+                norm_verify_q = _plain_norm(proof["question_content"])
+                norm_orig_q = _plain_norm(original["orig_question"] if original else None)
+                norm_summary = _plain_norm(row["summary"])
+                if (
+                    _lcs_len(norm_verify_q, norm_orig_q) < 4
+                    or _lcs_len(norm_verify_q, norm_summary) < 4
+                ):
+                    raise AppError(
+                        422,
+                        "VALIDATION_ERROR",
+                        "复测提问必须重放原问题核心内容与适用条件，不能换成无关问题",
+                    )
+                verify_request_audit_id = int(
+                    await connection.fetchval(
+                        "INSERT INTO public.audit_logs "
+                        "(actor_id,action,target_type,target_id,detail) "
+                        "VALUES ($1,'gap.verify','gap',$2,$3::jsonb) RETURNING id",
+                        actor_id,
+                        gap_id,
+                        json.dumps(
+                            {
+                                "requestId": request_id,
+                                "stage": "request",
+                                "claimedAt": claimed_at.isoformat().replace("+00:00", "Z"),
+                                "originalQuestion": (
+                                    original["orig_question"] if original else None
+                                ),
+                                "verificationQuestionId": int(proof["question_id"]),
+                                "verificationQuestion": proof["question_content"],
+                                "verificationQuestionCreatedAt": proof[
+                                    "question_created_at"
+                                ].isoformat(),
+                                "answerCreatedAt": proof["answer_created_at"].isoformat(),
+                            },
+                            ensure_ascii=False,
+                        ),
+                    )
+                )
                 verification = {
                     "messageId": str(verify_id),
+                    "questionId": str(proof["question_id"]),
+                    "verifyRequestId": str(verify_request_audit_id),
+                    "claimedAt": claimed_at.isoformat().replace("+00:00", "Z"),
                     "outcome": proof["outcome"],
                     "citationCount": int(proof["citations"]),
                     "note": body.note,
                     "verifiedAt": now.isoformat(),
                 }
+                await connection.execute(
+                    "INSERT INTO public.audit_logs "
+                    "(actor_id,action,target_type,target_id,detail) "
+                    "VALUES ($1,'gap.verify','gap',$2,$3::jsonb)",
+                    actor_id,
+                    gap_id,
+                    json.dumps(
+                        {
+                            "requestId": request_id,
+                            "stage": "result",
+                            "verifyRequestId": verify_request_audit_id,
+                            "messageId": verify_id,
+                            "outcome": proof["outcome"],
+                            "citationCount": int(proof["citations"]),
+                            "passed": True,
+                        },
+                        ensure_ascii=False,
+                    ),
+                )
                 resolution = body.note
                 verified_by, verified_at = actor_id, now
                 closed_at = None
             elif target == "closed":
                 closed_at = now
             elif target == "working":
+                claimed_at = now
                 if current == "verified":
                     verification, resolution = None, None
                     verified_by, verified_at, closed_at = None, None, None
             elif target == "open":
+                claimed_at = None
                 verification, resolution = None, None
                 verified_by, verified_at, closed_at = None, None, None
                 if body.owner_id is None:
@@ -440,7 +558,7 @@ async def transition_gap(
                 await connection.fetchval(
                     "UPDATE public.knowledge_gaps SET status=$2,assigned_to=$3,resolution=$4,"
                     "verification=$5::jsonb,verified_by=$6,verified_at=$7,closed_at=$8,"
-                    "revision=revision+1,updated_at=now() WHERE id=$1 RETURNING revision",
+                    "claimed_at=$9,revision=revision+1 WHERE id=$1 RETURNING revision",
                     gap_id,
                     target,
                     owner_id,
@@ -451,6 +569,7 @@ async def transition_gap(
                     verified_by,
                     verified_at,
                     closed_at,
+                    claimed_at,
                 )
             )
             await _audit(
@@ -466,6 +585,7 @@ async def transition_gap(
                     "note": body.note,
                     "ownerId": owner_id,
                     "verificationMessageId": body.verification_message_id,
+                    "verifyRequestId": verify_request_audit_id,
                     "before": {
                         "status": current,
                         "assignedTo": row["assigned_to"],

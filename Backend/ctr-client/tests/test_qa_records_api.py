@@ -8,6 +8,7 @@ import os
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -253,11 +254,12 @@ async def _insert_done_message(
     *,
     outcome: str,
     topic_id: int,
-    question_text: str = "补考需要什么材料？",
+    question_text: str = "可以申请海外交流奖学金吗？申请条件有哪些？",
 ) -> int:
     connection = await asyncpg.connect(_OWNER_DSN, timeout=10)
     try:
-        ts = datetime.now(UTC)
+        q_ts = datetime.now(UTC)
+        ts = q_ts + timedelta(milliseconds=10)
         async with connection.transaction():
             sid = await connection.fetchval(
                 "INSERT INTO public.chat_sessions(user_id,title) "
@@ -266,12 +268,14 @@ async def _insert_done_message(
             )
             qid = await connection.fetchval(
                 "INSERT INTO public.chat_messages "
-                "(session_id,role,seq_no,client_request_id,content,status,topic_id) "
-                "VALUES ($1,'user',1,$2,$3,'done',$4) RETURNING id",
+                "(session_id,role,seq_no,client_request_id,content,status,topic_id,"
+                "created_at,updated_at) "
+                "VALUES ($1,'user',1,$2,$3,'done',$4,$5,$5) RETURNING id",
                 sid,
                 str(uuid4()),
                 question_text,
                 topic_id,
+                q_ts,
             )
             answer_id = await connection.fetchval(
                 "INSERT INTO public.chat_messages "
@@ -1054,5 +1058,163 @@ def test_quality_mark_concurrent_and_soft_deleted_session(
             headers={**admin, "Idempotency-Key": str(uuid4())},
         )
         assert resp.status_code == 404
+    finally:
+        get_settings.cache_clear()
+
+
+def test_gap_title_redaction_stable_claim_and_concurrent_merge(
+    qa_env: tuple[TestClient, dict[str, str], dict[str, str], dict[str, int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.modules.gaps import service as gap_service
+    from app.modules.gaps.schemas import GapCreateRequest
+
+    client, admin, regular, ids = qa_env
+    monkeypatch.setenv("DATABASE_URL", os.environ["A08_CTR_RUNTIME_DATABASE_URL"])
+    get_settings.cache_clear()
+    gaps = "/api/v1/admin/gaps"
+    try:
+        # 1) 标题手机号脱敏入库与返回，纯手机号/控制符空白标题拒绝；仅手机号不同的标题归一合并。
+        phone_a = "138" + "11112222"
+        phone_b = "139" + "33334444"
+        r1 = client.post(
+            gaps,
+            json={
+                "messageId": str(ids["a2"]),
+                "title": f"奖学金评审电话{phone_a}申请条件",
+                "topicId": str(_TOPIC_B),
+            },
+            headers={**admin, "Idempotency-Key": str(uuid4())},
+        )
+        assert r1.status_code == 201, r1.text
+        assert phone_a not in r1.text and "[REDACTED_PHONE]" in r1.json()["title"]
+        gid = r1.json()["id"]
+
+        # 另一消息带不同手机号，脱敏后摘要相同应归并到同一缺口
+        a_new = asyncio.run(
+            _insert_done_message(ids["user_b"], outcome="refused", topic_id=_TOPIC_B)
+        )
+        r2 = client.post(
+            gaps,
+            json={
+                "messageId": str(a_new),
+                "title": f"奖学金评审电话{phone_b}申请条件",
+                "topicId": str(_TOPIC_B),
+            },
+            headers={**admin, "Idempotency-Key": str(uuid4())},
+        )
+        assert r2.status_code == 200 and r2.json()["id"] == gid and r2.json()["count"] == 2
+        for bad_title in (phone_a, "\n\x00   ", "x" * 201):
+            rb = client.post(
+                gaps,
+                json={"messageId": str(ids["a2"]), "title": bad_title, "topicId": str(_TOPIC_B)},
+                headers={**admin, "Idempotency-Key": str(uuid4())},
+            )
+            assert rb.status_code == 422, (bad_title, rb.status_code)
+
+        # 2) 进入 working 记录稳定 claimedAt；后续新贡献推进 updatedAt 不改变 claimedAt。
+        w = client.patch(
+            f"{gaps}/{gid}",
+            json={"status": "working", "note": "认领处理"},
+            headers={**admin, "If-Match": str(r2.json()["revision"])},
+        ).json()
+        claimed_at = w["claimedAt"]
+        assert claimed_at is not None
+        # 认领后立即产生复测问答（早于后续 contribute 的 updated_at）
+        verify_mid = asyncio.run(
+            _insert_done_message(ids["user_b"], outcome="answered", topic_id=_TOPIC_B)
+        )
+        # 同一缺口新贡献（不同消息）
+        more_msg = asyncio.run(
+            _insert_done_message(ids["user_a"], outcome="refused", topic_id=_TOPIC_B)
+        )
+        contrib = client.post(
+            gaps,
+            json={
+                "messageId": str(more_msg),
+                "title": f"奖学金评审电话{phone_a}申请条件",
+                "topicId": str(_TOPIC_B),
+            },
+            headers={**admin, "Idempotency-Key": str(uuid4())},
+        ).json()
+        assert contrib["updatedAt"] != w["updatedAt"] and contrib["claimedAt"] == claimed_at
+
+        # 无关问题即使同主题、answered、有引用也不能冒充复测
+        irrelevant = asyncio.run(
+            _insert_done_message(
+                ids["user_b"],
+                outcome="answered",
+                topic_id=_TOPIC_B,
+                question_text="毕业生档案去向查询流程",
+            )
+        )
+        bad_rel = client.patch(
+            f"{gaps}/{gid}",
+            json={
+                "status": "verified",
+                "note": "误用无关复测",
+                "verificationMessageId": str(irrelevant),
+            },
+            headers={**admin, "If-Match": str(contrib["revision"])},
+        )
+        assert bad_rel.status_code == 422 and bad_rel.json()["code"] == "VALIDATION_ERROR"
+
+        ok_v = client.patch(
+            f"{gaps}/{gid}",
+            json={
+                "status": "verified",
+                "note": "原问题复测通过",
+                "verificationMessageId": str(verify_mid),
+            },
+            headers={**admin, "If-Match": str(contrib["revision"])},
+        )
+        assert ok_v.status_code == 200, ok_v.text
+        ver = ok_v.json()["verification"]
+        assert ver["claimedAt"] == claimed_at and ver["verifyRequestId"]
+        hist = ok_v.json()["history"]
+        verify_audits = [h for h in hist if h["action"] == "gap.verify"]
+        assert {h["detail"]["stage"] for h in verify_audits} == {"request", "result"}
+        result_row = [h for h in verify_audits if h["detail"]["stage"] == "result"][0]
+        assert int(result_row["detail"]["verifyRequestId"]) == int(ver["verifyRequestId"])
+
+        # API-057 审计接口可按 action=gap.verify 查到该请求与结果（且内容脱敏不泄露令牌）
+        audit_res = client.get(
+            "/api/v1/admin/audit-logs", params={"action": "gap.verify"}, headers=admin
+        )
+        assert audit_res.status_code == 200 and audit_res.json()["total"] >= 2
+
+        # 3) 同主题同归一键并发独立贡献（不同幂等键）全部自动归并成功，无需客户端重试。
+        msgs = [
+            asyncio.run(_insert_done_message(ids["user_a"], outcome="refused", topic_id=_TOPIC_A))
+            for _ in range(6)
+        ]
+        conc_title = "并发合并专用宿舍退宿政策缺口"
+
+        async def run_concurrent() -> list[Any]:
+            results = await asyncio.gather(
+                *[
+                    gap_service.create_gap(
+                        body=GapCreateRequest(
+                            messageId=str(mid), title=conc_title, topicId=str(_TOPIC_A)
+                        ),
+                        actor_id=ids["admin"],
+                        request_id=str(uuid4()),
+                    )
+                    for mid in msgs
+                ],
+                return_exceptions=True,
+            )
+            return results
+
+        outcomes = asyncio.run(run_concurrent())
+        errors = [o for o in outcomes if isinstance(o, Exception)]
+        assert not errors, errors
+        codes = [code for code, _ in outcomes]
+        assert codes.count(201) == 1 and codes.count(200) == len(msgs) - 1, codes
+        ids_set = {int(d.id) for _, d in outcomes}
+        assert len(ids_set) == 1
+        detail = client.get(f"{gaps}/{next(iter(ids_set))}", headers=admin)
+        assert detail.status_code == 200 and detail.json()["count"] == len(msgs)
+        assert set(detail.json()["messageIds"]) == {str(m) for m in msgs}
     finally:
         get_settings.cache_clear()

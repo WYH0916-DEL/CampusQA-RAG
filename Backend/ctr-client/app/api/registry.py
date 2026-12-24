@@ -340,9 +340,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '梁展榕',
   'status': 'TODO',
-  'notes': 'PR #14分支已实现挂载 POST：OpenAPI显式201新建与200合并响应模型、UUID '
+  'notes': 'PR #14分支已实现挂载 POST：OpenAPI显式201新建与200合并响应模型、标题先校验并脱敏（手机号/学号/邮箱等脱敏占位，纯手机号422），UUID '
            'Idempotency-Key；拒绝clarify/unsupported返回422，answered须有点踩/纠错/开放质量标记信号；同主题规范化摘要合并、同消息同原因不重复计数；证据 '
-           'docs/G4-C-知识缺口实施记录.md；实现状态仍TODO'},
+           'docs/G4-C-知识缺口实施记录.md；实现状态仍TODO；同主题同归一键采用ON CONFLICT原子行锁并发自动归并（独立幂等键不抛409给客户端）'},
  {'id': 'API-060',
   'group': '管理端·审计与治理',
   'method': 'GET',
@@ -366,8 +366,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'owner': '梁展榕',
   'status': 'TODO',
   'notes': 'PR #14分支已实现挂载 '
-           'PATCH：If-Match必填；严格状态机open→working→verified→closed及合法退回/重开；verified须为进入working后新产生的同主题有引用answered复测回答；重开清空本轮但审计before保留旧验证出处；证据 '
-           'docs/G4-C-知识缺口实施记录.md；实现状态仍TODO'},
+           'PATCH：If-Match必填；严格状态机与合法退回/重开；稳定claimed_at（不受新贡献updated_at干扰），复测须为claimed_at后新提问且回答在其后的同主题有引用answered，且提问与原问题及摘要公共子串匹配；同事务写gap.verify '
+           'request/result成对审计并以verifyRequestId绑定；重开保留before验证出处。证据 docs/G4-C-知识缺口实施记录.md；实现状态仍TODO'},
  {'id': 'API-062',
   'group': '管理端·标准问与 FAQ',
   'method': 'GET',

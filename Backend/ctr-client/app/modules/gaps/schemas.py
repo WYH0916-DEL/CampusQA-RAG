@@ -14,13 +14,16 @@ _ID = r"^[1-9][0-9]{0,18}$"
 
 class GapCreateRequest(Schema):
     message_id: str = Field(alias="messageId", pattern=_ID)
-    title: str = Field(min_length=1, max_length=500)
+    title: str = Field(min_length=1, max_length=200)
     topic_id: str = Field(alias="topicId", pattern=_ID)
 
     @field_validator("title")
     @classmethod
     def title_clean(cls, value: str) -> str:
-        cleaned = value.strip()
+        import re as _re
+
+        cleaned = _re.sub(r"[\x00-\x1f\x7f]+", " ", value).strip().strip("「」“”\"'")
+        cleaned = _re.sub(r"\s+", " ", cleaned)
         if not cleaned:
             raise ValueError("title 不得为空")
         return cleaned
@@ -65,6 +68,7 @@ class GapHistoryItem(Schema):
 
 class GapDetail(GapItem):
     message_ids: list[str] = Field(alias="messageIds")
+    claimed_at: datetime | None = Field(default=None, alias="claimedAt")
     resolution: str | None
     verification: dict[str, Any] | None
     verified_by: str | None = Field(alias="verifiedBy")
