@@ -415,3 +415,157 @@ test('DocumentReaderView 回显文档已收藏状态，首次点击直接取消�
   wrapper.unmount()
 })
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+test('FavoriteButton 竞态：A 的 POST 挂起期间切到 B，A 晚到 201 不污染 B 且下次点击不会误删 A', async () => {
+  const firstPost = deferred<Response>()
+  const fetchMock = vi
+    .fn()
+    .mockImplementationOnce(() => firstPost.promise)
+    .mockResolvedValueOnce(Response.json(backendItem({ id: '620', targetId: '9002' }), { status: 201 }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mount(FavoriteButton, {
+    props: { targetType: 'message', targetId: '9001' },
+    global: { plugins: [createPinia()] },
+  })
+
+  await wrapper.get('button').trigger('click')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(wrapper.get('button').attributes('aria-pressed')).toBe('false')
+
+  // POST 尚未返回时组件复用到目标 B
+  await wrapper.setProps({ targetId: '9002' })
+  firstPost.resolve(Response.json(backendItem({ id: '610', targetId: '9001' }), { status: 201 }))
+  await flushPromises()
+
+  // B 绝不能被贴上 A 的已收藏状态或收藏 ID，也不发过期 saved 事件
+  expect(wrapper.get('button').attributes('aria-pressed')).toBe('false')
+  expect(wrapper.text()).toContain('收藏')
+  expect(wrapper.text()).not.toContain('已收藏')
+  expect(wrapper.emitted('saved')).toBeUndefined()
+
+  // 接下来点击 B 必须走新增 B（POST targetId=9002），绝不能拿旧 ID 去 DELETE /610
+  await wrapper.get('button').trigger('click')
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('POST')
+  expect(JSON.parse(String((fetchMock.mock.calls[1]?.[1] as RequestInit).body))).toEqual({
+    targetType: 'message',
+    targetId: '9002',
+  })
+  expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('/api/v1/favorites/610'))).toBe(false)
+  expect(wrapper.get('button').attributes('aria-pressed')).toBe('true')
+  expect(wrapper.emitted('saved')).toHaveLength(1)
+  wrapper.unmount()
+})
+
+test('FavoriteButton 竞态：A 的 DELETE 挂起期间切到已收藏 B，A 返回 204 不把 B 标成未收藏', async () => {
+  const firstDelete = deferred<Response>()
+  const fetchMock = vi
+    .fn()
+    .mockImplementationOnce(() => firstDelete.promise)
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mount(FavoriteButton, {
+    props: { targetType: 'message', targetId: '9001', favoriteId: '610', initiallySaved: true },
+    global: { plugins: [createPinia()] },
+  })
+  await wrapper.get('button').trigger('click')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/v1/favorites/610')
+
+  await wrapper.setProps({ targetId: '9002', favoriteId: '620', initiallySaved: true })
+  expect(wrapper.get('button').attributes('aria-pressed')).toBe('true')
+
+  firstDelete.resolve(new Response(null, { status: 204 }))
+  await flushPromises()
+
+  expect(wrapper.get('button').attributes('aria-pressed')).toBe('true')
+  expect(wrapper.text()).toContain('已收藏')
+  expect(wrapper.emitted('removed')).toBeUndefined()
+
+  // 对 B 再次点击应正常取消 B（DELETE /620），而不是因状态被污染去重复新增
+  await wrapper.get('button').trigger('click')
+  await flushPromises()
+  expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('DELETE')
+  expect(String(fetchMock.mock.calls[1]?.[0])).toBe('/api/v1/favorites/620')
+  expect(wrapper.get('button').attributes('aria-pressed')).toBe('false')
+  wrapper.unmount()
+})
+
+test('FavoriteButton 竞态：取消前查列表挂起期间切到 B，晚到列表不触发删除也不改写 B', async () => {
+  const listPage1 = deferred<Response>()
+  const fetchMock = vi.fn().mockImplementationOnce(() => listPage1.promise)
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mount(FavoriteButton, {
+    props: { targetType: 'message', targetId: '9001', initiallySaved: true },
+    global: { plugins: [createPinia()] },
+  })
+  await wrapper.get('button').trigger('click')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+
+  // 未等分页查找返回就切到同样已收藏的 B
+  await wrapper.setProps({ targetId: '9002', initiallySaved: true })
+  listPage1.resolve(
+    Response.json(
+      { items: [backendItem({ id: '610', targetId: '9001' })], page: 1, pageSize: 100, total: 101 },
+      { status: 200 },
+    ),
+  )
+  await flushPromises()
+
+  // 过期查找应立即中止：不发第 2 页查询，也绝不发任何 DELETE（防误删 B 或晚删 A）
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(fetchMock.mock.calls.some((call) => call[1]?.method === 'DELETE')).toBe(false)
+  expect(wrapper.get('button').attributes('aria-pressed')).toBe('true')
+  expect(wrapper.emitted('removed')).toBeUndefined()
+  wrapper.unmount()
+})
+
+test('FavoriteButton 竞态：切到 B 发起新请求后，A 旧任务晚失败不提前解除 B 的 pending 锁', async () => {
+  const postA = deferred<Response>()
+  const postB = deferred<Response>()
+  const fetchMock = vi
+    .fn()
+    .mockImplementationOnce(() => postA.promise)
+    .mockImplementationOnce(() => postB.promise)
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mount(FavoriteButton, {
+    props: { targetType: 'message', targetId: '9001' },
+    global: { plugins: [createPinia()] },
+  })
+  await wrapper.get('button').trigger('click')
+  await wrapper.setProps({ targetId: '9002' })
+  // 切到 B 后不被 A 的旧 pending 卡住，可立即对 B 发起收藏
+  expect(wrapper.get('button').attributes('disabled')).toBeUndefined()
+  await wrapper.get('button').trigger('click')
+  expect(wrapper.text()).toContain('处理中…')
+  const keyB = new Headers((fetchMock.mock.calls[1]?.[1] as RequestInit).headers).get(
+    'Idempotency-Key',
+  )
+
+  // A 的旧请求晚到失败，不能清掉 B 的 pending 或干扰 B 的在途状态
+  postA.reject(new TypeError('A network down'))
+  await flushPromises()
+  expect(wrapper.get('button').attributes('disabled')).toBeDefined()
+  expect(wrapper.text()).toContain('处理中…')
+  expect(wrapper.emitted('saved')).toBeUndefined()
+
+  postB.resolve(Response.json(backendItem({ id: '621', targetId: '9002' }), { status: 201 }))
+  await flushPromises()
+  expect(wrapper.get('button').attributes('aria-pressed')).toBe('true')
+  expect(keyB).toBeTruthy()
+  wrapper.unmount()
+})

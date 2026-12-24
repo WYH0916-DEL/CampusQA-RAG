@@ -85,7 +85,7 @@ python Backend/scripts/check_docs_consistency.py      # [OK] 全部一致性校�
 
 前端（在 `Frontend`）：
 ```bash
-pnpm test         # 合并最新 main 后 12 个测试文件、77 passed（其中 FavoritesAndButton.spec.ts 9 项，含幂等键切换重置、跨页定位 ID、收藏页服务端分页、阅读页回显 DELETE 4 项）
+pnpm test         # 合并最新 main 后 12 个测试文件、81 passed（其中 FavoritesAndButton.spec.ts 13 项，含幂等键重置、跨页定位 ID、服务端分页、阅读页回显 DELETE 4 项及在途竞态回归 4 项）
 pnpm type-check   # vue-tsc --build 通过
 pnpm build-only   # vite build 通过
 pnpm exec eslint src/components/FavoriteButton.vue src/views/user/FavoritesView.vue src/views/user/DocumentReaderView.vue src/views/__tests__/FavoritesAndButton.spec.ts   # 通过
@@ -108,6 +108,6 @@ pnpm exec eslint src/components/FavoriteButton.vue src/views/user/FavoritesView.
 ## 5. 外部协调项（不阻塞本分支代码评审，阻塞端到端闭环）
 
 1. **迁移编号与顺序（王祎豪已拍板，2026-12-24）**：`0007_favorites` 编号不改（`revision='0007_favorites'`、`down_revision='0006_feedbacks_quality'`），归本 PR #20 先合入主干；并行 PR #14 的 `0007_knowledge_gaps` 由王祎豪顺延改为 `0008`。
-2. **复核复审签署（曾谞炫）**：D-26 权限边界、4 响应字段扩展、`message` 非 `done`/已删会话 409 与取消 204 已在 PR #20 review 确认；本地真 PG16 `CAMPUSQA_REQUIRE_DB_TESTS=1` 全量 0 skip 已跑通（用户端合并最新 main 后 393 passed / 0 skipped，管理端 98 passed，平台 96 passed，前端 77 passed），现状态已按台账规则回到 `待复核`，待复审确认后签署台账。复审时如需指定复核环境，可使用上述本地隔离 PG16 测试库连接参数复跑。
+2. **复核复审签署（曾谞炫）**：D-26 权限边界、4 响应字段扩展、`message` 非 `done`/已删会话 409 与取消 204 已在 PR #20 review 确认；本地真 PG16 `CAMPUSQA_REQUIRE_DB_TESTS=1` 全量 0 skip 已跑通（用户端合并最新 main 后 393 passed / 0 skipped，管理端 98 passed，平台 96 passed，前端 81 passed），现按王祎豪最新复核评论（`8021677557`）与 review `6491110370` 要求，台账状态标为 `进行中`：收藏按钮在途请求切换目标的竞态已修复（发起请求快照 `targetType/targetId` 并分配单调递增代次，每次 `await` 后校验代次与当前目标一致才回写状态/清幂等键/发事件，分页查找全程只用快照目标并在过期时立即中止不再发 DELETE，旧任务 `finally` 不越权解除新目标 pending），新增 4 项延迟回归测试通过，待王祎豪与曾谞炫复审 Approve 后签署闭环。复审时如需指定复核环境，可使用上述本地隔离 PG16 测试库连接参数复跑。
 3. **问答页挂载（王祎豪 / 曾谞炫，G3-A/B 或 U01 页面侧）**：问答气泡收藏按钮接入需读取助手消息真实 `id`（依赖聊天主链接口），本交付已提供 `<FavoriteButton target-type="message" :target-id="..." />` 组件但未改动 `ChatView.vue` 主体。
 4. **文档阅读页非预览数据（API-028）**：`DocumentReaderView.vue` 非预览模式调用 `/kb/documents/{id}`（当前主干仍为 501 骨架），在 API-028 落地前，真实模式下的阅读页入口联调会受详情接口限制（按钮组件本身已通过单测与契约封装测试）。

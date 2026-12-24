@@ -36,13 +36,24 @@ const currentFavoriteId = ref<string | undefined>(props.favoriteId)
 const saved = ref(Boolean(props.favoriteId) || props.initiallySaved)
 /** 同一次收藏意图在网络/5xx 失败后的重试沿用同一 UUID，避免重复建行；成功或 4xx 后重置。 */
 let addIdempotencyKey: string | null = null
+/** 单调递增操作代次：切换目标或发起新操作时递增，晚到的旧请求凭代次识别并丢弃，绝不污染当前目标。 */
+let operationSeq = 0
+
+interface OperationSnapshot {
+  targetType: FavoriteTargetType
+  targetId: string
+  knownFavoriteId: string | undefined
+  initiallySaved: boolean
+}
 
 watch(
   () => [props.favoriteId, props.initiallySaved, props.targetType, props.targetId],
   () => {
+    operationSeq += 1
     currentFavoriteId.value = props.favoriteId
     saved.value = Boolean(props.favoriteId) || props.initiallySaved
     addIdempotencyKey = null
+    pending.value = false
   },
 )
 
@@ -52,35 +63,43 @@ const label = computed(() => {
   return saved.value ? '已收藏' : '收藏'
 })
 
-async function findOwnFavoriteId(): Promise<string | undefined> {
-  if (currentFavoriteId.value) return currentFavoriteId.value
-  if (!saved.value) return undefined
+function isOperationCurrent(seq: number, snap: OperationSnapshot): boolean {
+  return seq === operationSeq && props.targetType === snap.targetType && props.targetId === snap.targetId
+}
+
+async function findOwnFavoriteId(
+  seq: number,
+  snap: OperationSnapshot,
+): Promise<string | undefined> {
+  if (snap.knownFavoriteId) return snap.knownFavoriteId
+  if (!snap.initiallySaved) return undefined
   const pageSize = 100
   let page = 1
   for (;;) {
-    const result = await listFavorites({ targetType: props.targetType, page, pageSize })
-    const found = result.items.find((item) => item.targetId === props.targetId)
-    if (found) {
-      currentFavoriteId.value = found.id
-      return found.id
-    }
+    // 查找只使用发起操作时的目标快照；每次 await 后先校验仍属当前目标，过期立即中止后续分页
+    const result = await listFavorites({ targetType: snap.targetType, page, pageSize })
+    if (!isOperationCurrent(seq, snap)) return undefined
+    const found = result.items.find((item) => item.targetId === snap.targetId)
+    if (found) return found.id
     if (result.items.length === 0 || page * pageSize >= result.total) break
     page += 1
   }
   return undefined
 }
 
-async function handleAdd(): Promise<void> {
+async function handleAdd(seq: number, snap: OperationSnapshot): Promise<void> {
   const key = addIdempotencyKey ?? createIdempotencyKey()
   addIdempotencyKey = key
   try {
-    const item = await createFavorite(props.targetType, props.targetId, key)
+    const item = await createFavorite(snap.targetType, snap.targetId, key)
+    if (!isOperationCurrent(seq, snap)) return
     addIdempotencyKey = null
     currentFavoriteId.value = item.id
     saved.value = true
     ElMessage.success('已加入收藏')
     emit('saved', item)
   } catch (error) {
+    if (!isOperationCurrent(seq, snap)) return
     // 4xx 业务拒绝后更换下一次用户点击的键；网络/5xx 保留键供安全重试。
     if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
       addIdempotencyKey = null
@@ -95,20 +114,24 @@ async function handleAdd(): Promise<void> {
   }
 }
 
-async function handleRemove(): Promise<void> {
+async function handleRemove(seq: number, snap: OperationSnapshot): Promise<void> {
   try {
-    const favoriteId = await findOwnFavoriteId()
+    const favoriteId = await findOwnFavoriteId(seq, snap)
+    if (!isOperationCurrent(seq, snap)) return
     if (!favoriteId) {
+      currentFavoriteId.value = undefined
       saved.value = false
       ElMessage.info('该收藏此前已取消，已同步状态')
       return
     }
     await cancelFavorite(favoriteId)
+    if (!isOperationCurrent(seq, snap)) return
     currentFavoriteId.value = undefined
     saved.value = false
     ElMessage.success('已取消收藏')
     emit('removed', favoriteId)
   } catch (error) {
+    if (!isOperationCurrent(seq, snap)) return
     if (error instanceof ApiError && error.status === 404) {
       currentFavoriteId.value = undefined
       saved.value = false
@@ -121,6 +144,13 @@ async function handleRemove(): Promise<void> {
 
 async function toggle(): Promise<void> {
   if (pending.value || !props.targetId) return
+  const seq = ++operationSeq
+  const snap: OperationSnapshot = {
+    targetType: props.targetType,
+    targetId: props.targetId,
+    knownFavoriteId: currentFavoriteId.value,
+    initiallySaved: saved.value,
+  }
   if (auth.isPreview) {
     saved.value = !saved.value
     ElMessage.success(saved.value ? '已在本地预览中收藏' : '已取消本地预览收藏')
@@ -128,10 +158,10 @@ async function toggle(): Promise<void> {
   }
   pending.value = true
   try {
-    if (saved.value) await handleRemove()
-    else await handleAdd()
+    if (saved.value) await handleRemove(seq, snap)
+    else await handleAdd(seq, snap)
   } finally {
-    pending.value = false
+    if (seq === operationSeq) pending.value = false
   }
 }
 </script>
