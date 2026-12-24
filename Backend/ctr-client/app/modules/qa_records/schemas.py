@@ -77,3 +77,19 @@ class QaRecordDetail(QaRecordItem):
     citations: list[CitationItem]
     quality_marks: list[QualityMarkItem] = Field(alias="qualityMarks")
     corrections: list[CorrectionItem]
+
+
+class QualityMarkCreateRequest(Schema):
+    reason: Literal["inaccurate", "incomplete", "off_topic", "bad_citation"]
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class QualityMarkCreated(Schema):
+    id: str
+    message_id: str = Field(alias="messageId")
+    status: Literal["open"]
+    revision: int
+
+
+class QualityMarkPage(Page[QualityMarkItem]):
+    pass
