@@ -2,11 +2,11 @@
 
 基于大语言模型与检索增强生成（RAG）的校园智能咨询系统。仓库包含 Vue 3 双端前端、FastAPI 用户端/管理端 API 脚手架，以及企业级软件开发基线文档。
 
-> **当前状态：界面、认证/健康探针、模型路由与 API-010 业务问答主链已合入主干；G4-C 治理与知识缺口代码正在 PR #14 复核，尚未合入主干。**
+> **当前状态（2026-12-24，主干已合入 #14、#15～#29，本分支 PR #30 叠加 API-011 取消接口与断流恢复）**：界面、认证/健康探针、模型路由、API-005～020（含会话、SSE 发问、取消、热榜推荐、个人资料与纠错）及 API-022 已挂载真实实现，API-025～028 已接真实 PostgreSQL 仓储；按基线 8.4 复核签署口径，CSV 84 项 `实现状态` 全部保持 `TODO`，G3-B 与 G3-A 任务状态为 `进行中`，G4-D 为 `进行中`（详见 `docs/Api/delivery-plan.csv`）。
 >
-> - 前端用户端、管理端页面和交互已可运行；数据来自仅限开发预览的示意数据，**不代表真实校园政策**。
-> - 后端已登记 84 个契约接口（用户端 31 个、管理端 53 个），**CSV 全部为 `TODO`**。当前合并后运行态（分支已普通 merge 最新 `origin/main`（含 PR #14 治理/缺口与 PR #27 G4-D 资料纠错等）并保留本分支挂载的 API-011，复核签字未完成）：**50 项常规已挂载真实实现仍为 TODO**（用户端 **19 项**：API-001～011、API-014～020、API-022；管理端 **31 项**，OpenAPI 实测非 501 操作 31 个；19+31=50）；**API-025～028（4 项）已接入真实 PostgreSQL 仓储可查询**（仅未配置或连接失败 503，仍 TODO）；**30 项受保护 501 TODO**（用户端 **8 项** + 管理端 **22 项**；用户端 `31−19−4=8`，管理端 `53−31=22`，`8+22=30`；全局 `50+4+30=84` 闭合）；**公开直接 501 已清零**。CSV 84 项全部 `TODO`（不代替复核签署）。本期分支合并最新 `origin/main` 后实测证据由独立测试模型实跑回填：本轮实测（提交 c7ff724，2026-12-24）：用户端无库 472 passed, 68 skipped, 0 failed（68 条均为缺 A08_USER 测试库 DSN 的预期跳过）；独立 PG16 容器 campusqa-cancel-verify（端口 55497，库 test_cancel_chat，实测 alembic_version=0008_knowledge_gaps，运行角色 campusqa_app，实测 current_user=campusqa_app）下 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 540 passed, 0 skipped, 0 failed（含 API-011 14 项纯单测与 14 项真 PG 测试，以及主干 API-028、资料纠错等新增测试）；用户端与管理端 Ruff 0 错误，管理端 ctr-client 无库 74 passed, 34 skipped, 0 failed；前端 Node v24.22.3 Vitest 21 files / 140 tests passed（guards.spec.ts 全量并行 189ms），vue-tsc、oxlint、eslint、vite build 四项门禁全部通过。合并前提交 `9f376cf` 的旧实测记录（user 无库 441/64、真库 505/0、ctr 74/29、前端 19 files/128 passed）仅作历史参考，不冒充当前 merge 提交结果。历史实施记录见 docs/ 对应记录；G2-C 仍 `进行中`，真实 BGE-M3/重排与复核签署未闭环。
-> - 当前仓库除认证/健康、G2-D 知识库查询（已接真实 PostgreSQL 仓储）、G2-C 文档入库/发布基础闭环（本地哈希向量与独立 Worker，待复核）、FR-A08 模型路由及 API-010 SSE 发问（主干 PR #21 已合入）外，真实 BGE-M3/重排、正式语料、FAQ 联动与正式问答验收仍未闭环；全部接口在复核签署前继续保持 TODO。
+> - **运行态与实测口径**：当前合并后运行态为 **`55+4+25=84`**（55 项已挂载真实实现＝用户 21＋管理 34，API-025～028 4 项 PG 仓储，25 项受保护 501＝用户 6＋管理 19，公开直接 501 清零）。本合并树隔离 PG16 真库（`CAMPUSQA_REQUIRE_DB_TESTS=1`、0 skipped）实测：用户端 **564 passed**、管理端 **193 passed**、平台 **109 passed**，三端 Ruff 通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链往返通过且单 head 为 `0009_standard_questions`；`generate_contracts.py --check` 与 `check_docs_consistency.py` 均通过。
+> - 前端用户端、管理端页面和交互已可运行；示意数据仅限开发预览，**不代表真实校园政策**。历史分支合并快照保留于各实施记录（如 [G3-B 实施记录](docs/G3-B-标准问与推荐实施记录.md)），不作为当前合并树运行态口径。
+> - 真实 BGE-M3/重排、正式语料、FAQ 联动与 200 题正式问答验收仍未闭环；API-011/012/013/023/024 等新增实现待合并主干并完成负责人、复核人签署后方可解除 `TODO`。
 
 ## 文档导航
 
@@ -235,7 +235,7 @@ uv run --locked pytest
 预览会话与页面操作只保存在内存或当前页面，属于有意设计，不会写入真实服务。
 
 **Swagger 中的业务接口返回 401 或 501？**
-需要登录的接口在未携带有效令牌时返回 401。当前合并后运行态（分支已普通 merge 最新 `origin/main`（含 PR #14 治理/缺口与 PR #27 G4-D 资料纠错等）并保留本分支挂载的 API-011，复核签字未完成）：**50 项常规已挂载真实实现仍为 TODO**（用户端 **19 项**：API-001～011、API-014～020、API-022；管理端 **31 项**，OpenAPI 实测非 501 操作 31 个；19+31=50）；**API-025～028（4 项）已接入真实 PostgreSQL 仓储可查询**（仅未配置或连接失败 503，仍 TODO）；**30 项受保护 501 TODO**（用户端 **8 项** + 管理端 **22 项**；用户端 `31−19−4=8`，管理端 `53−31=22`，`8+22=30`；全局 `50+4+30=84` 闭合）；**公开直接 501 已清零**。CSV 84 项全部 `TODO`（不代替复核签署）。合并主干后实跑数字以 本轮实测（提交 c7ff724，2026-12-24）：用户端无库 472 passed, 68 skipped, 0 failed（68 条均为缺 A08_USER 测试库 DSN 的预期跳过）；独立 PG16 容器 campusqa-cancel-verify（端口 55497，库 test_cancel_chat，实测 alembic_version=0008_knowledge_gaps，运行角色 campusqa_app，实测 current_user=campusqa_app）下 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 540 passed, 0 skipped, 0 failed（含 API-011 14 项纯单测与 14 项真 PG 测试，以及主干 API-028、资料纠错等新增测试）；用户端与管理端 Ruff 0 错误，管理端 ctr-client 无库 74 passed, 34 skipped, 0 failed；前端 Node v24.22.3 Vitest 21 files / 140 tests passed（guards.spec.ts 全量并行 189ms），vue-tsc、oxlint、eslint、vite build 四项门禁全部通过 回填为准。
+已登记 84 个契约接口（用户端 31、管理端 53），**CSV 全部保持 `TODO`**。当前合并后运行态（主干已合入 #14、#16～#28、#29、#15，并叠加本分支 API-011 取消接口，复核签字未完成）：**55 项已挂载真实实现仍为 TODO**（用户端 **21 项**：API-001～020(20)、API-022(1)；管理端 **34 项**：API-032～051(20)、API-053(1)、API-057～064(8)、API-075～079(5)；21+34=55）；**API-025～028（4 项真实 PostgreSQL 仓储）可查询仍为 TODO**（仅未配置或连接失败 503、不可见 404）；**25 项受保护 501 TODO**（用户端 **6 项**：API-021(1)、API-023/024(2)、API-029～031(3)；管理端 **19 项**：API-052(1)、API-054～056(3)、API-065～074(10)、API-081～085(5)；6+19=25；全局 `55+4+25=84` 闭合）；**公开直接 501 已清零**。CSV 84 项全部 `TODO`（不代替复核签署）。 合并树真库全量实测见本分支最新复跑记录：用户端 **564 passed / 0 skipped / 0 failed**、管理端 **193 passed / 0 skipped / 0 failed**、平台 **109 passed / 0 skipped / 0 failed**（0 skipped 为真实非跳过），三端 Ruff 全部通过；前端 `vitest run` **23 files / 148 passed**、`vue-tsc --build` 通过；迁移链 `upgrade head → downgrade 0008_knowledge_gaps → upgrade head` 往返通过且 `alembic heads` 单 head 为 `0009_standard_questions`。
 
 **端口被占用或页面访问异常？**
 确保 5173、8001、8002 未被占用，并按“启动服务”一节同时启动三个进程；前端开发代理依赖两个后端分别运行在 8001 与 8002。

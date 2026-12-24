@@ -9,6 +9,7 @@ import asyncpg
 
 from campusqa_platform.db import normalize_database_url
 from campusqa_platform.passwords import hash_password
+from campusqa_platform.questions import normalize_question_key
 
 MIGRATION_URL_ENV = "CAMPUSQA_MIGRATION_DATABASE_URL"
 ACCOUNTS = (
@@ -18,6 +19,20 @@ ACCOUNTS = (
 )
 DEPARTMENTS = ("教务部（招生办公室）", "学生工作部", "总务后勤部", "图书馆")
 TOPICS = ("教务", "学工", "后勤", "图书", "就业", "其他")
+STANDARD_QUESTIONS = (
+    ("教务", "如何办理缓考？"),
+    ("教务", "如何申请转专业？"),
+    ("教务", "如何查询课程成绩？"),
+    ("教务", "课程免修需要什么条件？"),
+    ("学工", "国家励志奖学金的申请条件是什么？"),
+    ("学工", "学生请假手续如何办理？"),
+    ("学工", "宿舍调换如何申请？"),
+    ("后勤", "校园卡丢失后如何挂失和补办？"),
+    ("图书", "图书馆借书需要什么证件？"),
+    ("就业", "毕业生就业协议书如何办理？"),
+    ("就业", "校园招聘会信息在哪里查看？"),
+    ("其他", "校园网账号忘记密码怎么办？"),
+)
 
 
 async def _seed(database_url: str, passwords: tuple[str, ...]) -> None:
@@ -69,6 +84,22 @@ async def _seed(database_url: str, passwords: tuple[str, ...]) -> None:
                 ON CONFLICT (name) DO NOTHING
                 """,
                 ((name, position) for position, name in enumerate(TOPICS, start=1)),
+            )
+            await connection.executemany(
+                """
+                INSERT INTO public.standard_questions (
+                    topic_id, question, normalized_key, enabled, sort_order, reviewed_by
+                )
+                SELECT t.id, $2::text, $3::text, true, $4::integer, u.id
+                FROM public.topics AS t
+                JOIN public.users AS u ON lower(u.username) = 'admin' AND u.role = 'admin'
+                WHERE t.name = $1::text AND t.enabled = true
+                ON CONFLICT (normalized_key) DO NOTHING
+                """,
+                (
+                    (topic, question, normalize_question_key(question), position)
+                    for position, (topic, question) in enumerate(STANDARD_QUESTIONS, start=1)
+                ),
             )
     finally:
         await connection.close()

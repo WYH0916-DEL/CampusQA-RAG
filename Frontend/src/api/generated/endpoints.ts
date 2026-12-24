@@ -170,7 +170,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "G3-B 本分支挂载真实 PostgreSQL 读仓储（questions/repository.py）：统计近 7 天未软删会话中用户提问且对应助手回复 done/outcome 为 answered/partial 的 standard_question_id 次数，按次数降序、sort_order/id 升序取 Top10；不足由 enabled 且主题 enabled 的标准问以 source=preset 补足，有匹配为 hot；仅回 id/question/topicId/source，不返回用户原话；不接受任何 query 参数（未知/重复 422），未登录 401，未配置或连接失败 503；CSV 保持 TODO 待复核签署与 G3 验收"
   },
   {
     "id": "API-013",
@@ -183,7 +183,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "G3-B 本分支挂载真实 PostgreSQL 读仓储：topicId 可选（十进制 bigint 字符串）；显式 topicId 仅返回该启用主题的 enabled 标准问，source=topic；未传时按本人未软删会话的历史提问主题频次/最近时间取候选（source=topic），不足按 hot 顺序去重补入 hot/preset 至最多 10 条；冷启动退回 hot/preset，不返回用户原话；未知/重复 query 与非法 topicId 422，未登录 401，未配置或连接失败 503；CSV 保持 TODO 待复核签署与 G3 验收"
   },
   {
     "id": "API-014",
@@ -820,7 +820,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "G3-B 本分支挂载真实 PostgreSQL（standard_questions/service.py）：仅管理员（未登录 401、普通用户 403）；支持 topicId/enabled/page/pageSize（未知/重复/越界 422），回 id/question/topicId/enabled/revision 与 page/pageSize/total，按 sort_order/id 升序；未配置或连接失败 503；CSV 保持 TODO 待复核签署"
   },
   {
     "id": "API-063",
@@ -833,7 +833,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "G3-B 本分支挂载真实 PostgreSQL：仅管理员；Idempotency-Key 必填 UUID（缺失/非法/重复头 400），24h 同键同体回放原 201 回执、异体 409 IDEMPOTENCY_CONFLICT；body question（trim 1～500 字、拒绝手机号/身份证号/邮箱等个人信息）+ topicId（主题须存在且 enabled，否则 422）+ enabled（默认 false 的严格布尔）；启用时记录当前管理员 reviewed_by，normalized_key（统一空白/非关键标点/大小写并保留否定/数字比较符）唯一冲突 409 CONFLICT；同事务写 standard_question.create 审计；CSV 保持 TODO 待复核签署"
   },
   {
     "id": "API-064",
@@ -846,7 +846,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "G3-B 本分支挂载真实 PostgreSQL：仅管理员；If-Match 必填正整数 revision（缺失/非法/重复头 400），行锁校验不符 409 REVISION_CONFLICT；body 至少提交 question/topicId/enabled 一项且拒绝 null/未知字段（422），问题规范化与个人信息拦截、主题须 enabled、启用记录管理员 reviewed_by；禁止写入用户提问原文；成功 revision+1 并写 standard_question.update 审计；未配置/连接失败 503；CSV 保持 TODO 待复核签署"
   },
   {
     "id": "API-065",

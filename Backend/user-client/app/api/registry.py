@@ -203,7 +203,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '曾谞炫',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'G3-B 本分支挂载真实 PostgreSQL 读仓储（questions/repository.py）：统计近 7 天未软删会话中用户提问且对应助手回复 done/outcome 为 '
+           'answered/partial 的 standard_question_id 次数，按次数降序、sort_order/id 升序取 Top10；不足由 enabled 且主题 enabled '
+           '的标准问以 source=preset 补足，有匹配为 hot；仅回 id/question/topicId/source，不返回用户原话；不接受任何 query 参数（未知/重复 '
+           '422），未登录 401，未配置或连接失败 503；CSV 保持 TODO 待复核签署与 G3 验收'},
  {'id': 'API-013',
   'group': '推荐、反馈与收藏',
   'method': 'GET',
@@ -214,7 +217,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'stage': 'G3',
   'owner': '曾谞炫',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'G3-B 本分支挂载真实 PostgreSQL 读仓储：topicId 可选（十进制 bigint 字符串）；显式 topicId 仅返回该启用主题的 enabled '
+           '标准问，source=topic；未传时按本人未软删会话的历史提问主题频次/最近时间取候选（source=topic），不足按 hot 顺序去重补入 hot/preset 至最多 10 '
+           '条；冷启动退回 hot/preset，不返回用户原话；未知/重复 query 与非法 topicId 422，未登录 401，未配置或连接失败 503；CSV 保持 TODO 待复核签署与 '
+           'G3 验收'},
  {'id': 'API-014',
   'group': '推荐、反馈与收藏',
   'method': 'POST',

@@ -383,7 +383,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G3',
   'owner': '曾谞炫',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'G3-B 本分支挂载真实 PostgreSQL（standard_questions/service.py）：仅管理员（未登录 401、普通用户 403）；支持 '
+           'topicId/enabled/page/pageSize（未知/重复/越界 422），回 id/question/topicId/enabled/revision 与 '
+           'page/pageSize/total，按 sort_order/id 升序；未配置或连接失败 503；CSV 保持 TODO 待复核签署'},
  {'id': 'API-063',
   'group': '管理端·标准问与 FAQ',
   'method': 'POST',
@@ -394,7 +396,11 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G3',
   'owner': '曾谞炫',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'G3-B 本分支挂载真实 PostgreSQL：仅管理员；Idempotency-Key 必填 UUID（缺失/非法/重复头 400），24h 同键同体回放原 201 回执、异体 409 '
+           'IDEMPOTENCY_CONFLICT；body question（trim 1～500 字、拒绝手机号/身份证号/邮箱等个人信息）+ topicId（主题须存在且 enabled，否则 '
+           '422）+ enabled（默认 false 的严格布尔）；启用时记录当前管理员 '
+           'reviewed_by，normalized_key（统一空白/非关键标点/大小写并保留否定/数字比较符）唯一冲突 409 CONFLICT；同事务写 '
+           'standard_question.create 审计；CSV 保持 TODO 待复核签署'},
  {'id': 'API-064',
   'group': '管理端·标准问与 FAQ',
   'method': 'PATCH',
@@ -405,7 +411,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G3',
   'owner': '曾谞炫',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'G3-B 本分支挂载真实 PostgreSQL：仅管理员；If-Match 必填正整数 revision（缺失/非法/重复头 400），行锁校验不符 409 '
+           'REVISION_CONFLICT；body 至少提交 question/topicId/enabled 一项且拒绝 null/未知字段（422），问题规范化与个人信息拦截、主题须 '
+           'enabled、启用记录管理员 reviewed_by；禁止写入用户提问原文；成功 revision+1 并写 standard_question.update 审计；未配置/连接失败 '
+           '503；CSV 保持 TODO 待复核签署'},
  {'id': 'API-065',
   'group': '管理端·标准问与 FAQ',
   'method': 'GET',
