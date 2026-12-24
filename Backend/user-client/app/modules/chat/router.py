@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
 from typing import Annotated
 
+import anyio
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
+from fastapi.responses import StreamingResponse
+from starlette.types import Send
 
 from app.api.deps import CurrentPrincipal, get_current_principal
 from app.core.errors import AppError
+from app.modules.chat.ask_schemas import AskRequest
+from app.modules.chat.ask_service import ChatAskService, get_chat_ask_service
 from app.modules.chat.idempotency import parse_idempotency_key, single_header_value
 from app.modules.chat.schemas import (
     ALLOWED_MESSAGE_QUERY_PARAMS,
@@ -27,6 +33,7 @@ from app.modules.chat.service import (
 from app.schemas.common import ErrorResponse
 
 CHAT_SESSION_ENDPOINT_IDS = frozenset({"API-005", "API-006", "API-007", "API-008", "API-009"})
+CHAT_STREAM_ENDPOINT_IDS = frozenset({"API-010"})
 
 router = APIRouter(prefix="/chat", tags=["会话与流式问答"])
 
@@ -102,6 +109,10 @@ def _validate_session_query(request: Request) -> None:
 
 def _validate_message_query(request: Request) -> None:
     _reject_query_params(request, ALLOWED_MESSAGE_QUERY_PARAMS)
+
+
+def _validate_ask_query(request: Request) -> None:
+    _reject_query_params(request, frozenset())
 
 
 def _if_match_value(request: Request) -> int:
@@ -253,4 +264,87 @@ async def list_messages(
         client_request_id=client_request_id,
         page=page,
         page_size=page_size,
+    )
+
+
+_ASK_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
+    400: {
+        "model": ErrorResponse,
+        "description": "BAD_REQUEST：请求体 JSON 语法损坏。",
+    },
+    401: {
+        "model": ErrorResponse,
+        "description": "AUTH_EXPIRED：缺少、无效、过期或已撤销的 Bearer 令牌。",
+    },
+    404: {
+        "model": ErrorResponse,
+        "description": "NOT_FOUND：会话不存在、非本人私有会话（含管理员访问他人）或已软删。",
+    },
+    409: {
+        "model": ErrorResponse,
+        "description": (
+            "DUPLICATE_REQUEST：同 clientRequestId 同体已受理（details.messageId 查历史）；"
+            "IDEMPOTENCY_CONFLICT：同键异体；SESSION_BUSY：同会话已有在途生成。"
+        ),
+    },
+    422: {
+        "model": ErrorResponse,
+        "description": "VALIDATION_ERROR：字段格式/长度/引用非法、额外字段或未知 query 参数。",
+    },
+    503: {
+        "model": ErrorResponse,
+        "description": "UNAVAILABLE / LLM_UNAVAILABLE：数据库或模型路由不可用（开流前）。",
+    },
+}
+
+
+class _AskStreamingResponse(StreamingResponse):
+    body_iterator: AsyncGenerator[bytes]
+
+    async def stream_response(self, send: Send) -> None:
+        try:
+            await super().stream_response(send)
+        finally:
+            # 发送 SSE 帧时断开也要立即关闭暂停中的生成器。
+            with anyio.CancelScope(shield=True):
+                await self.body_iterator.aclose()
+
+
+@router.post(
+    "/sessions/{id}/messages",
+    operation_id="api_api_010_messages",
+    response_model=None,
+    status_code=200,
+    summary="POST /chat/sessions/{id}/messages",
+    description=(
+        "API-010：以 POST + SSE 流式发问。开流前错误返回普通 JSON；开流后发送 stage、"
+        "已校验整句 token、持久化后的 citation 与终态 done/error（取消或断连直接关流）。"
+        "同会话最多一轮生成中；同键同内容 409 DUPLICATE_REQUEST。"
+    ),
+    dependencies=[Depends(get_current_principal), Depends(_validate_ask_query)],
+    responses={
+        200: {
+            "description": "SSE 事件流（stage/citation/token/done/error）。",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        },
+        **_ASK_ERROR_RESPONSES,
+    },
+)
+async def ask_message(
+    request: Request,
+    id: Annotated[str, Path(description="会话 ID（正整数字符串）")],
+    data: AskRequest,
+    principal: CurrentPrincipal,
+    service: Annotated[ChatAskService, Depends(get_chat_ask_service)],
+) -> StreamingResponse:
+    session_id = parse_session_id(id)
+    reg = await service.register_turn(
+        user_id=int(principal.subject), session_id=session_id, data=data
+    )
+    request_id = str(getattr(request.state, "request_id", ""))
+    return _AskStreamingResponse(
+        service.stream_turn(reg, request_id=request_id),
+        status_code=200,
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

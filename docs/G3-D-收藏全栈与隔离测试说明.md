@@ -73,7 +73,7 @@ python Backend/scripts/check_docs_consistency.py      # [OK] 全部一致性校�
 
 | 套件 | ruff | pytest（`CAMPUSQA_REQUIRE_DB_TESTS=1`） | 无库离线对照（未设库环境变量） |
 |---|---|---|---|
-| `Backend/user-client` | All checks passed! | **393 passed / 0 skipped**（已合并含 PR #13 的最新 main `df5bb62`） | 362 passed, 31 skipped |
+| `Backend/user-client` | All checks passed! | **449 项真库用例全过 / 0 skipped**（合并主干 `4a4f9e8` 含 #21；清库分组 `433 passed`＋`16 passed`。注：主干 #21 的 `test_chat_ask_postgres.py` 留存 6 个公共预置主题干扰同进程后置 `test_knowledge_repository_postgres.py` 精确列表断言，单进程全量直跑为 `448 passed/1 failed`，两测试文件均原样来自主干、非本分支改动） | 402 passed, 47 skipped |
 | `Backend/ctr-client` | All checks passed! | **103 passed / 0 skipped**（含 #13 新增 5 项） | 纯单测可单独运行，真库全量 0 skip 已验证迁移升降级链 |
 | `Backend/platform` | All checks passed! | **96 passed / 0 skipped** | 含 7 项 `auth_store` 真库用例，auth 库迁移至 head 后全过 |
 
@@ -85,7 +85,7 @@ python Backend/scripts/check_docs_consistency.py      # [OK] 全部一致性校�
 
 前端（在 `Frontend`）：
 ```bash
-pnpm test         # 合并最新 main（df5bb62）后 12 个测试文件、89 passed（其中 FavoritesAndButton.spec.ts 16 项：按钮竞态 4 项 + 阅读页回显与路由防误删集成回归）
+pnpm test         # 合并最新 main（4a4f9e8，含 #21）后 15 个测试文件、97 passed（其中 FavoritesAndButton.spec.ts 16 项：按钮竞态 4 项 + 阅读页回显与路由防误删集成回归 3 项等）
 pnpm type-check   # vue-tsc --build 通过
 pnpm build-only   # vite build 通过
 pnpm exec eslint src/components/FavoriteButton.vue src/views/user/FavoritesView.vue src/views/user/DocumentReaderView.vue src/views/__tests__/FavoritesAndButton.spec.ts   # 通过
@@ -108,6 +108,6 @@ pnpm exec eslint src/components/FavoriteButton.vue src/views/user/FavoritesView.
 ## 5. 外部协调项（不阻塞本分支代码评审，阻塞端到端闭环）
 
 1. **迁移编号与顺序（王祎豪已拍板，2026-12-24）**：`0007_favorites` 编号不改（`revision='0007_favorites'`、`down_revision='0006_feedbacks_quality'`），归本 PR #20 先合入主干；并行 PR #14 的 `0007_knowledge_gaps` 由王祎豪顺延改为 `0008`。
-2. **复核复审签署（曾谞炫）**：D-26 权限边界、4 响应字段扩展、`message` 非 `done`/已删会话 409 与取消 204 已在 PR #20 review 确认；本地真 PG16 `CAMPUSQA_REQUIRE_DB_TESTS=1` 全量 0 skip 已跑通（合并最新 main `df5bb62` 后用户端 393 passed / 0 skipped，管理端 103 passed / 0 skipped，平台 96 passed，前端 89 passed），现按王祎豪最新复核评论（`8021677557`）要求，台账状态标为 `进行中`：① 收藏按钮在途竞态已按 review `6491110370` 修复（操作代次 + 目标快照，过期不落地/不发 DELETE），曾谞炫在 review `6491484833` 已确认按钮自身 4 类切换场景通过；② 按 review `6491484833` 修复阅读页路由切换误删：`DocumentReaderView.vue` 仅在详情 ID 与当前路由 ID 一致且详情就绪时挂载 `FavoriteButton`（按文档 ID 设 `key`），收藏 ID 与所属 `docId` 绑定、仅在归属当前路由文档时透传，路由切换或详情未就绪时按钮不挂载；已补 3 项路由集成延迟回归（B 收藏先返回但详情挂起零 DELETE、B 详情先到收藏后到正确收敛、A 慢收藏晚到不覆盖 B），待王祎豪与曾谞炫复审 Approve 后签署闭环。复审时如需指定复核环境，可使用上述本地隔离 PG16 测试库连接参数复跑。
+2. **复核复审签署（曾谞炫）**：D-26 权限边界、4 响应字段扩展、`message` 非 `done`/已删会话 409 与取消 204 已在 PR #20 review 确认；本地真 PG16 `CAMPUSQA_REQUIRE_DB_TESTS=1` 实测（均 0 skipped，合并最新 main `4a4f9e8` 后）：管理端 103 passed、平台 96 passed、用户端真库 449 项全过（清库分组 433＋16；主干 #21 `test_chat_ask_postgres.py` 留存 6 个公共预置主题与同进程后置 G2-D 仓储测试存在跨测试残留冲突，单进程直跑 448 passed/1 failed，非本分支代码失败）、前端 97 passed，现按王祎豪最新复核评论（`8021677557`）要求，台账状态标为 `进行中`：① 收藏按钮在途竞态已按 review `6491110370` 修复（操作代次 + 目标快照，过期不落地/不发 DELETE），曾谞炫在 review `6491484833` 已确认按钮自身 4 类切换场景通过；② 按 review `6491484833` 修复阅读页路由切换误删：`DocumentReaderView.vue` 仅在详情 ID 与当前路由 ID 一致且详情就绪时挂载 `FavoriteButton`（按文档 ID 设 `key`），收藏 ID 与所属 `docId` 绑定、仅在归属当前路由文档时透传，路由切换或详情未就绪时按钮不挂载；已补 3 项路由集成延迟回归（B 收藏先返回但详情挂起零 DELETE、B 详情先到收藏后到正确收敛、A 慢收藏晚到不覆盖 B），待王祎豪与曾谞炫复审 Approve 后签署闭环。复审时如需指定复核环境，可使用上述本地隔离 PG16 测试库连接参数复跑。
 3. **问答页挂载（王祎豪 / 曾谞炫，G3-A/B 或 U01 页面侧）**：问答气泡收藏按钮接入需读取助手消息真实 `id`（依赖聊天主链接口），本交付已提供 `<FavoriteButton target-type="message" :target-id="..." />` 组件但未改动 `ChatView.vue` 主体。
 4. **文档阅读页非预览数据（API-028）**：`DocumentReaderView.vue` 非预览模式调用 `/kb/documents/{id}`（当前主干仍为 501 骨架），在 API-028 落地前，真实模式下的阅读页入口联调会受详情接口限制（按钮组件本身已通过单测与契约封装测试）。
