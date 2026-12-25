@@ -219,7 +219,11 @@ async function loadTopics(): Promise<void> {
   }
 }
 
-const { state: listState, data: listData, reload: reloadList } = useApiData<DocumentPage>(async () => {
+const {
+  state: listState,
+  data: listData,
+  reload: reloadList,
+} = useApiData<DocumentPage>(async () => {
   if (searchActive.value) return { items: [], total: 0 }
   if (auth.isPreview) {
     const rows = PREVIEW_DOCUMENTS.filter(
@@ -346,34 +350,26 @@ void loadTopics()
 
 <template>
   <div class="kb-page">
-    <PageHeader
-      eyebrow="CampusQ public knowledge base"
-      title="知识库"
-      description="在这里按部门与主题浏览已发布、可引用的校园制度与服务指南，每条回答的证据都可以回到原文核对。"
-    />
+    <PageHeader title="知识库" description="浏览已发布、可引用的校园制度与服务指南。" />
 
-    <section class="kb-hero">
-      <div class="kb-hero__copy">
-        <span class="kb-hero__tag"><AppIcon name="shield" :size="15" /> 只读 · 已发布文档</span>
-        <h2>按类找文件，<br />有据再提问。</h2>
-        <p>按责任部门和咨询主题交叉筛选当前有效文档。需要直接问答案时，可带着问题去智能咨询。</p>
-      </div>
+    <section class="kb-search-panel panel">
       <div class="kb-search">
-        <form class="kb-ask" role="search" @submit.prevent="askQuestion">
-          <label for="kb-ask-input" class="kb-ask__label">有问题想直接问？</label>
-          <div class="kb-search__field">
-            <AppIcon name="search" :size="19" />
-            <input
-              id="kb-ask-input"
-              v-model="questionText"
-              type="search"
-              placeholder="例如：缓考怎么申请？回车去智能咨询提问"
-            />
-            <button type="submit" class="btn btn-primary btn-sm">去智能咨询</button>
-          </div>
-        </form>
+        <details class="kb-ask-drawer">
+          <summary><AppIcon name="spark" :size="15" /> 想直接问答案？去智能咨询</summary>
+          <form class="kb-ask" role="search" @submit.prevent="askQuestion">
+            <div class="kb-search__field">
+              <input
+                id="kb-ask-input"
+                v-model="questionText"
+                type="search"
+                aria-label="向智能咨询提问"
+                placeholder="输入问题，例如：缓考怎么申请？"
+              />
+              <button type="submit" class="btn btn-soft btn-sm">去智能咨询</button>
+            </div>
+          </form>
+        </details>
         <form class="kb-fulltext" role="search" @submit.prevent="submitSearch">
-          <label for="kb-search-input" class="kb-ask__label">全文检索已发布文档</label>
           <div class="kb-search__field">
             <AppIcon name="search" :size="19" />
             <input
@@ -381,54 +377,47 @@ void loadTopics()
               v-model="searchText"
               type="search"
               maxlength="100"
-              placeholder="至少输入 2 个字，例如：转专业"
+              aria-label="全文检索已发布文档"
+              placeholder="搜索已发布文档，例如：转专业"
             />
-            <button type="submit" class="btn btn-soft btn-sm">检索</button>
+            <button type="submit" class="btn btn-primary btn-sm">检索</button>
           </div>
           <p v-if="searchHint" class="kb-search__error" role="alert">{{ searchHint }}</p>
         </form>
-        <div class="kb-search__filters">
-          <label>
-            <span>责任部门</span>
-            <select v-model="departmentId" class="select" aria-label="责任部门">
-              <option value="">全部部门</option>
-              <option v-for="item in departmentOptions" :key="item.id" :value="item.id">{{ item.name }}</option>
-            </select>
-          </label>
-          <label>
-            <span>咨询主题</span>
-            <select v-model="topicId" class="select" aria-label="咨询主题">
-              <option value="">全部主题</option>
-              <option v-for="topic in topicOptions" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
-            </select>
-          </label>
-          <button
-            type="button"
-            class="btn btn-ghost btn-sm kb-search__apply"
-            :disabled="!hasFilters"
-            @click="resetFilters"
-          >
-            清除
-          </button>
-        </div>
         <p v-if="departmentOptionsLoading" class="kb-search__hint">正在加载部门选项…</p>
         <p v-if="departmentOptionsError" class="kb-search__error" role="alert">
           {{ departmentOptionsError }}
           <button type="button" class="kb-inline-retry" @click="loadDepartments">重试</button>
         </p>
       </div>
-      <div class="kb-hero__seal" aria-hidden="true">
-        <AppIcon name="book" :size="46" />
-        <span>OPEN<br />KNOWLEDGE</span>
-      </div>
     </section>
 
     <section class="kb-topic-nav" aria-label="主题分类导航">
-      <div class="kb-topic-nav__head">
-        <strong>主题分类导航</strong>
-        <span>点击主题快速筛选，再次点击取消</span>
+      <div class="kb-search__filters">
+        <select v-model="departmentId" class="select" aria-label="责任部门">
+          <option value="">全部部门</option>
+          <option v-for="item in departmentOptions" :key="item.id" :value="item.id">
+            {{ item.name }}
+          </option>
+        </select>
+        <select v-model="topicId" class="select" aria-label="咨询主题">
+          <option value="">全部主题</option>
+          <option v-for="topic in topicOptions" :key="topic.id" :value="topic.id">
+            {{ topic.name }}
+          </option>
+        </select>
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm kb-search__apply"
+          :disabled="!hasFilters"
+          @click="resetFilters"
+        >
+          清除
+        </button>
       </div>
-      <div v-if="topicOptionsState === 'loading'" class="kb-topic-nav__loading">正在加载主题选项…</div>
+      <div v-if="topicOptionsState === 'loading'" class="kb-topic-nav__loading">
+        正在加载主题选项…
+      </div>
       <div v-else-if="topicOptions.length" class="kb-topic-nav__chips">
         <button
           type="button"
@@ -463,11 +452,18 @@ void loadTopics()
 
     <div class="kb-toolbar">
       <div>
-        <strong>{{ searchActive ? '全文检索结果' : hasFilters ? '分类筛选结果' : '已发布文档' }}</strong>
+        <strong>{{
+          searchActive ? '全文检索结果' : hasFilters ? '分类筛选结果' : '已发布文档'
+        }}</strong>
         <span
-          v-if="searchActive ? !searchState.loading && !searchState.error : !listState.loading && !listState.error && !listState.notImplemented"
+          v-if="
+            searchActive
+              ? !searchState.loading && !searchState.error
+              : !listState.loading && !listState.error && !listState.notImplemented
+          "
           class="kb-toolbar__count"
-        >共 {{ total }} {{ searchActive ? '条' : '份' }}</span>
+          >共 {{ total }} {{ searchActive ? '条' : '份' }}</span
+        >
         <span v-if="searchActive" class="kb-toolbar__filters">关键词“{{ searchQuery }}”</span>
         <span v-if="hasFilters" class="kb-toolbar__filters">
           <template v-if="departmentId">{{ departmentLabel }}</template>
@@ -487,20 +483,39 @@ void loadTopics()
       </div>
     </div>
 
-    <ApiState v-if="!searchActive" :state="listState" :api-ids="['API-027']" :hint="'部门/主题浏览接口（API-027）尚未接入，真实文档列表暂不可用。'" @retry="reloadList">
+    <ApiState
+      v-if="!searchActive"
+      :state="listState"
+      :api-ids="['API-027']"
+      :hint="'部门/主题浏览接口（API-027）尚未接入，真实文档列表暂不可用。'"
+      @retry="reloadList"
+    >
       <div v-if="documents.length" class="kb-grid">
-        <article v-for="(document, index) in documents" :key="document.cardKey" class="kb-card" @click="router.push(`/kb/${document.id}`)">
+        <article
+          v-for="(document, index) in documents"
+          :key="document.cardKey"
+          class="kb-card"
+          @click="router.push(`/kb/${document.id}`)"
+        >
           <div class="kb-card__stripe" :class="`kb-card__stripe--${index % 4}`"></div>
           <div class="kb-card__body">
             <div class="kb-card__meta">
-              <StatusChip v-if="document.topicName" :label="document.topicName" tone="neutral" :dot="false" />
+              <StatusChip
+                v-if="document.topicName"
+                :label="document.topicName"
+                tone="neutral"
+                :dot="false"
+              />
               <span v-if="document.deptName">{{ document.deptName }}</span>
             </div>
             <p v-if="document.chapterTitle" class="kb-card__chapter">{{ document.chapterTitle }}</p>
             <h3>{{ document.title }}</h3>
             <p v-if="document.summary" class="kb-card__summary">{{ document.summary }}</p>
             <dl v-if="document.versionLabel" class="kb-card__facts">
-              <div><dt>当前版本</dt><dd>{{ document.versionLabel }}</dd></div>
+              <div>
+                <dt>当前版本</dt>
+                <dd>{{ document.versionLabel }}</dd>
+              </div>
             </dl>
             <div class="kb-card__foot">
               <FavoriteButton target-type="document" :target-id="document.id" />
@@ -515,16 +530,34 @@ void loadTopics()
       <div v-else class="panel empty-block kb-empty">
         <AppIcon name="book" :size="32" class="empty-block__icon" />
         <h3>{{ hasFilters ? '没有找到匹配的文档' : '知识库里暂无已发布文档' }}</h3>
-        <p>{{ hasFilters ? '换个部门或主题，或者清除筛选条件后再试。' : '当管理员完成文档解析、审核与发布后，它会出现在这里。' }}</p>
-        <button v-if="hasFilters" type="button" class="btn btn-soft btn-sm" @click="resetFilters">重置筛选条件</button>
+        <p>
+          {{
+            hasFilters
+              ? '换个部门或主题，或者清除筛选条件后再试。'
+              : '当管理员完成文档解析、审核与发布后，它会出现在这里。'
+          }}
+        </p>
+        <button v-if="hasFilters" type="button" class="btn btn-soft btn-sm" @click="resetFilters">
+          重置筛选条件
+        </button>
       </div>
 
       <nav v-if="totalPages > 1" class="kb-pagination" aria-label="知识库分页">
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="currentPage === 1" @click="goPage(currentPage - 1)">
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          :disabled="currentPage === 1"
+          @click="goPage(currentPage - 1)"
+        >
           <AppIcon name="chevron-left" :size="15" /> 上一页
         </button>
         <span>第 {{ currentPage }} / {{ totalPages }} 页</span>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="currentPage === totalPages" @click="goPage(currentPage + 1)">
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          :disabled="currentPage === totalPages"
+          @click="goPage(currentPage + 1)"
+        >
           下一页 <AppIcon name="chevron-right" :size="15" />
         </button>
       </nav>
@@ -546,9 +579,11 @@ void loadTopics()
           <div class="kb-result__meta">
             <StatusChip :label="item.section" tone="neutral" :dot="false" />
             <span v-if="item.pageStart !== null" class="kb-result__page">
-              第 {{ item.pageStart }}<template
-                v-if="item.pageEnd !== null && item.pageEnd !== item.pageStart"
-              >–{{ item.pageEnd }}</template> 页
+              第 {{ item.pageStart
+              }}<template v-if="item.pageEnd !== null && item.pageEnd !== item.pageStart"
+                >–{{ item.pageEnd }}</template
+              >
+              页
             </span>
           </div>
           <h3>{{ item.title }}</h3>
@@ -573,15 +608,27 @@ void loadTopics()
         <p>可以换个关键词或放宽部门、主题筛选，也可以直接去智能咨询提问。</p>
         <div class="kb-search-empty__actions">
           <button type="button" class="btn btn-soft btn-sm" @click="clearSearch">清空关键词</button>
-          <button type="button" class="btn btn-primary btn-sm" @click="askFromSearch">去智能咨询</button>
+          <button type="button" class="btn btn-primary btn-sm" @click="askFromSearch">
+            去智能咨询
+          </button>
         </div>
       </div>
       <nav v-if="totalPages > 1" class="kb-pagination" aria-label="全文检索分页">
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="currentPage === 1" @click="goPage(currentPage - 1)">
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          :disabled="currentPage === 1"
+          @click="goPage(currentPage - 1)"
+        >
           <AppIcon name="chevron-left" :size="15" /> 上一页
         </button>
         <span>第 {{ currentPage }} / {{ totalPages }} 页</span>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="currentPage === totalPages" @click="goPage(currentPage + 1)">
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          :disabled="currentPage === totalPages"
+          @click="goPage(currentPage + 1)"
+        >
           下一页 <AppIcon name="chevron-right" :size="15" />
         </button>
       </nav>
