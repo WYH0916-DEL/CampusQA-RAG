@@ -215,7 +215,7 @@ async def _put(
 async def test_pg_01_seed_dictionary_defaults_and_runtime_get(rag_pg: dict[str, Any]) -> None:
     owner: asyncpg.Connection = rag_pg["owner"]
     version = await owner.fetchval("SELECT version_num FROM public.alembic_version")
-    assert version == "0011_rag_configs"
+    assert version == "0012_experiment_tables"
     keys = await owner.fetch("SELECT config_key FROM public.rag_config_values ORDER BY sort_order")
     assert [r["config_key"] for r in keys] == list(RAG_CONFIG_KEYS)
 

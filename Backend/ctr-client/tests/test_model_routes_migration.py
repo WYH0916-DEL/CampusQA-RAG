@@ -38,6 +38,8 @@ _GAP_TABLES = ["knowledge_gaps", "gap_occurrences"]
 _STANDARD_QUESTION_TABLES = ["standard_questions"]
 _NOTIFICATION_TABLES = ["notifications"]
 _RAG_CONFIG_TABLES = ["rag_config_versions", "rag_config_values"]
+_EXPERIMENT_REVISION = "0012_experiment_tables"
+_EXPERIMENT_TABLES = ["experiment_runs", "experiment_items", "experiment_ratings"]
 _ROUTE_TABLE = "model_routes"
 _INSERT_ROUTE = (
     "INSERT INTO public.model_routes "
@@ -350,8 +352,9 @@ async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> N
             *_STANDARD_QUESTION_TABLES,
             *_NOTIFICATION_TABLES,
             *_RAG_CONFIG_TABLES,
+            *_EXPERIMENT_TABLES,
         ]
-        await _assert_schema(owner, _RAG_CONFIG_REVISION, all_tables)
+        await _assert_schema(owner, _EXPERIMENT_REVISION, all_tables)
         await _assert_operation_record_grants(owner, runtime)
         citation_fk = await owner.fetchrow(
             """
@@ -450,7 +453,7 @@ async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> N
         await asyncio.to_thread(run_alembic, migration_url, "downgrade", "base")
         await _assert_schema(owner, None, [])
         await asyncio.to_thread(run_alembic, migration_url, "upgrade", "head")
-        await _assert_schema(owner, _RAG_CONFIG_REVISION, all_tables)
+        await _assert_schema(owner, _EXPERIMENT_REVISION, all_tables)
         await _assert_a08_objects(owner)
         await _assert_runtime_route_grants(runtime)
         await owner.execute("DELETE FROM public.model_routes WHERE name = 'runtime-role-check'")
