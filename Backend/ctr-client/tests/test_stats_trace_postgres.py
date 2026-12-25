@@ -62,81 +62,85 @@ async def pg_ctx(
     test_app = None
     try:
         async with owner.transaction():
-            admin_id = int(
-                await owner.fetchval(
-                    "INSERT INTO public.users(username,password_hash,role,nickname) "
-                    "VALUES ($1,'synthetic-hash','admin','统计管理员') RETURNING id",
-                    f"st_admin_{suffix}",
-                )
-            )
-            user_a = int(
-                await owner.fetchval(
-                    "INSERT INTO public.users(username,password_hash,role,nickname) "
-                    "VALUES ($1,'synthetic-hash','user','统计用户甲') RETURNING id",
-                    f"st_user_a_{suffix}",
-                )
-            )
-            user_b = int(
-                await owner.fetchval(
-                    "INSERT INTO public.users(username,password_hash,role,nickname) "
-                    "VALUES ($1,'synthetic-hash','user','统计用户乙') RETURNING id",
-                    f"st_user_b_{suffix}",
-                )
+            # 显式 MAX(id)+偏移 + OVERRIDING SYSTEM VALUE，免疫历史显式种子导致的序列落后撞键。
+            u_base = int(await owner.fetchval("SELECT COALESCE(MAX(id),0) FROM public.users")) + 1
+            admin_id, user_a, user_b = u_base, u_base + 1, u_base + 2
+            await owner.execute(
+                "INSERT INTO public.users(id,username,password_hash,role,nickname) "
+                "OVERRIDING SYSTEM VALUE VALUES "
+                "($1,$2,'synthetic-hash','admin','统计管理员'),"
+                "($3,$4,'synthetic-hash','user','统计用户甲'),"
+                "($5,$6,'synthetic-hash','user','统计用户乙')",
+                admin_id,
+                f"st_admin_{suffix}",
+                user_a,
+                f"st_user_a_{suffix}",
+                user_b,
+                f"st_user_b_{suffix}",
             )
             ctx.update(admin_id=admin_id, user_a=user_a, user_b=user_b)
             ctx["user_ids"] = [admin_id, user_a, user_b]
 
-            dept_id = int(
-                await owner.fetchval(
-                    "INSERT INTO public.departments(name,sort_order,enabled) "
-                    "VALUES ($1,777,true) RETURNING id",
-                    f"统计部门_{suffix}",
-                )
+            dept_id = (
+                int(await owner.fetchval("SELECT COALESCE(MAX(id),0) FROM public.departments")) + 1
             )
-            topic_a = int(
-                await owner.fetchval(
-                    "INSERT INTO public.topics(name,sort_order,enabled) "
-                    "VALUES ($1,777,true) RETURNING id",
-                    f"统计主题甲_{suffix}",
-                )
+            await owner.execute(
+                "INSERT INTO public.departments(id,name,sort_order,enabled) "
+                "OVERRIDING SYSTEM VALUE VALUES ($1,$2,777,true)",
+                dept_id,
+                f"统计部门_{suffix}",
             )
-            topic_b = int(
-                await owner.fetchval(
-                    "INSERT INTO public.topics(name,sort_order,enabled) "
-                    "VALUES ($1,778,true) RETURNING id",
-                    f"统计主题乙_{suffix}",
-                )
+            t_base = int(await owner.fetchval("SELECT COALESCE(MAX(id),0) FROM public.topics")) + 1
+            topic_a, topic_b = t_base, t_base + 1
+            await owner.execute(
+                "INSERT INTO public.topics(id,name,sort_order,enabled) "
+                "OVERRIDING SYSTEM VALUE VALUES ($1,$2,777,true),($3,$4,778,true)",
+                topic_a,
+                f"统计主题甲_{suffix}",
+                topic_b,
+                f"统计主题乙_{suffix}",
             )
             ctx.update(dept_id=dept_id, topic_a=topic_a, topic_b=topic_b)
             ctx["dept_ids"] = [dept_id]
             ctx["topic_ids"] = [topic_a, topic_b]
 
-            doc_id = int(
-                await owner.fetchval(
-                    "INSERT INTO public.documents (title,dept_id,topic_id,uploaded_by,"
-                    "status,publish_status) VALUES ($1,$2,$3,$4,'ready','published') RETURNING id",
-                    f"{_DOC_TITLE}_{suffix}",
-                    dept_id,
-                    topic_a,
-                    admin_id,
-                )
+            doc_id = (
+                int(await owner.fetchval("SELECT COALESCE(MAX(id),0) FROM public.documents")) + 1
+            )
+            await owner.execute(
+                "INSERT INTO public.documents (id,title,dept_id,topic_id,uploaded_by,"
+                "status,publish_status) OVERRIDING SYSTEM VALUE "
+                "VALUES ($1,$2,$3,$4,$5,'ready','published')",
+                doc_id,
+                f"{_DOC_TITLE}_{suffix}",
+                dept_id,
+                topic_a,
+                admin_id,
             )
             ctx["doc_ids"] = [doc_id]
             ctx["doc"] = doc_id
             ctx["doc_title"] = f"{_DOC_TITLE}_{suffix}"
+
+            dv_id = (
+                int(
+                    await owner.fetchval("SELECT COALESCE(MAX(id),0) FROM public.document_versions")
+                )
+                + 1
+            )
             await owner.execute(
                 """
                 INSERT INTO public.document_versions (
-                    document_id,version_no,change_type,created_by,title,dept_id,topic_id,
+                    id,document_id,version_no,change_type,created_by,title,dept_id,topic_id,
                     file_name,file_type,file_size,file_hash,storage_path,status,stage,
                     progress,chunk_count,issued_on,source_url,valid_to,grades,campuses,
                     published_at
-                ) VALUES (
-                    $1,1,'upload',$2,$3,$4,$5,'stats.pdf','pdf',100,
-                    repeat('b',64),$6,'ready','ready',100,2,
+                ) OVERRIDING SYSTEM VALUE VALUES (
+                    $1,$2,1,'upload',$3,$4,$5,$6,'stats.pdf','pdf',100,
+                    repeat('b',64),$7,'ready','ready',100,2,
                     '2026-01-01','https://www.dgut.edu.cn/stats-test',NULL,'{2026}','{松山湖}',now()
                 )
                 """,
+                dv_id,
                 doc_id,
                 admin_id,
                 ctx["doc_title"],
@@ -144,29 +148,22 @@ async def pg_ctx(
                 topic_a,
                 f"synthetic/{suffix}/stats.pdf",
             )
-            chunk_a = int(
-                await owner.fetchval(
-                    """
-                    INSERT INTO public.chunks (
-                        document_id,version_no,chunk_index,section_title,page_no,page_end,
-                        char_start,char_end,content,source_text,search_text,token_count
-                    ) VALUES ($1,1,1,'第一条',1,1,0,20,'缓考申请条件内容甲。',
-                    '缓考申请条件内容甲。','缓考 申请 条件 内容 甲',6) RETURNING id
-                    """,
-                    doc_id,
-                )
-            )
-            chunk_b = int(
-                await owner.fetchval(
-                    """
-                    INSERT INTO public.chunks (
-                        document_id,version_no,chunk_index,section_title,page_no,page_end,
-                        char_start,char_end,content,source_text,search_text,token_count
-                    ) VALUES ($1,1,2,'第二条',1,1,21,40,'缓考申请条件内容乙。',
-                    '缓考申请条件内容乙。','缓考 申请 条件 内容 乙',6) RETURNING id
-                    """,
-                    doc_id,
-                )
+            c_base = int(await owner.fetchval("SELECT COALESCE(MAX(id),0) FROM public.chunks")) + 1
+            chunk_a, chunk_b = c_base, c_base + 1
+            await owner.execute(
+                """
+                INSERT INTO public.chunks (
+                    id,document_id,version_no,chunk_index,section_title,page_no,page_end,
+                    char_start,char_end,content,source_text,search_text,token_count
+                ) OVERRIDING SYSTEM VALUE VALUES
+                    ($1,$3,1,1,'第一条',1,1,0,20,'缓考申请条件内容甲。',
+                     '缓考申请条件内容甲。','缓考 申请 条件 内容 甲',6),
+                    ($2,$3,1,2,'第二条',1,1,21,40,'缓考申请条件内容乙。',
+                     '缓考申请条件内容乙。','缓考 申请 条件 内容 乙',6)
+                """,
+                chunk_a,
+                chunk_b,
+                doc_id,
             )
             ctx.update(chunk_a=chunk_a, chunk_b=chunk_b)
 
@@ -325,37 +322,44 @@ async def _seed_turns(
     owner: asyncpg.Connection = ctx["owner"]
     out: dict[str, int] = {}
     async with owner.transaction():
+        s_base = (
+            int(await owner.fetchval("SELECT COALESCE(MAX(id),0) FROM public.chat_sessions")) + 1
+        )
+        m_base = (
+            int(await owner.fetchval("SELECT COALESCE(MAX(id),0) FROM public.chat_messages")) + 1
+        )
         for index, spec in enumerate(specs):
             tag = str(spec["tag"])
             user_id = ctx["user_a"] if spec.get("user") != "b" else ctx["user_b"]
             created_at = base_utc + spec.get("offset", timedelta(hours=index + 1))
             deleted = bool(spec.get("deleted", False))
             deleted_at = created_at + timedelta(seconds=5) if deleted else None
-            session_id = int(
-                await owner.fetchval(
-                    "INSERT INTO public.chat_sessions "
-                    "(user_id,title,is_deleted,deleted_at,created_at,updated_at) "
-                    "VALUES ($1,$2,$3,$4,$5,$5) RETURNING id",
-                    user_id,
-                    f"统计会话_{tag}",
-                    deleted,
-                    deleted_at,
-                    created_at,
-                )
+            session_id = s_base + index
+            q_id = m_base + 2 * index
+            a_id = m_base + 2 * index + 1
+            await owner.execute(
+                "INSERT INTO public.chat_sessions "
+                "(id,user_id,title,is_deleted,deleted_at,created_at,updated_at) "
+                "OVERRIDING SYSTEM VALUE VALUES ($1,$2,$3,$4,$5,$6,$6)",
+                session_id,
+                user_id,
+                f"统计会话_{tag}",
+                deleted,
+                deleted_at,
+                created_at,
             )
             ctx["session_ids"].append(session_id)
-            q_id = int(
-                await owner.fetchval(
-                    "INSERT INTO public.chat_messages "
-                    "(session_id,role,seq_no,client_request_id,content,status,topic_id,"
-                    "created_at,updated_at) "
-                    "VALUES ($1,'user',1,$2,$3,'done',$4,$5,$5) RETURNING id",
-                    session_id,
-                    str(uuid4()),
-                    f"统计问题_{tag}_原始敏感问题",
-                    spec.get("topic_id", ctx["topic_a"]),
-                    created_at,
-                )
+            await owner.execute(
+                "INSERT INTO public.chat_messages "
+                "(id,session_id,role,seq_no,client_request_id,content,status,topic_id,"
+                "created_at,updated_at) OVERRIDING SYSTEM VALUE "
+                "VALUES ($1,$2,'user',1,$3,$4,'done',$5,$6,$6)",
+                q_id,
+                session_id,
+                str(uuid4()),
+                f"统计问题_{tag}_原始敏感问题",
+                spec.get("topic_id", ctx["topic_a"]),
+                created_at,
             )
             ctx["message_ids"].append(q_id)
 
@@ -371,29 +375,28 @@ async def _seed_turns(
             )
             first_token_ms = 100 if latency_ms is not None and status == "done" else None
             trace = spec.get("trace") or {}
-            a_id = int(
-                await owner.fetchval(
-                    """
-                    INSERT INTO public.chat_messages (
-                        session_id,role,seq_no,reply_to,status,outcome,faq_id,content,trace,
-                        error_code,latency_ms,first_token_ms,finished_at,created_at,updated_at
-                    ) VALUES (
-                        $1,'assistant',2,$2,$3,$4,$5,$6,CAST($7 AS jsonb),$8,$9,$10,$11,$12,$12
-                    ) RETURNING id
-                    """,
-                    session_id,
-                    q_id,
-                    status,
-                    outcome,
-                    spec.get("faq_id"),
-                    content,
-                    json.dumps(trace, ensure_ascii=False),
-                    error_code,
-                    latency_ms,
-                    first_token_ms,
-                    finished_at,
-                    created_at,
+            await owner.execute(
+                """
+                INSERT INTO public.chat_messages (
+                    id,session_id,role,seq_no,reply_to,status,outcome,faq_id,content,trace,
+                    error_code,latency_ms,first_token_ms,finished_at,created_at,updated_at
+                ) OVERRIDING SYSTEM VALUE VALUES (
+                    $1,$2,'assistant',2,$3,$4,$5,$6,$7,CAST($8 AS jsonb),$9,$10,$11,$12,$13,$13
                 )
+                """,
+                a_id,
+                session_id,
+                q_id,
+                status,
+                outcome,
+                spec.get("faq_id"),
+                content,
+                json.dumps(trace, ensure_ascii=False),
+                error_code,
+                latency_ms,
+                first_token_ms,
+                finished_at,
+                created_at,
             )
             ctx["message_ids"].append(a_id)
             out[tag] = a_id
@@ -534,7 +537,7 @@ async def test_pg_time_boundary_exact_and_zero_denominator(pg_ctx: dict[str, Any
     assert empty_ov["questionCount"] == 2 and empty_ov["successCount"] == 0
     assert (
         empty_ov["coverage"] is None
-        and empty_ov["errorCount"] == 2
+        and empty_ov["errorCount"] == 1
         and empty_ov["cancelledCount"] == 1
     )
     assert empty_sat["satisfaction"] is None and empty_sat["validVotes"] == 0

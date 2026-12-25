@@ -150,10 +150,11 @@ def test_time_window_datetime_timezone_and_boundaries() -> None:
     assert window.from_ts == datetime(2026, 12, 19, 0, 0, tzinfo=UTC)
     assert window.to_ts == datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
 
-    exact = resolve_time_window("2026-01-01T00:00:00Z", "2026-12-31T00:00:00Z")
-    assert exact.to_ts - exact.from_ts == timedelta(days=364)
+    # 跨度上限 366 天为闭区间（含恰好 366 天），367 天才拒绝。
+    exact_366 = resolve_time_window("2026-01-01T00:00:00Z", "2027-01-02T00:00:00Z")
+    assert exact_366.to_ts - exact_366.from_ts == timedelta(days=366)
     with pytest.raises(AppError) as exc_info:
-        resolve_time_window("2026-01-01T00:00:00Z", "2027-01-02T00:00:00Z")
+        resolve_time_window("2026-01-01T00:00:00Z", "2027-01-03T00:00:00Z")
     assert exc_info.value.status_code == 422
 
 

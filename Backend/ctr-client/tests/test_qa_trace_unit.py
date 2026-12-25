@@ -338,7 +338,8 @@ def test_security_whitelist_never_leaks_prompt_cot_or_secrets() -> None:
     row = _row(
         trace,
         frame_effective_json=json.dumps(
-            {"userIdentity": "PRIVATE_ID_CANARY_005", "campus": "松山湖"}
+            {"userIdentity": "PRIVATE_ID_CANARY_005", "asOf": "2026-12-20", "campus": "松山湖"},
+            ensure_ascii=False,
         ),
     )
     out = build_trace_response(row, [_cit(1, 1, 101)])

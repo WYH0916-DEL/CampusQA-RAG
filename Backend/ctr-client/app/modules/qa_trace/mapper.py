@@ -474,6 +474,16 @@ def _build_stages(
                 stage="rerank", status="skipped", ms=None, degraded=False, reason="turn_cancelled"
             )
         )
+    elif skipped_by_config:
+        stages.append(
+            TraceStageOut(
+                stage="rerank",
+                status="skipped",
+                ms=None,
+                degraded=False,
+                reason="rerank_disabled_by_config",
+            )
+        )
     elif retrieval is not None:
         if outcome == "clarify":
             stages.append(
@@ -495,16 +505,7 @@ def _build_stages(
                     reason="no_fused_candidates",
                 )
             )
-        elif skipped_by_config:
-            stages.append(
-                TraceStageOut(
-                    stage="rerank",
-                    status="skipped",
-                    ms=None,
-                    degraded=False,
-                    reason="rerank_disabled_by_config",
-                )
-            )
+
         else:
             stages.append(
                 TraceStageOut(
@@ -747,7 +748,7 @@ def _build_candidates_and_citations(
                     chunkId=str(cid),
                     documentId=str(rows[0]["document_id"]),
                     docTitle=str(rows[0]["doc_title"])[:200],
-                    rerankScore=_safe_float(rows[0].get("score")),
+                    rerankScore=None if skipped_by_config else _safe_float(rows[0].get("score")),
                     kept=True,
                     cited=True,
                     citationIds=matched_ids,
