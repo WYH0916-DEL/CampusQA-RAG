@@ -75,7 +75,13 @@ function makeSseStream(): { response: Response; handle: StreamHandle } {
     },
     { once: true },
   )
-  return { response: new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }), handle }
+  return {
+    response: new Response(stream, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    }),
+    handle,
+  }
 }
 
 let currentFetchSignal: AbortSignal | null = null
@@ -115,18 +121,24 @@ function mountChat(overrides: {
   const h: Harness = { askBodies: [], cancelBodies: [], keyQueries: 0, streams: [] }
 
   const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost')
+    const url = new URL(
+      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+      'http://localhost',
+    )
     const method = (init?.method ?? 'GET').toUpperCase()
 
     if (method === 'POST' && url.pathname === '/api/v1/chat/sessions') {
-      return Response.json({
-        id: '101',
-        title: '蓝桥奖怎么申请',
-        isPinned: false,
-        revision: 1,
-        createdAt: '2026-12-24T10:00:00+08:00',
-        updatedAt: '2026-12-24T10:00:00+08:00',
-      }, { status: 201 })
+      return Response.json(
+        {
+          id: '101',
+          title: '蓝桥奖怎么申请',
+          isPinned: false,
+          revision: 1,
+          createdAt: '2026-12-24T10:00:00+08:00',
+          updatedAt: '2026-12-24T10:00:00+08:00',
+        },
+        { status: 201 },
+      )
     }
     if (method === 'POST' && url.pathname === '/api/v1/chat/sessions/101/messages') {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
@@ -152,7 +164,12 @@ function mountChat(overrides: {
         const payload = overrides.onKeyHistory ? overrides.onKeyHistory(crid) : { items: [] }
         return Response.json(payload)
       }
-      return Response.json({ items: overrides.initialItems ?? [], page: 1, pageSize: 20, total: (overrides.initialItems ?? []).length })
+      return Response.json({
+        items: overrides.initialItems ?? [],
+        page: 1,
+        pageSize: 20,
+        total: (overrides.initialItems ?? []).length,
+      })
     }
     return Response.json({ items: [] })
   })
@@ -181,16 +198,27 @@ let prevScrollTo: unknown
 beforeEach(() => {
   hadScrollTo = 'scrollTo' in Element.prototype
   prevScrollTo = (Element.prototype as unknown as Record<string, unknown>).scrollTo
-  Object.defineProperty(Element.prototype, 'scrollTo', { configurable: true, writable: true, value: vi.fn() })
+  Object.defineProperty(Element.prototype, 'scrollTo', {
+    configurable: true,
+    writable: true,
+    value: vi.fn(),
+  })
   localStorage.clear()
   localStorage.setItem('campusqa.accessToken', 'test-token')
-  localStorage.setItem('campusqa.user', JSON.stringify({ id: '1', username: 'student1', role: 'user', nickname: '学生' }))
+  localStorage.setItem(
+    'campusqa.user',
+    JSON.stringify({ id: '1', username: 'student1', role: 'user', nickname: '学生' }),
+  )
   setActiveToken('test-token')
 })
 
 afterEach(() => {
   if (hadScrollTo) {
-    Object.defineProperty(Element.prototype, 'scrollTo', { configurable: true, writable: true, value: prevScrollTo })
+    Object.defineProperty(Element.prototype, 'scrollTo', {
+      configurable: true,
+      writable: true,
+      value: prevScrollTo,
+    })
   } else {
     delete (Element.prototype as unknown as Record<string, unknown>).scrollTo
   }
@@ -272,7 +300,16 @@ describe('ChatView 取消与断流恢复联调', () => {
             status: 'done',
             content: '服务端已完整生成的答案[1]',
             outcome: 'answered',
-            citations: [{ rank: 1, citationId: 'c-1', documentId: '7', chunkId: '9', versionNo: 1, docTitle: '办法' }],
+            citations: [
+              {
+                rank: 1,
+                citationId: 'c-1',
+                documentId: '7',
+                chunkId: '9',
+                versionNo: 1,
+                docTitle: '办法',
+              },
+            ],
           }),
         ].map((it) => ({ ...it, clientRequestId: crid })),
       }),
@@ -400,7 +437,9 @@ describe('ChatView 取消与断流恢复联调', () => {
       expect(h.askBodies).toHaveLength(1)
 
       manualRefreshDone = true
-      const refreshBtn = wrapper.findAll('button.text-button').find((b) => b.text() === '立即刷新状态')
+      const refreshBtn = wrapper
+        .findAll('button.text-button')
+        .find((b) => b.text() === '立即刷新状态')
       expect(refreshBtn).toBeDefined()
       await refreshBtn!.trigger('click')
       await new Promise((r) => setTimeout(r, 50))
@@ -429,7 +468,12 @@ describe('ChatView 取消与断流恢复联调', () => {
       onKeyHistory: (crid) => ({
         items: [
           serverMsg({ id: '909', role: 'user', status: 'done', content: '蓝桥奖怎么申请' }),
-          serverMsg({ id: '910', status: 'done', content: '原轮已生成的完整答案', outcome: 'answered' }),
+          serverMsg({
+            id: '910',
+            status: 'done',
+            content: '原轮已生成的完整答案',
+            outcome: 'answered',
+          }),
         ].map((it) => ({ ...it, clientRequestId: crid })),
       }),
     })
@@ -443,6 +487,29 @@ describe('ChatView 取消与断流恢复联调', () => {
       expect(wrapper.text()).toContain('原轮已生成的完整答案')
       expect(wrapper.text()).not.toContain('发送提问')
       expect(wrapper.find('.message-actions').exists()).toBe(true)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test('点击助手头像打开过程与证据抽屉，Escape 可关闭', async () => {
+    const { wrapper } = mountChat({
+      initialItems: [
+        serverMsg({ id: '900', role: 'user', status: 'done', content: '蓝桥奖怎么申请' }),
+        serverMsg({ id: '901', status: 'done', content: '回答内容', outcome: 'answered' }),
+      ],
+    })
+    try {
+      for (let index = 0; index < 5; index += 1) await flushPromises()
+      expect(wrapper.find('.chat-aside.is-open').exists()).toBe(false)
+
+      await wrapper.get('button.assistant-mark').trigger('click')
+      expect(wrapper.find('.chat-aside.is-open').exists()).toBe(true)
+      expect(wrapper.find('.message-row.is-focused').exists()).toBe(true)
+
+      globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await flushPromises()
+      expect(wrapper.find('.chat-aside.is-open').exists()).toBe(false)
     } finally {
       wrapper.unmount()
     }

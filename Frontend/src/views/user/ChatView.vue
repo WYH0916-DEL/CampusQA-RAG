@@ -333,6 +333,10 @@ function openAsideFor(messageId: string): void {
   asideOpen.value = true
 }
 
+function handleKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && asideOpen.value) asideOpen.value = false
+}
+
 function pause(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
@@ -949,6 +953,7 @@ async function loadDiscovery(): Promise<void> {
 
 onMounted(() => {
   void loadDiscovery()
+  globalThis.addEventListener('keydown', handleKeydown)
   if (routeSessionId.value && auth.isPreview) {
     session.value = previewSessions.value.find((item) => item.id === routeSessionId.value) ?? null
   }
@@ -963,6 +968,7 @@ onBeforeUnmount(() => {
   streamSequence += 1
   streamController?.abort()
   resetRecoveryScope()
+  globalThis.removeEventListener('keydown', handleKeydown)
 })
 </script>
 
@@ -1094,7 +1100,7 @@ onBeforeUnmount(() => {
                   class="assistant-mark"
                   aria-label="定位到这一轮回答"
                   title="查看本轮检索与证据"
-                  @click="focusedMessageId = message.id"
+                  @click="openAsideFor(message.id)"
                 >
                   <BrandMark :compact="true" />
                 </button>
