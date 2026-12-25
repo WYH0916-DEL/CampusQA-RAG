@@ -54,6 +54,14 @@ def webp_bytes() -> bytes:
     return make_image("WEBP", color=(40, 180, 100))
 
 
+def avatar_name(uid: int, data: bytes, ext: str) -> str:
+    return f"{uid}-{sha256(data).hexdigest()[:12]}.{ext}"
+
+
+def avatar_url(uid: int, data: bytes, ext: str) -> str:
+    return f"/api/v1/media/avatars/{avatar_name(uid, data, ext)}"
+
+
 class FakeProfileRepository:
     def __init__(self, records: dict[int, ProfileRecord]) -> None:
         self.records = records
@@ -220,7 +228,7 @@ def test_avatar_accepts_three_formats_by_magic_not_filename_or_mime(
         headers=h,
     )
     assert resp.status_code == 200, resp.text
-    expected_url = f"/api/v1/media/avatars/{USER_A_ID}.{ext}"
+    expected_url = avatar_url(USER_A_ID, maker(), ext)
     assert resp.json() == {"avatarUrl": expected_url}
 
     # 鉴权读取媒体成功
@@ -246,7 +254,8 @@ def test_avatar_rejects_oversize_bad_magic_and_corrupted_decode_without_touching
         headers={**h, "Idempotency-Key": str(uuid4())},
     )
     assert r1.status_code == 200
-    original_disk = (avatar_dir / f"{USER_A_ID}.png").read_bytes()
+    old_name = r1.json()["avatarUrl"].rsplit("/", 1)[-1]
+    original_disk = (avatar_dir / old_name).read_bytes()
 
     bad_cases = [
         (b"x" * (2 * 1024 * 1024 + 1), 413, "TOO_LARGE"),
@@ -270,9 +279,9 @@ def test_avatar_rejects_oversize_bad_magic_and_corrupted_decode_without_touching
         assert resp.status_code == expected_status, (expected_status, resp.text)
         assert resp.json()["code"] == expected_code
         # 旧文件未被覆盖
-        assert (avatar_dir / f"{USER_A_ID}.png").read_bytes() == original_disk
-        # 临时目录无 .tmp/.backup 残留
-        leftovers = [p.name for p in avatar_dir.iterdir() if p.suffix != ".png"]
+        assert (avatar_dir / old_name).read_bytes() == original_disk
+        # 目录无多余文件或 .tmp/.backup 残留
+        leftovers = [p.name for p in avatar_dir.iterdir() if p.name != old_name]
         assert leftovers == []
 
 
@@ -287,10 +296,8 @@ def test_avatar_idempotent_replay_does_not_rewrite_file_and_conflict_keeps_old(
     r1 = client.post(
         "/api/v1/profile/avatar", files={"file": ("a.webp", data, "image/webp")}, headers=h
     )
-    assert r1.status_code == 200 and r1.json() == {
-        "avatarUrl": f"/api/v1/media/avatars/{USER_A_ID}.webp"
-    }
-    fpath = avatar_dir / f"{USER_A_ID}.webp"
+    assert r1.status_code == 200 and r1.json() == {"avatarUrl": avatar_url(USER_A_ID, data, "webp")}
+    fpath = avatar_dir / avatar_name(USER_A_ID, data, "webp")
     first_bytes = fpath.read_bytes()
     first_mtime = fpath.stat().st_mtime_ns
 
@@ -322,7 +329,8 @@ def test_avatar_db_failure_rolls_back_new_file_and_preserves_old(avatar_env: Any
         headers={**h, "Idempotency-Key": str(uuid4())},
     )
     assert r1.status_code == 200
-    old_bytes = (avatar_dir / f"{USER_A_ID}.png").read_bytes()
+    old_name = r1.json()["avatarUrl"].rsplit("/", 1)[-1]
+    old_bytes = (avatar_dir / old_name).read_bytes()
 
     # 模拟 DB 更新失败：应回 503，旧 .png 原封不动，新 .jpg 不留存。
     repo.fail_with_unavailable = True
@@ -332,8 +340,8 @@ def test_avatar_db_failure_rolls_back_new_file_and_preserves_old(avatar_env: Any
         headers={**h, "Idempotency-Key": str(uuid4())},
     )
     assert r2.status_code == 503 and r2.json()["code"] == "UNAVAILABLE"
-    assert (avatar_dir / f"{USER_A_ID}.png").read_bytes() == old_bytes
-    assert not (avatar_dir / f"{USER_A_ID}.jpg").exists()
+    assert (avatar_dir / old_name).read_bytes() == old_bytes
+    assert [p.name for p in avatar_dir.iterdir()] == [old_name]
     assert list(avatar_dir.glob("*.tmp")) == []
     assert list(avatar_dir.glob(".*.tmp")) == []
 
@@ -343,26 +351,28 @@ def test_avatar_extension_change_removes_old_format_and_media_auth_rules(avatar_
     ha = headers_by_uid[USER_A_ID]
     hb = headers_by_uid[USER_B_ID]
 
-    client.post(
+    r1 = client.post(
         "/api/v1/profile/avatar",
         files={"file": ("a.png", png_bytes(), "image/png")},
         headers={**ha, "Idempotency-Key": str(uuid4())},
     )
+    u1 = r1.json()["avatarUrl"]
     r2 = client.post(
         "/api/v1/profile/avatar",
         files={"file": ("b.jpg", jpeg_bytes(), "image/jpeg")},
         headers={**ha, "Idempotency-Key": str(uuid4())},
     )
     assert r2.status_code == 200
-    assert r2.json() == {"avatarUrl": f"/api/v1/media/avatars/{USER_A_ID}.jpg"}
-    assert not (avatar_dir / f"{USER_A_ID}.png").exists()
-    assert (avatar_dir / f"{USER_A_ID}.jpg").is_file()
+    u2 = avatar_url(USER_A_ID, jpeg_bytes(), "jpg")
+    assert r2.json() == {"avatarUrl": u2}
+    assert not (avatar_dir / u1.rsplit("/", 1)[-1]).exists()
+    assert (avatar_dir / u2.rsplit("/", 1)[-1]).is_file()
 
     # 旧扩展名 URL 404；未登录媒体读取 401；他人已登录可读取头像（鉴权读取口径）；
     # 非数字前缀或路径穿越文件名 404。
-    assert client.get(f"/api/v1/media/avatars/{USER_A_ID}.png", headers=ha).status_code == 404
-    assert client.get(f"/api/v1/media/avatars/{USER_A_ID}.jpg").status_code == 401
-    assert client.get(f"/api/v1/media/avatars/{USER_A_ID}.jpg", headers=hb).status_code == 200
+    assert client.get(u1, headers=ha).status_code == 404
+    assert client.get(u2).status_code == 401
+    assert client.get(u2, headers=hb).status_code == 200
     assert client.get("/api/v1/media/avatars/abc.jpg", headers=ha).status_code == 404
     assert client.get("/api/v1/media/avatars/..%2Fpyproject.toml", headers=ha).status_code == 404
     assert client.get(f"/api/v1/media/avatars/{USER_A_ID}.svg", headers=ha).status_code == 404
@@ -373,5 +383,107 @@ def test_profile_router_scope_and_openapi_no_501() -> None:
 
     assert "API-021" in PROFILE_ENDPOINT_IDS
     spec = create_app().openapi()
-    assert "501" not in spec["paths"]["/api/v1/profile/avatar"]["post"]["responses"]
+    post_spec = spec["paths"]["/api/v1/profile/avatar"]["post"]
+    assert "501" not in post_spec["responses"]
+    schema = post_spec["responses"]["200"]["content"]["application/json"]["schema"]
+    assert schema.get("$ref") == "#/components/schemas/AvatarOut"
+    assert "avatarUrl" in spec["components"]["schemas"]["AvatarOut"]["properties"]
     assert "/api/v1/media/avatars/{filename}" not in spec["paths"]
+
+
+def test_avatar_pixel_limit_rejects_before_full_load(
+    avatar_env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.modules.profile import avatar_storage
+
+    assert avatar_storage.AVATAR_MAX_PIXELS == 16_000_000
+    monkeypatch.setattr(avatar_storage, "AVATAR_MAX_PIXELS", 100)
+    client, _, avatar_dir, headers_by_uid = avatar_env
+    resp = client.post(
+        "/api/v1/profile/avatar",
+        files={"file": ("big-pixel.png", png_bytes(), "image/png")},
+        headers={**headers_by_uid[USER_A_ID], "Idempotency-Key": str(uuid4())},
+    )
+    assert resp.status_code == 415 and resp.json()["code"] == "UNSUPPORTED_TYPE"
+    assert "分辨率过大" in resp.json()["message"]
+    assert not avatar_dir.exists() or list(avatar_dir.iterdir()) == []
+
+
+def test_legacy_fixed_filename_readable_and_strict_filename_rejected(avatar_env: Any) -> None:
+    client, _, avatar_dir, headers_by_uid = avatar_env
+    avatar_dir.mkdir(parents=True, exist_ok=True)
+    legacy = f"{USER_A_ID}.png"
+    (avatar_dir / legacy).write_bytes(png_bytes())
+    ha = headers_by_uid[USER_A_ID]
+    assert client.get(f"/api/v1/media/avatars/{legacy}", headers=ha).status_code == 200
+    for bad in (
+        f"{USER_A_ID}-ABCDEF123456.png",
+        f"{USER_A_ID}-abc.png",
+        "0.png",
+        f"{USER_B_ID}0-{USER_A_ID}-abcdef123456.png",
+        f"{USER_A_ID}_abcdef123456.png",
+    ):
+        assert client.get(f"/api/v1/media/avatars/{bad}", headers=ha).status_code == 404
+
+
+def test_concurrent_uploads_interleaved_exit_never_delete_current_db_file(avatar_env: Any) -> None:
+    """精确复现复核指出的时序：A 写库提交 → B 提交并退出 → A 最后退出，DB 目标仍可读。"""
+
+    import asyncio
+
+    from app.modules.profile.service import ProfileService
+
+    client, repo, avatar_dir, _ = avatar_env
+    del client
+    service = ProfileService(repo)
+    a_db_written = asyncio.Event()
+    b_done = asyncio.Event()
+    release_a = asyncio.Event()
+    orig_update = repo.update_avatar
+
+    async def gated_update(*, user_id: int, avatar_url: str) -> Any:
+        rec = await orig_update(user_id=user_id, avatar_url=avatar_url)
+        if avatar_url.endswith(".png"):
+            a_db_written.set()
+            await asyncio.wait_for(release_a.wait(), timeout=5)
+        return rec
+
+    repo.update_avatar = gated_update  # type: ignore[method-assign]
+
+    async def run_both() -> None:
+        task_a = asyncio.create_task(
+            service.upload_avatar(
+                actor_id=USER_A_ID,
+                file_data=png_bytes(),
+                key=str(uuid4()),
+                request_path="/api/v1/profile/avatar",
+            )
+        )
+        await asyncio.wait_for(a_db_written.wait(), timeout=5)
+        task_b = asyncio.create_task(
+            service.upload_avatar(
+                actor_id=USER_A_ID,
+                file_data=webp_bytes(),
+                key=str(uuid4()),
+                request_path="/api/v1/profile/avatar",
+            )
+        )
+        await asyncio.wait_for(task_b, timeout=5)
+        b_done.set()
+        release_a.set()
+        await asyncio.wait_for(task_a, timeout=5)
+
+    try:
+        asyncio.run(run_both())
+    finally:
+        repo.update_avatar = orig_update  # type: ignore[method-assign]
+
+    assert b_done.is_set()
+    final_url = asyncio.run(service.get_profile(actor_id=USER_A_ID)).avatar_url
+    assert final_url == avatar_url(USER_A_ID, webp_bytes(), "webp")
+    final_name = final_url.rsplit("/", 1)[-1]
+    assert (avatar_dir / final_name).read_bytes() == webp_bytes()
+    # A 退出后非当前引用文件已被清理，目录只保留数据库当前文件且无临时文件残留
+    assert [p.name for p in avatar_dir.iterdir()] == [final_name]
+    data, mime = asyncio.run(service.read_avatar(filename=final_name))
+    assert data == webp_bytes() and mime == "image/webp"

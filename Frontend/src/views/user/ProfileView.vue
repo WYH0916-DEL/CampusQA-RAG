@@ -193,11 +193,15 @@ const avatarInitial = computed(() => (data.value?.nickname || '同').trim().slic
 const avatarImageSrc = ref<string | null>(null)
 let avatarLoadSeq = 0
 let avatarAttempt: { signature: string; key: string } | undefined
+let avatarInProgressCount = 0
+const AVATAR_IN_PROGRESS_LIMIT = 3
 
-function resolveAvatarFetchUrl(path: string): string {
-  if (path.startsWith('http://') || path.startsWith('https://')) return path
+/** 只允许同源 /api/ 相对路径，拒绝外部 http(s):// 或协议相对地址，防止 Bearer Token 外带。 */
+function resolveAvatarFetchUrl(path: string): string | null {
+  const trimmed = path.trim()
+  if (!trimmed.startsWith('/api/') || trimmed.startsWith('//') || trimmed.includes('\\')) return null
   const base = new URL(apiUrl('/'), window.location.origin)
-  return `${base.origin}${path.startsWith('/') ? path : `/${path}`}`
+  return `${base.origin}${trimmed}`
 }
 
 function arrayBufferToDataUrl(buffer: ArrayBuffer, mime: string): string {
@@ -215,9 +219,10 @@ async function loadAvatarImage(url: string | null): Promise<void> {
   avatarImageSrc.value = null
   if (!url || auth.isPreview) return
   const token = auth.token
-  if (!token) return
+  const fetchUrl = resolveAvatarFetchUrl(url)
+  if (!token || !fetchUrl) return
   try {
-    const response = await fetch(resolveAvatarFetchUrl(url), {
+    const response = await fetch(fetchUrl, {
       headers: { Authorization: `Bearer ${token}`, Accept: 'image/*' },
       signal: authenticatedSignal(),
     })
@@ -333,6 +338,7 @@ async function onAvatarChange(event: Event): Promise<void> {
   const signature = JSON.stringify([file.name, file.size, file.lastModified, file.type])
   if (avatarAttempt?.signature !== signature) {
     avatarAttempt = { signature, key: crypto.randomUUID() }
+    avatarInProgressCount = 0
   }
   const idempotencyKey = avatarAttempt.key
   try {
@@ -342,6 +348,7 @@ async function onAvatarChange(event: Event): Promise<void> {
       headers: { 'Idempotency-Key': idempotencyKey },
     })
     avatarAttempt = undefined
+    avatarInProgressCount = 0
     ElMessage.success('头像已更新')
     await reload()
     const uploadedUrl =
@@ -355,7 +362,32 @@ async function onAvatarChange(event: Event): Promise<void> {
   } catch (error) {
     // 网络/5xx/处理中重试复用同一幂等键；明确 4xx（413/415 等）后重置。
     if (!uploadMayHaveStarted(error)) avatarAttempt = undefined
-    notifyApiError(error, '上传头像')
+    if (!(error instanceof ApiError && error.code === 'IN_PROGRESS')) {
+      avatarInProgressCount = 0
+      notifyApiError(error, '上传头像')
+      return
+    }
+    avatarInProgressCount += 1
+    if (avatarInProgressCount < AVATAR_IN_PROGRESS_LIMIT) {
+      notifyApiError(error, '上传头像')
+      return
+    }
+    // 连续 IN_PROGRESS 达阈值：停止自动复用同一键，改拉 GET /profile 核对服务端是否已更新头像。
+    avatarAttempt = undefined
+    avatarInProgressCount = 0
+    const previousAvatarUrl = data.value?.avatarUrl ?? null
+    try {
+      await reload()
+    } catch {
+      // reload 失败不掩盖处理中提示，下面按当前已知头像状态给出引导。
+    }
+    const currentAvatarUrl = data.value?.avatarUrl ?? null
+    if (currentAvatarUrl && currentAvatarUrl !== previousAvatarUrl) {
+      ElMessage.success('头像已由服务端处理完成，已同步最新头像')
+      await loadAvatarImage(currentAvatarUrl)
+    } else {
+      ElMessage.warning('头像仍在处理中，已暂停自动重试；请稍后刷新页面核对头像，或稍后重新选择文件上传')
+    }
   } finally {
     uploading.value = false
   }

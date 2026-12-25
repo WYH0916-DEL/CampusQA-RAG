@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
@@ -28,6 +29,10 @@ from app.modules.profile.repository import PostgresProfileRepository
 
 API = "/api/v1"
 _PREFIX = "avatar_g4d_test_"
+
+
+def _url_for(uid: int, data: bytes, ext: str) -> str:
+    return f"{API}/media/avatars/{uid}-{sha256(data).hexdigest()[:12]}.{ext}"
 
 
 def _make_image(fmt: str, color: tuple[int, int, int]) -> bytes:
@@ -194,7 +199,7 @@ async def test_pg_avatar_full_lifecycle_idempotency_and_minimal_privilege(
         files={"file": ("fake-name.gif", png, "image/gif")},
         headers={**h, "Idempotency-Key": key1},
     )
-    url1 = f"/api/v1/media/avatars/{ctx.jia_id}.png"
+    url1 = _url_for(ctx.jia_id, png, "png")
     assert r1.status_code == 200 and r1.json() == {"avatarUrl": url1}
     assert r1.headers["cache-control"] == "no-store"
     assert (
@@ -214,13 +219,13 @@ async def test_pg_avatar_full_lifecycle_idempotency_and_minimal_privilege(
         await app_conn.close()
 
     # 媒体鉴权读取：无 token 401、有 token 200 且字节与上传原图完全一致。
-    media_url = f"{API}/media/avatars/{ctx.jia_id}.png"
+    media_url = url1
     assert ctx.client.get(media_url).status_code == 401
     img_resp = ctx.client.get(media_url, headers=h)
     assert img_resp.status_code == 200 and img_resp.content == png
 
     # 同键同体回放：结果一致、文件 mtime_ns 不变（未重写文件）、结果审计仅 1 条。
-    fpath = ctx.avatar_dir / f"{ctx.jia_id}.png"
+    fpath = ctx.avatar_dir / url1.rsplit("/", 1)[-1]
     mtime_before = fpath.stat().st_mtime_ns
     r_replay = ctx.client.post(
         f"{API}/profile/avatar",
@@ -259,11 +264,11 @@ async def test_pg_avatar_full_lifecycle_idempotency_and_minimal_privilege(
         files={"file": ("c.webp", webp, "image/webp")},
         headers={**h, "Idempotency-Key": key2},
     )
-    url2 = f"/api/v1/media/avatars/{ctx.jia_id}.webp"
+    url2 = _url_for(ctx.jia_id, webp, "webp")
     assert r2.status_code == 200 and r2.json() == {"avatarUrl": url2}
-    assert not (ctx.avatar_dir / f"{ctx.jia_id}.png").exists()
+    assert not (ctx.avatar_dir / url1.rsplit("/", 1)[-1]).exists()
     assert ctx.client.get(media_url, headers=h).status_code == 404
-    webp_resp = ctx.client.get(f"{API}/media/avatars/{ctx.jia_id}.webp", headers=h)
+    webp_resp = ctx.client.get(url2, headers=h)
     assert webp_resp.status_code == 200 and webp_resp.content == webp
 
     # 伪造魔数/损坏图：415，且因先校验后预留，不占用 operation_keys 记录，也不覆盖现有头像。
@@ -316,8 +321,10 @@ async def test_pg_avatar_db_failure_rolls_back_file_and_failed_key_can_retry(
         headers={**h, "Idempotency-Key": key_fail},
     )
     assert r_fail.status_code == 503 and r_fail.json()["code"] == "UNAVAILABLE"
-    assert (ctx.avatar_dir / f"{ctx.jia_id}.png").read_bytes() == png
-    assert not (ctx.avatar_dir / f"{ctx.jia_id}.jpg").exists()
+    png_name = _url_for(ctx.jia_id, png, "png").rsplit("/", 1)[-1]
+    jpg_name = _url_for(ctx.jia_id, jpg, "jpg").rsplit("/", 1)[-1]
+    assert (ctx.avatar_dir / png_name).read_bytes() == png
+    assert not (ctx.avatar_dir / jpg_name).exists()
     assert (
         await ctx.conn.fetchval(
             "SELECT status FROM public.operation_keys WHERE actor_id=$1 AND request_key=$2",
@@ -335,7 +342,7 @@ async def test_pg_avatar_db_failure_rolls_back_file_and_failed_key_can_retry(
         headers={**h, "Idempotency-Key": key_fail},
     )
     assert r_retry.status_code == 200
-    assert r_retry.json() == {"avatarUrl": f"/api/v1/media/avatars/{ctx.jia_id}.jpg"}
+    assert r_retry.json() == {"avatarUrl": _url_for(ctx.jia_id, jpg, "jpg")}
     assert (
         await ctx.conn.fetchval(
             "SELECT status FROM public.operation_keys WHERE actor_id=$1 AND request_key=$2",
@@ -365,11 +372,11 @@ async def test_pg_avatar_two_account_isolation(pg_avatar: AvatarPgContext) -> No
     )
     assert ra.status_code == 200 and rb.status_code == 200
     assert ra.json()["avatarUrl"] != rb.json()["avatarUrl"]
-    assert (ctx.avatar_dir / f"{ctx.jia_id}.png").read_bytes() == pa
-    assert (ctx.avatar_dir / f"{ctx.yi_id}.png").read_bytes() == pb
+    assert (ctx.avatar_dir / _url_for(ctx.jia_id, pa, "png").rsplit("/", 1)[-1]).read_bytes() == pa
+    assert (ctx.avatar_dir / _url_for(ctx.yi_id, pb, "png").rsplit("/", 1)[-1]).read_bytes() == pb
 
     # 各自 GET /profile 只返回自己的 avatarUrl。
     prof_a = ctx.client.get(f"{API}/profile", headers=ha).json()
     prof_b = ctx.client.get(f"{API}/profile", headers=hb).json()
-    assert prof_a["avatarUrl"] == f"/api/v1/media/avatars/{ctx.jia_id}.png"
-    assert prof_b["avatarUrl"] == f"/api/v1/media/avatars/{ctx.yi_id}.png"
+    assert prof_a["avatarUrl"] == _url_for(ctx.jia_id, pa, "png")
+    assert prof_b["avatarUrl"] == _url_for(ctx.yi_id, pb, "png")

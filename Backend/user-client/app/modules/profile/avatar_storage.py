@@ -3,8 +3,9 @@
 口径（04 册与 G1-D 签署契约）：
 - 仅收 JPG / PNG / WebP 且 ≤2 MB；先按魔数初筛（不信文件名与 Content-Type），
   落盘前再用 Pillow 完整解码（``verify`` + 像素 ``load``），拒绝伪造魔数或截断损坏文件；
-- 地址形如 ``/api/v1/media/avatars/<userId>.<ext>``，文件落在 ``<file_root>/avatars/``；
-- 新文件先写临时文件，再以 ``os.replace`` 原子替换；DB 更新失败时恢复原文件，旧图不被覆盖。
+- 地址形如 ``/api/v1/media/avatars/<userId>-<sha256前12位>.<ext>``（内容寻址），文件落在
+  ``<file_root>/avatars/``；每次上传先写独立临时文件再原子落盘为独立内容文件，互不覆盖；
+  DB 更新成功后按数据库当前 avatar_url 清理旧文件，DB 失败仅清理未被引用的自有新文件。
 """
 
 from __future__ import annotations
@@ -12,8 +13,8 @@ from __future__ import annotations
 import os
 import re
 import warnings
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
@@ -37,7 +38,8 @@ _PIL_FORMAT_BY_MIME: dict[str, str] = {
     "image/webp": "WEBP",
 }
 _ALL_EXTS = ("jpg", "png", "webp")
-_FILENAME_RE = re.compile(r"^(?P<uid>[1-9][0-9]{0,18})\.(?P<ext>jpg|png|webp)$")
+AVATAR_MAX_PIXELS = 16_000_000
+_FILENAME_RE = re.compile(r"^(?P<uid>[1-9][0-9]{0,18})(?:-[0-9a-f]{12})?\.(?P<ext>jpg|png|webp)$")
 _NO_STORE = {"Cache-Control": "no-store"}
 
 
@@ -95,6 +97,14 @@ def validate_avatar_bytes(data: bytes) -> str:
             with Image.open(BytesIO(data)) as decoded:
                 if decoded.format != expected_format:
                     raise ValueError("image format mismatch after verify")
+                width, height = decoded.size
+                if width <= 0 or height <= 0 or width * height > AVATAR_MAX_PIXELS:
+                    raise AppError(
+                        415,
+                        "UNSUPPORTED_TYPE",
+                        "头像图片分辨率过大（不超过 1600 万像素），请压缩后重试",
+                        headers=_NO_STORE,
+                    )
                 decoded.load()
     except (
         UnidentifiedImageError,
@@ -117,9 +127,18 @@ def avatar_dir() -> Path:
     return Path(get_settings().file_root).resolve() / "avatars"
 
 
-def avatar_public_url(user_id: int, ext: str) -> str:
+def avatar_filename(user_id: int, ext: str, digest_hex: str) -> str:
+    """按用户与内容 sha256 前 12 位生成内容寻址文件名（不同内容天然不同文件）。"""
+
+    short = digest_hex[:12].lower()
+    if ext not in _ALL_EXTS or len(short) != 12 or not all(c in "0123456789abcdef" for c in short):
+        raise ValueError("invalid avatar filename parts")
+    return f"{user_id}-{short}.{ext}"
+
+
+def avatar_public_url(user_id: int, ext: str, digest_hex: str) -> str:
     prefix = get_settings().api_v1_prefix.rstrip("/")
-    return f"{prefix}/media/avatars/{user_id}.{ext}"
+    return f"{prefix}/media/avatars/{avatar_filename(user_id, ext, digest_hex)}"
 
 
 def stage_avatar_file(*, user_id: int, data: bytes) -> Path:
@@ -135,25 +154,57 @@ def stage_avatar_file(*, user_id: int, data: bytes) -> Path:
     return tmp_path
 
 
-@contextmanager
-def atomic_avatar_swap(*, user_id: int, ext: str, tmp_path: Path) -> Iterator[None]:
-    """原子替换正式头像文件；代码块内抛异常时恢复原文件，成功后清理备份与旧扩展名文件。"""
+async def _safe_current_avatar_name(
+    user_id: int, get_current_url: Callable[[], Awaitable[str | None]]
+) -> tuple[bool, str | None]:
+    """读取数据库当前 avatar_url 对应的受控文件名。
+
+    读取异常或 URL 非本用户头像命名时返回 ``(False, None)``（调用方据此跳过删除）。
+    """
+
+    try:
+        url = await get_current_url()
+    except Exception:
+        return False, None
+    if not url:
+        return True, None
+    basename = url.rsplit("/", 1)[-1]
+    match = _FILENAME_RE.fullmatch(basename)
+    if match is None or match.group("uid") != str(user_id):
+        return False, None
+    return True, basename
+
+
+def _user_owned_file_re(user_id: int) -> re.Pattern[str]:
+    return re.compile(rf"^{user_id}(?:-[0-9a-f]{{12}})?\.(?:jpg|png|webp)$")
+
+
+@asynccontextmanager
+async def atomic_avatar_swap(
+    *,
+    user_id: int,
+    filename: str,
+    tmp_path: Path,
+    current_avatar_url: Callable[[], Awaitable[str | None]],
+) -> AsyncIterator[None]:
+    """内容寻址落盘 + DB 更新后的引用安全清理（多 worker/跨进程并发安全，不覆盖他人文件）。
+
+    - 不同内容/不同扩展名的并发上传各写各的文件，绝不互相覆盖；
+    - DB 提交成功后重新读取数据库当前 ``avatar_url``，只删除非数据库当前引用文件
+      （含旧哈希、旧扩展名与历史 ``<userId>.<ext>`` 文件），绝不删掉并发请求刚提交的文件；
+    - DB 更新失败时，仅当数据库可确认未引用本文件且本文件并非预先存在才清理自有新文件；
+      数据库状态读不到时宁可暂留未引用文件，也绝不误删已被引用的文件。
+    """
 
     directory = avatar_dir()
-    final_path = directory / f"{user_id}.{ext}"
-    backup_path = directory / f".backup-{user_id}-{uuid4().hex}.tmp"
-    had_previous = final_path.exists()
+    match = _FILENAME_RE.fullmatch(filename)
+    if match is None or match.group("uid") != str(user_id):
+        raise ValueError("filename does not match user_id")
+    final_path = directory / filename
+    had_file_before = final_path.exists()
     try:
-        if had_previous:
-            os.replace(final_path, backup_path)
         os.replace(tmp_path, final_path)
     except OSError as exc:
-        # 尽量恢复原文件并清理临时文件。
-        if had_previous and backup_path.exists() and not final_path.exists():
-            try:
-                os.replace(backup_path, final_path)
-            except OSError:
-                pass
         tmp_path.unlink(missing_ok=True)
         raise AppError(
             503,
@@ -165,22 +216,28 @@ def atomic_avatar_swap(*, user_id: int, ext: str, tmp_path: Path) -> Iterator[No
     try:
         yield
     except BaseException:
-        try:
-            if had_previous and backup_path.exists():
-                os.replace(backup_path, final_path)
-            else:
-                final_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        tmp_path.unlink(missing_ok=True)
+        if not had_file_before:
+            checked, keep_name = await _safe_current_avatar_name(user_id, current_avatar_url)
+            if checked and keep_name != filename:
+                try:
+                    final_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
         raise
     else:
-        backup_path.unlink(missing_ok=True)
-        # 扩展名变化时清理旧格式文件，避免旧 URL 继续访问到历史头像。
-        for other_ext in _ALL_EXTS:
-            if other_ext != ext:
+        checked, keep_name = await _safe_current_avatar_name(user_id, current_avatar_url)
+        if checked and keep_name is not None:
+            own_re = _user_owned_file_re(user_id)
+            try:
+                candidates = list(directory.iterdir())
+            except OSError:
+                candidates = []
+            for candidate in candidates:
+                if candidate.name == keep_name or not own_re.fullmatch(candidate.name):
+                    continue
                 try:
-                    (directory / f"{user_id}.{other_ext}").unlink(missing_ok=True)
+                    if candidate.is_file():
+                        candidate.unlink(missing_ok=True)
                 except OSError:
                     pass
     finally:

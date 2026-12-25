@@ -951,3 +951,120 @@ test('头像本地校验拦截 GIF 与超 2MB 文件，不发出上传请求', a
     wrapper.unmount()
   }
 })
+
+test('拒绝外部 http(s) 头像 URL 拉取以防 Bearer Token 外带', async () => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.includes('evil.example.com')) {
+      throw new Error('external request must not happen')
+    }
+    return (
+      baseProfileFetch(() => ({
+        ...baseProfile,
+        avatarUrl: 'https://evil.example.com/steal.png',
+      }))(input) ?? new Response('not found', { status: 404 })
+    )
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mountProfile()
+  try {
+    await flushPromises()
+    await flushPromises()
+    await flushPromises()
+    const calledUrls = fetchMock.mock.calls.map((c) => String(c[0]))
+    expect(calledUrls.some((u) => u.includes('evil.example.com'))).toBe(false)
+    expect(wrapper.find('img.avatar__img').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('连续 3 次 IN_PROGRESS 后停止复用同一键、deferred 核对挂起期间禁用上传并采用 GET /profile 最新头像', async () => {
+  const reconcileGate = deferred<Response>()
+  const postKeys: Array<string | null> = []
+  let postCount = 0
+  let inReconcilePhase = false
+  let reconcileRequested = false
+  let profileState: Record<string, unknown> = { ...baseProfile, avatarUrl: null }
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (method === 'POST' && url.includes('/profile/avatar')) {
+        postKeys.push(new Headers(init?.headers).get('Idempotency-Key'))
+        postCount += 1
+        if (postCount <= 3) {
+          return Response.json({ code: 'IN_PROGRESS', message: '处理中' }, { status: 409 })
+        }
+        return Response.json({ avatarUrl: '/api/v1/media/avatars/101-updated.webp' })
+      }
+      if (url.includes('/media/avatars/101-updated.webp')) {
+        return new Response(new Uint8Array([4, 5, 6]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/webp' },
+        })
+      }
+      if (method === 'GET' && url.endsWith('/profile') && inReconcilePhase && !reconcileRequested) {
+        reconcileRequested = true
+        return reconcileGate.promise
+      }
+      return (
+        baseProfileFetch(() => profileState)(input, init) ??
+        new Response('not found', { status: 404 })
+      )
+    }),
+  )
+
+  const wrapper = mountProfile()
+  try {
+    await flushPromises()
+    await flushPromises()
+    const file = new File([new Uint8Array([8, 8, 8])], 'stuck.png', {
+      type: 'image/png',
+      lastModified: 1700000000999,
+    })
+
+    // 前两次 IN_PROGRESS 复用同一键
+    await selectAvatarFile(wrapper, file)
+    await flushPromises()
+    await selectAvatarFile(wrapper, file)
+    await flushPromises()
+    expect(postKeys).toHaveLength(2)
+    expect(postKeys[1]).toBe(postKeys[0])
+
+    // 第 3 次 IN_PROGRESS 进入 GET /profile 核对（用 deferred 挂起核对请求，验证按钮仍禁用且未提前放行）
+    inReconcilePhase = true
+    await selectAvatarFile(wrapper, file)
+    await flushPromises()
+    expect(postKeys).toHaveLength(3)
+    expect(postKeys[2]).toBe(postKeys[0])
+    expect(reconcileRequested).toBe(true)
+    const btn = () =>
+      wrapper
+        .findAll('button.btn-soft')
+        .find((b) => b.text().includes('头像') || b.text().includes('上传'))!
+    expect(btn().attributes('disabled')).toBeDefined()
+
+    // 核对返回服务端实际已更新的新头像：同步展示新头像
+    profileState = { ...baseProfile, avatarUrl: '/api/v1/media/avatars/101-updated.webp' }
+    reconcileGate.resolve(Response.json(profileState))
+    await flushPromises()
+    await flushPromises()
+    await flushPromises()
+    expect(ElMessage.success).toHaveBeenCalledWith('头像已由服务端处理完成，已同步最新头像')
+    expect(btn().attributes('disabled')).toBeUndefined()
+
+    // 后续若再次上传同一文件，因已停止复用旧键，必须携带全新 Idempotency-Key
+    inReconcilePhase = false
+    await selectAvatarFile(wrapper, file)
+    await flushPromises()
+    expect(postKeys).toHaveLength(4)
+    expect(postKeys[3]).not.toBe(postKeys[0])
+    expect(postKeys[3]).toBeTruthy()
+  } finally {
+    wrapper.unmount()
+  }
+})

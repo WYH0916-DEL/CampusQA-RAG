@@ -30,7 +30,7 @@
 | 契约字段 | 库表列 | 说明 |
 |---|---|---|
 | `profile.identity` | `users.identity_type` | 只用于政策适用性判断；`role` 仅由管理端或部署脚本变更，与本模型完全分离 |
-| `profile.avatarUrl` | `users.avatar_url` | 未设置为 null；地址形如 `/api/v1/media/avatars/<userId>.<ext>`（与 mock 一致，文件落盘在 G4-D） |
+| `profile.avatarUrl` | `users.avatar_url` | 未设置为 null；地址形如 `/api/v1/media/avatars/<userId>-<hash12>.<ext>`（G4-D 实现为内容寻址命名，兼容旧 `<userId>.<ext>`，文件落盘在 G4-D） |
 | `profile.notifyEnabled` | `users.notify_enabled` | 仅控制是否新增站内提醒，不阻止查询已有通知与本人纠错结果 |
 | `correction.reply` | `corrections.resolution` | 管理端 `PATCH /admin/corrections/{id}` 写入；待审为 null |
 | `correction.updatedAt` | `corrections.handled_at` / `created_at` | 已办结取办结时间，未办结取提交时间 |
@@ -101,7 +101,7 @@
 1. `ProfileOut` / `ProfileUpdate` 字段与别名（`avatarUrl`、`identity`、`notifyEnabled`）是否符合前端个人中心页与 `ProfileView.vue` 预期；
 2. `reply`、`correctionId` 可空，`summary` 上限 300 字，`updatedAt` 取「已办结=办结时间、未办结=提交时间」的口径；
 3. `NotificationPatch` 仅接受 `{"read": true}`，对 `read=false` 返回 422 而不是 400 的口径；
-4. 头像地址形式 `/api/v1/media/avatars/<userId>.<ext>` 与 413/415 错误码；
+4. 头像地址形式 `/api/v1/media/avatars/<userId>-<hash12>.<ext>`（兼容旧 `<userId>.<ext>`）与 413/415 错误码；
 5. `POST /profile/avatar`（API-021）同属非豁免 POST，按 04 册写入规则需带 `Idempotency-Key`（UUID，缺失/非法 400，24 小时幂等回放），且同键重放不重复覆盖头像文件；请确认 G4-D 落库时的幂等键与旧图保留口径；
 6. 本轮不挂真实路由、7 个接口保持 501 骨架，路由实现与联调统一放在 G4-D；收藏请求模型留待 G3-D 一并冻结。
 

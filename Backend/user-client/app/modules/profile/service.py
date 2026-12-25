@@ -10,6 +10,7 @@ from app.modules.feedback.idempotency import run_idempotent
 from app.modules.profile.avatar_storage import (
     EXT_BY_MIME,
     atomic_avatar_swap,
+    avatar_filename,
     avatar_public_url,
     read_avatar_by_filename,
     stage_avatar_file,
@@ -72,33 +73,45 @@ class ProfileService:
     async def upload_avatar(
         self, *, actor_id: int, file_data: bytes, key: str, request_path: str
     ) -> tuple[int, dict[str, Any]]:
-        """校验 → 24h 幂等预留/回放 → 原子换文件 + 更新本人 avatar_url（失败保留旧图）。
+        """校验 → 24h 幂等预留/回放 → 内容寻址落盘 + 更新本人 avatar_url（失败保留旧图）。
 
-        大小/类型/完整解码校验放在幂等预留之前：不合法文件不占幂等键、不碰旧文件。
+        大小/魔数/完整解码与像素上限校验放在幂等预留之前：不合法文件不占幂等键、不碰旧文件。
         幂等回放直接返回首次缓存的 ``{"avatarUrl": ...}``，不进入 ``operation()``，
-        因此同键重放不会重写头像文件、也不会重复覆盖数据库值。
+        因此同键重放不会重写头像文件、也不会重复覆盖数据库值；不同键并发上传写独立内容文件。
         """
 
         mime = validate_avatar_bytes(file_data)
         ext = EXT_BY_MIME[mime]
+        digest_hex = sha256(file_data).hexdigest()
+        filename = avatar_filename(actor_id, ext, digest_hex)
+        url = avatar_public_url(actor_id, ext, digest_hex)
         payload = {
             "size": len(file_data),
-            "sha256": sha256(file_data).hexdigest(),
+            "sha256": digest_hex,
             "contentType": mime,
         }
 
         async def operation() -> tuple[int, dict[str, Any]]:
             tmp_path = stage_avatar_file(user_id=actor_id, data=file_data)
-            url = avatar_public_url(actor_id, ext)
+
+            async def current_avatar_url() -> str | None:
+                current = await self._repository.get_profile(user_id=actor_id)
+                return current.avatar_url if current is not None else None
+
             try:
-                with atomic_avatar_swap(user_id=actor_id, ext=ext, tmp_path=tmp_path):
+                async with atomic_avatar_swap(
+                    user_id=actor_id,
+                    filename=filename,
+                    tmp_path=tmp_path,
+                    current_avatar_url=current_avatar_url,
+                ):
                     record = await self._repository.update_avatar(user_id=actor_id, avatar_url=url)
+                    if record is None:
+                        raise AppError(401, "AUTH_EXPIRED", "登录状态已失效", headers=_NO_STORE)
             except ProfileStoreUnavailable as exc:
                 raise AppError(
                     503, "UNAVAILABLE", "个人资料服务暂不可用，请稍后重试", headers=_NO_STORE
                 ) from exc
-            if record is None:
-                raise AppError(401, "AUTH_EXPIRED", "登录状态已失效", headers=_NO_STORE)
             return 200, {"avatarUrl": record.avatar_url}
 
         return await run_idempotent(

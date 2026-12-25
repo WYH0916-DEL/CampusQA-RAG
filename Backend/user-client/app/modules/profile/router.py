@@ -19,6 +19,7 @@ from app.modules.profile.notification_service import NotificationService
 from app.modules.profile.repository import ProfileRepository, get_profile_repository
 from app.modules.profile.schemas import (
     AVATAR_MAX_BYTES,
+    AvatarOut,
     NotificationItem,
     NotificationPage,
     NotificationPatch,
@@ -118,7 +119,12 @@ async def update_profile(
     return result
 
 
-@router.post("/profile/avatar", operation_id="api_api_021_profile_avatar", responses=_AVATAR_ERRORS)
+@router.post(
+    "/profile/avatar",
+    operation_id="api_api_021_profile_avatar",
+    response_model=AvatarOut,
+    responses=_AVATAR_ERRORS,
+)
 async def upload_profile_avatar(
     request: Request,
     file: Annotated[UploadFile, File(description="JPG、PNG 或 WebP 头像，≤2 MB")],
@@ -154,7 +160,7 @@ async def upload_profile_avatar(
 
 @router.get("/media/avatars/{filename}", include_in_schema=False)
 async def read_profile_avatar(
-    filename: Annotated[str, Path(description="头像文件名 <userId>.<jpg|png|webp>")],
+    filename: Annotated[str, Path(description="头像文件名 <userId>-<hash12>.<jpg|png|webp>")],
     principal: Annotated[Principal, Depends(get_current_principal)],
     service: Annotated[ProfileService, Depends(get_profile_service)],
 ) -> Response:
