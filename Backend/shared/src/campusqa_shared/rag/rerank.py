@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from campusqa_shared.rag.config import RagConfig
 from campusqa_shared.rag.contracts import EvidenceCandidate, RerankPort
@@ -39,6 +39,7 @@ class RerankResult:
     rerank_skipped_by_config: bool = False
     degraded_reason: str | None = None
     score_source: str = "rerank_sigmoid"
+    candidate_scores: dict[int, float] = field(default_factory=dict)
 
 
 def _sigmoid(x: float) -> float:
@@ -181,4 +182,5 @@ async def apply_experiment_rerank(
         ran_rerank_stage=True,
         degraded=False,
         score_source="rerank_sigmoid",
+        candidate_scores={cand.chunk_id: s for cand, s in scored},
     )

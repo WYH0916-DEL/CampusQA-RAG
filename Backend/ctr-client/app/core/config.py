@@ -49,6 +49,22 @@ class Settings(ModelRouteKeySettings):
     agnes_base_url: str = "https://api.agnes-ai.cn/v1"
     llm_self_check_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
 
+    # A13 对照实验台后台执行与预算保护配置。
+    experiment_worker_enabled: bool = True
+    experiment_worker_poll_seconds: float = Field(default=2.0, gt=0, le=30)
+    experiment_item_concurrency: int = Field(default=2, ge=1, le=4)
+    experiment_item_timeout_seconds: float = Field(default=120.0, gt=10, le=600)
+    experiment_lease_seconds: float = Field(default=180.0, ge=60, le=900)
+    experiment_daily_llm_call_limit: int = Field(default=500, ge=10, le=100000)
+    llm_connect_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    llm_read_timeout_seconds: float = Field(default=60.0, gt=0, le=300)
+    llm_max_retries: int = Field(default=0, ge=0, le=3)
+    llm_retry_backoff_seconds: float = Field(default=0.5, ge=0, le=10)
+    llm_max_tokens: int = Field(default=2048, ge=1, le=65536)
+    experiment_llm_input_price_per_million: float | None = Field(default=None, ge=0)
+    experiment_llm_output_price_per_million: float | None = Field(default=None, ge=0)
+    experiment_llm_price_date: str | None = None
+
     # 固定算法初值，不是 A07 的七项可编辑配置键。
     rag_vector_candidate_limit: int = 50
     rag_fulltext_candidate_limit: int = 50
@@ -69,6 +85,36 @@ class Settings(ModelRouteKeySettings):
         if secret and (not secret.strip() or len(secret.encode("utf-8")) < 32):
             raise ValueError("JWT_SECRET 至少需要 32 字节")
         return value
+
+    @field_validator(
+        "experiment_llm_input_price_per_million", "experiment_llm_output_price_per_million"
+    )
+    @classmethod
+    def check_finite_price(cls, value: float | None) -> float | None:
+        import math
+
+        if value is not None and not math.isfinite(value):
+            raise ValueError("实验模型单价必须为有限非负数")
+        return value
+
+    @field_validator("experiment_llm_price_date")
+    @classmethod
+    def check_price_date(cls, value: str | None) -> str | None:
+        import re
+        from datetime import date
+
+        if value is None:
+            return None
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            raise ValueError("实验模型单价日期必须为 YYYY-MM-DD")
+        date.fromisoformat(value)
+        return value
+
+    @model_validator(mode="after")
+    def check_experiment_lease_budget(self) -> Self:
+        if self.experiment_lease_seconds <= self.experiment_item_timeout_seconds:
+            raise ValueError("experiment_lease_seconds 必须大于单组执行超时秒数")
+        return self
 
     @model_validator(mode="after")
     def check_production_signing_secret(self) -> Self:
