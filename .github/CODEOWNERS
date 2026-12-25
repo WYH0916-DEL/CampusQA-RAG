@@ -1,0 +1,3 @@
+# CODEOWNERS 合并到默认分支后生效；开启 Code Owner 强制评审后对应路径修改需 owner 批准。
+# 数据库迁移链负责人：梁展榕（GitHub: @DGLZR）
+/Backend/migrations/** @DGLZR
