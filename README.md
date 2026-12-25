@@ -2,7 +2,7 @@
 
 基于大语言模型与检索增强生成（RAG）的校园智能咨询系统。仓库包含 Vue 3 双端前端、FastAPI 用户端/管理端 API 脚手架，以及企业级软件开发基线文档。
 
-> **当前状态（2026-12-24，主干已合入 #14/#15/#20/#27～#34/#36～#38/#40，主干已合入 API-054～056 治理复核）**：界面、认证/健康探针、模型路由、API-005～020（含会话、SSE 发问、取消、热榜推荐、个人资料与纠错）、API-022～024（含站内通知）、API-029（PDF 预览）、API-030（原文核对）、API-031（全文检索）及本分支 API-054～056（质量标记流转、纠错列表与裁决）已挂载真实实现，API-025～028 已接真实 PostgreSQL 仓储；按基线 8.4 复核签署口径，CSV 84 项中 **31 项 `实现状态` 为 `已实现`、53 项保持 `TODO`**，G3-B、G3-A、G4-B、G4-C、G4-D 等任务状态为 `进行中`（详见 `docs/Api/delivery-plan.csv`）。
+> **当前状态（2026-12-24，主干已合入 #14/#15/#20/#27～#34/#36～#38/#40，主干已合入 API-054～056 治理复核）**：界面、认证/健康探针、模型路由、API-005～024（含会话、SSE 发问、取消、热榜推荐、个人资料、头像上传 API-021、纠错与站内通知）、API-029（PDF 预览）、API-030（原文核对）、API-031（全文检索）及已合入的 API-054～056（质量标记流转、纠错列表与裁决）已挂载真实实现，API-025～028 已接真实 PostgreSQL 仓储；按基线 8.4 复核签署口径，CSV 84 项中 **31 项 `实现状态` 为 `已实现`、53 项保持 `TODO`**，G3-B、G3-A、G4-B、G4-C 等任务状态为 `进行中`（G4-D 交付物全部合入主干转 `待复核`，G4-UX 非实验部分已交付转 `进行中`，详见 `docs/Api/delivery-plan.csv`）。
 >
 > - **运行态与实测口径**：本分支运行态（分支合并基点含 `origin/main` `010b695`（已合入 PR #49），本分支叠加 A13 对照实验台 API-081～085 真实实现，五接口复核签署未完成）**75 项非仓储实现已挂载真实代码（其中 31 项在 CSV 已标 `已实现`、44 项仍为 `TODO`）**（用户端已挂载 **27 项**：`API-001～020`(20)、`API-021`(1)、`API-022～024`(3)、`API-029～031`(3)；管理端已挂载 **48 项**：`API-032～064`(33)、`API-070～079`(10)、`API-081～085`(5)；27+48=75）；**API-025～028（4 项真实 PostgreSQL 仓储）已接入并可查询，仍为 TODO**（仅未配置或连接失败返回 503 `UNAVAILABLE`，详情对不可见文档 404）；**5 项受保护 501 TODO**（用户端 **0 项**（无）；管理端 **5 项**：`API-065～069`；用户端 31−27−4=0，管理端 53−48=5，0+5=5、全局 **`75+4+5=84`** 闭合）；**公开直接 501 已清零**（`/health` 与 `/login` 已实现）。CSV 当前为 **31 项 `已实现`、53 项 `TODO`**（53 项 TODO = 44 项非仓储已挂载未签署含本分支新增 5 项 + 4 项仓储 + 5 项 501，本分支不改 CSV 状态，五项新挂载接口待合入主干并签署后解除 TODO）；本分支（API-081～085 对照实验台、共享 RAG 下沉与前端接线）独立测试模型实测回填：【待测试模型回填实测数字】
 > - 前端用户端、管理端页面和交互已可运行；示意数据仅限开发预览，**不代表真实校园政策**。历史分支合并快照保留于各实施记录（如 [G3-B 实施记录](docs/G3-B-标准问与推荐实施记录.md) 基于 `817ab1b` 的历史对照），不作为当前合并树运行态口径。
@@ -142,6 +142,21 @@ curl.exe http://127.0.0.1:8002/livez
 预览模式下，绝大部分数据为带明确标识的示意数据，仅保存在内存中，刷新后重置；管理端页面以“开发预览 · 示意数据”横幅提示。用户端问答预览会模拟检索阶段、流式回答与引用展示，不代表真实 RAG 输出。
 
 ## 质量检查
+
+**推荐统一工程入口**：跨平台环境封装脚本 [scripts/dev.py](scripts/dev.py)（纯标准库，说明见 [scripts/README.md](scripts/README.md)）自动处理 Node 24 PATH、`UV_DEFAULT_INDEX` 与 UTF-8 编码，并提供安全 worktree 依赖隔离工具与一次性 PostgreSQL 测试沙箱；设计取舍与后续演进见 [工程化护栏与契约优先演进ADR](docs/工程化护栏与契约优先演进ADR.md)。
+
+```bash
+python scripts/dev.py doctor        # 只读环境体检（不读取 .env）
+python scripts/dev.py ruff          # 后端三处 ruff
+python scripts/dev.py typecheck     # 前端 vue-tsc --build（Node 24）
+python scripts/dev.py lint          # ruff + oxlint + eslint
+python scripts/dev.py test-offline  # 无库回归（自动剥除测试 DSN）
+python scripts/dev.py test-pg       # 一次性隔离 PG 沙箱严格真库回归（0 skipped）
+python scripts/dev.py docs-check    # 契约生成与文档一致性只读校验
+python scripts/pg_sandbox.py run -- uv run --locked --python 3.13 pytest
+```
+
+在 worktree 中安装前端依赖请用独立离线安装（`python scripts/worktree_tool.py create` 默认行为），不要为省事建指向主仓库 `node_modules` 的 junction；删除 worktree 用 `python scripts/worktree_tool.py remove <路径>`（默认拒绝含任何链接的目录）。
 
 安装依赖后可按以下命令验证（均在对应子目录执行；PR #13 历史实测为合并主干 `b78fd93` 后的结果：管理端 103 passed/0 skipped、用户端 368 passed/0 skipped、平台 96 passed/0 skipped（均 Ruff 通过、真实独立 PG 0 skipped），前端 `pnpm test --pool=threads` **11 files / 73 passed**，`type-check`、`exec oxlint .`、`exec eslint .`、`build-only` 全部通过，详见 [G4-A03 实施记录](docs/G4-A03-版本恢复与差异实施记录.md)；历史合并前与 PR #19 切片记录见 [G1-C 验收记录](docs/G1-C-验收记录.md)、[G2-C 实施记录](docs/G2-C-入库与发布实施记录.md)、[G3-C 实施记录](docs/G3-C-反馈与问答审计实施记录.md)；`pnpm lint`/`pnpm build` 聚合脚本受沙箱 spawn EPERM 限制不写成全量通过；不能把跳过集成测试写成全量通过）：
 

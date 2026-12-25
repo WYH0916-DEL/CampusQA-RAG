@@ -7,6 +7,7 @@
 | 层级 | 文档 / 目录 | 作用与维护规则 |
 |---|---|---|
 | 规范总纲（唯一开发入口） | [企业级软件开发基线 v1.1](CampusQA-RAG-企业级软件开发基线-v1.0.md) | 架构、模块、RAG 方案、阶段与分工、接口通则与开发规范；与历史资料冲突时按附录 C 的 D-xx 台账执行（已顺序追加至 D-26） |
+| 工程化护栏与演进决策 | [工程化护栏与契约优先演进ADR](工程化护栏与契约优先演进ADR.md) | 统一工程入口、安全 worktree 依赖隔离、一次性 PG 测试沙箱、前端契约枚举穷尽映射的本期落地说明，以及包名/RAG 原语下沉、OpenAPI 契约优先与远端门禁的分期 ADR |
 | 接口契约清单（生成器输入源） | [api-todo.csv](Api/api-todo.csv) | 84 个唯一“方法+路径”接口的唯一 CSV 源；修改后须运行代码生成器同步后端注册表与前端契约 |
 | 任务计划与证据 | [delivery-plan.csv](Api/delivery-plan.csv) | 25 项任务牵头人/复核人、交付边界、优先级、窗口与状态（前九列与基线 6.3 机器同步） |
 | 需求追踪矩阵 | [requirements-traceability.csv](Api/requirements-traceability.csv) | 29 项 FR（14 P0/15 P1）、133 条 AC、TC01～TC62（62 个回归场景）映射与整项验收结论 |
@@ -47,9 +48,32 @@
 
 - **接口 `实现状态`**：在“代码合并 + 契约/权限正反向实测证据 + 负责人和复核人签字”三者闭环前统一为 `TODO`。当前 [api-todo.csv](Api/api-todo.csv) **31 项 `实现状态` 为 `已实现`、53 项为 `TODO`**（收口 PR #35 按基线 8.4 复核签署；本分支 API-021 仍保持 `TODO`）。本分支运行态（分支合并基点含 `origin/main` `010b695`（已合入 PR #49），本分支叠加 A13 对照实验台 API-081～085 真实实现，五接口复核签署未完成）**75 项非仓储实现已挂载真实代码（其中 31 项在 CSV 已标 `已实现`、44 项仍为 `TODO`）**（用户端已挂载 **27 项**：`API-001～020`(20)、`API-021`(1)、`API-022～024`(3)、`API-029～031`(3)；管理端已挂载 **48 项**：`API-032～064`(33)、`API-070～079`(10)、`API-081～085`(5)；27+48=75）；**API-025～028（4 项真实 PostgreSQL 仓储）已接入并可查询，仍为 TODO**（仅未配置或连接失败返回 503 `UNAVAILABLE`，详情对不可见文档 404）；**5 项受保护 501 TODO**（用户端 **0 项**（无）；管理端 **5 项**：`API-065～069`；用户端 31−27−4=0，管理端 53−48=5，0+5=5、全局 **`75+4+5=84`** 闭合）；**公开直接 501 已清零**（`/health` 与 `/login` 已实现）。CSV 当前为 **31 项 `已实现`、53 项 `TODO`**（53 项 TODO = 44 项非仓储已挂载未签署含本分支新增 5 项 + 4 项仓储 + 5 项 501，本分支不改 CSV 状态，五项新挂载接口待合入主干并签署后解除 TODO）；本分支（API-081～085 对照实验台、共享 RAG 下沉与前端接线）独立测试模型实测回填：【待测试模型回填实测数字】
 - **进程探针 vs 契约探针**：`GET /livez` 是已实现的进程存活探针；`GET /api/v1/health`（API-001）是目标就绪契约，代码已挂载真实就绪探测（校验 JWT 配置并检查认证表可读；200 `status=ok` / 503 `status=unavailable`），CSV 已在收口 PR #35 按 8.4 复核签署解除 TODO（标为 `已实现`），不得把 `/livez` 冒充契约就绪能力。
-- **任务与需求状态**：任务状态词表为 `未开始 / 进行中 / 待复核 / 已完成 / 阻塞`（定义见基线 6.1）。当前交付计划中 G1-A `待复核`（2026-12-23 复核人已签署，任务正式关闭待 G1 阶段门禁及当前提交真实模型自检重放闭环）、G2-D `待复核`（G2-C 已接 PostgreSQL 仓储，前端真实联调/复核待签字）、G1-D `待复核`（DTO/样例/隔离测试已随 PR #9 合入主干 `8cc146f`，详见 G1-D 的历史复核记录；G1 阶段门禁未通过）、G3-D `进行中`（PR #20 收藏全栈已实现，原子幂等、FavoriteButton 在途竞态与 DocumentReaderView 路由切换防误删均已修复并有延迟回归，按王祎豪最新复核要求暂记 `进行中`，待王祎豪与曾谞炫复审 Approve 签署，API-016～018 契约仍 TODO）、G2-C/G3-C/G3-A/G3-B/G1-B/G1-C/G4-A08/G4-A03/G4-C/G5-C 与 G4-B（本轮 API-029 PDF 预览切片，FAQ/标准问维护页与全文搜索交互待继续）共 13 项 `进行中`（含前述 G3-D、G4-D，与 delivery-plan.csv 一致），其余 9 项 `未开始`。FR 的 `当前结论` 只允许 `未执行 / 通过 / 失败 / 阻塞`；当前为 27 项 `未执行`（含已改回 `未执行` 的 FR-C01）、FR-C02 与 FR-A08 `阻塞`，无 FR 记通过。外部资源缺失或未执行记未执行/阻塞，不计入通过。
+- **任务与需求状态**：任务状态词表为 `未开始 / 进行中 / 待复核 / 已完成 / 阻塞`（定义见基线 6.1）。当前交付计划中 G1-A `待复核`（2026-12-23 复核人已签署，任务正式关闭待 G1 阶段门禁及当前提交真实模型自检重放闭环）、G2-D `待复核`（G2-C 已接 PostgreSQL 仓储、前端真实联调已合入主干，复核签字待完成）、G1-D `待复核`（DTO/样例/隔离测试已随 PR #9 合入主干 `8cc146f`，详见 G1-D 的历史复核记录；G1 阶段门禁未通过）、G3-D `进行中`（PR #20 收藏全栈已实现，原子幂等、FavoriteButton 在途竞态与 DocumentReaderView 路由切换防误删均已修复并有延迟回归，按王祎豪最新复核要求暂记 `进行中`，待王祎豪与曾谞炫复审 Approve 签署，API-016～018 已按基线 8.4 解除 TODO）、G2-C/G3-C/G3-A/G3-B/G1-B/G1-C/G4-A08/G4-A03/G4-C/G5-C 与 G4-B（API-029 PDF 预览已合入，FAQ/标准问维护页等其余部分待继续）以及 G4-UX（非实验跨账号与纠错回执回归已随 PR #47 合入，实验不污染验证待 API-081～085 与实验表落地）共 14 项 `进行中`（与 delivery-plan.csv 一致）；`G4-D` 因资料/通知/头像/纠错代码全部合入主干（头像 PR #39、幂等收尾修复 PR #48 已合入）转 `待复核`，`待复核` 合计 4 项（G1-A/G1-D/G2-D/G4-D），其余 7 项 `未开始`（无 `已完成` 任务）。FR 的 `当前结论` 只允许 `未执行 / 通过 / 失败 / 阻塞`；当前为 27 项 `未执行`（含已改回 `未执行` 的 FR-C01）、FR-C02 与 FR-A08 `阻塞`，无 FR 记通过。外部资源缺失或未执行记未执行/阻塞，不计入通过。
 
 ## 4. 修改与校验流程（提交前必做）
+
+**推荐统一入口**：在仓库根目录使用纯标准库封装的 `scripts/dev.py`（自动处理 `UV_DEFAULT_INDEX`、Node 24 PATH 前缀校验、`PYTHONIOENCODING=utf-8` 与退出码透传，详细用法见 `scripts/README.md`）：
+
+```bash
+python scripts/dev.py doctor        # 只读体检工具链、Docker、node_modules 与 worktree（不读 .env）
+python scripts/dev.py ruff          # 后端三处 ruff check
+python scripts/dev.py typecheck     # 前端 vue-tsc --build（用 Node 24）
+python scripts/dev.py lint          # ruff + 前端 oxlint + eslint
+python scripts/dev.py test-offline  # 剥除全部测试 DSN 后跑 ctr/user 无库回归（-- 后可追加 pytest 参数）
+python scripts/dev.py test-pg       # 自动拉起一次性隔离 PG 沙箱跑 ctr/user/platform 严格真库回归（0 skipped）
+python scripts/dev.py docs-check    # generate_contracts.py --check + check_docs_consistency.py
+```
+
+临时自定义命令也可直接用 `pg_sandbox.py run -- <命令...>`（一次性沙箱子进程内自动注入 8 个 DSN 与 `CAMPUSQA_REQUIRE_DB_TESTS=1`，退出码透传、结束自动销毁容器）：
+
+```bash
+python scripts/pg_sandbox.py self-check
+cd Backend/ctr-client && python ../../scripts/pg_sandbox.py run -- uv run --locked --python 3.13 pytest
+```
+
+新建/清理带前端依赖的 worktree 推荐用 `python scripts/worktree_tool.py create --name <目录名> --branch <分支名>`（默认独立离线安装，不建 junction）与 `python scripts/worktree_tool.py remove <路径>`（默认拒绝任何含 junction/symlink 的目录；仅前端 node_modules junction 可显式加 `--prune-junction`）。
+
+以下原有手动命令保留作兼容参考（执行前仍需自行保证环境变量与隔离测试库配置正确）：
 
 在仓库根目录执行（脚本仅用 Python 标准库；运行项目推荐 Python 3.13，文档脚本可由系统 Python 3.14 执行）：
 
