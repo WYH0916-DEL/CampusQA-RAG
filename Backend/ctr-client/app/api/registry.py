@@ -314,8 +314,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            '400、不符 409 REVISION_CONFLICT）；body 严格 {status:open 或 resolved, note} 且 note 去除空白后 1～1000 '
            '字（422）；行锁后仅允许 open↔resolved 状态转移，同状态 409 INVALID_TRANSITION；resolved 写 '
            'resolved_by/resolved_at、重开清空；revision+1 并写 quality_mark.resolve/reopen 审计；不存在 404；未登录 401、非管理员 '
-           '403、存储异常 503、no-store。证据 tests/test_governance_review_api.py；离线管理端 217 passed/49 skipped；隔离 PG '
-           '未在本机复跑'},
+           '403、存储异常 503、no-store。证据 '
+           'tests/test_governance_review_api.py、tests/test_governance_review_postgres.py（隔离 PG16 真库 '
+           'campusqa_app 实测）'},
  {'id': 'API-055',
   'group': '管理端·审计与治理',
   'method': 'GET',
@@ -327,11 +328,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'owner': '曾谞炫',
   'status': 'TODO',
   'notes': '后端代码实现归曾谞炫（见 06 交叉分工与基线 D-11）；梁展榕保留纠错后台规则审核与审计组件；分支 feat/g4c-review-decision 已挂载真实实现（本分支增量，CSV 仍 '
-           'TODO）：管理员 GET /admin/corrections；status 可选 pending/accepted/rejected（非法 422）、page≥1、pageSize '
-           '1～100 默认 20，未知/重复查询参数 422；按 created_at DESC,id DESC 分页，返回 '
+           'TODO）：管理员 GET /admin/corrections；status 可选 pending/accepted/rejected（非法 422）、page '
+           '1～1000000、pageSize 1～100 默认 20，未知/重复查询参数 422；按 created_at DESC,id DESC 分页，返回 '
            'id/messageId/userId/kind/content/status/handledBy/handledAt/reply/createdAt/updatedAt/revision（resolution '
-           '映射为 reply）；只读 repeatable_read 事务并写 correction.list 审计；未登录 401、非管理员 403、存储异常 503、no-store。证据 '
-           'tests/test_governance_review_api.py；离线管理端 217 passed/49 skipped；隔离 PG 未在本机复跑'},
+           '映射为 reply）；只读 repeatable_read 事务、普通翻页不写审计；未登录 401、非管理员 403、存储异常 503、no-store。证据 '
+           'tests/test_governance_review_api.py、tests/test_governance_review_postgres.py（隔离 PG16 真库 '
+           'campusqa_app 实测）'},
  {'id': 'API-056',
   'group': '管理端·审计与治理',
   'method': 'PATCH',
@@ -350,8 +352,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            'users.notify_enabled 决定是否插入 notifications（event_key=correction_result:{id} '
            '去重、category/kind=correction_result、content 为不含原文/回复的固定脱敏摘要 1～300 字、correction_id '
            '关联）；关闭通知不新增仍可查处理结果；不存在 404；未登录 401、非管理员 403、存储异常 503、no-store。证据 '
-           'tests/test_governance_review_api.py；离线管理端 217 passed/49 skipped；隔离 PG 未在本机复跑；后续补强 '
-           'feat/g4c-correction-gap（基于 PR #42 head f2bca70，待合入）：仅 status=accepted '
+           'tests/test_governance_review_api.py、tests/test_governance_review_postgres.py（隔离 PG16 真库 '
+           'campusqa_app 实测）；后续补强 feat/g4c-correction-gap（基于 PR #42 head f2bca70，待合入）：仅 status=accepted '
            '的裁决在更新纠错/通知/审计后于同一事务调用自动缺口归并，将原助手回答（outcome answered/refused/partial、启用主题、脱敏提问摘要）写入 '
            'knowledge_gaps/gap_occurrences(reason=correction) 与 gap.create/contribute 审计；pending/rejected 与 '
            'clarify/unsupported 不自动登记；旁路 savepoint 隔离不阻断裁决事务；CSV仍TODO待复核签字'},

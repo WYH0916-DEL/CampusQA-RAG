@@ -150,7 +150,7 @@ class G4UxContext:
                 notified = False
                 if status == "accepted" or status == "rejected":
                     summary = (
-                        "你对回答的纠错已处理：已采纳并修订相关政策说明"
+                        "你对回答的纠错已处理：已采纳，将核实后跟进"
                         if status == "accepted"
                         else "你对回答的纠错已处理：未采纳，请查看处理说明"
                     )
