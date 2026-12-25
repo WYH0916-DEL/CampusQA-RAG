@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 from campusqa_platform.auth import AuthStore
+from campusqa_platform.db import DatabaseUnavailable
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -76,25 +77,33 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if settings.database_url.get_secret_value().strip():
         worker_task = asyncio.create_task(document_worker_loop(), name="document-worker")
         if settings.experiment_worker_enabled:
-            exp_factory = create_session_factory(settings.database_url.get_secret_value())
-            app.state.experiment_session_factory = exp_factory
-            exp_worker_task = asyncio.create_task(
-                experiment_worker_loop(
-                    exp_factory,
-                    settings,
-                    wakeup=app.state.experiment_wakeup,
-                    registry=app.state.experiment_registry,
-                ),
-                name="experiment-worker",
-            )
+            try:
+                exp_factory = create_session_factory(settings.database_url.get_secret_value())
+            except DatabaseUnavailable:
+                # 非法或不可用 DATABASE_URL 不阻断应用启动，HTTP 层按既有口径返回脱敏 503。
+                exp_factory = None
+            if exp_factory is not None:
+                app.state.experiment_session_factory = exp_factory
+                exp_worker_task = asyncio.create_task(
+                    experiment_worker_loop(
+                        exp_factory,
+                        settings,
+                        wakeup=app.state.experiment_wakeup,
+                        registry=app.state.experiment_registry,
+                    ),
+                    name="experiment-worker",
+                )
     try:
         yield
     finally:
-        for task in (worker_task, exp_worker_task):
-            if task is not None:
-                task.cancel()
-                with suppress(asyncio.CancelledError, TimeoutError), asyncio.timeout(5.0):
-                    await task
+        if worker_task is not None:
+            worker_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker_task
+        if exp_worker_task is not None:
+            exp_worker_task.cancel()
+            with suppress(asyncio.CancelledError, TimeoutError):
+                await asyncio.wait_for(exp_worker_task, timeout=5.0)
         if exp_factory is not None:
             exp_engine = exp_factory.kw.get("bind")
             if exp_engine is not None:

@@ -1626,3 +1626,38 @@ def test_u26_openapi_53_ops_unique_ids_and_experiment_mounts() -> None:
     }
     assert "202" in paths["/api/v1/admin/experiments"]["post"]["responses"]
     assert {"API-081", "API-082", "API-083", "API-084", "API-085"} <= IMPLEMENTED_ADMIN_ENDPOINT_IDS
+
+
+def test_lifespan_worker_startup_shutdown_with_valid_and_bad_port_dsn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """lifespan 真启停：有效格式 DSN 关闭不抛 TypeError，非法端口 DSN 不阻断应用启动。"""
+
+    import asyncio
+
+    async def _fake_doc_worker() -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("app.main.document_worker_loop", _fake_doc_worker)
+    monkeypatch.setenv("EXPERIMENT_WORKER_ENABLED", "true")
+
+    # 1. 有效格式 DSN（本机未监听端口，worker 内部容错重试，关闭须干净退出）
+    monkeypatch.setenv(
+        "DATABASE_URL", "postgresql://campusqa_app:fake_pw@127.0.0.1:59999/test_ctr_lifespan"
+    )
+    get_settings.cache_clear()
+    app1 = create_app()
+    with TestClient(app1) as client:
+        r1 = client.get("/livez")
+        assert r1.status_code == 200
+        assert app1.state.experiment_session_factory is not None
+
+    # 2. 非数字端口 bad-port：create_session_factory 抛 DatabaseUnavailable 也应正常启动并处理请求
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test:secret_pw@127.0.0.1:bad-port/test")
+    get_settings.cache_clear()
+    app2 = create_app()
+    with TestClient(app2) as client:
+        r2 = client.get("/api/v1/admin/experiments")
+        # 未登录返回 401（证明应用已完成启动而非 lifespan 抛异常中断）
+        assert r2.status_code == 401
+        assert "secret_pw" not in r2.text
