@@ -30,8 +30,8 @@ python scripts/dev.py docs-check
 
 环境覆盖变量：
 
-- `CAMPUSQA_NODE24_DIR`：默认 `D:\nvm\v24.22.3`。前端子进程 PATH 最前会放该目录，且校验 `node --version` 主版本必须为 24，否则中文报错并退出非零。
-- `CAMPUSQA_PNPM_MJS`：默认 `C:/Users/ASUS/AppData/Local/node/corepack/v1/pnpm/12.30.1/bin/pnpm.mjs`。
+- `CAMPUSQA_NODE24_DIR`：显式指定 Node 24 安装目录。未设置时按「本机 `NVM_SYMLINK`/`NVM_HOME`/`D:\nvm\v24.22.3` 中已存在的 `node` 安装目录 → `PATH` 上 `node` 所在目录」自动发现；前端子进程 PATH 最前会放该目录，且校验 `node --version` 主版本必须为 24，否则中文报错并提示通过 `CAMPUSQA_NODE24_DIR` 指定 Node 24。
+- `CAMPUSQA_PNPM_MJS`：显式指定 `pnpm.mjs` 路径。未设置时自动扫描当前用户 corepack 缓存（`%LOCALAPPDATA%/node/corepack/v1/pnpm/*/bin/pnpm.mjs`、`~/.cache/node/corepack/...` 等）并选最新版本，不绑定特定用户名或固定小版本目录。
 
 注意：`typecheck` 与前端 `lint` 要求当前 worktree 的 `Frontend/node_modules` 已安装。缺依赖时只给提示并返回非零，绝不自动改锁文件；请用独立离线安装（见下节），不要把 `node_modules` 链接到主仓库。
 
@@ -57,10 +57,10 @@ python scripts/worktree_tool.py create --name my-task-j --branch feat/my-task-j 
 
 ```bash
 # 安全删除：只要 worktree 内存在任何 junction / symlink 就拒绝删除并列出目标路径
-python scripts/worktree_tool.py remove "C:/Users/ASUS/AppData/Local/Temp/my-task"
+python scripts/worktree_tool.py remove "<worktree父目录>/my-task"
 
 # 仅当唯一链接恰好是 <worktree>/Frontend/node_modules 这个 junction 时，显式允许先摘除再删
-python scripts/worktree_tool.py remove "C:/Users/ASUS/AppData/Local/Temp/my-task-j" --prune-junction
+python scripts/worktree_tool.py remove "<worktree父目录>/my-task-j" --prune-junction
 ```
 
 `remove` 的硬性约束：

@@ -35,7 +35,7 @@
 - **背景**：ruff、typecheck、lint、无库/真库 pytest、文档检查分散在三个后端目录与前端目录，环境前缀（剥 `UV_DEFAULT_INDEX`、Node 24 PATH、`PYTHONIOENCODING=utf-8`）靠口头传递；`shell=True` 或字符串拼接命令在中文路径和 Git Bash 下易出现引号/路径转换错误。
 - **决策**：新建纯标准库 `scripts/dev.py`，兼容系统 Python 3.12+，提供 `doctor`、`ruff`、`typecheck`、`lint`、`test-offline`、`test-pg`、`docs-check` 子命令：
   - 所有子进程用 list argv 调 `subprocess.run`（`shell=False`），退出码原样透传；`test-pg` 直接 import `PgSandbox` 类，不拼 shell 字符串。
-  - `NODE24_DIR` 默认 `D:\nvm\v24.22.3`（`CAMPUSQA_NODE24_DIR` 覆盖）、`PNPM_MJS` 默认 `C:/Users/ASUS/AppData/Local/node/corepack/v1/pnpm/12.30.1/bin/pnpm.mjs`（`CAMPUSQA_PNPM_MJS` 覆盖）；前端子进程 PATH 最前放 Node24 目录并强制校验 `node --version` 主版本为 24。
+  - `NODE24_DIR`/`PNPM_MJS` 默认按当前运行环境自动发现（Node 优先本机 nvm 已存在目录再 `PATH` 上 `node` 目录，pnpm 优先当前用户 corepack 缓存最新版本，均可分别由 `CAMPUSQA_NODE24_DIR`、`CAMPUSQA_PNPM_MJS` 显式覆盖）；前端子进程 PATH 最前放 Node24 目录并强制校验 `node --version` 主版本为 24。
   - 后端 uv 统一 `uv run --locked --python 3.13`（platform 测试加 `--extra migrations`），env 剥除 `UV_DEFAULT_INDEX` 并设 `PYTHONIOENCODING=utf-8`。
   - `test-offline` 剥除全部 8 个 DSN、`CAMPUSQA_REQUIRE_DB_TESTS`、`DATABASE_URL`、`CAMPUSQA_MIGRATION_DATABASE_URL`，默认全量跑 ctr/user pytest（仅接受 `--` 后显式追加参数），打印解析出的 passed/skipped/failed 摘要。
   - `test-pg` 注入沙箱 8 DSN 与 `CAMPUSQA_REQUIRE_DB_TESTS=1`，剥除生产 URL 与 `UV_DEFAULT_INDEX`，依次全量跑 ctr、user、platform，要求 0 skipped 且失败/错误为 0，结束后自动销毁沙箱。
@@ -44,7 +44,7 @@
   - PowerShell / Bash 双脚本：两套语法漂移快，Windows 与 CI Linux 行为不一致，且管道/退出码易被吞。
   - `package.json` scripts / `Makefile` 做总入口：后端三服务不在一个 Node workspace 内，Makefile 在 Windows 原生环境不自带，仍需 Python 封装跨平台细节。
   - 引入 `nox` / `tox`：会新增依赖与锁文件变更，违背本 PR 零依赖变更约束。
-- **后果/成本**：统一入口默认路径偏本机（Node24/pnpm 路径可通过环境变量覆盖以适配 CI）；测试在跑完单套后汇总输出（子进程输出不丢，实时性通过结束后立即回显保证，失败详情完整可见）。
+- **后果/成本**：统一入口默认路径按环境自动发现（Node 24 强校验失败时需用 `CAMPUSQA_NODE24_DIR` 显式指向 Node 24，pnpm 未用 corepack 或自定义安装时需用 `CAMPUSQA_PNPM_MJS` 显式指定）；测试在跑完单套后汇总输出（子进程输出不丢，实时性通过结束后立即回显保证，失败详情完整可见）。
 - **回滚方式**：纯新增文件，删除 `scripts/dev.py`（及后续 `scripts/README.md` 对应段落）即可，不影响任何业务代码与既有脚本。
 
 ## ADR-2 worktree 依赖默认独立离线安装、禁默认 junction（本 PR 工具已实施）

@@ -756,6 +756,14 @@ def test_create_worktree_defaults_to_standalone_offline_pnpm(
         nm.mkdir(exist_ok=True)
         return _completed(argv)
 
+    fake_node_dir = tmp_path / "fake_node24"
+    fake_node_dir.mkdir()
+    (fake_node_dir / ("node.exe" if os.name == "nt" else "node")).write_text("", encoding="utf-8")
+    fake_pnpm = tmp_path / "fake_corepack" / "12.30.1" / "bin" / "pnpm.mjs"
+    fake_pnpm.parent.mkdir(parents=True)
+    fake_pnpm.write_text("// fake pnpm entry\n", encoding="utf-8")
+    monkeypatch.setenv("CAMPUSQA_NODE24_DIR", str(fake_node_dir))
+    monkeypatch.setenv("CAMPUSQA_PNPM_MJS", str(fake_pnpm))
     monkeypatch.setattr(wt.subprocess, "run", fake_subprocess_run)
     created = wt.create_worktree(
         "wt-standalone-unit",
@@ -764,7 +772,11 @@ def test_create_worktree_defaults_to_standalone_offline_pnpm(
         temp_root=tmp_path,
         repo_root=main_repo,
         runner=git_runner,
-        environ={"UV_DEFAULT_INDEX": "https://should-be-removed"},
+        environ={
+            "UV_DEFAULT_INDEX": "https://should-be-removed",
+            "CAMPUSQA_NODE24_DIR": str(fake_node_dir),
+            "CAMPUSQA_PNPM_MJS": str(fake_pnpm),
+        },
     )
     assert created == tmp_path / "wt-standalone-unit"
     assert len(pnpm_calls) == 1
@@ -863,3 +875,34 @@ def test_run_command_cli_passthrough_exit_code_and_clean_child_env(
     for real_dsn in instance.dsns.values():
         assert real_dsn not in out
     assert "***" in out
+
+
+def test_default_node_and_pnpm_discovery_is_portable(tmp_path: Path) -> None:
+    # 无个人绝对路径、模拟 corepack 多版本缓存时选最新版本，且环境变量优先覆盖。
+    local_app = tmp_path / "LocalAppData"
+    old_pnpm = local_app / "node" / "corepack" / "v1" / "pnpm" / "9.15.0" / "bin" / "pnpm.mjs"
+    new_pnpm = local_app / "node" / "corepack" / "v1" / "pnpm" / "12.30.1" / "bin" / "pnpm.mjs"
+    for p in (old_pnpm, new_pnpm):
+        p.parent.mkdir(parents=True)
+        p.write_text("// fake\n", encoding="utf-8")
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    env = {
+        "LOCALAPPDATA": str(local_app),
+        "HOME": str(fake_home),
+        "PATH": str(tmp_path / "empty-bin"),
+    }
+
+    found_pnpm = Path(dev._discover_pnpm_mjs(env))
+    assert found_pnpm == new_pnpm.resolve() or found_pnpm == new_pnpm
+
+    custom_node = tmp_path / "custom-node24"
+    assert dev._discover_node24_dir({**env, "CAMPUSQA_NODE24_DIR": str(custom_node)}) == str(
+        custom_node
+    )
+    assert dev._discover_pnpm_mjs({**env, "CAMPUSQA_PNPM_MJS": str(new_pnpm)}) == str(new_pnpm)
+
+    # 无 corepack 缓存且无环境变量覆盖时，回退路径也基于传入用户目录而非固定个人用户名。
+    empty_env = {"LOCALAPPDATA": str(tmp_path / "empty_local"), "HOME": str(fake_home), "PATH": ""}
+    fallback_pnpm = Path(dev._discover_pnpm_mjs(empty_env))
+    assert str(tmp_path) in str(fallback_pnpm)

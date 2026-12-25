@@ -24,9 +24,73 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 BACKEND_DIR = ROOT / "Backend"
 FRONTEND_DIR = ROOT / "Frontend"
 
-DEFAULT_NODE24_DIR = r"D:\nvm\v24.22.3"
-DEFAULT_PNPM_MJS = "C:/Users/ASUS/AppData/Local/node/corepack/v1/pnpm/12.30.1/bin/pnpm.mjs"
-# 默认常量别名；运行期请优先调用 node24_dir()/pnpm_mjs_path() 以响应环境变量覆盖。
+NVM_FALLBACK_DIR = r"D:\nvm\v24.22.3"
+
+
+def _version_sort_key(path: Path) -> tuple[int, ...]:
+    parts = re.findall(r"\d+", path.parent.parent.name)
+    return tuple(int(p) for p in parts) if parts else (0,)
+
+
+def _discover_node24_dir(environ: Mapping[str, str] | None = None) -> str:
+    """发现 Node 24 目录：环境变量 > 本机 nvm 已安装目录 > PATH 上 node 所在目录 > 回退默认。"""
+    source = os.environ if environ is None else environ
+    override = source.get("CAMPUSQA_NODE24_DIR")
+    if override and str(override).strip():
+        return str(override)
+    exe_name = "node.exe" if os.name == "nt" else "node"
+    sub = "" if os.name == "nt" else "bin"
+    candidates: list[Path] = []
+    for key in ("NVM_SYMLINK", "NVM_HOME"):
+        val = source.get(key)
+        if val and str(val).strip():
+            candidates.append(Path(val))
+    candidates.append(Path(NVM_FALLBACK_DIR))
+    for base in candidates:
+        node_dir = base / sub if sub else base
+        if (node_dir / exe_name).is_file():
+            return str(node_dir)
+    found_node = shutil.which("node", path=source.get("PATH") or source.get("Path"))
+    if found_node:
+        return str(Path(found_node).resolve().parent)
+    return NVM_FALLBACK_DIR
+
+
+def _corepack_cache_roots(environ: Mapping[str, str]) -> list[Path]:
+    roots: list[Path] = []
+    local_app_data = environ.get("LOCALAPPDATA")
+    if local_app_data:
+        roots.append(Path(local_app_data) / "node" / "corepack" / "v1" / "pnpm")
+    home = Path(environ.get("HOME") or str(Path.home()))
+    roots.append(home / ".cache" / "node" / "corepack" / "v1" / "pnpm")
+    roots.append(home / "Library" / "Caches" / "node" / "corepack" / "v1" / "pnpm")
+    return roots
+
+
+def _discover_pnpm_mjs(environ: Mapping[str, str] | None = None) -> str:
+    """发现 pnpm.mjs：环境变量 > 当前用户 corepack 缓存最新版本 > 当前用户目录默认预期路径。"""
+    source = os.environ if environ is None else environ
+    override = source.get("CAMPUSQA_PNPM_MJS")
+    if override and str(override).strip():
+        return str(override)
+    for root in _corepack_cache_roots(source):
+        if root.is_dir():
+            matches = [p for p in root.glob("*/bin/pnpm.mjs") if p.is_file()]
+            if matches:
+                return str(sorted(matches, key=_version_sort_key, reverse=True)[0])
+    local_app_data = source.get("LOCALAPPDATA")
+    base = (
+        Path(local_app_data)
+        if local_app_data
+        else Path(source.get("HOME") or str(Path.home())) / ".cache"
+    )
+    return str(base / "node" / "corepack" / "v1" / "pnpm" / "12.30.1" / "bin" / "pnpm.mjs")
+
+
+# 默认常量别名：模块加载时按当前运行环境自动发现（不绑定作者个人绝对路径）。
+# 运行期请优先调用 node24_dir()/pnpm_mjs_path() 以响应环境变量覆盖。
+DEFAULT_NODE24_DIR = _discover_node24_dir()
+DEFAULT_PNPM_MJS = _discover_pnpm_mjs()
 NODE24_DIR = Path(DEFAULT_NODE24_DIR)
 PNPM_MJS = Path(DEFAULT_PNPM_MJS)
 UV_RUN_BASE: tuple[str, ...] = ("uv", "run", "--locked", "--python", "3.13")
