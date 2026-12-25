@@ -207,13 +207,16 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '梁展榕',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': '202 任务号，非原地覆盖；PR #13 分支实现见 Backend/ctr-client/app/modules/documents/router.py 与 '
            'service.py（同事务复制历史 ready '
            '活动块快照保留人工编辑/合并/拆分正文、chunkIndex、page_no/page_end/char_start/char_end/source_locator 与向量；资产不完整 409 '
            'NOT_READY 不建新候选；Worker 对 rollback 校验快照收尾 ready 不重解析原件；跨文档同键按完整 path 独立作用域不回放他文档 taskId），测试见 '
            'tests/test_documents_api.py（含人工块快照 Worker 与资产负例/跨文档同键用例）及 AdminDocDetailView.vue / '
-           'AdminDocsView.spec.ts'},
+           'AdminDocsView.spec.ts；解除 TODO 签署（基线 8.4）：负责人 梁展榕（实现合入 PR #13，merge commit df5bb62，2026-12-24，分支 '
+           'head a76facd），复核人 曾谞炫（GitHub Review Approve 2026-12-24，commit a76facd，PR #13，该 PR 另获王祎豪 '
+           'Approve；台账经本收口 PR #35 核对），合并树隔离 PG16 真库回归参考：复核人梁展榕 2026-12-25 实测用户端基线 747 passed/0 skipped、#43 '
+           '后管理端全量 267 passed/0 skipped（均 0 skipped）'},
  {'id': 'API-049',
   'group': '管理端·审计与治理',
   'method': 'GET',
@@ -249,14 +252,16 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '梁展榕',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': 'PR #14分支已实现挂载 POST：UUID '
            'Idempotency-Key必填；reason四值白名单/note≤1000；仅未软删会话助手消息可标（否则404）；同消息同原因open冲突含并发唯一冲突统一409 '
            'MARK_EXISTS；写quality_mark.create审计。证据 docs/G4-C-知识缺口实施记录.md 与 '
-           'tests/test_qa_records_api.py；实现状态仍TODO待复核签字；feat/g4c-auto-gap-events（基于 main '
-           'fec5dc4，待复核合入）补强：新建开放质量标记后自动将对应done回答（outcome answered/refused/partial、启用主题、脱敏提问摘要）归并进 '
-           'knowledge_gaps 并写 gap_occurrences(reason=quality) 与 gap.create/contribute '
-           '审计；同回答多个质量原因只记一条quality occurrence且不重复递增revision；自动旁路保存点隔离不阻断标记事务；CSV仍TODO待复核签字'},
+           'tests/test_qa_records_api.py；feat/g4c-auto-gap-events（已随 PR #33 合入主干，merge commit '
+           '35130c6）补强：新建开放质量标记后自动将对应done回答（outcome answered/refused/partial、启用主题、脱敏提问摘要）归并进 knowledge_gaps '
+           '并写 gap_occurrences(reason=quality) 与 gap.create/contribute 审计；解除 TODO 签署（基线 8.4）：负责人 梁展榕（实现合入 PR '
+           '#14，merge commit 2006629，2026-12-24，分支 head 7c7f5b9），复核人 王祎豪（GitHub Review Approve '
+           '2026-12-24，commit 7c7f5b9，PR #14；台账经本收口 PR #35 核对），合并树隔离 PG16 真库回归参考：复核人梁展榕 2026-12-25 实测用户端基线 '
+           '747 passed/0 skipped、#43 后管理端全量 267 passed/0 skipped（均 0 skipped）'},
  {'id': 'API-052',
   'group': '管理端·审计与治理',
   'method': 'GET',
@@ -277,9 +282,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '梁展榕',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': 'PR #14分支已实现挂载 GET：status/reason白名单交集分页，返回adminId/note/createdAt等，非法筛选422，写quality_mark.list审计。证据 '
-           'docs/G4-C-知识缺口实施记录.md；实现状态仍TODO待复核签字'},
+           'docs/G4-C-知识缺口实施记录.md；解除 TODO 签署（基线 8.4）：负责人 梁展榕（实现合入 PR #14，merge commit 2006629，2026-12-24，分支 '
+           'head 7c7f5b9），复核人 王祎豪（GitHub Review Approve 2026-12-24，commit 7c7f5b9，PR #14；台账经本收口 PR #35 '
+           '核对），合并树隔离 PG16 真库回归参考：复核人梁展榕 2026-12-25 实测用户端基线 747 passed/0 skipped、#43 后管理端全量 267 passed/0 '
+           'skipped（均 0 skipped）'},
  {'id': 'API-054',
   'group': '管理端·审计与治理',
   'method': 'PATCH',
@@ -345,10 +353,13 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '梁展榕',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': 'PR #14分支已实现挂载 '
            'GET：actorId/action/from/to交集筛选与北京时间日界分页；detail键名+字符串内容正则双重脱敏（手机号/学号/JWT/Bearer/sk-密钥）；幂等缓存审计行保留不隐藏但缓存正文仅回statusCode与redacted标记；证据 '
-           'docs/G4-C-知识缺口实施记录.md；实现状态仍TODO'},
+           'docs/G4-C-知识缺口实施记录.md；解除 TODO 签署（基线 8.4）：负责人 梁展榕（实现合入 PR #14，merge commit 2006629，2026-12-24，分支 '
+           'head 7c7f5b9），复核人 王祎豪（GitHub Review Approve 2026-12-24，commit 7c7f5b9，PR #14；台账经本收口 PR #35 '
+           '核对），合并树隔离 PG16 真库回归参考：复核人梁展榕 2026-12-25 实测用户端基线 747 passed/0 skipped、#43 后管理端全量 267 passed/0 '
+           'skipped（均 0 skipped）'},
  {'id': 'API-058',
   'group': '管理端·审计与治理',
   'method': 'GET',
@@ -358,9 +369,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '梁展榕',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': 'PR #14分支已实现挂载 GET：status/topicId/from/to筛选分页，按有效不同message频次降序，仅返回脱敏摘要不含学生身份与完整提问；证据 '
-           'docs/G4-C-知识缺口实施记录.md；实现状态仍TODO'},
+           'docs/G4-C-知识缺口实施记录.md；解除 TODO 签署（基线 8.4）：负责人 梁展榕（实现合入 PR #14，merge commit 2006629，2026-12-24，分支 '
+           'head 7c7f5b9），复核人 王祎豪（GitHub Review Approve 2026-12-24，commit 7c7f5b9，PR #14；台账经本收口 PR #35 '
+           '核对），合并树隔离 PG16 真库回归参考：复核人梁展榕 2026-12-25 实测用户端基线 747 passed/0 skipped、#43 后管理端全量 267 passed/0 '
+           'skipped（均 0 skipped）'},
  {'id': 'API-059',
   'group': '管理端·审计与治理',
   'method': 'POST',
@@ -370,14 +384,17 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '梁展榕',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': 'PR #14分支已实现挂载 POST：OpenAPI显式201新建与200合并响应模型、标题先校验并脱敏（手机号/学号/邮箱等脱敏占位，纯手机号422），UUID '
            'Idempotency-Key；拒绝clarify/unsupported返回422，answered须有点踩/纠错/开放质量标记信号；同主题规范化摘要合并、同消息同原因不重复计数；证据 '
            'docs/G4-C-知识缺口实施记录.md；实现状态仍TODO；同主题同归一键采用ON '
            'CONFLICT原子行锁并发自动归并（独立幂等键不抛409给客户端）；feat/g4c-auto-gap-events（基于 main '
            'fec5dc4，待复核合入）补强：真实拒答/partial终态（G3-A）、点踩down、管理员开放质量标记自动调用同一规范化脱敏归并逻辑写入knowledge_gaps/gap_occurrences；clarify/unsupported/error/cancel与待审纠错不自动登记；correction待API-055/056管理员裁决确认后接入；CSV仍TODO待复核签字；后续 '
            'feat/g4c-correction-gap 已在 API-056 accepted 裁决事务接入 correction 自动归并（仅 accepted '
-           '触发，pending/rejected 不登记；基于 PR42 head f2bca70，待合入）'},
+           '触发，pending/rejected 不登记；基于 PR42 head f2bca70，待合入）；解除 TODO 签署（基线 8.4）：负责人 梁展榕（实现合入 PR #14，merge '
+           'commit 2006629，2026-12-24，分支 head 7c7f5b9），复核人 王祎豪（GitHub Review Approve 2026-12-24，commit '
+           '7c7f5b9，PR #14；台账经本收口 PR #35 核对），合并树隔离 PG16 真库回归参考：复核人梁展榕 2026-12-25 实测用户端基线 747 passed/0 '
+           'skipped、#43 后管理端全量 267 passed/0 skipped（均 0 skipped）'},
  {'id': 'API-060',
   'group': '管理端·审计与治理',
   'method': 'GET',
@@ -387,9 +404,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '梁展榕',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': 'PR #14分支已实现挂载 GET并接前端详情：返回脱敏字段、有效messageIds、resolution/verification及审计history（含变更前验证结论/出处）；证据 '
-           'docs/G4-C-知识缺口实施记录.md；实现状态仍TODO'},
+           'docs/G4-C-知识缺口实施记录.md；解除 TODO 签署（基线 8.4）：负责人 梁展榕（实现合入 PR #14，merge commit 2006629，2026-12-24，分支 '
+           'head 7c7f5b9），复核人 王祎豪（GitHub Review Approve 2026-12-24，commit 7c7f5b9，PR #14；台账经本收口 PR #35 '
+           '核对），合并树隔离 PG16 真库回归参考：复核人梁展榕 2026-12-25 实测用户端基线 747 passed/0 skipped、#43 后管理端全量 267 passed/0 '
+           'skipped（均 0 skipped）'},
  {'id': 'API-061',
   'group': '管理端·审计与治理',
   'method': 'PATCH',
@@ -399,10 +419,13 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '梁展榕',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': 'PR #14分支已实现挂载 '
            'PATCH：If-Match必填；严格状态机与合法退回/重开；稳定claimed_at（不受新贡献updated_at干扰），复测须为claimed_at后新提问且回答在其后的同主题有引用answered，且提问与原问题及摘要公共子串匹配；同事务写gap.verify '
-           'request/result成对审计并以verifyRequestId绑定；重开保留before验证出处。证据 docs/G4-C-知识缺口实施记录.md；实现状态仍TODO'},
+           'request/result成对审计并以verifyRequestId绑定；重开保留before验证出处。证据 docs/G4-C-知识缺口实施记录.md；解除 TODO 签署（基线 '
+           '8.4）：负责人 梁展榕（实现合入 PR #14，merge commit 2006629，2026-12-24，分支 head 7c7f5b9），复核人 王祎豪（GitHub Review '
+           'Approve 2026-12-24，commit 7c7f5b9，PR #14；台账经本收口 PR #35 核对），合并树隔离 PG16 真库回归参考：复核人梁展榕 2026-12-25 '
+           '实测用户端基线 747 passed/0 skipped、#43 后管理端全量 267 passed/0 skipped（均 0 skipped）'},
  {'id': 'API-062',
   'group': '管理端·标准问与 FAQ',
   'method': 'GET',
@@ -412,10 +435,13 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P0',
   'stage': 'G3',
   'owner': '曾谞炫',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': 'G3-B 本分支挂载真实 PostgreSQL（standard_questions/service.py）：仅管理员（未登录 401、普通用户 403）；支持 '
            'topicId/enabled/page/pageSize（未知/重复/越界 422），回 id/question/topicId/enabled/revision 与 '
-           'page/pageSize/total，按 sort_order/id 升序；未配置或连接失败 503；CSV 保持 TODO 待复核签署'},
+           'page/pageSize/total，按 sort_order/id 升序；未配置或连接失败 503；按基线 8.4 完成接口复核签署；解除 TODO 签署（基线 8.4）：负责人 '
+           '曾谞炫（实现合入 PR #28，merge commit 28b5ec7，2026-12-24，分支 head e773e3b），复核人 梁展榕（GitHub Review Approve '
+           '2026-12-24，commit e773e3b，PR #28；台账经本收口 PR #35 核对），合并树隔离 PG16 真库回归参考：复核人梁展榕 2026-12-25 实测用户端基线 '
+           '747 passed/0 skipped、#43 后管理端全量 267 passed/0 skipped（均 0 skipped）'},
  {'id': 'API-063',
   'group': '管理端·标准问与 FAQ',
   'method': 'POST',
@@ -425,12 +451,15 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P0',
   'stage': 'G3',
   'owner': '曾谞炫',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': 'G3-B 本分支挂载真实 PostgreSQL：仅管理员；Idempotency-Key 必填 UUID（缺失/非法/重复头 400），24h 同键同体回放原 201 回执、异体 409 '
            'IDEMPOTENCY_CONFLICT；body question（trim 1～500 字、拒绝手机号/身份证号/邮箱等个人信息）+ topicId（主题须存在且 enabled，否则 '
            '422）+ enabled（默认 false 的严格布尔）；启用时记录当前管理员 '
            'reviewed_by，normalized_key（统一空白/非关键标点/大小写并保留否定/数字比较符）唯一冲突 409 CONFLICT；同事务写 '
-           'standard_question.create 审计；CSV 保持 TODO 待复核签署'},
+           'standard_question.create 审计；按基线 8.4 完成接口复核签署；解除 TODO 签署（基线 8.4）：负责人 曾谞炫（实现合入 PR #28，merge commit '
+           '28b5ec7，2026-12-24，分支 head e773e3b），复核人 梁展榕（GitHub Review Approve 2026-12-24，commit e773e3b，PR '
+           '#28；台账经本收口 PR #35 核对），合并树隔离 PG16 真库回归参考：复核人梁展榕 2026-12-25 实测用户端基线 747 passed/0 skipped、#43 '
+           '后管理端全量 267 passed/0 skipped（均 0 skipped）'},
  {'id': 'API-064',
   'group': '管理端·标准问与 FAQ',
   'method': 'PATCH',
@@ -440,11 +469,14 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P0',
   'stage': 'G3',
   'owner': '曾谞炫',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': 'G3-B 本分支挂载真实 PostgreSQL：仅管理员；If-Match 必填正整数 revision（缺失/非法/重复头 400），行锁校验不符 409 '
            'REVISION_CONFLICT；body 至少提交 question/topicId/enabled 一项且拒绝 null/未知字段（422），问题规范化与个人信息拦截、主题须 '
            'enabled、启用记录管理员 reviewed_by；禁止写入用户提问原文；成功 revision+1 并写 standard_question.update 审计；未配置/连接失败 '
-           '503；CSV 保持 TODO 待复核签署'},
+           '503；按基线 8.4 完成接口复核签署；解除 TODO 签署（基线 8.4）：负责人 曾谞炫（实现合入 PR #28，merge commit 28b5ec7，2026-12-24，分支 '
+           'head e773e3b），复核人 梁展榕（GitHub Review Approve 2026-12-24，commit e773e3b，PR #28；台账经本收口 PR #35 '
+           '核对），合并树隔离 PG16 真库回归参考：复核人梁展榕 2026-12-25 实测用户端基线 747 passed/0 skipped、#43 后管理端全量 267 passed/0 '
+           'skipped（均 0 skipped）'},
  {'id': 'API-065',
   'group': '管理端·标准问与 FAQ',
   'method': 'GET',
@@ -644,12 +676,15 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '梁展榕',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': 'V3.0 新增接口；PR #13 分支实现见 router.py 与 service.py（from/to 必填正整数漏传 '
            '422、response_model=VersionDiffOut；changed 按 chunkIndex 比较 '
            'content/sectionTitle/pageStart/pageEnd/charStart/charEnd 并输出 changedFields 与前后定位 from/to；FAQ 未接入 '
            'relatedFaqCount=null），测试见 tests/test_documents_api.py（含仅 pageEnd 与 charStart/charEnd 位置变化断言）及 '
-           'AdminDocsView.spec.ts'},
+           'AdminDocsView.spec.ts；解除 TODO 签署（基线 8.4）：负责人 梁展榕（实现合入 PR #13，merge commit df5bb62，2026-12-24，分支 '
+           'head a76facd），复核人 曾谞炫（GitHub Review Approve 2026-12-24，commit a76facd，PR #13，该 PR 另获王祎豪 '
+           'Approve；台账经本收口 PR #35 核对），合并树隔离 PG16 真库回归参考：复核人梁展榕 2026-12-25 实测用户端基线 747 passed/0 skipped、#43 '
+           '后管理端全量 267 passed/0 skipped（均 0 skipped）'},
  {'id': 'API-081',
   'group': '管理端·版本差异与对比实验（V3.0 新增）',
   'method': 'GET',
