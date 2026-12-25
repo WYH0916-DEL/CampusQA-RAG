@@ -10,10 +10,9 @@ from campusqa_platform.gap_events import (
 
 
 def test_auto_gap_reasons_cover_automatic_signals_only() -> None:
-    assert AUTO_GAP_REASONS == {"refused", "partial", "down", "quality"}
+    assert AUTO_GAP_REASONS == {"refused", "partial", "down", "quality", "correction"}
     assert "clarify" not in AUTO_GAP_REASONS
     assert "unsupported" not in AUTO_GAP_REASONS
-    assert "correction" not in AUTO_GAP_REASONS
 
 
 def test_auto_gap_title_redacts_personal_and_credential_text() -> None:
