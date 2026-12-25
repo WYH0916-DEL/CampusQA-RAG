@@ -690,7 +690,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "分支 feat/g4a-stats-trace 已挂载真实实现（CSV 仍 TODO）：GET /admin/qa-records/{messageId}/trace 按助手消息只读投影历史 trace 白名单字段与不可变引用快照，固定 5 阶段区分 completed/skipped/degraded/error/cancelled/unknown（重排关闭 ms=null 且候选重排分强制 null、clarify/超范围短路跳过、真实零结果 retrieve 仍 completed），FAQ 直答 path=faq_direct 不合成虚构候选，candidates 与 message_citations 双向回填 citationIds/citationRanks，缺失或非助手消息 404 TRACE_NOT_FOUND、普通用户 403、存储异常 503，同事务写 qa_record.trace 审计且 detail 不含问题/检索词原文；用户端 trace 增量记录 candidates/stageTimingsMs/policyFilter/llmCalled/path（零新增迁移，旧 trace 降级为 null 与 citations_fallback 不补造名次）；详细设计 docs/运行统计与检索过程接口详细设计.md；实测【待测试模型回填实测数字】"
+    "notes": "分支 feat/g4a-stats-trace 已挂载真实实现（CSV 仍 TODO）：GET /admin/qa-records/{messageId}/trace 按助手消息只读投影历史 trace 白名单字段与不可变引用快照，固定 5 阶段区分 completed/skipped/degraded/error/cancelled/unknown（重排关闭 ms=null 且候选重排分强制 null、clarify/超范围短路跳过、真实零结果 retrieve 仍 completed），FAQ 直答 path=faq_direct 不合成虚构候选，candidates 与 message_citations 双向回填 citationIds/citationRanks，缺失或非助手消息 404 TRACE_NOT_FOUND、普通用户 403、存储异常 503，同事务写 qa_record.trace 审计且 detail 不含问题/检索词原文；用户端 trace 增量记录 candidates/stageTimingsMs/policyFilter/llmCalled/path（零新增迁移，旧 trace 降级为 null 与 citations_fallback 不补造名次）；详细设计 docs/运行统计与检索过程接口详细设计.md；实测被测 e7fae42 全量实测：管理端无库 243 passed, 57 skipped, 0 failed / 真库严格 300 passed, 0 skipped, 0 failed；用户端无库 682 passed, 90 skipped, 0 failed / 真库严格 772 passed, 0 skipped, 0 failed；平台真库 113 passed, 0 skipped, 0 failed（17 subtests passed）；前端 Vitest 32 files / 192 tests passed（0 skipped）与 vue-tsc/oxlint/eslint/vite build 全过；容器 campusqa-g4a-st-pg（端口 55498）实测 alembic_version=0011_rag_configs，角色 campusqa_app / campusqa_migrate"
   },
   {
     "id": "API-053",
@@ -950,7 +950,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "分支 feat/g4a-stats-trace 已挂载真实实现（CSV 仍 TODO）：GET /admin/stats/overview 排除软删会话、按提问创建时间北京时间界左闭右开 [from,to) 单 SQL 快照统计 questionCount/activeUsers/successCount/coveredCount/coverage/refusedCount/refusalRate/errorCount/cancelledCount/streamingCount/avgLatencyMs/topicCounts，coveredCount 用 EXISTS 防多引用相乘、分子含 answered/partial 有据（含 FAQ），分母为 5 类成功终态 N（排除 error/cancelled）且为 0 时 coverage 与 refusalRate 回 null，Cache-Control no-store；详细设计 docs/运行统计与检索过程接口详细设计.md；实测【待测试模型回填实测数字】"
+    "notes": "分支 feat/g4a-stats-trace 已挂载真实实现（CSV 仍 TODO）：GET /admin/stats/overview 排除软删会话、按提问创建时间北京时间界左闭右开 [from,to) 单 SQL 快照统计 questionCount/activeUsers/successCount/coveredCount/coverage/refusedCount/refusalRate/errorCount/cancelledCount/streamingCount/avgLatencyMs/topicCounts，coveredCount 用 EXISTS 防多引用相乘、分子含 answered/partial 有据（含 FAQ），分母为 5 类成功终态 N（排除 error/cancelled）且为 0 时 coverage 与 refusalRate 回 null，Cache-Control no-store；详细设计 docs/运行统计与检索过程接口详细设计.md；实测被测 e7fae42 全量实测：管理端无库 243 passed, 57 skipped, 0 failed / 真库严格 300 passed, 0 skipped, 0 failed；用户端无库 682 passed, 90 skipped, 0 failed / 真库严格 772 passed, 0 skipped, 0 failed；平台真库 113 passed, 0 skipped, 0 failed（17 subtests passed）；前端 Vitest 32 files / 192 tests passed（0 skipped）与 vue-tsc/oxlint/eslint/vite build 全过；容器 campusqa-g4a-st-pg（端口 55498）实测 alembic_version=0011_rag_configs，角色 campusqa_app / campusqa_migrate"
   },
   {
     "id": "API-073",
@@ -963,7 +963,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "分支 feat/g4a-stats-trace 已挂载真实实现（CSV 仍 TODO）：GET /admin/stats/trends granularity 仅 day/week（默认 day、周一为周起点，非法 422），北京时区 generate_series 日历脊柱补齐空桶（计数 0 且 coverage=null），桶内按提问时间左闭右开统计 questionCount/successCount/coveredCount 与 0～1 coverage（分母 0 回 null），排除软删会话、窗口上限 366 天、拒绝未知/重复查询参数；详细设计 docs/运行统计与检索过程接口详细设计.md；实测【待测试模型回填实测数字】"
+    "notes": "分支 feat/g4a-stats-trace 已挂载真实实现（CSV 仍 TODO）：GET /admin/stats/trends granularity 仅 day/week（默认 day、周一为周起点，非法 422），北京时区 generate_series 日历脊柱补齐空桶（计数 0 且 coverage=null），桶内按提问时间左闭右开统计 questionCount/successCount/coveredCount 与 0～1 coverage（分母 0 回 null），排除软删会话、窗口上限 366 天、拒绝未知/重复查询参数；详细设计 docs/运行统计与检索过程接口详细设计.md；实测被测 e7fae42 全量实测：管理端无库 243 passed, 57 skipped, 0 failed / 真库严格 300 passed, 0 skipped, 0 failed；用户端无库 682 passed, 90 skipped, 0 failed / 真库严格 772 passed, 0 skipped, 0 failed；平台真库 113 passed, 0 skipped, 0 failed（17 subtests passed）；前端 Vitest 32 files / 192 tests passed（0 skipped）与 vue-tsc/oxlint/eslint/vite build 全过；容器 campusqa-g4a-st-pg（端口 55498）实测 alembic_version=0011_rag_configs，角色 campusqa_app / campusqa_migrate"
   },
   {
     "id": "API-074",
@@ -976,7 +976,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "分支 feat/g4a-stats-trace 已挂载真实实现（CSV 仍 TODO）：GET /admin/stats/satisfaction 在统一非软删 rounds 基座上关联本人 feedbacks 最新票，返回 up/down/unrated/validVotes/questionCount/satisfaction，恒等式 up+down+unrated=questionCount，satisfaction=up/(up+down) 且分母为 0 时返回 null（页面显示 —），改票 UPDATE 与撤票 DELETE 及会话软删实时反映重算；详细设计 docs/运行统计与检索过程接口详细设计.md；实测【待测试模型回填实测数字】"
+    "notes": "分支 feat/g4a-stats-trace 已挂载真实实现（CSV 仍 TODO）：GET /admin/stats/satisfaction 在统一非软删 rounds 基座上关联本人 feedbacks 最新票，返回 up/down/unrated/validVotes/questionCount/satisfaction，恒等式 up+down+unrated=questionCount，satisfaction=up/(up+down) 且分母为 0 时返回 null（页面显示 —），改票 UPDATE 与撤票 DELETE 及会话软删实时反映重算；详细设计 docs/运行统计与检索过程接口详细设计.md；实测被测 e7fae42 全量实测：管理端无库 243 passed, 57 skipped, 0 failed / 真库严格 300 passed, 0 skipped, 0 failed；用户端无库 682 passed, 90 skipped, 0 failed / 真库严格 772 passed, 0 skipped, 0 failed；平台真库 113 passed, 0 skipped, 0 failed（17 subtests passed）；前端 Vitest 32 files / 192 tests passed（0 skipped）与 vue-tsc/oxlint/eslint/vite build 全过；容器 campusqa-g4a-st-pg（端口 55498）实测 alembic_version=0011_rag_configs，角色 campusqa_app / campusqa_migrate"
   },
   {
     "id": "API-075",
