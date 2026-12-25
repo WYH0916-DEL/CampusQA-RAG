@@ -1,4 +1,9 @@
-"""FR-U06 POST 协议幂等：operation_keys 预留、同键同体回放、异体/处理中冲突。"""
+"""FR-U06 POST 协议幂等：operation_keys 预留、同键同体回放、异体/处理中冲突。
+
+业务执行或回执落库（写 ``idempotency.result`` 审计并置 ``done``）失败时，均尽力按本次
+预留 ``row_version``（``xmin``）守卫回写 ``status='failed'``，使同键同体请求可立即重试，
+避免业务已提交但回执未写入导致 ``processing`` 卡死 24h。释放清理本身失败不覆盖原异常。
+"""
 
 from __future__ import annotations
 
@@ -43,8 +48,24 @@ def parse_idempotency_key(raw: str | None) -> str:
         raise AppError(400, "BAD_REQUEST", "Idempotency-Key 必须为 UUID") from None
 
 
+_MARK_FAILED_SQL = (
+    "UPDATE public.operation_keys SET status='failed',result_ref=NULL "
+    "WHERE id=$1 AND status='processing' AND CAST(xmin AS text)=$2"
+)
+
+
 def _database() -> Database:
     return Database(get_settings().database_url.get_secret_value().strip())
+
+
+async def _best_effort_mark_failed(reservation_id: int, row_version: str) -> None:
+    """按 ``xmin`` 守卫释放本次预留：不覆盖已被其他请求接管或已 ``done`` 的行，失败不抛出。"""
+    try:
+        async with _database().connection() as connection:
+            await connection.execute(_MARK_FAILED_SQL, reservation_id, row_version)
+    except Exception:
+        # 数据库仍不可用导致无法立即回写 failed 时，向上抛原始异常，不让清理异常覆盖现场。
+        return
 
 
 async def run_idempotent(
@@ -98,31 +119,31 @@ async def run_idempotent(
         status_code, result = await operation()
         body = jsonable_encoder(result)
     except BaseException:
-        async with _database().connection() as connection:
-            await connection.execute(
-                "UPDATE public.operation_keys SET status='failed',result_ref=NULL "
-                "WHERE id=$1 AND status='processing' AND CAST(xmin AS text)=$2",
-                reservation_id,
-                row_version,
-            )
+        await _best_effort_mark_failed(reservation_id, row_version)
         raise
-    async with _database().connection() as connection:
-        async with connection.transaction():
-            audit_id = await connection.fetchval(
-                "INSERT INTO public.audit_logs(actor_id,action,target_type,target_id,detail) "
-                "VALUES ($1,'idempotency.result','operation_key',$2,$3::jsonb) RETURNING id",
-                actor_id,
-                reservation_id,
-                json.dumps({"statusCode": status_code, "body": body}, ensure_ascii=False),
-            )
-            finished = await connection.fetchval(
-                "UPDATE public.operation_keys SET status='done',result_ref=$3 "
-                "WHERE id=$1 AND status='processing' AND CAST(xmin AS text)=$2 "
-                "AND expires_at > clock_timestamp() RETURNING id",
-                reservation_id,
-                row_version,
-                str(audit_id),
-            )
-            if finished is None:
-                raise AppError(409, "IN_PROGRESS", "请求的处理预留已失效，请重试")
+    try:
+        async with _database().connection() as connection:
+            async with connection.transaction():
+                audit_id = await connection.fetchval(
+                    "INSERT INTO public.audit_logs(actor_id,action,target_type,target_id,detail) "
+                    "VALUES ($1,'idempotency.result','operation_key',$2,$3::jsonb) RETURNING id",
+                    actor_id,
+                    reservation_id,
+                    json.dumps({"statusCode": status_code, "body": body}, ensure_ascii=False),
+                )
+                finished = await connection.fetchval(
+                    "UPDATE public.operation_keys SET status='done',result_ref=$3 "
+                    "WHERE id=$1 AND status='processing' AND CAST(xmin AS text)=$2 "
+                    "AND expires_at > clock_timestamp() RETURNING id",
+                    reservation_id,
+                    row_version,
+                    str(audit_id),
+                )
+                if finished is None:
+                    raise AppError(409, "IN_PROGRESS", "请求的处理预留已失效，请重试")
+    except BaseException:
+        # 业务副作用可能已提交，但回执事务已回滚：必须释放为 failed 让同键同体可立即重试，
+        # 否则坑位停在 processing 直到 24h 过期，同键重试持续 409 IN_PROGRESS。
+        await _best_effort_mark_failed(reservation_id, row_version)
+        raise
     return status_code, body
