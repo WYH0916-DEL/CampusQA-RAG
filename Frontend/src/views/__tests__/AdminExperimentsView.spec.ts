@@ -959,4 +959,194 @@ describe('AdminExperimentsView G4-A13 真实接线', () => {
     expect(previewPanelText).toContain('5 次') // estimateCalls 为 5
     expect(previewPanelText).toContain('2 次') // maxLlmCalls 为 2
   })
+
+  describe('单列重跑幂等键与 deferred 防重入', () => {
+    function rerunItems() {
+      return [
+        buildItemBody({
+          itemId: '702',
+          groupCode: 'E',
+          groupLabel: 'E 组 · 混合检索加重排',
+          status: 'failed',
+          outcome: null,
+          visibleAnswer: '',
+          errorCode: 'RERANK_UNAVAILABLE',
+        }),
+        buildItemBody({
+          itemId: '704',
+          groupCode: 'F',
+          groupLabel: 'F 组 · 全链路',
+          status: 'failed',
+          outcome: null,
+          visibleAnswer: '',
+          errorCode: 'UNAVAILABLE',
+        }),
+      ]
+    }
+
+    function acceptedFor(runId: string, rerunGroup: string) {
+      return Response.json(
+        buildAcceptedBody({
+          runId,
+          parentRunId: '710',
+          targetGroups: [rerunGroup],
+          groups: ['D', 'E', 'F'],
+          replayed: false,
+        }),
+        { status: 202 },
+      )
+    }
+
+    async function mountParent710(onPost: (call: RecordedCall, postIndex: number) => Promise<Response>) {
+      let postIndex = 0
+      const { calls } = stubFetch(async (call) => {
+        if (listRoute(call)) {
+          return Response.json(
+            buildListBody({
+              items: [buildSummaryBody({ runId: '710', status: 'partial_failed', groups: ['D', 'E', 'F'] })],
+              total: 1,
+            }),
+            { status: 200 },
+          )
+        }
+        if (call.method === 'GET' && call.url.pathname === '/api/v1/admin/experiments/710') {
+          return Response.json(
+            buildDetailBody({
+              runId: '710',
+              status: 'partial_failed',
+              groups: ['D', 'E', 'F'],
+              groupCount: 3,
+              items: rerunItems(),
+            }),
+            { status: 200 },
+          )
+        }
+        if (call.method === 'GET' && /^\/api\/v1\/admin\/experiments\/\d+$/.test(call.url.pathname)) {
+          const childId = call.url.pathname.split('/').pop()!
+          return Response.json(
+            buildDetailBody({ runId: childId, parentRunId: '710', status: 'queued', items: rerunItems() }),
+            { status: 200 },
+          )
+        }
+        if (call.method === 'POST' && call.url.pathname === '/api/v1/admin/experiments') {
+          postIndex += 1
+          return onPost(call, postIndex)
+        }
+        return Response.json({}, { status: 404 })
+      })
+      const w = mountView()
+      await flushPromises()
+      await buttonByText(w, '查看详情').trigger('click')
+      await flushPromises()
+      const posts = () => calls.filter((c) => c.method === 'POST' && c.url.pathname === '/api/v1/admin/experiments')
+      return { w, calls, posts }
+    }
+
+    it('FE-R1 单列重跑网络/503 失败重试复用同一 Idempotency-Key，成功后新意图换新 key', async () => {
+      const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+      vi.spyOn(ElMessage, 'success').mockReturnValue({ close: () => undefined } as never)
+      vi.spyOn(ElMessage, 'error').mockReturnValue({ close: () => undefined } as never)
+      const { w, posts } = await mountParent710(async (_call, idx) => {
+        if (idx === 1) {
+          return Response.json(
+            { code: 'UNAVAILABLE', message: '重排上游暂不可用', requestId: 'req-r1-503' },
+            { status: 503 },
+          )
+        }
+        return idx === 2 ? acceptedFor('555', 'E') : acceptedFor('556', 'E')
+      })
+
+      // 第一次点击：503 失败，不发成功 toast，详情仍停留在父批次
+      await buttonByText(cardByItemId(w, '702'), '重跑此列').trigger('click')
+      await flushPromises()
+      expect(posts()).toHaveLength(1)
+      const key1 = posts()[0]!.headers.get('Idempotency-Key')
+      expect(key1).toBeTruthy()
+      expect(posts()[0]!.body).toMatchObject({ parentRunId: '710', rerunGroups: ['E'] })
+
+      // 第二次点击：同一次未成功意图重试，复用同一 Idempotency-Key 且 body 完全一致
+      await buttonByText(cardByItemId(w, '702'), '重跑此列').trigger('click')
+      await flushPromises()
+      expect(posts()).toHaveLength(2)
+      expect(posts()[1]!.headers.get('Idempotency-Key')).toBe(key1)
+      expect(posts()[1]!.body).toEqual(posts()[0]!.body)
+
+      // 第一次已成功创建子批次：关闭子批次详情、重新打开父批次后再次主动重跑，必须换新 key
+      await w.get('button[aria-label="关闭详情窗口"]').trigger('click')
+      await flushPromises()
+      await buttonByText(w, '查看详情').trigger('click')
+      await flushPromises()
+      await buttonByText(cardByItemId(w, '702'), '重跑此列').trigger('click')
+      await flushPromises()
+      expect(posts()).toHaveLength(3)
+      const key3 = posts()[2]!.headers.get('Idempotency-Key')
+      expect(key3).toBeTruthy()
+      expect(key3).not.toBe(key1)
+      expect(posts()[2]!.body).toEqual(posts()[0]!.body)
+      expect(confirmSpy).toHaveBeenCalledTimes(3)
+    })
+
+    it('FE-R2 换不同重跑分组时请求体指纹变化，生成新的 Idempotency-Key', async () => {
+      vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+      vi.spyOn(ElMessage, 'error').mockReturnValue({ close: () => undefined } as never)
+      const { w, posts } = await mountParent710(async (_call, idx) => {
+        return Response.json(
+          { code: 'UNAVAILABLE', message: '暂不可用', requestId: `req-r2-${idx}` },
+          { status: 503 },
+        )
+      })
+
+      await buttonByText(cardByItemId(w, '702'), '重跑此列').trigger('click')
+      await flushPromises()
+      await buttonByText(cardByItemId(w, '704'), '重跑此列').trigger('click')
+      await flushPromises()
+
+      expect(posts()).toHaveLength(2)
+      const keyE = posts()[0]!.headers.get('Idempotency-Key')
+      const keyF = posts()[1]!.headers.get('Idempotency-Key')
+      expect(keyE).toBeTruthy()
+      expect(keyF).toBeTruthy()
+      expect(keyF).not.toBe(keyE)
+      expect(posts()[0]!.body?.rerunGroups).toEqual(['E'])
+      expect(posts()[1]!.body?.rerunGroups).toEqual(['F'])
+    })
+
+    it('FE-R3 deferred 挂起防重入：确认弹窗并发双确认只发一次，请求挂起中再点他列也不重发', async () => {
+      let resolveConfirm!: (value: string) => void
+      const confirmDeferred = new Promise<string>((resolve) => {
+        resolveConfirm = resolve
+      })
+      const confirmSpy = vi
+        .spyOn(ElMessageBox, 'confirm')
+        .mockImplementation(() => confirmDeferred as never)
+      vi.spyOn(ElMessage, 'success').mockReturnValue({ close: () => undefined } as never)
+
+      let resolvePost!: (value: Response) => void
+      const postDeferred = new Promise<Response>((resolve) => {
+        resolvePost = resolve
+      })
+      const { w, posts } = await mountParent710(async () => postDeferred)
+
+      // 确认弹窗尚未返回时连续触发两次
+      const rerunBtnE = () => buttonByText(cardByItemId(w, '702'), '重跑此列')
+      await rerunBtnE().trigger('click')
+      await rerunBtnE().trigger('click')
+      expect(posts()).toHaveLength(0)
+
+      // 两个确认同时放行：只允许第一个继续发送 POST
+      resolveConfirm('confirm')
+      await flushPromises()
+      expect(posts()).toHaveLength(1)
+
+      // 第一个 POST 仍挂起（deferred）：点击另一列重跑按钮不得绕过 busyId 发起第二个 POST
+      await buttonByText(cardByItemId(w, '704'), '重跑此列').trigger('click')
+      await flushPromises()
+      expect(posts()).toHaveLength(1)
+
+      resolvePost(acceptedFor('555', 'E'))
+      await flushPromises()
+      expect(posts()).toHaveLength(1)
+      expect(confirmSpy).toHaveBeenCalledTimes(2)
+    })
+  })
 })
