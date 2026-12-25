@@ -1,0 +1,186 @@
+"""重排过滤、一次 sigmoid 映射与 D-12 降级判定。"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+from campusqa_shared.rag.config import RagConfig
+from campusqa_shared.rag.contracts import EvidenceCandidate, RerankPort
+
+
+class RerankUnavailableError(RuntimeError):
+    """重排服务不可用、超时或返回结构异常。"""
+
+
+class RerankDegradedFailure(RuntimeError):
+    """D-12：重排配置开启但故障且无独立佐证，按技术 UNAVAILABLE 终止。"""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class UnavailableReranker:
+    """默认重排端口：真实 bge-reranker-v2-m3 服务未接入时明确报告不可用。"""
+
+    async def score_pairs(self, query: str, passages: Sequence[str]) -> list[float]:
+        raise RerankUnavailableError("bge-reranker-v2-m3 推理服务未配置")
+
+
+@dataclass(slots=True)
+class RerankResult:
+    candidates: list[EvidenceCandidate]
+    ran_rerank_stage: bool
+    degraded: bool
+    rerank_skipped_due_to_error: bool = False
+    rerank_skipped_by_config: bool = False
+    degraded_reason: str | None = None
+    score_source: str = "rerank_sigmoid"
+    candidate_scores: dict[int, float] = field(default_factory=dict)
+
+
+def _sigmoid(x: float) -> float:
+    # 数值稳定的 sigmoid，避免大 logit 溢出。
+    return 0.5 * (1.0 + math.tanh(x / 2.0))
+
+
+_CLAUSE_NO_RE = re.compile(r"第[一二三四五六七八九十百零\d]+条")
+_QUOTED_PHRASE_RE = re.compile(r"[“\"]([^”\"]{2,30})[”\"]")
+_TERM_RE = re.compile(r"[\u4e00-\u9fff]{2,8}")
+_STOP_TERMS = frozenset({"什么", "怎么", "如何", "哪些", "可以", "需要", "请问", "一下", "哪里"})
+
+
+def has_independent_corroboration(query: str, candidate: EvidenceCandidate) -> bool:
+    """D-12 独立相关性佐证：精确条款号、引号短语命中，或 ≥2 个关键实体词命中。"""
+
+    content = candidate.content
+    clauses = _CLAUSE_NO_RE.findall(query)
+    if clauses and any(c in content for c in clauses):
+        return True
+
+    phrases = _QUOTED_PHRASE_RE.findall(query)
+    if phrases and any(p in content for p in phrases):
+        return True
+
+    terms = {t for t in _TERM_RE.findall(query) if t not in _STOP_TERMS and len(t) >= 2}
+    if len(terms) < 2:
+        return False
+    matched = sum(1 for t in terms if t in content)
+    return matched >= 2 and matched >= len(terms) // 2
+
+
+async def apply_rerank(
+    query: str,
+    fused_candidates: Sequence[EvidenceCandidate],
+    *,
+    config: RagConfig,
+    reranker: RerankPort,
+) -> RerankResult:
+    """执行配置关闭路径或 D-12 重排/降级分支；正常路径 score 只含真实映射分。"""
+
+    top_n = config.top_k
+    if not config.rerank_enabled:
+        selected = []
+        for cand in fused_candidates[:top_n]:
+            cand.rerank_score = None
+            selected.append(cand)
+        return RerankResult(
+            candidates=selected,
+            ran_rerank_stage=False,
+            degraded=True,
+            rerank_skipped_by_config=True,
+            score_source="fusion_only_rerank_disabled",
+        )
+
+    try:
+        logits = await reranker.score_pairs(query, [c.content for c in fused_candidates])
+        if len(logits) != len(fused_candidates):
+            raise RerankUnavailableError("重排服务返回分数数量与候选不一致")
+    except (RerankUnavailableError, TimeoutError, OSError) as exc:
+        corroborated: list[EvidenceCandidate] = []
+        for cand in fused_candidates:
+            if has_independent_corroboration(query, cand):
+                cand.rerank_score = None
+                corroborated.append(cand)
+        if not corroborated:
+            raise RerankDegradedFailure(type(exc).__name__) from None
+        return RerankResult(
+            candidates=corroborated[:top_n],
+            ran_rerank_stage=True,
+            degraded=True,
+            rerank_skipped_due_to_error=True,
+            degraded_reason=type(exc).__name__,
+            score_source="degraded_fusion_no_rerank_score",
+        )
+
+    scored = [
+        (cand, _sigmoid(float(logit))) for cand, logit in zip(fused_candidates, logits, strict=True)
+    ]
+    filtered = [(c, s) for c, s in scored if s >= config.rerank_threshold]
+    filtered.sort(key=lambda pair: (-pair[1], pair[0].chunk_id))
+    result: list[EvidenceCandidate] = []
+    for cand, score in filtered[:top_n]:
+        cand.rerank_score = score
+        result.append(cand)
+    return RerankResult(
+        candidates=result,
+        ran_rerank_stage=True,
+        degraded=False,
+        score_source="rerank_sigmoid",
+    )
+
+
+async def apply_experiment_rerank(
+    query: str,
+    fused_candidates: Sequence[EvidenceCandidate],
+    *,
+    top_k: int,
+    rerank_threshold: float,
+    reranker: RerankPort,
+) -> RerankResult:
+    """实验臂专用重排：强制打分过滤，故障一律抛 RerankUnavailableError 不静默降级。"""
+
+    if not fused_candidates:
+        return RerankResult(
+            candidates=[],
+            ran_rerank_stage=False,
+            degraded=False,
+            score_source="rerank_sigmoid",
+        )
+    try:
+        logits = await reranker.score_pairs(query, [c.content for c in fused_candidates])
+    except (RerankUnavailableError, TimeoutError, OSError) as exc:
+        raise RerankUnavailableError(type(exc).__name__) from None
+    if logits is None or len(logits) != len(fused_candidates):
+        raise RerankUnavailableError("重排服务返回分数数量与候选不一致")
+
+    scored: list[tuple[EvidenceCandidate, float]] = []
+    try:
+        for cand, logit in zip(fused_candidates, logits, strict=True):
+            if logit is None or isinstance(logit, bool) or not math.isfinite(float(logit)):
+                raise RerankUnavailableError("重排分数非有限数值")
+            score = _sigmoid(float(logit))
+            if not math.isfinite(score):
+                raise RerankUnavailableError("重排映射分非有限数值")
+            scored.append((cand, score))
+    except RerankUnavailableError:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise RerankUnavailableError("重排分数字段无法解析") from exc
+
+    filtered = [(c, s) for c, s in scored if s >= rerank_threshold]
+    filtered.sort(key=lambda pair: (-pair[1], pair[0].chunk_id))
+    result: list[EvidenceCandidate] = []
+    for cand, score in filtered[:top_k]:
+        cand.rerank_score = score
+        result.append(cand)
+    return RerankResult(
+        candidates=result,
+        ran_rerank_stage=True,
+        degraded=False,
+        score_source="rerank_sigmoid",
+        candidate_scores={cand.chunk_id: s for cand, s in scored},
+    )

@@ -1,182 +1,33 @@
-"""语义帧解析、继承、澄清判定与主题分类（纯本地确定性规则包）。"""
+"""兼容层：唯一实现已下沉 campusqa_shared.rag.frame（Q1 共享内核）。"""
 
 from __future__ import annotations
 
-import re
-from collections.abc import Sequence
-from datetime import date
-from typing import Any
-
-from app.rag.turn.contracts import CLARIFY_RULE_VERSION, EvidenceCandidate, SemanticFrame
-
-AUDIENCE_ORDER: tuple[str, ...] = ("undergraduate", "graduate", "staff")
-AUDIENCE_LABELS: dict[str, str] = {
-    "undergraduate": "本科生",
-    "graduate": "研究生",
-    "staff": "教职工",
-}
-
-TOPIC_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("学工", ("奖学金", "助学金", "助学", "贷款", "补助", "评奖", "蓝桥奖", "勤工", "处分")),
-    (
-        "教务",
-        ("教务", "选课", "缓考", "考试", "成绩", "绩点", "学分", "学籍", "补考", "重修", "毕业"),
-    ),
-    ("后勤", ("宿舍", "食堂", "水电", "报修", "物业", "校园卡", "门禁", "后勤")),
-    ("图书", ("图书", "借书", "还书", "续借", "馆藏", "阅览")),
-    ("就业", ("就业", "招聘", "实习", "三方", "派遣", "简历", "毕业去向")),
+from campusqa_shared.rag.frame import (
+    AUDIENCE_LABELS,
+    AUDIENCE_ORDER,
+    CLARIFY_RULE_VERSION,
+    DEFAULT_TOPIC_NAME,
+    TOPIC_KEYWORDS,
+    EvidenceCandidate,
+    FrameResolver,
+    SemanticFrame,
+    classify_topic_name,
+    decide_clarification,
+    extract_slots,
+    parse_raw_frame,
 )
-DEFAULT_TOPIC_NAME = "其他"
 
-_MATTER_RE = re.compile(
-    r"([\u4e00-\u9fff]{2,8}奖学金|[\u4e00-\u9fff]{1,6}奖|缓考|借书|还书|选课|重修|补考|宿舍报修)"
-)
-_GRADE_RE = re.compile(r"(20\d{2})\s*(?:级|年入学)")
-_CAMPUS_RE = re.compile(r"([\u4e00-\u9fff]{1,6}校区)")
-_UNRESOLVED_RE = re.compile(r"不知道|不清楚|没法提供|无法提供|提供不了|不确定")
-
-_KEY_ATTR_MAP = {
-    "audience": "audience",
-    "matter": "matter",
-    "grade": "grade",
-    "campus": "campus",
-    "asOf": "as_of",
-}
-
-
-def classify_topic_name(text: str) -> str:
-    """按关键词词典把问题归入六个预置主题名称，无命中归“其他”。"""
-
-    for topic_name, keywords in TOPIC_KEYWORDS:
-        if any(kw in text for kw in keywords):
-            return topic_name
-    return DEFAULT_TOPIC_NAME
-
-
-def extract_slots(text: str) -> dict[str, Any]:
-    """从自然语言中抽取可确认的条件槽位；未提及的槽位为 None。"""
-
-    audience: str | None = None
-    if re.search(r"本科生|本科", text):
-        audience = "undergraduate"
-    elif re.search(r"研究生|硕士|博士", text):
-        audience = "graduate"
-    elif re.search(r"教职工|教师|老师", text):
-        audience = "staff"
-
-    grade_match = _GRADE_RE.search(text)
-    campus_match = _CAMPUS_RE.search(text)
-    matter_match = _MATTER_RE.search(text)
-    return {
-        "audience": audience,
-        "grade": int(grade_match.group(1)) if grade_match else None,
-        "campus": campus_match.group(1) if campus_match else None,
-        "matter": matter_match.group(1) if matter_match else None,
-    }
-
-
-def parse_raw_frame(
-    *, content: str, topic_id: int | None, explicit_topic_id: int | None, as_of: date | None
-) -> SemanticFrame:
-    """构造用户行 frame 列保存的本轮原始解析帧。"""
-
-    slots = extract_slots(content)
-    return SemanticFrame(
-        topic_id=topic_id,
-        matter=slots["matter"],
-        audience=slots["audience"],
-        grade=slots["grade"],
-        campus=slots["campus"],
-        as_of=as_of.isoformat() if as_of else None,
-        confirmed={k: str(v) for k, v in slots.items() if v is not None},
-        topic_explicit=explicit_topic_id is not None,
-    )
-
-
-class FrameResolver:
-    """按版本化规则包合并基准帧与本轮条件。"""
-
-    version = CLARIFY_RULE_VERSION
-
-    def resolve_turn(
-        self,
-        *,
-        content: str,
-        explicit_topic_id: int | None,
-        effective_topic_id: int | None,
-        explicit_as_of: date | None,
-        user_identity: str | None,
-        base_frame: SemanticFrame | None,
-    ) -> tuple[SemanticFrame, str]:
-        auth_identity = user_identity if user_identity in AUDIENCE_LABELS else None
-        base = (
-            SemanticFrame.from_dict(base_frame.to_dict())
-            if base_frame is not None
-            else SemanticFrame()
-        )
-        slots = extract_slots(content)
-        new_matter = slots["matter"]
-
-        # 显式切换事项：清空业务条件，仅保留鉴权身份。
-        if new_matter and base.matter and new_matter != base.matter:
-            base = SemanticFrame(audience=auth_identity)
-
-        for key in ("audience", "grade", "campus", "matter"):
-            if slots[key] is not None:
-                setattr(base, key, slots[key])
-                base.confirmed[key] = str(slots[key])
-
-        if base.audience is None and auth_identity is not None:
-            base.audience = auth_identity
-        if explicit_as_of is not None:
-            base.as_of = explicit_as_of.isoformat()
-            base.confirmed["asOf"] = base.as_of
-
-        if effective_topic_id is not None:
-            base.topic_id = effective_topic_id
-        if explicit_topic_id is not None:
-            base.topic_explicit = True
-
-        # 用户明确表示无法提供的条件进入 unresolved，本轮及后续不再重复追问。
-        if _UNRESOLVED_RE.search(content) and base.pending:
-            for key in base.pending:
-                if key not in base.unresolved:
-                    base.unresolved.append(key)
-            base.pending = []
-        else:
-            still_pending: list[str] = []
-            for key in base.pending:
-                attr = _KEY_ATTR_MAP.get(key)
-                confirmed_val = getattr(base, attr) if attr else None
-                if confirmed_val is None and key not in base.unresolved:
-                    still_pending.append(key)
-            base.pending = still_pending
-
-        normalized = " ".join(content.split()).strip()
-        rewritten = (
-            f"{base.matter} {normalized}"
-            if base.matter and slots["matter"] is None and len(normalized) <= 30
-            else normalized
-        )
-        return base, rewritten or normalized
-
-
-def decide_clarification(
-    frame: SemanticFrame, candidates: Sequence[EvidenceCandidate]
-) -> tuple[str, list[str], str] | None:
-    """服务端判定是否需要先澄清（当前规则：对象身份维度候选值域分歧且未确认）。"""
-
-    if not candidates:
-        return None
-    if frame.audience is None and "audience" not in frame.unresolved:
-        present = {a for c in candidates for a in c.audiences if a in AUDIENCE_LABELS}
-        ordered = [a for a in AUDIENCE_ORDER if a in present]
-        if len(ordered) >= 2:
-            choices = [AUDIENCE_LABELS[a] for a in ordered]
-            text = (
-                "该政策对不同适用对象的条件规定不同。请问您查询的是"
-                + "、".join(choices)
-                + "中的哪一类？"
-            )
-            return ("audience", choices, text)
-    return None
+__all__ = [
+    "CLARIFY_RULE_VERSION",
+    "EvidenceCandidate",
+    "SemanticFrame",
+    "AUDIENCE_ORDER",
+    "AUDIENCE_LABELS",
+    "TOPIC_KEYWORDS",
+    "DEFAULT_TOPIC_NAME",
+    "classify_topic_name",
+    "extract_slots",
+    "parse_raw_frame",
+    "FrameResolver",
+    "decide_clarification",
+]

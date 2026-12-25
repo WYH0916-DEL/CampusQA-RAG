@@ -1,3 +1,5 @@
+import type { ExperimentSummary } from '@/api/experiments'
+
 /**
  * 仅供管理端页面开发预览的示例数据。
  * 仅在预览构建开关打开时加载；所有内容均为示意，不代表真实校园政策、真实用户数据或真实评测结果。
@@ -105,19 +107,7 @@ export interface ExperimentGroup {
   summary: string
 }
 
-export interface Experiment {
-  id: string
-  name: string
-  status: 'draft' | 'running' | 'completed' | 'cancelled'
-  mode: 'sandbox' | 'offline'
-  creator: string
-  createdAt: string
-  finishedAt?: string
-  progress?: number
-  groups: ExperimentGroup[]
-  note: string
-  blind: boolean
-}
+export type Experiment = ExperimentSummary
 
 export const PREVIEW_CORRECTIONS: AdminCorrection[] = [
   {
@@ -464,49 +454,108 @@ export const PREVIEW_MODEL_ROUTES: ModelRoute[] = [
 
 export const PREVIEW_EXPERIMENTS: Experiment[] = [
   {
-    id: 'exp-preview-01',
-    name: 'FAQ 阈值与缺失依据回答对比',
-    status: 'completed',
-    mode: 'sandbox',
-    creator: '算法评测组',
-    createdAt: '2026-12-16 10:00',
-    finishedAt: '2026-12-16 15:20',
+    runId: '900001',
+    question: '示例：学生奖学金申请条件对照（仅全文与仅向量及混合检索）',
+    kind: 'sandbox',
+    status: 'succeeded',
+    groups: ['B', 'C', 'D'],
+    groupCount: 3,
+    blind: false,
+    groupMasked: false,
+    unlockedAt: null,
+    parentRunId: null,
+    estimatedCalls: 5,
+    revision: 4,
+    itemCount: 3,
+    succeededItemCount: 3,
+    failedItemCount: 0,
+    cancelledItemCount: 0,
     progress: 100,
-    groups: [
-      { id: 'B', label: 'B 组 · 阈值 0.92', summary: '示例：仅调整 FAQ 命中阈值，其余条件固定。' },
-      { id: 'C', label: 'C 组 · 阈值 0.88', summary: '示例：观察下降阈值后覆盖率与误判率变化。' },
-      { id: 'D', label: 'D 组 · 无 FAQ 路径', summary: '示例：仅走主 RAG 路径作对照。' },
-    ],
-    note: '示例批次：仅用于展示对比实验台的分组结构。',
-    blind: true,
+    createdBy: '3',
+    createdByName: '示例评测员',
+    createdAt: '2026-12-22T10:00:00+08:00',
+    startedAt: '2026-12-22T10:00:05+08:00',
+    finishedAt: '2026-12-22T10:02:10+08:00',
+    updatedAt: '2026-12-22T10:02:10+08:00',
+    note: '本地预览示意数据（非实测结果）：在线隔离沙盒批次，不进入线上历史与统计。',
   },
   {
-    id: 'exp-preview-02',
-    name: '重排开启与关闭的离线对照',
+    runId: '900002',
+    question: '示例：混合检索与重排及完整主链对照（部分列失败保留）',
+    kind: 'sandbox',
+    status: 'partial_failed',
+    groups: ['D', 'E', 'F'],
+    groupCount: 3,
+    blind: false,
+    groupMasked: false,
+    unlockedAt: null,
+    parentRunId: null,
+    estimatedCalls: 8,
+    revision: 6,
+    itemCount: 3,
+    succeededItemCount: 2,
+    failedItemCount: 1,
+    cancelledItemCount: 0,
+    progress: 100,
+    createdBy: '3',
+    createdByName: '示例评测员',
+    createdAt: '2026-12-22T11:00:00+08:00',
+    startedAt: '2026-12-22T11:00:05+08:00',
+    finishedAt: '2026-12-22T11:03:00+08:00',
+    updatedAt: '2026-12-22T11:03:00+08:00',
+    note: '本地预览示意数据（非实测结果）：单列失败保留原状态，不整批记为全部成功。',
+  },
+  {
+    runId: '900003',
+    question: '示例：离线盲测对照封存批次（未解封前隐藏组名）',
+    kind: 'offline',
     status: 'running',
-    mode: 'offline',
-    creator: 'RAG 研发',
-    createdAt: '2026-12-21 09:30',
-    progress: 42,
-    groups: [
-      { id: 'B', label: 'B 组 · 开启重排', summary: '示例：使用 rerankThreshold=0.35。' },
-      { id: 'C', label: 'C 组 · 关闭重排', summary: '示例：记录降级标记并单独统计。' },
-    ],
-    note: '示例批次：离线评测，解封前不展示金标与组名对照结论。',
+    groups: [],
+    groupCount: 5,
     blind: true,
+    groupMasked: true,
+    unlockedAt: null,
+    parentRunId: null,
+    estimatedCalls: 11,
+    revision: 2,
+    itemCount: 5,
+    succeededItemCount: 2,
+    failedItemCount: 0,
+    cancelledItemCount: 0,
+    progress: 40,
+    createdBy: '4',
+    createdByName: '离线评测组',
+    createdAt: '2026-12-23T09:30:00+08:00',
+    startedAt: '2026-12-23T09:30:05+08:00',
+    finishedAt: null,
+    updatedAt: '2026-12-23T09:35:00+08:00',
+    note: '本地预览示意数据（非实测结果）：盲测封存中，组名匿名化。',
   },
   {
-    id: 'exp-preview-03',
-    name: '分块长度探索（已取消）',
-    status: 'cancelled',
-    mode: 'offline',
-    creator: '算法评测组',
-    createdAt: '2026-12-08 14:00',
-    finishedAt: '2026-12-08 14:40',
-    progress: 18,
-    groups: [{ id: 'B', label: 'B 组 · 300 字符', summary: '示例：批次因标注集更新而取消。' }],
-    note: '示例：取消不会覆盖既有评测集。',
-    blind: true,
+    runId: '900004',
+    question: '示例：已解封离线归档对照（含 A 组仅模型直答基线）',
+    kind: 'offline',
+    status: 'succeeded',
+    groups: ['A', 'B'],
+    groupCount: 2,
+    blind: false,
+    groupMasked: false,
+    unlockedAt: '2026-12-21T15:00:00+08:00',
+    parentRunId: null,
+    estimatedCalls: 1,
+    revision: 8,
+    itemCount: 2,
+    succeededItemCount: 2,
+    failedItemCount: 0,
+    cancelledItemCount: 0,
+    progress: 100,
+    createdBy: '4',
+    createdByName: '离线评测组',
+    createdAt: '2026-12-21T14:00:00+08:00',
+    startedAt: '2026-12-21T14:00:05+08:00',
+    finishedAt: '2026-12-21T14:05:00+08:00',
+    updatedAt: '2026-12-21T15:00:00+08:00',
+    note: '本地预览示意数据（非实测结果）：A 组仅离线归档只读展示，在线不重跑。',
   },
 ]
 

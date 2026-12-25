@@ -388,7 +388,7 @@ def _bearer(token: str, key: str | None = None) -> dict[str, str]:
 
 
 async def test_real_pg_runtime_role_is_campusqa_app(pg_env: PgContext) -> None:
-    runtime = await asyncpg.connect(pg_env.suite.runtime_url, timeout=10)
+    runtime = await asyncpg.connect(normalize_database_url(pg_env.suite.runtime_url), timeout=10)
     try:
         current = await runtime.fetchval("SELECT current_user")
         assert current == "campusqa_app", current

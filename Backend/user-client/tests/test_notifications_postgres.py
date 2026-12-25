@@ -476,7 +476,7 @@ async def test_runtime_role_least_privilege_and_unique_event_key(
     pg_notify: NotificationContext,
 ) -> None:
     s = pg_notify.seeds
-    rt = await asyncpg.connect(pg_notify.suite.runtime_url, timeout=10)
+    rt = await asyncpg.connect(normalize_database_url(pg_notify.suite.runtime_url), timeout=10)
     try:
         assert await rt.fetchval("SELECT current_user") == "campusqa_app"
         assert isinstance(await rt.fetchval("SELECT count(*) FROM public.notifications"), int)
