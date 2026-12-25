@@ -3,7 +3,8 @@
 自动信号只处理：
 - 终态 ``done`` 且 ``outcome`` 为 ``refused`` / ``partial`` 的真实问答；
 - 本人对已完成助手回答投出的 ``down``（收票/改票不再新增贡献）；
-- 管理员创建的开放 ``quality_marks``（同回答多个原因只计一条质量事件）。
+- 管理员创建的开放 ``quality_marks``（同回答多个原因只计一条质量事件）；
+- 管理员裁决为 ``accepted`` 的纠错（仅 ``pending``/``rejected`` 不自动登记）。
 
 ``clarify`` / ``unsupported``、系统错误、取消与待审纠错文本不自动归为知识缺口。
 缺口按主题 + 脱敏问题的规范化键归并，发生记录以 (gap_id, message_id, reason) 只追加一次；
@@ -22,7 +23,7 @@ import asyncpg
 
 logger = logging.getLogger(__name__)
 
-AUTO_GAP_REASONS = frozenset({"refused", "partial", "down", "quality"})
+AUTO_GAP_REASONS = frozenset({"refused", "partial", "down", "quality", "correction"})
 _SIGNAL_OUTCOMES = frozenset({"answered", "refused", "partial"})
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _IDCARD = re.compile(r"(?<!\d)\d{17}[\dXx](?!\d)")
@@ -95,7 +96,11 @@ async def record_auto_gap_event(
                EXISTS (
                    SELECT 1 FROM public.quality_marks AS qm
                    WHERE qm.message_id = m.id AND qm.status = 'open'
-               ) AS has_quality
+               ) AS has_quality,
+               EXISTS (
+                   SELECT 1 FROM public.corrections AS c
+                   WHERE c.message_id = m.id AND c.status = 'accepted'
+               ) AS has_correction
         FROM public.chat_messages AS m
         JOIN public.chat_sessions AS s
           ON s.id = m.session_id AND s.is_deleted = false AND s.deleted_at IS NULL
@@ -118,6 +123,9 @@ async def record_auto_gap_event(
             return None
     elif reason == "quality":
         if not bool(row["has_quality"]):
+            return None
+    elif reason == "correction":
+        if not bool(row["has_correction"]):
             return None
     topic_id = row["topic_id"]
     if topic_id is None:
