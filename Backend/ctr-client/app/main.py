@@ -27,10 +27,14 @@ from app.modules.governance.router import router as governance_router
 from app.modules.model_routes.router import router as model_routes_router
 from app.modules.qa_records.router import QA_RECORD_ENDPOINT_IDS
 from app.modules.qa_records.router import router as qa_records_router
+from app.modules.qa_trace.router import TRACE_ENDPOINT_IDS
+from app.modules.qa_trace.router import router as qa_trace_router
 from app.modules.rag_configs.router import RAG_CONFIG_ENDPOINT_IDS
 from app.modules.rag_configs.router import router as rag_configs_router
 from app.modules.standard_questions.router import STANDARD_QUESTION_ENDPOINT_IDS
 from app.modules.standard_questions.router import router as standard_questions_router
+from app.modules.stats.router import STATS_ENDPOINT_IDS
+from app.modules.stats.router import router as stats_router
 from app.workers.document_worker import document_worker_loop
 
 MODEL_ROUTE_IMPLEMENTED_IDS = frozenset({"API-075", "API-076", "API-077", "API-078"})
@@ -47,6 +51,8 @@ IMPLEMENTED_ADMIN_ENDPOINT_IDS = (
     | STANDARD_QUESTION_ENDPOINT_IDS
     | RAG_CONFIG_ENDPOINT_IDS
     | GOVERNANCE_ENDPOINT_IDS
+    | STATS_ENDPOINT_IDS
+    | TRACE_ENDPOINT_IDS
 )
 
 
@@ -77,6 +83,7 @@ def create_app() -> FastAPI:
             "API-075～API-078 模型路由、API-032～API-048 文档治理、API-079 版本差异"
             "、API-049/050 问答审计、API-051/053/057～061 治理与缺口"
             "、API-062～064 标准问题、API-070/071 RAG 参数配置、"
+            "API-072～074 运行统计、API-052 检索过程诊断、"
             "API-054～056 治理复核已接入，"
             "其余 TODO 接口返回 501 NOT_IMPLEMENTED。"
         ),
@@ -133,6 +140,8 @@ def create_app() -> FastAPI:
         standard_questions_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin"
     )
     app.include_router(rag_configs_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
+    app.include_router(stats_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
+    app.include_router(qa_trace_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
     app.include_router(governance_router, prefix=settings.api_v1_prefix)
     return app
 

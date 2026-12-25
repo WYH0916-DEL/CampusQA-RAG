@@ -4,6 +4,12 @@ import { ElMessage } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
 import { apiGet, apiPost } from '@/api/http'
+import {
+  formatNullableMs,
+  formatNullableNumber,
+  mapTraceSummary,
+  type TraceSummaryView,
+} from '@/api/statsTrace'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -94,28 +100,7 @@ interface ReviewDetail extends ReviewRecord {
   corrections: ReviewCorrection[]
 }
 
-interface TraceStage {
-  key: string
-  label: string
-  ms: number
-  note: string
-}
-
-interface TraceCandidate {
-  rank: number
-  doc: string
-  chunk: string
-  vectorRank: number | null
-  lexicalRank: number | null
-  rrf: number | null
-  rerank: number | null
-  kept: boolean
-}
-
-interface TraceView {
-  stages: TraceStage[]
-  candidates: TraceCandidate[]
-}
+type TraceView = TraceSummaryView
 
 const auth = useAuthStore()
 const activeTab = ref<'records' | 'marks'>('records')
@@ -385,25 +370,48 @@ const citationDisplay = computed(() => {
 const traceResult = useApiData<TraceView>(
   async () => {
     const record = selected.value
-    if (!record) return { stages: [], candidates: [] }
+    if (!record) throw new Error('未选择问答记录')
     if (!auth.isPreview) {
-      // 真实模式不请求仍未实现的 API-052；页面展示明确的占位说明。
-      return { stages: [], candidates: [] }
+      const payload = await apiGet<unknown>(`/admin/qa-records/${encodeURIComponent(record.id)}/trace`)
+      return mapTraceSummary(payload)
     }
-    return {
+    return mapTraceSummary({
+      messageId: record.id,
+      status: record.status,
+      outcome: record.outcome,
+      path: 'rag',
+      completeness: 'full',
+      latencyMs: record.latencyMs ?? null,
       stages: PREVIEW_TRACE_STAGES.map((stage) => ({
-        ...stage,
+        stage: stage.key,
+        status: 'completed',
         ms: Math.round((record.stages?.[stage.key] ?? stage.ms) || 0),
-        note: stage.note,
+        degraded: false,
+        reason: null,
       })),
-      candidates: PREVIEW_TRACE_CANDIDATES.map((candidate) => ({ ...candidate })),
-    }
+      candidates: PREVIEW_TRACE_CANDIDATES.map((candidate, index) => ({
+        chunkId: `preview-${index + 1}`,
+        docTitle: candidate.doc,
+        vecRank: candidate.vectorRank,
+        textRank: candidate.lexicalRank,
+        rrfScore: candidate.rrf,
+        rerankScore: candidate.rerank,
+        rerankRank: candidate.rank,
+        kept: candidate.kept,
+        cited: candidate.kept,
+        citationRanks: candidate.kept ? [candidate.rank] : [],
+      })),
+    })
   },
   { immediate: false },
 )
 
-const maxStageMs = computed(() => Math.max(1, ...(traceResult.data.value?.stages ?? []).map((stage) => stage.ms)))
-const selectedStageTotal = computed(() => traceResult.data.value?.stages.reduce((sum, stage) => sum + stage.ms, 0) ?? 0)
+const traceSummary = computed(() => traceResult.data.value)
+const maxStageMs = computed(() => Math.max(1, ...(traceSummary.value?.stages ?? []).map((stage) => stage.ms ?? 0)))
+const selectedStageTotal = computed(() =>
+  (traceSummary.value?.stages ?? []).reduce((sum, stage) => sum + (stage.ms ?? 0), 0),
+)
+const verifyReasonEntries = computed(() => Object.entries(traceSummary.value?.blockedReasons ?? {}))
 
 function outcomeLabel(value: string | null): string {
   return value ? OUTCOME_LABELS[value] ?? value : '未终态'
@@ -447,17 +455,27 @@ function goPage(next: number): void {
 function openRecord(record: ReviewRecord): void {
   selected.value = record
   selectedMarkId.value = ''
+  traceResult.data.value = null
   if (auth.isPreview) {
     selectedTab.value = 'trace'
     void traceResult.reload()
   } else {
+    // 真实模式默认展示回答详情；检索链路在管理员切到该页签时懒加载并留痕。
     selectedTab.value = 'answer'
     void detailResult.reload()
   }
 }
 
+function selectDrawerTab(tab: 'trace' | 'answer'): void {
+  selectedTab.value = tab
+  if (tab === 'trace' && !traceResult.state.loading) {
+    void traceResult.reload()
+  }
+}
+
 function closeRecord(): void {
   selected.value = null
+  traceResult.data.value = null
 }
 
 function openMarkDialog(): void {
@@ -547,11 +565,33 @@ function formatMs(ms: number): string {
 }
 
 function formatScore(value: number | null): string {
-  return value == null ? '—' : value.toFixed(3)
+  return formatNullableNumber(value, 3)
 }
 
 function formatRank(value: number | null): string {
-  return value == null || value <= 0 ? '未命中' : `#${value}`
+  return value == null ? '—' : `#${value}`
+}
+
+function stageMsLabel(ms: number | null, status: string): string {
+  if (ms !== null) return formatNullableMs(ms)
+  if (status === 'skipped') return '跳过'
+  return '未采集'
+}
+
+function stageBarWidth(ms: number | null): string {
+  if (ms === null || ms <= 0) return '0%'
+  return `${Math.max(4, Math.round((ms / maxStageMs.value) * 100))}%`
+}
+
+function stageTone(status: string, degraded: boolean): ChipTone {
+  if (status === 'error' || degraded) return 'warn'
+  if (status === 'skipped') return 'info'
+  if (status === 'cancelled' || status === 'unknown') return 'neutral'
+  return 'ok'
+}
+
+function formatTokenCount(value: number | null): string {
+  return value == null ? '—' : String(value)
 }
 </script>
 
@@ -796,62 +836,153 @@ function formatRank(value: number | null): string {
             </section>
 
             <nav class="drawer-tabs">
-              <button type="button" :class="{ 'is-active': selectedTab === 'trace' }" @click="selectedTab = 'trace'">检索链路</button>
-              <button type="button" :class="{ 'is-active': selectedTab === 'answer' }" @click="selectedTab = 'answer'">回答原文</button>
+              <button type="button" data-testid="tab-trace" :class="{ 'is-active': selectedTab === 'trace' }" @click="selectDrawerTab('trace')">检索链路</button>
+              <button type="button" data-testid="tab-answer" :class="{ 'is-active': selectedTab === 'answer' }" @click="selectDrawerTab('answer')">回答原文</button>
             </nav>
 
             <template v-if="selectedTab === 'trace'">
-              <div v-if="!auth.isPreview" class="empty-block review-empty" data-testid="trace-todo">
-                <AppIcon name="route" :size="28" class="empty-block__icon" />
-                <h3>诊断待 API-052</h3>
-                <p>检索链路接口尚未实现，真实模式不会自动请求；请查看回答原文与真实引用、标记和纠错记录。</p>
-              </div>
-              <ApiState v-else :state="traceResult.state" :api-ids="['API-052']" :hint="'检索链路接口尚未接入。'" :rows="3" @retry="traceResult.reload">
-                <div v-if="traceResult.data.value?.stages.length" class="trace-block">
-                  <div class="trace-heading">
-                    <h3>阶段耗时</h3>
-                    <span>本页顺序按实际返回展示，合计 {{ formatMs(selectedStageTotal) }}</span>
+              <ApiState :state="traceResult.state" :api-ids="['API-052']" hint="检索链路加载失败，请重试。" :rows="3" @retry="traceResult.reload">
+                <template v-if="traceSummary">
+                  <p v-if="auth.isPreview" class="trace-disclaimer">本地预览示意链路，非真实请求记录。</p>
+                  <div class="trace-block trace-facts" data-testid="trace-facts">
+                    <div class="trace-facts__chips">
+                      <StatusChip :label="traceSummary.pathLabel" tone="info" />
+                      <StatusChip :label="outcomeLabel(traceSummary.outcome)" :tone="outcomeTone(traceSummary.outcome)" />
+                      <StatusChip :label="traceSummary.completenessLabel" :tone="traceSummary.completeness === 'full' ? 'ok' : 'warn'" />
+                      <StatusChip v-if="traceSummary.sessionDeleted" label="会话已删除" tone="neutral" />
+                    </div>
+                    <p v-if="traceSummary.status === 'streaming'" class="trace-banner trace-banner--warn" data-testid="trace-streaming-note">
+                      该轮仍在生成中，当前展示已持久化的过程快照，终态字段以完成后为准。
+                    </p>
+                    <div class="trace-facts__grid">
+                      <span>总耗时 <b class="mono">{{ formatNullableMs(traceSummary.latencyMs) }}</b></span>
+                      <span>首个已校验句 <b class="mono">{{ formatNullableMs(traceSummary.firstTokenMs) }}</b></span>
+                      <span>Token 用量 <b class="mono">{{ formatTokenCount(traceSummary.tokenCount) }}</b></span>
+                      <span>实际模型 <b>{{ traceSummary.model || '未采集' }}</b></span>
+                      <span>路由 <b>{{ traceSummary.modelRouteName || '—' }}</b></span>
+                      <span>配置快照 <b class="mono">{{ traceSummary.configVersionNo != null ? `v${traceSummary.configVersionNo}` : '—' }}</b></span>
+                    </div>
+                    <p class="trace-facts__query">
+                      实际检索词：{{ traceSummary.rewrittenQuery || '沿用原问题（或未记录改写文本）' }}
+                      <template v-if="traceSummary.clarifyRuleVersion"> · 澄清规则 {{ traceSummary.clarifyRuleVersion }}</template>
+                    </p>
                   </div>
-                  <div class="stage-list">
-                    <div v-for="stage in traceResult.data.value.stages" :key="stage.key" class="stage-row">
-                      <div class="stage-row__top">
-                        <strong>{{ stage.label }}</strong>
-                        <span class="mono">{{ formatMs(stage.ms) }}</span>
+
+                  <div class="trace-block" data-testid="trace-stages">
+                    <div class="trace-heading">
+                      <h3>阶段耗时</h3>
+                      <span>已采集阶段合计 {{ formatNullableMs(selectedStageTotal) }}，跳过/未采集不填假耗时</span>
+                    </div>
+                    <div class="stage-list">
+                      <div v-for="stage in traceSummary.stages" :key="stage.key" class="stage-row" data-testid="trace-stage-row">
+                        <div class="stage-row__top">
+                          <strong>{{ stage.label }}</strong>
+                          <div class="stage-row__meta">
+                            <StatusChip :label="stage.statusLabel" :tone="stageTone(stage.status, stage.degraded)" />
+                            <span class="mono">{{ stageMsLabel(stage.ms, stage.status) }}</span>
+                          </div>
+                        </div>
+                        <div class="stage-bar"><span :style="{ width: stageBarWidth(stage.ms) }"></span></div>
+                        <p>{{ stage.note || '按历史快照正常执行，无额外降级说明' }}</p>
                       </div>
-                      <div class="stage-bar"><span :style="{ width: `${Math.max(4, Math.round((stage.ms / maxStageMs) * 100))}%` }"></span></div>
-                      <p>{{ stage.note || '接口未返回阶段说明' }}</p>
+                    </div>
+                    <p class="trace-disclosure mono" data-testid="trace-retrieval-summary">
+                      双路召回：向量 {{ traceSummary.vectorCount ?? '—' }} 条{{ traceSummary.vectorDegraded ? '（降级）' : '' }} ·
+                      全文 {{ traceSummary.fulltextCount ?? '—' }} 条{{ traceSummary.fulltextDegraded ? '（降级）' : '' }} ·
+                      政策过滤后 RRF 候选 {{ traceSummary.rrfTopCount ?? '—' }} 条 · 政策排除 {{ traceSummary.policyExcludedCount ?? '—' }} 条
+                    </p>
+                  </div>
+
+                  <p v-if="traceSummary.rerankSkippedByConfig" class="trace-banner" data-testid="rerank-skipped-banner">
+                    当次配置已关闭重排（rerankEnabled=false）：重排阶段显示跳过，候选重排分留空且不参与阈值过滤。
+                  </p>
+
+                  <div v-if="traceSummary.candidates.length" class="trace-block candidates-block">
+                    <div class="trace-heading">
+                      <h3>候选排序与引用对齐</h3>
+                      <span>候选不等于最终引用；共 {{ traceSummary.citations.length }} 条真实引用</span>
+                    </div>
+                    <div class="table-scroll">
+                      <table class="data-table trace-table" data-testid="trace-candidates">
+                        <thead>
+                          <tr><th>融合名次</th><th>分块 / 文档</th><th>向量</th><th>全文</th><th>RRF 分</th><th>重排分</th><th>保留/淘汰原因</th><th>最终引用</th></tr>
+                        </thead>
+                        <tbody>
+                          <tr v-for="(candidate, index) in traceSummary.candidates" :key="`${candidate.chunkId}-${index}`" data-testid="trace-candidate-row">
+                            <td class="mono">{{ formatRank(candidate.rrfRank) }}</td>
+                            <td><strong>{{ candidate.docTitle }}</strong><small class="cell-sub mono">块 #{{ candidate.chunkId || '—' }}</small></td>
+                            <td class="mono">{{ formatRank(candidate.vecRank) }}</td>
+                            <td class="mono">{{ formatRank(candidate.textRank) }}</td>
+                            <td class="mono">{{ formatScore(candidate.rrfScore) }}</td>
+                            <td class="mono">{{ formatScore(candidate.rerankScore) }}</td>
+                            <td>
+                              <StatusChip :label="candidate.kept ? '入上下文' : '未入模'" :tone="candidate.kept ? 'ok' : 'neutral'" />
+                              <small class="cell-sub">{{ candidate.dropReasonLabel }}</small>
+                            </td>
+                            <td>
+                              <StatusChip :label="candidate.cited ? `已引用 ${candidate.citationRanks.map((r) => '#' + r).join('/')}` : '未引用'" :tone="candidate.cited ? 'ok' : 'neutral'" />
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
                     </div>
                   </div>
-                </div>
-                <div v-else-if="!traceResult.state.loading" class="empty-block review-empty">
+                  <div v-else class="empty-block review-empty" data-testid="trace-empty-candidates">
+                    <AppIcon name="route" :size="28" class="empty-block__icon" />
+                    <template v-if="traceSummary.path === 'faq_direct'">
+                      <h3>FAQ 直答命中，无双路检索候选</h3>
+                      <p>本次为 FAQ 直答路径，未执行常规双路召回与重排，不展示虚构候选或重排分数。</p>
+                    </template>
+                    <template v-else>
+                      <h3>无候选记录</h3>
+                      <p>可能为召回零结果、候选在过滤/阈值前为空，或历史记录未保存候选明细；未采集名次显示为 —。</p>
+                    </template>
+                  </div>
+
+                  <section v-if="traceSummary.citations.length" class="trace-block detail-section" data-testid="trace-citations">
+                    <h4>最终引用快照（{{ traceSummary.citations.length }} 条，按正文编号排序）</h4>
+                    <ul>
+                      <li v-for="citation in traceSummary.citations" :key="citation.id">
+                        <strong>#{{ citation.rank }} · {{ citation.docTitle }}</strong>
+                        <span class="cell-sub mono">引用 ID {{ citation.id }} · 块 {{ citation.chunkId || '已清理' }} · v{{ citation.versionNo }} · 快照分 {{ formatScore(citation.score) }}</span>
+                      </li>
+                    </ul>
+                    <p v-if="traceSummary.unmatchedCitationCount > 0" class="trace-disclaimer">
+                      其中 {{ traceSummary.unmatchedCitationCount }} 条引用未匹配到候选行（如原块已清理或历史未记录候选），已完整保留不丢弃。
+                    </p>
+                  </section>
+
+                  <details class="trace-diagnostics">
+                    <summary>查看句级校验与模型尝试（安全白名单）</summary>
+                    <p class="trace-disclosure">
+                      句级校验通过 {{ traceSummary.verifyPassed ?? '—' }} 句 · 拦截 {{ traceSummary.verifyBlocked ?? '—' }} 句
+                    </p>
+                    <p v-if="verifyReasonEntries.length" class="trace-disclosure">
+                      拦截类别：<span v-for="([reason, count]) in verifyReasonEntries" :key="reason" class="mono"> {{ reason }}={{ count }} </span>
+                    </p>
+                    <div v-if="traceSummary.modelAttempts.length" class="table-scroll">
+                      <table class="data-table trace-table">
+                        <thead><tr><th>路由</th><th>模型</th><th>结果</th><th>状态/类别</th><th>耗时</th><th>Token</th></tr></thead>
+                        <tbody>
+                          <tr v-for="(attempt, index) in traceSummary.modelAttempts" :key="`${attempt.routeName}-${index}`">
+                            <td>{{ attempt.routeName }}<small v-if="attempt.selected" class="cell-sub">最终选用</small></td>
+                            <td>{{ attempt.model }}</td>
+                            <td>{{ attempt.ok ? '成功' : '失败' }}</td>
+                            <td class="mono">{{ attempt.status ?? '—' }} / {{ attempt.category }}</td>
+                            <td>{{ formatNullableMs(attempt.latencyMs) }}</td>
+                            <td>{{ formatTokenCount(attempt.totalTokens) }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </details>
+
+                  <p class="trace-disclaimer">仅展示当次运行结构化事实与快照元数据，不展示模型隐藏思维链、完整系统提示词或任何密钥。</p>
+                </template>
+                <div v-else class="empty-block review-empty">
                   <AppIcon name="route" :size="28" class="empty-block__icon" />
                   <h3>暂无链路记录</h3>
-                  <p>仅部分回答会保留可读链路片段；这里不会展示完整提示词。</p>
-                </div>
-                <div v-if="traceResult.data.value?.candidates.length" class="trace-block candidates-block">
-                  <div class="trace-heading">
-                    <h3>融合候选与重排</h3>
-                    <span>用于复盘，不改变当次回答</span>
-                  </div>
-                  <div class="table-scroll">
-                    <table class="data-table trace-table">
-                      <thead>
-                        <tr><th>重排名次</th><th>文档 / 分块</th><th>向量</th><th>全文</th><th>RRF</th><th>重排分</th><th>入上下文</th></tr>
-                      </thead>
-                      <tbody>
-                        <tr v-for="candidate in traceResult.data.value.candidates" :key="`${candidate.rank}-${candidate.chunk}`">
-                          <td class="mono">#{{ candidate.rank }}</td>
-                          <td><strong>{{ candidate.doc }}</strong><small class="cell-sub mono">{{ candidate.chunk }}</small></td>
-                          <td>{{ formatRank(candidate.vectorRank) }}</td>
-                          <td>{{ formatRank(candidate.lexicalRank) }}</td>
-                          <td class="mono">{{ formatScore(candidate.rrf) }}</td>
-                          <td class="mono">{{ formatScore(candidate.rerank) }}</td>
-                          <td><StatusChip :label="candidate.kept ? '已选入' : '未选入'" :tone="candidate.kept ? 'ok' : 'neutral'" /></td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                  <p class="trace-disclaimer">这是节选的可读链路，不是完整模型推理记录。禁止将模型“思考过程”、系统提示词或未审查的原文块写入审计展示。</p>
+                  <p>未获取到该消息的检索过程快照。</p>
                 </div>
               </ApiState>
             </template>
@@ -1481,6 +1612,79 @@ function formatRank(value: number | null): string {
   color: var(--muted);
   font-size: 0.62rem;
   line-height: 1.65;
+}
+
+.trace-facts {
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #fffdf8;
+}
+
+.trace-facts__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.6rem;
+}
+
+.trace-facts__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem 0.8rem;
+  font-size: 0.66rem;
+  color: var(--muted);
+}
+
+.trace-facts__grid b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.trace-facts__query {
+  margin-top: 0.5rem;
+  color: var(--ink-soft);
+  font-size: 0.66rem;
+  line-height: 1.6;
+}
+
+.stage-row__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.trace-banner {
+  margin-bottom: 0.85rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid #d7c69b;
+  border-radius: 9px;
+  background: #fbf5e6;
+  color: var(--ink-soft);
+  font-size: 0.67rem;
+  line-height: 1.6;
+}
+
+.trace-banner--warn {
+  border-color: #e0b98a;
+  background: #fdf1e6;
+}
+
+.trace-disclosure {
+  margin-top: 0.6rem;
+  color: var(--ink-soft);
+  font-size: 0.64rem;
+  line-height: 1.65;
+}
+
+.trace-diagnostics {
+  margin-bottom: 0.8rem;
+  font-size: 0.68rem;
+}
+
+.trace-diagnostics summary {
+  color: var(--forest);
+  cursor: pointer;
 }
 
 .answer-block {

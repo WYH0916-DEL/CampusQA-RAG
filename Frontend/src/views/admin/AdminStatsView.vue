@@ -2,6 +2,17 @@
 import { computed, ref } from 'vue'
 
 import { apiGet } from '@/api/http'
+import {
+  formatGeneratedAt,
+  formatNullableMs,
+  formatRate,
+  normalizeOverviewData,
+  normalizeSatisfactionData,
+  normalizeTrendsData,
+  type OverviewViewData,
+  type SatisfactionViewData,
+  type TrendsViewData,
+} from '@/api/statsTrace'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -10,35 +21,7 @@ import { PREVIEW_STATS } from '@/data/adminFixtures'
 import { topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
 
-interface TopicStat {
-  topicId: string
-  count: number
-}
-
-interface OverviewData {
-  questions: number
-  activeUsers: number
-  answerCoverage: number
-  answeredRate: number
-  satisfaction: number
-  avgLatencyMs: number
-  lowQualityOpen: number
-  topics: TopicStat[]
-}
-
-interface TrendPoint {
-  label: string
-  questions: number
-  answered: number
-  coverage: number
-}
-
-interface SatisfactionData {
-  up: number
-  down: number
-  unrated: number
-  rate: number
-}
+type Granularity = 'day' | 'week'
 
 function toDay(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -50,70 +33,58 @@ weekAgo.setDate(today.getDate() - 6)
 const auth = useAuthStore()
 const dateFrom = ref(toDay(weekAgo))
 const dateTo = ref(toDay(today))
+const granularity = ref<Granularity>('day')
 
-function record(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
-}
-
-function unwrap(value: unknown): Record<string, unknown> {
-  const raw = record(value)
-  return raw.data && !Array.isArray(raw.data) ? record(raw.data) : raw
-}
-
-function numberValue(value: unknown): number {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : 0
-}
-
-function asRate(value: unknown): number {
-  const parsed = numberValue(value)
-  return parsed > 1 ? parsed / 100 : parsed
-}
-
-function arrayField(value: unknown, keys: string[]): Record<string, unknown>[] {
-  if (Array.isArray(value)) return value.map(record)
-  const raw = record(value)
-  for (const key of [...keys, 'items', 'data', 'records', 'list']) {
-    const candidate = raw[key]
-    if (Array.isArray(candidate)) return candidate.map(record)
-  }
-  return []
-}
-
-function normalizeOverview(value: unknown): OverviewData {
-  const raw = unwrap(value)
-  const topics = arrayField(raw.topics ?? raw.topicDistribution, ['topics', 'topicDistribution']).map((item) => ({
-    topicId: String(item.topicId ?? item.topic ?? 'other'),
-    count: numberValue(item.count ?? item.questions ?? item.value),
-  }))
+function previewOverview(): OverviewViewData {
+  const raw = PREVIEW_STATS.overview
   return {
-    questions: numberValue(raw.questions ?? raw.totalQuestions ?? raw.questionCount),
-    activeUsers: numberValue(raw.activeUsers ?? raw.activeUserCount),
-    answerCoverage: asRate(raw.answerCoverage ?? raw.coverage),
-    answeredRate: asRate(raw.answeredRate ?? raw.successRate),
-    satisfaction: asRate(raw.satisfaction ?? raw.satisfactionRate),
-    avgLatencyMs: numberValue(raw.avgLatencyMs ?? raw.averageLatencyMs),
-    lowQualityOpen: numberValue(raw.lowQualityOpen ?? raw.openQualityMarks),
-    topics,
+    fromAt: dateFrom.value,
+    toAt: dateTo.value,
+    generatedAt: '',
+    questionCount: raw.questions,
+    activeUsers: raw.activeUsers,
+    successCount: 1240,
+    coveredCount: Math.round(1240 * raw.answerCoverage),
+    coverage: raw.answerCoverage,
+    refusedCount: 58,
+    refusalRate: 58 / 1240,
+    errorCount: 12,
+    cancelledCount: 20,
+    streamingCount: 0,
+    avgLatencyMs: raw.avgLatencyMs,
+    topicCounts: PREVIEW_STATS.topics.map((item) => ({
+      topicId: item.topicId,
+      topicName: topicName(item.topicId),
+      count: item.count,
+    })),
   }
 }
 
-function normalizeTrend(value: unknown): TrendPoint[] {
-  return arrayField(value, ['trends', 'points']).map((item) => ({
-    label: String(item.label ?? item.date ?? item.day ?? ''),
-    questions: numberValue(item.questions ?? item.questionCount),
-    answered: numberValue(item.answered ?? item.successCount),
-    coverage: asRate(item.coverage ?? item.answerCoverage),
-  }))
+function previewTrends(): TrendsViewData {
+  return {
+    granularity: granularity.value,
+    generatedAt: '',
+    items: PREVIEW_STATS.trends.map((item) => ({
+      start: item.label,
+      questionCount: item.questions,
+      successCount: item.answered,
+      coveredCount: Math.round(item.answered * item.coverage),
+      coverage: item.coverage,
+    })),
+  }
 }
 
-function normalizeSatisfaction(value: unknown): SatisfactionData {
-  const raw = unwrap(value)
+function previewSatisfaction(): SatisfactionViewData {
+  const raw = PREVIEW_STATS.satisfaction
+  const validVotes = raw.up + raw.down
   return {
-    up: numberValue(raw.up ?? raw.likes ?? raw.upCount),
-    down: numberValue(raw.down ?? raw.dislikes ?? raw.downCount),
-    unrated: numberValue(raw.unrated ?? raw.noVote ?? raw.unratedCount),
-    rate: asRate(raw.rate ?? raw.satisfaction ?? raw.satisfactionRate),
+    generatedAt: '',
+    up: raw.up,
+    down: raw.down,
+    unrated: raw.unrated,
+    validVotes,
+    questionCount: validVotes + raw.unrated,
+    satisfaction: validVotes > 0 ? raw.up / validVotes : null,
   }
 }
 
@@ -121,40 +92,47 @@ function rangeQuery(): string {
   return new URLSearchParams({ from: dateFrom.value, to: dateTo.value }).toString()
 }
 
-const overviewResult = useApiData<OverviewData>(async () => {
-  if (auth.isPreview) return { ...PREVIEW_STATS.overview, topics: PREVIEW_STATS.topics.map((item) => ({ ...item })) }
-  return normalizeOverview(await apiGet<unknown>(`/admin/stats/overview?${rangeQuery()}`))
+const overviewResult = useApiData<OverviewViewData>(async () => {
+  if (auth.isPreview) return previewOverview()
+  return normalizeOverviewData(await apiGet<unknown>(`/admin/stats/overview?${rangeQuery()}`))
 })
 
-const trendsResult = useApiData<TrendPoint[]>(async () => {
-  if (auth.isPreview) return PREVIEW_STATS.trends.map((item) => ({ ...item }))
-  return normalizeTrend(await apiGet<unknown>(`/admin/stats/trends?${rangeQuery()}`))
+const trendsResult = useApiData<TrendsViewData>(async () => {
+  if (auth.isPreview) return previewTrends()
+  const params = new URLSearchParams({
+    from: dateFrom.value,
+    to: dateTo.value,
+    granularity: granularity.value,
+  })
+  return normalizeTrendsData(await apiGet<unknown>(`/admin/stats/trends?${params.toString()}`), granularity.value)
 })
 
-const satisfactionResult = useApiData<SatisfactionData>(async () => {
-  if (auth.isPreview) return { ...PREVIEW_STATS.satisfaction }
-  return normalizeSatisfaction(await apiGet<unknown>(`/admin/stats/satisfaction?${rangeQuery()}`))
+const satisfactionResult = useApiData<SatisfactionViewData>(async () => {
+  if (auth.isPreview) return previewSatisfaction()
+  return normalizeSatisfactionData(await apiGet<unknown>(`/admin/stats/satisfaction?${rangeQuery()}`))
 })
 
 const overview = computed(() => overviewResult.data.value)
-const trendPoints = computed(() => trendsResult.data.value ?? [])
+const trendPoints = computed(() => trendsResult.data.value?.items ?? [])
 const satisfaction = computed(() => satisfactionResult.data.value)
-const maxQuestions = computed(() => Math.max(1, ...trendPoints.value.map((point) => point.questions)))
-const topicMax = computed(() => Math.max(1, ...(overview.value?.topics ?? []).map((item) => item.count)))
-const topicTotal = computed(() => (overview.value?.topics ?? []).reduce((sum, item) => sum + item.count, 0))
-const totalVotes = computed(() => (satisfaction.value ? satisfaction.value.up + satisfaction.value.down : 0))
-const voteRate = computed(() => {
-  const data = satisfaction.value
-  if (!data || data.rate) return data?.rate ?? 0
-  return totalVotes.value ? data.up / totalVotes.value : 0
+const maxQuestions = computed(() => Math.max(1, ...trendPoints.value.map((point) => point.questionCount)))
+const topicMax = computed(() => Math.max(1, ...(overview.value?.topicCounts ?? []).map((item) => item.count)))
+const topicTotal = computed(() => (overview.value?.topicCounts ?? []).reduce((sum, item) => sum + item.count, 0))
+const totalVotes = computed(() => satisfaction.value?.validVotes ?? 0)
+const satRingValue = computed(() => {
+  const value = satisfaction.value?.satisfaction ?? null
+  return value === null ? 0 : Math.max(0, Math.min(1, value))
+})
+const satRingDeg = computed(() => `${Math.round(satRingValue.value * 100)}%`)
+const generatedAtLabel = computed(() => {
+  const stamp = overview.value?.generatedAt || trendsResult.data.value?.generatedAt || satisfaction.value?.generatedAt || ''
+  return formatGeneratedAt(stamp)
 })
 
-function percent(value: number): string {
-  return `${(value * 100).toFixed(1)}%`
-}
-
-function duration(ms: number): string {
-  return ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${ms} ms`
+function topicLabel(item: { topicId: string | null; topicName: string | null }): string {
+  if (item.topicName) return item.topicName
+  if (item.topicId === null) return '其他（未归类）'
+  return auth.isPreview ? topicName(item.topicId) : `主题 #${item.topicId}`
 }
 
 function barWidth(count: number): string {
@@ -164,9 +142,16 @@ function barWidth(count: number): string {
 
 function applyRange(): void {
   if (!dateFrom.value || !dateTo.value) return
+  if (dateFrom.value > dateTo.value) return
   void overviewResult.reload()
   void trendsResult.reload()
   void satisfactionResult.reload()
+}
+
+function changeGranularity(next: Granularity): void {
+  if (granularity.value === next) return
+  granularity.value = next
+  void trendsResult.reload()
 }
 
 function refresh(): void {
@@ -179,7 +164,7 @@ function refresh(): void {
     <PageHeader
       eyebrow="Quality & Operations"
       title="统计看板"
-      description="指标来自真实问答审计口径，不把点击、点赞或引用率当作回答正确率。看板中的图表均附等价数据表，未评测的指标不推导、不用示例数代替。"
+      description="指标来自真实问答审计口径，排除已删会话；错误与取消不计入覆盖率分母。比率分母为零显示横线，未评测的指标不推导、不用示例数代替。"
     >
       <template #actions>
         <button type="button" class="btn btn-ghost btn-sm" @click="refresh">
@@ -196,26 +181,53 @@ function refresh(): void {
       <span class="ap-muted">至</span>
       <label for="stats-to" class="sr-only">结束日期</label>
       <input id="stats-to" v-model="dateTo" class="input" type="date" :min="dateFrom" />
-      <button type="button" class="btn btn-primary btn-sm" @click="applyRange">应用</button>
-      <span class="ap-muted st-range__hint">按北京时间自然日统计；本地预览数据不随日期筛选变化。</span>
+      <button type="button" class="btn btn-primary btn-sm" data-testid="apply-range" @click="applyRange">应用</button>
+      <span class="ap-muted st-range__hint">
+        按北京时间自然日（含起止日）统计；数据更新时间：{{ generatedAtLabel }}
+        <template v-if="auth.isPreview"> · 本地预览示意数据不随日期筛选变化</template>
+      </span>
     </div>
 
     <section class="ap-panel st-overview">
       <div class="ap-head">
         <div>
           <h2>核心指标</h2>
-          <p>提问量、活跃用户、回答覆盖与满意度按当前选定时间范围汇总。</p>
+          <p>提问量、活跃用户、回答覆盖与满意度按当前选定时间范围汇总，卡片同步展示分子/分母。</p>
         </div>
         <span class="ap-count">{{ dateFrom }} ～ {{ dateTo }}</span>
       </div>
-      <ApiState :state="overviewResult.state" :api-ids="['API-072']" hint="统计总览接口尚未实现。" :rows="4" @retry="overviewResult.reload">
-        <div v-if="overview" class="st-kpis">
-          <article><span>提问量</span><strong>{{ overview.questions }}</strong><small>选定区间内已受理问题</small></article>
-          <article><span>活跃用户</span><strong>{{ overview.activeUsers }}</strong><small>区间内有提问行为的用户</small></article>
-          <article><span>回答覆盖率</span><strong>{{ percent(overview.answerCoverage) }}</strong><small>命中有效回答的占比</small></article>
-          <article><span>满意率</span><strong>{{ percent(overview.satisfaction) }}</strong><small>有效投票口径</small></article>
-          <article><span>平均响应耗时</span><strong>{{ duration(overview.avgLatencyMs) }}</strong><small>不包含网络排队</small></article>
-          <article><span>待处理低质标记</span><strong>{{ overview.lowQualityOpen }}</strong><small>需要人工复核</small></article>
+      <ApiState :state="overviewResult.state" :api-ids="['API-072']" hint="统计总览加载失败，请重试。" :rows="4" @retry="overviewResult.reload">
+        <div v-if="overview" class="st-kpis" data-testid="overview-kpis">
+          <article>
+            <span>提问量</span>
+            <strong data-testid="question-count">{{ overview.questionCount }}</strong>
+            <small>有效提问轮次（已排除软删会话）</small>
+          </article>
+          <article>
+            <span>活跃用户</span>
+            <strong data-testid="active-users">{{ overview.activeUsers }}</strong>
+            <small>区间内有提问的用户去重</small>
+          </article>
+          <article>
+            <span>回答覆盖率</span>
+            <strong data-testid="coverage-value">{{ formatRate(overview.coverage) }}</strong>
+            <small>有据 {{ overview.coveredCount }} / 成功终态 {{ overview.successCount }}</small>
+          </article>
+          <article>
+            <span>拒答率</span>
+            <strong data-testid="refusal-value">{{ formatRate(overview.refusalRate) }}</strong>
+            <small>明确拒答 {{ overview.refusedCount }} / 成功终态 {{ overview.successCount }}</small>
+          </article>
+          <article>
+            <span>平均响应耗时</span>
+            <strong data-testid="avg-latency-value">{{ formatNullableMs(overview.avgLatencyMs) }}</strong>
+            <small>仅统计成功终态且记录耗时的样本</small>
+          </article>
+          <article>
+            <span>错误 / 取消</span>
+            <strong data-testid="error-cancel-value">{{ overview.errorCount }} / {{ overview.cancelledCount }}</strong>
+            <small>进行中 {{ overview.streamingCount }} 轮，均不进覆盖率分母</small>
+          </article>
         </div>
       </ApiState>
     </section>
@@ -225,28 +237,43 @@ function refresh(): void {
         <div class="ap-head">
           <div>
             <h2>咨询趋势</h2>
-            <p>柱高表示提问量，下方标注回答覆盖率；完整数值见等价数据表。</p>
+            <p>柱高表示提问量，下方标注回答覆盖率；无成功终态的桶覆盖率为 —。</p>
           </div>
-          <span class="ap-count">API-073</span>
+          <div class="st-granularity" role="group" aria-label="趋势粒度">
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              :class="{ 'is-active': granularity === 'day' }"
+              data-testid="granularity-day"
+              @click="changeGranularity('day')"
+            >按日</button>
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              :class="{ 'is-active': granularity === 'week' }"
+              data-testid="granularity-week"
+              @click="changeGranularity('week')"
+            >按周</button>
+          </div>
         </div>
-        <ApiState :state="trendsResult.state" :api-ids="['API-073']" hint="统计趋势接口尚未实现。" :rows="4" @retry="trendsResult.reload">
+        <ApiState :state="trendsResult.state" :api-ids="['API-073']" hint="统计趋势加载失败，请重试。" :rows="4" @retry="trendsResult.reload">
           <template v-if="trendPoints.length">
-            <div class="st-bars" role="img" aria-label="按日提问量柱状图">
-              <div v-for="point in trendPoints" :key="point.label" class="st-bar">
-                <span class="st-bar__value">{{ point.questions }}</span>
-                <div class="st-bar__track"><i :style="{ height: `${Math.max(4, Math.round((point.questions / maxQuestions) * 100))}%` }"></i></div>
-                <span class="st-bar__label">{{ point.label }}</span>
-                <span class="st-bar__coverage">{{ percent(point.coverage) }}</span>
+            <div class="st-bars" role="img" aria-label="提问量与回答覆盖率柱状图">
+              <div v-for="point in trendPoints" :key="point.start" class="st-bar">
+                <span class="st-bar__value">{{ point.questionCount }}</span>
+                <div class="st-bar__track"><i :style="{ height: `${point.questionCount > 0 ? Math.max(4, Math.round((point.questionCount / maxQuestions) * 100)) : 0}%` }"></i></div>
+                <span class="st-bar__label">{{ point.start.slice(5) || point.start }}</span>
+                <span class="st-bar__coverage">{{ formatRate(point.coverage) }}</span>
               </div>
             </div>
             <details class="st-details">
-              <summary>查看数据表</summary>
+              <summary>查看数据表（{{ trendsResult.data.value?.granularity === 'week' ? '按周' : '按日' }}，周一起算）</summary>
               <div class="table-scroll">
                 <table class="data-table">
-                  <thead><tr><th>日期</th><th>提问量</th><th>已回答</th><th>回答覆盖率</th></tr></thead>
+                  <thead><tr><th>起始日</th><th>提问量</th><th>成功终态</th><th>有据数</th><th>回答覆盖率</th></tr></thead>
                   <tbody>
-                    <tr v-for="point in trendPoints" :key="`row-${point.label}`">
-                      <td>{{ point.label }}</td><td>{{ point.questions }}</td><td>{{ point.answered }}</td><td>{{ percent(point.coverage) }}</td>
+                    <tr v-for="point in trendPoints" :key="`row-${point.start}`">
+                      <td>{{ point.start }}</td><td>{{ point.questionCount }}</td><td>{{ point.successCount }}</td><td>{{ point.coveredCount }}</td><td>{{ formatRate(point.coverage) }}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -261,20 +288,20 @@ function refresh(): void {
         <div class="ap-head">
           <div>
             <h2>主题分布</h2>
-            <p>按咨询主题归类的问题量，用于定位知识缺口与语料建设优先级。</p>
+            <p>按提问主主题归类（每次提问计一次），未归类问题计入其他。</p>
           </div>
-          <span class="ap-count">{{ overview?.topics?.length ?? 0 }} 个主题</span>
+          <span class="ap-count">{{ overview?.topicCounts.length ?? 0 }} 个分类</span>
         </div>
-        <template v-if="overview">
-          <div v-if="overview.topics.length" class="st-topics">
-            <div v-for="item in overview.topics" :key="item.topicId" class="st-topic">
-              <div class="st-topic__head"><span>{{ topicName(item.topicId) }}</span><span>{{ item.count }} · {{ topicTotal ? percent(item.count / topicTotal) : '0.0%' }}</span></div>
+        <template v-if="overview && !overviewResult.state.loading">
+          <div v-if="overview.topicCounts.length" class="st-topics">
+            <div v-for="item in overview.topicCounts" :key="item.topicId ?? 'other'" class="st-topic">
+              <div class="st-topic__head"><span>{{ topicLabel(item) }}</span><span>{{ item.count }} · {{ topicTotal ? formatRate(item.count / topicTotal) : '—' }}</span></div>
               <div class="st-topic__track"><i :style="{ width: barWidth(item.count) }"></i></div>
             </div>
           </div>
-          <div v-else class="empty-block"><AppIcon name="layers" :size="30" class="empty-block__icon" /><h3>暂无主题分布</h3><p>统计总览成功返回后会在此展示分类占比。</p></div>
+          <div v-else class="empty-block"><AppIcon name="layers" :size="30" class="empty-block__icon" /><h3>暂无主题分布</h3><p>当前所选时间范围内暂无主题归类提问。</p></div>
         </template>
-        <p v-else class="ap-muted">等待统计总览接口返回主题分布。</p>
+        <p v-else class="ap-muted">主题分布随统计总览一同加载。</p>
       </section>
     </div>
 
@@ -282,30 +309,29 @@ function refresh(): void {
       <div class="ap-head">
         <div>
           <h2>满意度</h2>
-          <p>赞 / 踩 / 未评；满意率的分母只取有效投票，未评不计入分母，也不把低投票量误读为高质量。</p>
+          <p>赞 / 踩 / 未评；满意率 = 赞 ÷（赞 + 踩），未评不计入分母，改票与撤票实时反映。</p>
         </div>
         <span class="ap-count">API-074</span>
       </div>
-      <ApiState :state="satisfactionResult.state" :api-ids="['API-074']" hint="满意度统计接口尚未实现。" :rows="3" @retry="satisfactionResult.reload">
-        <div v-if="satisfaction" class="st-sat">
-          <div class="st-ring" :style="{ background: `conic-gradient(var(--forest) 0 ${Math.round(voteRate * 100)}%, #e7e0d2 ${Math.round(voteRate * 100)}% 100%)` }">
-            <div><strong>{{ percent(voteRate) }}</strong><span>满意率</span></div>
+      <ApiState :state="satisfactionResult.state" :api-ids="['API-074']" hint="满意度统计加载失败，请重试。" :rows="3" @retry="satisfactionResult.reload">
+        <div v-if="satisfaction" class="st-sat" data-testid="satisfaction-panel">
+          <div class="st-ring" :style="{ background: `conic-gradient(var(--forest) 0 ${satRingDeg}, #e7e0d2 ${satRingDeg} 100%)` }">
+            <div><strong data-testid="satisfaction-rate">{{ formatRate(satisfaction.satisfaction) }}</strong><span>满意率</span></div>
           </div>
           <div class="st-sat__numbers">
-            <div><span>有效投票</span><strong>{{ totalVotes }}</strong></div>
-            <div><span>赞</span><strong>{{ satisfaction.up }}</strong></div>
-            <div><span>踩</span><strong>{{ satisfaction.down }}</strong></div>
-            <div><span>未评</span><strong>{{ satisfaction.unrated }}</strong></div>
+            <div><span>有效投票</span><strong data-testid="valid-votes">{{ totalVotes }}</strong></div>
+            <div><span>赞</span><strong data-testid="up-count">{{ satisfaction.up }}</strong></div>
+            <div><span>踩</span><strong data-testid="down-count">{{ satisfaction.down }}</strong></div>
+            <div><span>未评</span><strong data-testid="unrated-count">{{ satisfaction.unrated }}</strong></div>
           </div>
-          <p class="ap-muted st-sat__note">有效投票 = 赞 + 踩；未评仅记录反馈缺失，不参与满意率计算。</p>
+          <p class="ap-muted st-sat__note">
+            有效投票 = 赞 + 踩 = {{ totalVotes }}；未评 {{ satisfaction.unrated }} 条仅记录反馈缺失。
+            {{ satisfaction.satisfaction === null ? '当前无有效投票，满意率显示为横线而非 0%。' : '' }}
+            线上满意率与覆盖率不能替代离线 Hit@5 或人工正确率；离线评测卡独立按批次展示（未评测不显示假分数）。
+          </p>
         </div>
       </ApiState>
     </section>
-
-    <p class="ap-note">
-      <AppIcon name="info" :size="15" />
-      当前为契约占位阶段：接口未实现时展示 501 TODO 面板；本地预览模式只使用带标识的示意数据，不发起真实请求。
-    </p>
   </div>
 </template>
 
@@ -362,6 +388,17 @@ function refresh(): void {
   line-height: 1.55;
 }
 
+.st-granularity {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.st-granularity .is-active {
+  border-color: var(--forest);
+  color: var(--forest);
+  font-weight: 600;
+}
+
 .st-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
@@ -407,7 +444,6 @@ function refresh(): void {
 .st-bar__track i {
   display: block;
   width: 100%;
-  min-height: 4px;
   border-radius: 6px 6px 2px 2px;
   background: linear-gradient(180deg, var(--forest-light, #5b8068), var(--forest));
 }
@@ -548,7 +584,8 @@ function refresh(): void {
 
 .st-sat__note {
   flex: 1 1 13rem;
-  max-width: 18rem;
+  max-width: 22rem;
+  line-height: 1.65;
 }
 
 @media (max-width: 1050px) {
