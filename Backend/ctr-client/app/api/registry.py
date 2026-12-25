@@ -731,7 +731,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': 'V3.0 新增接口'},
+  'notes': '分支 feat/g4a13-experiments 已挂载真实实现（CSV 仍 TODO，待合并与复核签署）：GET /admin/experiments 按 '
+           'createdBy/status/kind 分页（query 白名单拒绝 mode 等未知或重复参数），sandbox 仅本人可见、offline 共享归档，返回 '
+           'items/currentSnapshot/runtimeDefaults（含预计调用数/模型标识/单价与费用折算参数），Cache-Control no-store；详细设计 '
+           'docs/对照实验台接口详细设计.md；实测数字：【待测试模型回填实测数字】'},
  {'id': 'API-082',
   'group': '管理端·版本差异与对比实验（V3.0 新增）',
   'method': 'POST',
@@ -742,7 +745,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': 'V3.0 新增接口；仅接受 B～F 至少两组，在线夹带 A 组返回 422（TC56，A 组只读展示归档离线结果）；运行前提供预计调用数/模型标识/费用上限'},
+  'notes': '分支 feat/g4a13-experiments 已挂载真实实现（CSV 仍 TODO）：POST /admin/experiments 创建在线 sandbox 批次，仅 B～F 至少 2 '
+           '组（夹带 A 或不足 2 组 422，重复组 422 不去重），必带 UUID Idempotency-Key（24h operation_keys 回放），冻结 A07 '
+           '七键/configVersionNo/语料 csnap 快照/prompt/预算 frozen_spec，同事务写审计返回 202 runId（replayed 标记回放）；单列派生重跑带 '
+           'parentRunId+rerunGroups（子请求 groups 仍传父完整组集）；详细设计 docs/对照实验台接口详细设计.md；实测数字：【待测试模型回填实测数字】'},
  {'id': 'API-083',
   'group': '管理端·版本差异与对比实验（V3.0 新增）',
   'method': 'GET',
@@ -753,7 +759,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': '非创建人/未授权批次访问返回 404（04 版本历史与对比实验节）；盲测解封前不返回金标与组名；人工评分匿名打乱组号判完才揭示'},
+  'notes': '分支 feat/g4a13-experiments 已挂载真实实现（CSV 仍 TODO）：GET /admin/experiments/{id} '
+           '读取冻结条件白名单投影、items（citationsSnapshot/stageMetrics 六阶段可空耗时）、评分与重跑谱系；他人私有 sandbox 返回 404；offline '
+           '盲测未解封 groupMasked=true 时 groupCode/finalVerdict 为 null、groups 空、仅下发本人评分与 needsArbitration '
+           '布尔，解封仅受控内部函数双人评分加必要仲裁后执行；详细设计 docs/对照实验台接口详细设计.md；实测数字：【待测试模型回填实测数字】'},
  {'id': 'API-084',
   'group': '管理端·版本差异与对比实验（V3.0 新增）',
   'method': 'POST',
@@ -764,7 +773,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': '仅取消未完成项；已完成项保留，整批状态按结果记 succeeded/partial_failed/cancelled；单列重跑另建批次并带 parentRunId'},
+  'notes': '分支 feat/g4a13-experiments 已挂载真实实现（CSV 仍 TODO）：POST /admin/experiments/{id}/cancel 仅取消 sandbox 中 '
+           'queued/running 未完成项保留成功与失败列，终态或重复取消幂等返回 changed=false 不改 revision 与 updated_at，offline 只读不改写，豁免 '
+           'If-Match 与 Idempotency-Key；详细设计 docs/对照实验台接口详细设计.md；实测数字：【待测试模型回填实测数字】'},
  {'id': 'API-085',
   'group': '管理端·版本差异与对比实验（V3.0 新增）',
   'method': 'POST',
@@ -775,4 +786,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '王祎豪',
   'status': 'TODO',
-  'notes': '字段不合法 422；唯一约束 (item_id, reviewer_id)：重复相同评分幂等返回原记录（TC59），并发修改带版本校验冲突 409；支持评审甲/乙独立评分与第三人仲裁'})
+  'notes': '分支 feat/g4a13-experiments 已挂载真实实现（CSV 仍 TODO）：POST /admin/experiments/{id}/ratings 保存人工 verdict '
+           '四值/reason/scores（四键 camelCase 整数计数分子不超分母，规范化 camelCase 键入库），reviewer_id 取 token 不取 body；首次 '
+           '201、同内容幂等 200 不改行、异内容需 If-Match 当前评分 revision（缺或非法 400、不符 409 REVISION_CONFLICT）；第 3 '
+           '位不同复核人首次评分一次性写 final_verdict，触发器放行单次仲裁写；详细设计 docs/对照实验台接口详细设计.md；实测数字：【待测试模型回填实测数字】'})
