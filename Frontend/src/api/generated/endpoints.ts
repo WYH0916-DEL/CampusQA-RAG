@@ -404,7 +404,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": ""
+    "notes": "分支 feat/kb-chunk-detail 已挂载真实 PostgreSQL 实现（已合并最新主干含 #33/#31/#34/#36，CSV 暂保持 TODO 待按 8.4 复核签署）：默认返回当前线上可用块原文 content（publish_status=published、current_version=version_no、ready、未软删、有效期按 Asia/Shanghai 当天含首尾，不读 documents.status 候选任务态），snapshot=false 且附线上版本 policy；带 citationId 时校验本人未软删会话归属、assistant done 且 outcome 为 answered/partial、原块与路径块 ID 匹配（FK 置空后防跨文档错配）及 365 天保留期 SQL 硬过滤，失效/停用/版本更新/软删/物理清理时降级返回引用快照 excerpt（snapshot=true、stale=true、staleReason、policy=null、保留历史 versionNo 不改跳新版）；无合法引用或越权/错配统一 404 NOT_FOUND，未知/重复查询参数或非法 ID 422，无库/连接异常 503 UNAVAILABLE；响应 Cache-Control: no-store，不写 audit_logs，零新增迁移；证据 tests/test_kb_chunk_detail.py、test_kb_chunk_detail_postgres.py 与前端 ChunkDetailApi030.spec.ts；本合并树隔离 PG16 实测：用户端 724 passed/0 skipped/0 failed（CAMPUSQA_REQUIRE_DB_TESTS=1）"
   },
   {
     "id": "API-031",
@@ -417,7 +417,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "曾谞炫",
     "status": "TODO",
-    "notes": ""
+    "notes": "分支 feat/g4b-kb-search 已挂载真实实现（本分支增量，CSV 仍 TODO）：鉴权全文检索当前可见已发布有效文档知识块；q 清洗后 2～100 字，可叠加 deptId/topicId/page/pageSize；复用中文二元切分 search_vector 与 ts_rank_cd 相关度排序并按 chunkId 稳定排序；仅查当前发布版本未软删块并按今日过滤有效期；结果总数上限 20、pageSize 1～20；返回 documentId/title/chunkId/section/pageStart/pageEnd/snippet/highlights（片段内码点左闭右开区间且纯文本不返回 HTML）；未登录 401、非法参数 422、存储不可用 503。证据 tests/test_kb_search.py；离线用户端 608 passed/74 skipped；隔离 PG 未在本机复跑；前端交互分支 feat/g4b-kb-search-ui 实现 KbView 全文检索表单/结果/码点安全高亮/筛选分页/迟到响应防护/空态与去智能咨询（证据 KbViewSearch.spec.ts 与 highlight.spec.ts；前端全量 29 files/172 passed；CSV 仍 TODO）"
   },
   {
     "id": "API-032",
@@ -924,7 +924,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "7 键白名单见 8.4"
+    "notes": "7 键白名单见 8.4；分支 feat/g4a-rag-configs 已挂载真实 PostgreSQL 实现（CSV 仍 TODO，待合并与复核签署）：D-03 两表迁移 0011_rag_configs（version_no 全局正数唯一、部分唯一索引至多一行 is_active、JSONB 严格七键 CHECK 函数、快照内容不可变触发器、初始默认快照 version_no=1 种子、campusqa_app 仅 SELECT 与列级 INSERT/UPDATE(is_active)）；D-03 迁移链已顺接主干：down_revision=0010_notifications（PR #31 已合入），当前迁移唯一 head 为 0011_rag_configs（合并主干解冲突后串接）；PUT 必带集合级 If-Match（当前 version_no，支持裸数字或双引号，缺失/多值/非法 400、不符 409 REVISION_CONFLICT）与 {values, changeReason}（七键 strict 精确键集合防默认值补齐、布尔拒串/整数、浮点拒非有限值、温度限 0～2 供应商区间、changeReason trim 后 1～300 字，缺/多键或越界 422 整批拒绝零部分写入）；pg_advisory_xact_lock 事务级咨询锁串行写不阻塞读（无需表级 UPDATE 权限，兼容列级最小授权），每次合法提交必生成新快照并同事务写 audit_logs action=rag_config.update（含恢复默认/相同值，detail 记前后值与 changedKeys），不写 operation_keys 不要求 Idempotency-Key；用户端 ask_repository.load_rag_config_snapshot 直接读激活行，实现 AC-A07-02 在途不变与 AC-A07-03 下轮生效，TC39 与 AC-A07-04 真库覆盖；证据 tests/test_rag_configs_api.py、test_rag_configs_postgres.py 与前端 AdminSettingsRagConfig.spec.ts；本合并树（merge main 含 #31/#33/#34/#36 并顺接迁移后）隔离 PG16 实测：管理端 262 passed/0 skipped（含迁移升降级回环）、用户端 659 passed/0 skipped、平台 113 passed（CAMPUSQA_REQUIRE_DB_TESTS=1，alembic_version=0011_rag_configs 单 head）"
   },
   {
     "id": "API-071",
@@ -937,7 +937,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": ""
+    "notes": "分支 feat/g4a-rag-configs 已挂载真实 PostgreSQL 实现（CSV 仍 TODO，待合并与复核签署）：D-03 两表迁移 0011_rag_configs（version_no 全局正数唯一、部分唯一索引至多一行 is_active、JSONB 严格七键 CHECK 函数、快照内容不可变触发器、初始默认快照 version_no=1 种子、campusqa_app 仅 SELECT 与列级 INSERT/UPDATE(is_active)）；D-03 迁移链已顺接主干：down_revision=0010_notifications（PR #31 已合入），当前迁移唯一 head 为 0011_rag_configs（合并主干解冲突后串接）；PUT 必带集合级 If-Match（当前 version_no，支持裸数字或双引号，缺失/多值/非法 400、不符 409 REVISION_CONFLICT）与 {values, changeReason}（七键 strict 精确键集合防默认值补齐、布尔拒串/整数、浮点拒非有限值、温度限 0～2 供应商区间、changeReason trim 后 1～300 字，缺/多键或越界 422 整批拒绝零部分写入）；pg_advisory_xact_lock 事务级咨询锁串行写不阻塞读（无需表级 UPDATE 权限，兼容列级最小授权），每次合法提交必生成新快照并同事务写 audit_logs action=rag_config.update（含恢复默认/相同值，detail 记前后值与 changedKeys），不写 operation_keys 不要求 Idempotency-Key；用户端 ask_repository.load_rag_config_snapshot 直接读激活行，实现 AC-A07-02 在途不变与 AC-A07-03 下轮生效，TC39 与 AC-A07-04 真库覆盖；证据 tests/test_rag_configs_api.py、test_rag_configs_postgres.py 与前端 AdminSettingsRagConfig.spec.ts；本合并树（merge main 含 #31/#33/#34/#36 并顺接迁移后）隔离 PG16 实测：管理端 262 passed/0 skipped（含迁移升降级回环）、用户端 659 passed/0 skipped、平台 113 passed（CAMPUSQA_REQUIRE_DB_TESTS=1，alembic_version=0011_rag_configs 单 head）"
   },
   {
     "id": "API-072",

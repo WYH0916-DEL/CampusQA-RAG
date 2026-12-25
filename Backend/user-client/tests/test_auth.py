@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import secrets
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -73,9 +74,17 @@ def test_login_me_and_logout_are_bound_to_the_persisted_session(auth_api) -> Non
     assert client.get("/api/v1/auth/me?userId=2", headers=headers).json() == user
     store.resolve.assert_awaited_once_with(1, jti)
 
-    # 其余未实现契约（如知识库全文检索 API-031）仍保留 501 语义。
-    unimplemented = client.get("/api/v1/kb/search?q=test", headers=headers)
-    assert unimplemented.status_code == 501 and unimplemented.json()["code"] == "NOT_IMPLEMENTED"
+    # 登录态对剩余未实现脚手架契约同样生效（若仍有未挂载真实现的 501 契约则逐一验证）。
+    spec = client.get("/openapi.json").json()
+    for path, item in spec["paths"].items():
+        for method in ("get", "post", "patch", "put", "delete"):
+            if method in item and "501" in item[method].get("responses", {}):
+                url = re.sub(r"\{[^}]+\}", "1", path)
+                unimplemented = client.request(method, url, headers=headers)
+                assert (
+                    unimplemented.status_code == 501
+                    and unimplemented.json()["code"] == "NOT_IMPLEMENTED"
+                )
     store.logout.return_value = True
     logout = client.post("/api/v1/auth/logout", headers=headers)
     assert logout.status_code == 204 and logout.content == b""

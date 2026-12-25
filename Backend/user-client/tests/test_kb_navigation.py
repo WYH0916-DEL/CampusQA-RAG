@@ -346,6 +346,7 @@ def test_kb_read_endpoints_require_bearer_token() -> None:
         "/api/v1/kb/topics",
         "/api/v1/kb/documents",
         "/api/v1/kb/documents/1",
+        "/api/v1/kb/search?q=%E8%BD%AC%E4%B8%93%E4%B8%9A",
     ):
         response = client.get(path)
         assert response.status_code == 401
@@ -377,7 +378,7 @@ def test_contract_registration_skips_implemented_endpoints() -> None:
     from app.modules.knowledge.router import IMPLEMENTED_USER_ENDPOINT_IDS
 
     assert IMPLEMENTED_USER_ENDPOINT_IDS == frozenset(
-        {"API-025", "API-026", "API-027", "API-028", "API-029"}
+        {"API-025", "API-026", "API-027", "API-028", "API-029", "API-030", "API-031"}
     )
     probe = FastAPI()
     register_contract_routes(
@@ -396,7 +397,9 @@ def test_contract_registration_skips_implemented_endpoints() -> None:
     assert "/api/v1/kb/documents" not in registered
     assert "/api/v1/kb/documents/{id}" not in registered
     assert "/api/v1/kb/documents/{id}/preview" not in registered
+    assert "/api/v1/kb/search" not in registered
     assert "/api/v1/kb/topics" not in registered
+    assert "/api/v1/kb/chunks/{id}" not in registered
 
 
 # ---------------------------------------------------------------- 部门选项

@@ -1,4 +1,4 @@
-"""知识库只读路由：部门/主题选项与文档列表（G2-D / FR-U04）。"""
+"""知识库只读路由：部门/主题选项、文档列表/详情（G2-D）与知识块原文（API-030）。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
-from app.api.deps import get_current_principal
+from app.api.deps import CurrentPrincipal, get_current_principal
 from app.core.errors import AppError
 from app.modules.knowledge.preview import (
     RangeNotSatisfiableError,
@@ -16,21 +16,27 @@ from app.modules.knowledge.preview import (
 )
 from app.modules.knowledge.repository import KnowledgeRepository, get_knowledge_repository
 from app.modules.knowledge.schemas import (
+    ChunkDetail,
     DepartmentItem,
     IdStr,
     KbDocumentDetail,
     KbDocumentPage,
+    KbSearchPage,
     TopicItem,
 )
 from app.modules.knowledge.service import KnowledgeService
 from app.schemas.common import ErrorResponse
 
 # 已用真实实现替换 501 占位的用户端接口；登记表 api-todo.csv 不因此改写状态。
-IMPLEMENTED_USER_ENDPOINT_IDS = frozenset({"API-025", "API-026", "API-027", "API-028", "API-029"})
+IMPLEMENTED_USER_ENDPOINT_IDS = frozenset(
+    {"API-025", "API-026", "API-027", "API-028", "API-029", "API-030", "API-031"}
+)
 ALLOWED_DEPARTMENT_QUERY_PARAMS: frozenset[str] = frozenset()
 ALLOWED_TOPIC_QUERY_PARAMS: frozenset[str] = frozenset()
 ALLOWED_DOCUMENT_QUERY_PARAMS = frozenset({"deptId", "topicId", "page", "pageSize"})
+ALLOWED_SEARCH_QUERY_PARAMS = frozenset({"q", "deptId", "topicId", "page", "pageSize"})
 ALLOWED_PREVIEW_QUERY_PARAMS = frozenset({"versionNo"})
+ALLOWED_CHUNK_DETAIL_QUERY_PARAMS = frozenset({"citationId"})
 
 router = APIRouter(tags=["知识库只读"])
 
@@ -110,6 +116,12 @@ def validate_document_detail_query(request: Request) -> None:
     """文档详情接口不接受任何查询参数。"""
 
     _reject_query_params(request, ALLOWED_DEPARTMENT_QUERY_PARAMS)
+
+
+def validate_search_query(request: Request) -> None:
+    """全文检索只接受 q/deptId/topicId/page/pageSize。"""
+
+    _reject_query_params(request, ALLOWED_SEARCH_QUERY_PARAMS)
 
 
 def validate_preview_query(request: Request) -> None:
@@ -194,6 +206,48 @@ async def list_documents(
     )
 
 
+@router.get(
+    "/kb/search",
+    response_model=KbSearchPage,
+    operation_id="api_api_031_kb_search",
+    summary="GET /kb/search",
+    description=(
+        "全文检索当前可见的已发布且有效文档知识块。q 去除首尾空白后 2～100 字，"
+        "可叠加 deptId/topicId 与分页（pageSize 1～20、结果总数上限 20 条）；"
+        "按相关度倒序、chunkId 升序稳定排序，返回纯文本命中片段与片段内从零起"
+        "的码点半开高亮区间，不返回或执行任何 HTML。"
+    ),
+    dependencies=[Depends(get_current_principal), Depends(validate_search_query)],
+    responses={**_AUTH_ERROR_RESPONSE, **_VALIDATION_ERROR_RESPONSE},
+)
+async def search_documents(
+    response: Response,
+    service: Annotated[KnowledgeService, Depends(get_knowledge_service)],
+    q: Annotated[str, Query(min_length=1, max_length=200, description="搜索关键词，至少 2 字")],
+    dept_id: Annotated[
+        IdStr | None,
+        Query(alias="deptId", description="部门 ID（十进制正整数字符串）"),
+    ] = None,
+    topic_id: Annotated[
+        IdStr | None,
+        Query(alias="topicId", description="主题 ID（十进制正整数字符串）"),
+    ] = None,
+    page: Annotated[int, Query(ge=1, description="页码，从 1 起")] = 1,
+    page_size: Annotated[
+        int,
+        Query(alias="pageSize", ge=1, le=20, description="每页条数，默认 20，上限 20"),
+    ] = 20,
+) -> KbSearchPage:
+    response.headers["Cache-Control"] = "no-store"
+    return await service.search_documents(
+        q=q,
+        dept_id=dept_id,
+        topic_id=topic_id,
+        page=page,
+        page_size=page_size,
+    )
+
+
 _NOT_FOUND_RESPONSE: dict[int | str, dict[str, object]] = {
     404: {
         "model": ErrorResponse,
@@ -229,6 +283,60 @@ async def get_document_detail(
 ) -> KbDocumentDetail:
     response.headers["Cache-Control"] = "no-store"
     return await service.get_document_detail(id)
+
+
+def validate_chunk_detail_query(request: Request) -> None:
+    """知识块原文接口只接受可选 citationId，拒绝未知或重复参数。"""
+
+    _reject_query_params(request, ALLOWED_CHUNK_DETAIL_QUERY_PARAMS)
+
+
+_CHUNK_NOT_FOUND_RESPONSE: dict[int | str, dict[str, object]] = {
+    404: {
+        "model": ErrorResponse,
+        "description": (
+            "NOT_FOUND：块不存在/未发布/停用/软删/非线上版/过期，或 citationId 非本人合法有效引用"
+            "或原块与路径 ID 不匹配（防探测统一 404）。"
+        ),
+    },
+}
+
+
+@router.get(
+    "/kb/chunks/{id}",
+    response_model=ChunkDetail,
+    operation_id="api_api_030_chunk_detail",
+    summary="GET /kb/chunks/{id}",
+    description=(
+        "取当前线上可用知识块原文（与线上版本可见性规则一致，不受候选稿状态影响）。"
+        "可选传 citationId（引用快照 ID）校验本人未软删会话归属与原块匹配：块被清理/软删、"
+        "文档停用或版本更新时降级返回该引用保留片段快照（snapshot=true、stale=true），"
+        "保留原 versionNo 绝不改跳新版；超过 365 天保留期或引用越权统一 404。"
+        "所有 200 响应带 Cache-Control: no-store。"
+    ),
+    dependencies=[Depends(get_current_principal), Depends(validate_chunk_detail_query)],
+    responses={
+        **_AUTH_ERROR_RESPONSE,
+        **_VALIDATION_ERROR_RESPONSE,
+        **_CHUNK_NOT_FOUND_RESPONSE,
+    },
+)
+async def get_chunk_detail(
+    response: Response,
+    principal: CurrentPrincipal,
+    service: Annotated[KnowledgeService, Depends(get_knowledge_service)],
+    id: Annotated[IdStr, Path(description="知识块 ID（十进制正整数字符串）")],
+    citation_id: Annotated[
+        IdStr | None,
+        Query(alias="citationId", description="引用快照 ID（十进制正整数字符串）"),
+    ] = None,
+) -> ChunkDetail:
+    response.headers["Cache-Control"] = "no-store"
+    return await service.get_chunk_detail(
+        chunk_id=id,
+        citation_id=citation_id,
+        user_id=int(principal.subject),
+    )
 
 
 _PREVIEW_BASE_HEADERS = {
