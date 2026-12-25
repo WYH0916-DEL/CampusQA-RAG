@@ -72,6 +72,7 @@ from app.rag.turn.rerank import (
     apply_rerank,
 )
 from app.rag.turn.retrieve import fulltext_search, rrf_fuse, vector_search
+from app.rag.turn.trace_summary import build_candidate_snapshots, snapshot_route_hits
 from app.rag.turn.verify import GroundingVerifier, decide_final_outcome
 from app.schemas.common import BEIJING_TZ
 
@@ -156,6 +157,12 @@ class _StreamState:
     terminal_db_written: bool = False
     finished_event: LlmStreamEvent | None = None
     trace_parts: dict[str, Any] = field(default_factory=dict)
+    path: str = "rag"
+    llm_called: bool = False
+    candidate_snapshots: list[dict[str, Any]] | None = None
+    stage_timings_ms: dict[str, int] = field(default_factory=dict)
+    verify_elapsed_ms: float = 0.0
+    policy_filter: dict[str, Any] | None = None
 
 
 def _opt_int(value: Any) -> int | None:
@@ -588,6 +595,7 @@ class ChatAskService:
         request_id: str,
     ) -> AsyncGenerator[bytes]:
         config = reg.config_snapshot.config
+        t_rewrite_start = time.monotonic()
         yield encode_sse_event("stage", {"stage": "rewrite", "ts": int(time.time())})
 
         async with repository._chat_db(
@@ -628,9 +636,11 @@ class ChatAskService:
             "baseAssistantMessageId": (str(base_row["id"]) if base_row is not None else None),
             "contextTurns": config.context_turns,
         }
+        state.stage_timings_ms["rewrite"] = max(0, int((time.monotonic() - t_rewrite_start) * 1000))
 
         scope_outcome = classify_scope_question(reg.content)
         if scope_outcome == "unsupported":
+            state.path = "unsupported_scope"
             async for frame in self._emit_controlled_token(state, UNSUPPORTED_REPLY):
                 yield frame
             async for frame in self._finalize_done_frames(
@@ -678,8 +688,12 @@ class ChatAskService:
                     campus=effective_frame.campus,
                 )
 
+        t_retrieve_start = time.monotonic()
         vec_res, ft_res = await asyncio.gather(
             _vector_route(), _fulltext_route(), return_exceptions=True
+        )
+        state.stage_timings_ms["retrieve"] = max(
+            0, int((time.monotonic() - t_retrieve_start) * 1000)
         )
         for result in (vec_res, ft_res):
             if isinstance(result, asyncio.CancelledError):
@@ -714,6 +728,7 @@ class ChatAskService:
 
         vec_hits = vec_res if isinstance(vec_res, list) else []
         ft_hits = ft_res if isinstance(ft_res, list) else []
+        route_snapshot = snapshot_route_hits(vec_hits, ft_hits)
         fused_raw = rrf_fuse(vec_hits, ft_hits)
         fused = [
             c
@@ -729,12 +744,26 @@ class ChatAskService:
             ).allowed
         ]
         state.trace_parts["retrieval"]["rrfTopCount"] = len(fused)
+        policy_excluded_count = len(fused_raw) - len(fused)
+        state.policy_filter = {
+            "inputCount": len(fused_raw),
+            "excludedCount": policy_excluded_count,
+            "excludedReasons": {"policy_conditions": policy_excluded_count},
+        }
 
         clarify_info = decide_clarification(effective_frame, fused)
         if clarify_info is not None:
             key, choices, text = clarify_info
             if key not in effective_frame.pending:
                 effective_frame.pending.append(key)
+            state.candidate_snapshots = build_candidate_snapshots(
+                route_snapshot,
+                fused_raw=fused_raw,
+                policy_kept_ids={c.chunk_id for c in fused},
+                selected=(),
+                rerank_skipped_by_config=False,
+                drop_override="clarify_short_circuit",
+            )
             async for frame in self._emit_controlled_token(state, text):
                 yield frame
             async for frame in self._finalize_done_frames(
@@ -748,6 +777,14 @@ class ChatAskService:
             return
 
         if not fused:
+            state.candidate_snapshots = build_candidate_snapshots(
+                route_snapshot,
+                fused_raw=fused_raw,
+                policy_kept_ids=set(),
+                selected=(),
+                rerank_skipped_by_config=False,
+                drop_override="no_fused_candidates",
+            )
             async for frame in self._emit_controlled_token(state, NO_EVIDENCE_REPLY):
                 yield frame
             async for frame in self._finalize_done_frames(
@@ -758,6 +795,7 @@ class ChatAskService:
 
         if config.rerank_enabled:
             yield encode_sse_event("stage", {"stage": "rerank", "ts": int(time.time())})
+        t_rerank_start = time.monotonic()
         try:
             rr = await apply_rerank(
                 rewritten_query,
@@ -766,6 +804,10 @@ class ChatAskService:
                 reranker=self._reranker,
             )
         except RerankDegradedFailure as exc:
+            if config.rerank_enabled:
+                state.stage_timings_ms["rerank"] = max(
+                    0, int((time.monotonic() - t_rerank_start) * 1000)
+                )
             state.trace_parts["rerank"] = {
                 "degraded": True,
                 "rerankSkippedDueToError": True,
@@ -782,6 +824,10 @@ class ChatAskService:
                 yield frame
             return
 
+        if config.rerank_enabled:
+            state.stage_timings_ms["rerank"] = max(
+                0, int((time.monotonic() - t_rerank_start) * 1000)
+            )
         state.trace_parts["rerank"] = {
             "degraded": rr.degraded,
             "rerankSkippedDueToError": rr.rerank_skipped_due_to_error,
@@ -789,6 +835,13 @@ class ChatAskService:
             "scoreSource": rr.score_source,
             "selectedCount": len(rr.candidates),
         }
+        state.candidate_snapshots = build_candidate_snapshots(
+            route_snapshot,
+            fused_raw=fused_raw,
+            policy_kept_ids={c.chunk_id for c in fused},
+            selected=rr.candidates,
+            rerank_skipped_by_config=rr.rerank_skipped_by_config,
+        )
         if not rr.candidates:
             async for frame in self._emit_controlled_token(state, NO_EVIDENCE_REPLY):
                 yield frame
@@ -811,6 +864,8 @@ class ChatAskService:
             temperature=config.temperature,
             request_id=request_id,
         )
+        state.llm_called = True
+        t_generate_start = time.monotonic()
         stream_error: LlmError | None = None
         cancel_reason: str | None = None
         next_task = asyncio.create_task(anext(stream_gen))
@@ -846,7 +901,9 @@ class ChatAskService:
                 for unit in units:
                     if cancel_event.is_set():
                         break
+                    t_verify_start = time.monotonic()
                     token_frame = self._verify_one_unit(state, unit, rr.candidates)
+                    state.verify_elapsed_ms += time.monotonic() - t_verify_start
                     if token_frame is not None:
                         yield token_frame
                 if cancel_event.is_set():
@@ -861,6 +918,11 @@ class ChatAskService:
             else:
                 stream_error = exc
         finally:
+            state.stage_timings_ms["generate"] = max(
+                0, int((time.monotonic() - t_generate_start) * 1000)
+            )
+            if state.verify_stage_emitted:
+                state.stage_timings_ms["verify"] = max(0, int(state.verify_elapsed_ms * 1000))
             for task in (next_task, cancel_task):
                 if not task.done():
                     task.cancel()
@@ -984,6 +1046,13 @@ class ChatAskService:
             else:
                 trace[key] = val
         trace.setdefault("modelAttempts", serialize_model_attempts(attempts))
+        trace["path"] = state.path
+        trace["llmCalled"] = state.llm_called
+        trace["stageTimingsMs"] = dict(state.stage_timings_ms)
+        if state.candidate_snapshots is not None:
+            trace["candidates"] = [dict(item) for item in state.candidate_snapshots]
+        if state.policy_filter is not None:
+            trace["policyFilter"] = dict(state.policy_filter)
         return trace
 
     async def _finalize_done_frames(
