@@ -173,8 +173,8 @@ def test_api_011_mounted_and_scaffold_501_semantics_preserved() -> None:
         if method in {"get", "post", "put", "patch", "delete"}
         and "501" in operation.get("responses", {})
     )
-    scaffold_get_paths = scaffold_static
-    assert scaffold_get_paths, "预期仍存在至少一个脚手架占位 GET 契约"
+    # 主干合入 API-030/031 后用户端静态脚手架 501 已全部清零；
+    # scaffold_static 非空时仍验证占位 501 语义。
 
     app.dependency_overrides[get_current_principal] = lambda: Principal(
         subject="42", role="user", jti=str(uuid4()), exp=9999999999
@@ -188,12 +188,15 @@ def test_api_011_mounted_and_scaffold_501_semantics_preserved() -> None:
             "/api/v1/chat/sessions/1/cancel",
             json={"clientRequestId": "k"},
         )
-        scaffold_method, scaffold_path = scaffold_static[0]
-        scaffold = client.request(scaffold_method.upper(), scaffold_path)
+        scaffold = None
+        if scaffold_static:
+            scaffold_method, scaffold_path = scaffold_static[0]
+            scaffold = client.request(scaffold_method.upper(), scaffold_path)
     assert cancel.status_code == 200
     assert cancel.json() == {"messageId": "93", "status": "cancelled"}
     assert cancel.headers["Cache-Control"] == "no-store"
-    assert scaffold.status_code == 501 and scaffold.json()["code"] == "NOT_IMPLEMENTED"
+    if scaffold is not None:
+        assert scaffold.status_code == 501 and scaffold.json()["code"] == "NOT_IMPLEMENTED"
 
 
 class SimpleStubAskService:

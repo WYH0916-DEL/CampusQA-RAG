@@ -46,6 +46,10 @@ class ProfileRepository(Protocol):
         """按 camelCase 别名白名单更新提交字段并返回最新资料。"""
         ...
 
+    async def update_avatar(self, *, user_id: int, avatar_url: str) -> ProfileRecord | None:
+        """仅更新本人 ``users.avatar_url``（运行角色已有该列 UPDATE 授权）。"""
+        ...
+
 
 def _to_record(row: Any) -> ProfileRecord | None:
     if row is None:
@@ -99,6 +103,15 @@ class PostgresProfileRepository:
             raise ProfileStoreUnavailable("个人资料存储暂不可用") from exc
         return _to_record(row)
 
+    async def update_avatar(self, *, user_id: int, avatar_url: str) -> ProfileRecord | None:
+        query = f"UPDATE public.users SET avatar_url = $2 WHERE id = $1 RETURNING {_SELECT_COLUMNS}"
+        try:
+            async with self._database.connection() as connection:
+                row = await connection.fetchrow(query, user_id, avatar_url)
+        except DatabaseUnavailable as exc:
+            raise ProfileStoreUnavailable("个人资料存储暂不可用") from exc
+        return _to_record(row)
+
 
 def get_profile_repository() -> ProfileRepository:
     from app.core.config import get_settings
@@ -116,4 +129,7 @@ class UnavailableProfileRepository:
     async def update_profile(
         self, *, user_id: int, changes: Mapping[str, Any]
     ) -> ProfileRecord | None:
+        raise ProfileStoreUnavailable("个人资料数据库未配置")
+
+    async def update_avatar(self, *, user_id: int, avatar_url: str) -> ProfileRecord | None:
         raise ProfileStoreUnavailable("个人资料数据库未配置")

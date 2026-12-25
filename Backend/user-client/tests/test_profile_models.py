@@ -1,8 +1,8 @@
 """G1-D 个人中心与纠错契约测试：请求/响应模型、mock 样例与骨架占位。
 
 范围：API-015、API-019～024（FR-U07、FR-U10）。
-当前 API-015、API-019、API-020、API-022～024 已挂载真实业务实现（另见离线单测与真 PG 测试），
-未登录统一返回 401 AUTH_EXPIRED；API-021 头像仍为 501 TODO 骨架。
+当前 API-015、API-019～024 已挂载真实业务实现（另见离线单测与真 PG 测试），
+未登录统一返回 401 AUTH_EXPIRED；API-021 上传头像已挂接业务实现（缺幂等键返回 400 而非 501）。
 跨账号隔离见 ``test_two_account_isolation.py`` 与
 ``docs/G1-D-个人中心与纠错契约及隔离样例.md``。
 """
@@ -49,9 +49,6 @@ MOCK_DIR = Path(__file__).resolve().parents[3] / "docs" / "mock"
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 _TEST_USER = User(id=21, username="profile-demo", role="user", nickname="青禾")
 _TEST_JTI = uuid4()
-_REMAINING_TODO_ENDPOINTS = [
-    ("post", "/api/v1/profile/avatar", {"files": {"file": ("a.png", PNG_BYTES, "image/png")}}),
-]
 
 
 @pytest.fixture(autouse=True)
@@ -95,7 +92,7 @@ def _error_code(response: Any) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 契约接口：未登录全部 401；未挂载的 1 个头像接口已登录仍为 501 TODO 骨架
+# 契约接口：未登录全部 401；头像接口已挂载业务实现，不再返回 501 骨架
 # ---------------------------------------------------------------------------
 
 _ENDPOINTS = [
@@ -118,18 +115,20 @@ def test_profile_endpoints_require_login(
     assert _error_code(response) == "AUTH_EXPIRED"
 
 
-@pytest.mark.parametrize(("method", "path", "kwargs"), _REMAINING_TODO_ENDPOINTS)
-def test_profile_endpoints_remain_todo_skeletons_after_login(
+def test_profile_avatar_mounted_and_no_longer_501_skeleton(
     authed_client: TestClient,
     auth_headers: dict[str, str],
-    method: str,
-    path: str,
-    kwargs: dict[str, Any],
 ) -> None:
-    response = getattr(authed_client, method)(path, headers=auth_headers, **kwargs)
-    assert response.status_code == 501, response.text
-    assert _error_code(response) == "NOT_IMPLEMENTED"
-    assert response.json()["details"]["status"] == "TODO"
+    # 未带 Idempotency-Key 直接返回 400 BAD_REQUEST，证明已从脚手架 501 替换为真实路由。
+    response = authed_client.post(
+        "/api/v1/profile/avatar",
+        headers=auth_headers,
+        files={"file": ("a.png", PNG_BYTES, "image/png")},
+    )
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "BAD_REQUEST"
+    spec = create_app().openapi()
+    assert "501" not in spec["paths"]["/api/v1/profile/avatar"]["post"]["responses"]
 
 
 # ---------------------------------------------------------------------------
