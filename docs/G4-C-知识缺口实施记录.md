@@ -1,6 +1,6 @@
 # G4-C 治理与知识缺口实施记录
 
-> 状态：**进行中**（PR #14 已合入 `main`，merge commit `2006629`；后续自动缺口事件聚合补强在独立分支 `feat/g4c-auto-gap-events`（基于 `main` `fec5dc4`），未合并、未复核签字）。[api-todo.csv](Api/api-todo.csv) 全部 84 项保持 **TODO**，不改变 FR 验收结论。
+> 状态：**进行中**（PR #14 已合入 `main`，merge commit `2006629`；PR #33 自动缺口事件聚合已合入 `main`，merge commit `35130c6`；后续 `correction` 自动触发补强在分支 `feat/g4c-correction-gap`（基于 PR #42 head `f2bca70`，待 PR #42 与本补强合入及复核签字））。[api-todo.csv](Api/api-todo.csv) 全部 84 项保持 **TODO**，不改变 FR 验收结论。
 > 阶段门禁说明：G4-C 计划前置为 `G3 已验收`，当前 G3 尚未验收；本轮属项目负责人要求的并行提前准备，正式阶段放行口径待项目负责人确认。
 
 ## 1. 范围与分工边界
@@ -49,11 +49,11 @@
 
 ## 5. 尚未闭环
 
-1. 用户提交的待审纠错文本不自动入缺口（AC-U07-02）；**管理员裁决确认错误依据**的自动聚合要等 API-055/056（曾谞炫，当前未挂载）落地后，在裁决事务内复用同一归并逻辑接入 `correction`（本补强当前未启用 correction 自动触发，避免把 pending 纠错误记为缺口）。
+1. 用户提交的待审纠错文本不自动入缺口（AC-U07-02）；**管理员裁决确认错误依据**的自动聚合已由后续分支 `feat/g4c-correction-gap` 在 API-056 `status=accepted` 裁决事务内接入 `correction`（仅 `accepted` 触发；`pending/rejected` 与 `clarify/unsupported` 不登记；待 PR #42 与本补强合入及复核签字）。
 2. API-052（trace，王祎豪）、API-054～056（曾谞炫）及真实会话/流式问答主链不在本分支；组件测试不等同真实浏览器+后端全栈人工走查。
 3. 真实 BGE-M3/重排模型与 ≥30 份核验公开语料仍未提供；G4-C 跨阶段提前准备的放行口径、复核签字与 CSV 状态解除均未完成。
 
-## 6. 自动缺口事件聚合补强（`feat/g4c-auto-gap-events`，基于 `main` `fec5dc4`，待复核合入）
+## 6. 自动缺口事件聚合补强（`feat/g4c-auto-gap-events`，已随 PR #33 合入 `main` `35130c6`）
 
 - **共享实现**：新增平台模块 `Backend/platform/src/campusqa_platform/gap_events.py`（`record_auto_gap_event` / `record_auto_gap_event_safe`），不改迁移、不改 API 计数与 CSV 状态。
 - **接入真实事件（3 条已接线，均在既有业务事务内同一连接执行）**：
@@ -68,4 +68,14 @@
   - 管理端：Ruff 通过；全量 **193 passed / 0 skipped**（`test_qa_records_api.py` 增加质量标记自动归并、同回答多原因只记一次、revision 不重复递增断言）；
   - 用户端：Ruff 通过；全量 **564 passed / 0 skipped**（`test_chat_ask_postgres.py` 增加真实 partial/refused 自动 occurrences 且 clarify/unsupported 不入断言；`test_feedback_api.py` 增加点踩自动 down occurrence、同票重放不重复断言；并补充 G3-A/反馈夹具清理自动 gap 审计与 topic FK）；
   - `test_pg06`/`test_pg08`、`test_feedback_vote...`、`test_quality_mark_create...` 均随各自全量套件通过；无新增迁移，Alembic 保持 `0009_standard_questions` 单 head。
-- **未闭环**：API-055/056 管理端纠错裁决（曾谞炫）未挂载，`correction` 真实触发及“管理员确认错误依据→缺口”端到端仍待后续；自动聚合补强分支尚未合入主干、未复核签字、未变更 CSV。
+- **未闭环（更新）**：API-055/056 已由 PR #42（`f2bca70`）实现并获 DGLZR 复核 APPROVED（待合入）；`correction` 自动触发见第 7 节；自动聚合补强未变更 CSV 状态。
+
+## 7. `correction` 自动缺口触发补强（`feat/g4c-correction-gap`，基于 PR #42 `f2bca70`，待合入）
+
+- **共享规则扩展**：`campusqa_platform.gap_events.AUTO_GAP_REASONS` 纳入 `correction`；`record_auto_gap_event` 仅当未删会话中助手消息为 `status=done`、`outcome ∈ answered/refused/partial`、主题启用，且 `corrections` 存在 `status='accepted'` 记录时写入/归并 `knowledge_gaps` 与 `gap_occurrences(reason='correction')`；`pending`/`rejected` 纠错、`clarify/unsupported`、error/cancel 不自动登记。仍使用提问脱敏摘要与规范化键、`(gap_id,message_id,reason)` 去重、仅新增 occurrence 才递增 revision 并写 `gap.create/gap.contribute` 审计（`source=auto`）。
+- **API-056 接入**：`governance.service.patch_correction` 在管理员裁决 `status='accepted'` 时，于更新 `corrections`、通知与 `correction.accept` 审计的**同一事务**内调用 `record_auto_gap_event_safe(..., reason='correction', actor_id=actor_id, request_id=request_id)`；`rejected` 不调用；自动旁路在嵌套 savepoint 中执行，异常只记 warning 不阻断裁决主事务。
+- **验证（本分支隔离 PG16 + 平台纯函数）**：
+  - 平台 `tests/test_gap_events.py`：Ruff 通过，**4 passed**（`AUTO_GAP_REASONS` 含 `correction`）。
+  - 新增 `Backend/ctr-client/tests/test_correction_gap_auto_postgres.py`：使用 `migrated_database` 真实隔离库与 runtime 角色 `campusqa_app`，种子真实管理员/用户/主题/会话/两轮 `refused` 与一轮 `clarify` 回答及 `pending` 纠错；API-056 分别 `accepted`（refused 回答）、`rejected`（refused 回答）、`accepted`（clarify 回答），实测仅 accepted+refused 生成 1 条 `gap_occurrences(reason='correction')`，summary 为脱敏提问、主题正确，`audit_logs` 有 1 条 `gap.create` 且 `detail.source=auto/reason=correction`；`rejected` 与 `clarify` 不生成缺口。**1 passed / 0 skipped**。
+  - 管理端全量真库（含 PR42 治理 API 与新增 correction 缺口测试）：**267 passed / 0 skipped**（详见最终提交证据；无迁移/依赖变更）。
+- **边界**：本补强仅覆盖 `accepted` 纠错事件；`API-056` 拒绝/重复裁决语义、通知开关与去重沿用 PR42；CSV 仍全部 `TODO`、G4-C 保持 `进行中`，待正式复核签署。
