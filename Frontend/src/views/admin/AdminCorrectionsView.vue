@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
-import { apiGet, apiPatch } from '@/api/http'
+import { apiGet, apiPatch, ApiError } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -17,7 +17,7 @@ const auth = useAuthStore()
 const keyword = ref('')
 const appliedKeyword = ref('')
 const status = ref('')
-const responding = ref<AdminCorrection | null>(null)
+const responding = ref<CorrectionRow | null>(null)
 const decision = ref<'accepted' | 'rejected'>('accepted')
 const reply = ref('')
 const saving = ref(false)
@@ -34,40 +34,64 @@ const STATUS_TONES: Record<string, 'warn' | 'ok' | 'neutral'> = {
   rejected: 'neutral',
 }
 
-function normalize(item: Record<string, unknown>, index: number): AdminCorrection {
+const KIND_LABELS: Record<string, AdminCorrection['type']> = {
+  correction: '纠错',
+  supplement: '补充依据',
+}
+
+type CorrectionRow = AdminCorrection & { revision: number }
+
+function normalize(item: Record<string, unknown>, index: number): CorrectionRow {
+  const userId = item.userId == null ? '' : String(item.userId)
+  const parsedRevision = Number(item.revision ?? 1)
   return {
     id: String(item.id ?? `corr-${index + 1}`),
-    userLabel: String(item.userLabel ?? item.username ?? '匿名用户'),
-    messageId: String(item.messageId ?? item.qaRecordId ?? ''),
-    type: (['纠错', '补充依据', '过期反馈', '其他'].includes(String(item.type)) ? item.type : '其他') as AdminCorrection['type'],
-    content: String(item.content ?? item.description ?? ''),
+    userLabel: item.userLabel != null && String(item.userLabel) !== ''
+      ? String(item.userLabel)
+      : userId
+        ? `用户 #${userId}`
+        : '匿名用户',
+    messageId: String(item.messageId ?? ''),
+    type: KIND_LABELS[String(item.kind ?? '')] ?? '其他',
+    content: String(item.content ?? ''),
     status: (['pending', 'accepted', 'rejected'].includes(String(item.status)) ? item.status : 'pending') as AdminCorrection['status'],
     createdAt: String(item.createdAt ?? ''),
     reply: item.reply == null ? undefined : String(item.reply),
+    revision: Number.isSafeInteger(parsedRevision) && parsedRevision >= 1 ? parsedRevision : 1,
   }
 }
 
-const result = useApiData<AdminCorrection[]>(async () => {
+const result = useApiData<CorrectionRow[]>(async () => {
   if (auth.isPreview) {
-    const query = appliedKeyword.value.toLowerCase()
-    return PREVIEW_CORRECTIONS.filter(
-      (item) =>
-        (!status.value || item.status === status.value) &&
-        (!query || item.content.toLowerCase().includes(query) || item.userLabel.includes(query) || item.id.includes(query)),
-    ).map((item) => ({ ...item }))
+    return PREVIEW_CORRECTIONS
+      .filter((item) => !status.value || item.status === status.value)
+      .map((item) => ({ ...item, revision: 1 }))
   }
   const params = new URLSearchParams({ page: '1', pageSize: '100' })
   if (status.value) params.set('status', status.value)
-  if (appliedKeyword.value) params.set('keyword', appliedKeyword.value)
   const payload = await apiGet<unknown>(`/admin/corrections?${params.toString()}`)
   return extractItems<Record<string, unknown>>(payload).map(normalize)
 })
 
 const corrections = computed(() => result.data.value ?? [])
-const pendingCount = computed(() => corrections.value.filter((item) => item.status === 'pending').length)
+const filteredCorrections = computed(() => {
+  const query = appliedKeyword.value.toLowerCase()
+  if (!query) return corrections.value
+  return corrections.value.filter(
+    (item) =>
+      item.content.toLowerCase().includes(query) ||
+      item.userLabel.toLowerCase().includes(query) ||
+      item.id.toLowerCase().includes(query) ||
+      item.messageId.toLowerCase().includes(query),
+  )
+})
+const pendingCount = computed(() => filteredCorrections.value.filter((item) => item.status === 'pending').length)
 
-function search(): void {
+function applySearch(): void {
   appliedKeyword.value = keyword.value.trim()
+}
+
+function handleStatusChange(): void {
   void result.reload()
 }
 
@@ -78,7 +102,7 @@ function reset(): void {
   void result.reload()
 }
 
-function openRespond(item: AdminCorrection): void {
+function openRespond(item: CorrectionRow): void {
   responding.value = item
   decision.value = 'accepted'
   reply.value = ''
@@ -101,15 +125,30 @@ async function submitReply(): Promise<void> {
   }
   saving.value = true
   try {
-    await apiPatch(`/admin/corrections/${encodeURIComponent(target.id)}`, {
-      status: decision.value,
-      reply: reply.value.trim(),
-    })
+    await apiPatch(
+      `/admin/corrections/${encodeURIComponent(target.id)}`,
+      {
+        status: decision.value,
+        reply: reply.value.trim(),
+      },
+      {
+        headers: { 'If-Match': String(target.revision) },
+      },
+    )
     responding.value = null
     await result.reload()
     ElMessage.success('处理结果已保存')
   } catch (error) {
-    notifyApiError(error, '处理用户反馈')
+    if (
+      error instanceof ApiError &&
+      (error.status === 409 || error.code === 'REVISION_CONFLICT' || error.code === 'ALREADY_HANDLED')
+    ) {
+      responding.value = null
+      await result.reload()
+      ElMessage.warning('该反馈已被其他管理员处理或状态已变化，列表已刷新，请核对后重新操作')
+    } else {
+      notifyApiError(error, '处理用户反馈')
+    }
   } finally {
     saving.value = false
   }
@@ -132,11 +171,11 @@ async function submitReply(): Promise<void> {
     </PageHeader>
 
     <div class="ap-toolbar">
-      <form class="ap-search" @submit.prevent="search">
+      <form class="ap-search" @submit.prevent="applySearch">
         <AppIcon name="search" :size="16" />
         <input v-model="keyword" type="search" placeholder="搜索反馈内容、用户或消息 ID" aria-label="搜索纠错反馈" />
       </form>
-      <select v-model="status" class="select" aria-label="处理状态" @change="search">
+      <select v-model="status" class="select" aria-label="处理状态" @change="handleStatusChange">
         <option value="">全部状态</option>
         <option value="pending">待处理</option>
         <option value="accepted">已采纳</option>
@@ -154,11 +193,11 @@ async function submitReply(): Promise<void> {
           <h2>用户反馈</h2>
           <p>每条反馈关联一条回答记录。处理说明会展示给提交者，请勿写入其他用户的隐私或未公开原文。</p>
         </div>
-        <span class="ap-count">{{ pendingCount }} 条待处理 / {{ corrections.length }} 条</span>
+        <span class="ap-count">{{ pendingCount }} 条待处理 / {{ filteredCorrections.length }} 条</span>
       </div>
       <ApiState :state="result.state" :api-ids="['API-055', 'API-056']" hint="纠错反馈接口尚未接入。" :rows="4" @retry="result.reload">
-        <div v-if="corrections.length" class="correction-list">
-          <article v-for="item in corrections" :key="item.id" class="correction-card">
+        <div v-if="filteredCorrections.length" class="correction-list">
+          <article v-for="item in filteredCorrections" :key="item.id" class="correction-card">
             <div class="correction-card__meta">
               <StatusChip :label="STATUS_LABELS[item.status] || item.status" :tone="STATUS_TONES[item.status] || 'neutral'" />
               <span class="chip chip--gold">{{ item.type }}</span>
