@@ -28,13 +28,7 @@ import LoadingState from '@/components/LoadingState.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import TodoPanel from '@/components/TodoPanel.vue'
 import { useApiData } from '@/composables/useApiData'
-import {
-  HOT_QUESTIONS,
-  PREVIEW_SESSIONS,
-  PREVIEW_PROFILE,
-  TOPICS,
-  topicName,
-} from '@/data/fixtures'
+import { HOT_QUESTIONS, PREVIEW_SESSIONS, TOPICS, topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
 import { previewSessions } from '@/stores/previewChat'
 import type {
@@ -73,6 +67,7 @@ const hotQuestions = ref<HotQuestion[]>([])
 const recommendedQuestions = ref<HotQuestion[]>([])
 const focusedMessageId = ref<string | null>(null)
 const selectedCitation = ref<Citation | null>(null)
+const asideOpen = ref(false)
 const correctionTarget = ref<ChatMessage | null>(null)
 const correctionType = ref<CorrectionKind>('correction')
 const correctionText = ref('')
@@ -87,7 +82,10 @@ const cancelling = ref(false)
 const recoveryPendingIds = ref<string[]>([])
 let recoveryController: AbortController | null = null
 let activeTurnContext: ActiveTurnContext | null = null
-const recoveryMeta = new WeakMap<ChatMessage, { sessionId: string; clientRequestId: string; userMessage: ChatMessage | null }>()
+const recoveryMeta = new WeakMap<
+  ChatMessage,
+  { sessionId: string; clientRequestId: string; userMessage: ChatMessage | null }
+>()
 let sessionRequestKey: string | null = null
 let correctionGeneration = 0
 let correctionAttemptSignature: string | null = null
@@ -105,13 +103,19 @@ async function loadSession(): Promise<ChatSession | null> {
   if (!routeSessionId.value) return null
   if (auth.isPreview) {
     const found = previewSessions.value.find((item) => item.id === routeSessionId.value)
-    if (!found) throw new ApiError(404, 'SESSION_NOT_FOUND', '未找到该预览会话，可能已在本地被删除。')
+    if (!found)
+      throw new ApiError(404, 'SESSION_NOT_FOUND', '未找到该预览会话，可能已在本地被删除。')
     return found
   }
   const payload = await apiGet<unknown>(`/chat/sessions/${routeSessionId.value}/messages`)
   const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
-  const rawMessages = Array.isArray(record.messages) ? record.messages : extractItems<ChatMessage>(payload)
-  const messages = rawMessages.map((item) => ({ ...(item as ChatMessage), role: item.role ?? 'assistant' }))
+  const rawMessages = Array.isArray(record.messages)
+    ? record.messages
+    : extractItems<ChatMessage>(payload)
+  const messages = rawMessages.map((item) => ({
+    ...(item as ChatMessage),
+    role: item.role ?? 'assistant',
+  }))
   messages.forEach((message) => {
     if (message.role === 'assistant' && message.status === 'done' && !message.outcome) {
       message.outcome = 'answered'
@@ -139,34 +143,34 @@ watch(data, (value) => {
   if (routeSessionId.value) session.value = value
 })
 
-watch(
-  routeSessionId,
-  (id) => {
-    streamSequence += 1
-    streamController?.abort()
-    streamController = null
-    resetRecoveryScope()
-    generating.value = false
-    currentRequestId.value = null
-    sessionRequestKey = null
-    focusedMessageId.value = null
-    selectedCitation.value = null
-    resetCorrectionState()
-    if (!id) {
-      session.value = null
-      return
-    }
-    if (auth.isPreview) {
-      const found = previewSessions.value.find((item) => item.id === id) ?? null
-      session.value = found
-    }
-    void reload()
-  },
-)
+watch(routeSessionId, (id) => {
+  streamSequence += 1
+  streamController?.abort()
+  streamController = null
+  resetRecoveryScope()
+  generating.value = false
+  currentRequestId.value = null
+  sessionRequestKey = null
+  focusedMessageId.value = null
+  selectedCitation.value = null
+  asideOpen.value = false
+  resetCorrectionState()
+  if (!id) {
+    session.value = null
+    return
+  }
+  if (auth.isPreview) {
+    const found = previewSessions.value.find((item) => item.id === id) ?? null
+    session.value = found
+  }
+  void reload()
+})
 
 const activeAssistant = computed<ChatMessage | null>(() => {
   const messages = session.value?.messages ?? []
-  const focused = messages.find((message) => message.id === focusedMessageId.value && message.role === 'assistant')
+  const focused = messages.find(
+    (message) => message.id === focusedMessageId.value && message.role === 'assistant',
+  )
   if (focused) return focused
   return [...messages].reverse().find((message) => message.role === 'assistant') ?? null
 })
@@ -179,7 +183,9 @@ const activeStages = computed<StageStep[]>(
 )
 const welcomeVisible = computed(() => !session.value || session.value.messages.length === 0)
 const draftLength = computed(() => draft.value.length)
-const canSend = computed(() => draft.value.trim().length > 0 && !generating.value && draftLength.value <= 500)
+const canSend = computed(
+  () => draft.value.trim().length > 0 && !generating.value && draftLength.value <= 500,
+)
 const correctionCodePointLength = computed(() => Array.from(correctionText.value.trim()).length)
 const canSubmitCorrection = computed(
   () =>
@@ -285,7 +291,8 @@ async function recoverInterruptedTurn(
   ctx.assistant.errorCode = 'NOT_ACCEPTED'
   ctx.assistant.outcome = null
   ctx.assistant.citations = []
-  ctx.assistant.content = '服务端未确认受理本轮提问，你的问题已保留，可手动点击重试（将使用新请求标识）。'
+  ctx.assistant.content =
+    '服务端未确认受理本轮提问，你的问题已保留，可手动点击重试（将使用新请求标识）。'
   settleLocalStages(ctx.assistant)
   markRecoveryPending(ctx.assistant, false)
 }
@@ -316,8 +323,14 @@ function newRequestId(): string {
 
 function scrollToBottom(behavior: ScrollBehavior = 'smooth'): void {
   void nextTick(() => {
-    if (messagesEl.value) messagesEl.value.scrollTo({ top: messagesEl.value.scrollHeight, behavior })
+    if (messagesEl.value)
+      messagesEl.value.scrollTo({ top: messagesEl.value.scrollHeight, behavior })
   })
+}
+
+function openAsideFor(messageId: string): void {
+  focusedMessageId.value = messageId
+  asideOpen.value = true
 }
 
 function pause(ms: number, signal: AbortSignal): Promise<void> {
@@ -338,7 +351,12 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
-function scriptedAnswer(question: string): { content: string; outcome: Outcome; citations: Citation[]; stages: StageStep[] } {
+function scriptedAnswer(question: string): {
+  content: string
+  outcome: Outcome
+  citations: Citation[]
+  stages: StageStep[]
+} {
   const rules: Array<{ keywords: string[]; sessionId: string }> = [
     { keywords: ['奖学金', '励志'], sessionId: 'preview-scholarship' },
     { keywords: ['缓考', '考试'], sessionId: 'preview-exam' },
@@ -382,7 +400,13 @@ function detectTopicId(text: string): string | undefined {
   return pairs.find(([keywords]) => keywords.some((keyword) => text.includes(keyword)))?.[1]
 }
 
-function buildMessage(id: string, role: ChatMessage['role'], content: string, createdAt: string, extra: Partial<ChatMessage> = {}): ChatMessage {
+function buildMessage(
+  id: string,
+  role: ChatMessage['role'],
+  content: string,
+  createdAt: string,
+  extra: Partial<ChatMessage> = {},
+): ChatMessage {
   return { id, role, content, createdAt, status: 'done', ...extra }
 }
 
@@ -404,7 +428,12 @@ async function createPreviewSession(question: string): Promise<ChatSession> {
   return session.value ?? created
 }
 
-async function runPreviewTurn(target: ChatSession, assistant: ChatMessage, answer: ReturnType<typeof scriptedAnswer>, signal: AbortSignal): Promise<void> {
+async function runPreviewTurn(
+  target: ChatSession,
+  assistant: ChatMessage,
+  answer: ReturnType<typeof scriptedAnswer>,
+  signal: AbortSignal,
+): Promise<void> {
   assistant.stages = answer.stages.length
     ? answer.stages
     : ALL_STAGES.map((key) => ({ key, state: 'pending' as const }))
@@ -441,22 +470,37 @@ async function runPreviewTurn(target: ChatSession, assistant: ChatMessage, answe
     if (stage.state === 'pending') stage.state = 'skipped'
   }
   focusedMessageId.value = assistant.id
-  target.preview = [...target.messages].reverse().find((message) => message.role === 'assistant')?.content.slice(0, 120) ?? target.preview
+  target.preview =
+    [...target.messages]
+      .reverse()
+      .find((message) => message.role === 'assistant')
+      ?.content.slice(0, 120) ?? target.preview
   target.updatedAt = formatNow()
 }
 
 async function createRealSession(question: string, signal: AbortSignal): Promise<ChatSession> {
   sessionRequestKey ??= newRequestId()
-  const payload = await apiPost<unknown>('/chat/sessions', {}, {
-    headers: { 'Idempotency-Key': sessionRequestKey },
-    signal,
-  })
+  const payload = await apiPost<unknown>(
+    '/chat/sessions',
+    {},
+    {
+      headers: { 'Idempotency-Key': sessionRequestKey },
+      signal,
+    },
+  )
   signal.throwIfAborted()
   const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
-  const nested = record.session && typeof record.session === 'object' ? (record.session as Record<string, unknown>) : {}
+  const nested =
+    record.session && typeof record.session === 'object'
+      ? (record.session as Record<string, unknown>)
+      : {}
   const id = record.id ?? record.sessionId ?? nested.id
   if (typeof id !== 'string' || !id) {
-    throw new ApiError(502, 'INVALID_RESPONSE', '创建会话成功但响应缺少会话 ID，请核对 OpenAPI 契约。')
+    throw new ApiError(
+      502,
+      'INVALID_RESPONSE',
+      '创建会话成功但响应缺少会话 ID，请核对 OpenAPI 契约。',
+    )
   }
   const now = formatNow()
   const created: ChatSession = {
@@ -484,7 +528,11 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
   const draftKey = routeSessionId.value ?? ''
   const draftOwner = auth.user?.id
   const clearSentDraft = () => {
-    if (!existingUserMessage && auth.user?.id === draftOwner && auth.getChatDraft(draftKey) === rawQuestion) {
+    if (
+      !existingUserMessage &&
+      auth.user?.id === draftOwner &&
+      auth.getChatDraft(draftKey) === rawQuestion
+    ) {
       auth.setChatDraft(draftKey, '')
     }
   }
@@ -496,7 +544,9 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
   const wasNewSession = !target
   try {
     if (!target) {
-      target = auth.isPreview ? await createPreviewSession(question) : await createRealSession(question, controller.signal)
+      target = auth.isPreview
+        ? await createPreviewSession(question)
+        : await createRealSession(question, controller.signal)
     }
     if (!existingUserMessage) {
       target.messages.push(buildMessage(`user-${Date.now()}`, 'user', question, formatNow()))
@@ -553,7 +603,11 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
       userCancelled: false,
     }
     activeTurnContext = ctx
-    recoveryMeta.set(assistant, { sessionId: target.id, clientRequestId: requestId, userMessage: localUserMessage })
+    recoveryMeta.set(assistant, {
+      sessionId: target.id,
+      clientRequestId: requestId,
+      userMessage: localUserMessage,
+    })
     markRecoveryPending(assistant, false)
     let terminal = false
     try {
@@ -581,7 +635,11 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
           } else if (event.event === 'citation') {
             const citation = payload as unknown as Citation
             if (!assistant.citations) assistant.citations = []
-            if (citation && typeof citation.citationId === 'string' && !assistant.citations.some((item) => item.citationId === citation.citationId)) {
+            if (
+              citation &&
+              typeof citation.citationId === 'string' &&
+              !assistant.citations.some((item) => item.citationId === citation.citationId)
+            ) {
               assistant.citations.push(citation)
             }
           } else if (event.event === 'token' && typeof payload.delta === 'string') {
@@ -602,7 +660,10 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
             assistant.status = 'error'
             assistant.errorCode = typeof payload.code === 'string' ? payload.code : 'STREAM_ERROR'
             assistant.requestId = typeof payload.requestId === 'string' ? payload.requestId : null
-            assistant.content = typeof payload.message === 'string' ? `生成未完成：${payload.message}` : '生成未完成，请稍后重试。'
+            assistant.content =
+              typeof payload.message === 'string'
+                ? `生成未完成：${payload.message}`
+                : '生成未完成，请稍后重试。'
           }
         },
       })
@@ -736,7 +797,10 @@ async function retryAnswer(message: ChatMessage): Promise<void> {
   if (generating.value || !session.value) return
   const index = session.value.messages.findIndex((item) => item.id === message.id)
   if (index < 0) return
-  const question = session.value.messages.slice(0, index).reverse().find((item) => item.role === 'user')?.content
+  const question = session.value.messages
+    .slice(0, index)
+    .reverse()
+    .find((item) => item.role === 'user')?.content
   if (!question) return
   session.value.messages.splice(index, 1)
   await sendQuestion(question, true)
@@ -847,7 +911,8 @@ function closeCitation(): void {
 }
 
 function citationPageLabel(citation: Citation): string {
-  if (citation.page && citation.pageEnd && citation.pageEnd !== citation.page) return `第 ${citation.page}–${citation.pageEnd} 页`
+  if (citation.page && citation.pageEnd && citation.pageEnd !== citation.page)
+    return `第 ${citation.page}–${citation.pageEnd} 页`
   if (citation.page) return `第 ${citation.page} 页`
   return citation.section || '查看原文'
 }
@@ -876,8 +941,10 @@ async function loadDiscovery(): Promise<void> {
     apiGet<unknown>('/questions/recommended'),
   ])
   if (topicResult.status === 'fulfilled') topics.value = extractItems<Topic>(topicResult.value)
-  if (hotResult.status === 'fulfilled') hotQuestions.value = extractItems<HotQuestion>(hotResult.value)
-  if (recommendedResult.status === 'fulfilled') recommendedQuestions.value = extractItems<HotQuestion>(recommendedResult.value)
+  if (hotResult.status === 'fulfilled')
+    hotQuestions.value = extractItems<HotQuestion>(hotResult.value)
+  if (recommendedResult.status === 'fulfilled')
+    recommendedQuestions.value = extractItems<HotQuestion>(recommendedResult.value)
 }
 
 onMounted(() => {
@@ -933,6 +1000,14 @@ onBeforeUnmount(() => {
           </div>
           <div class="conversation-head__meta">
             <StatusChip :label="topicName(session.topicId)" tone="neutral" />
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm chat-insight-toggle"
+              @click="asideOpen = true"
+            >
+              <AppIcon name="layers" :size="15" />
+              过程与证据
+            </button>
             <RouterLink to="/history" class="btn btn-ghost btn-sm">
               <AppIcon name="clock" :size="15" />
               全部历史
@@ -942,39 +1017,40 @@ onBeforeUnmount(() => {
 
         <div ref="messagesEl" class="conversation-scroll" :class="{ 'is-welcome': welcomeVisible }">
           <div v-if="welcomeVisible" class="welcome">
-            <div class="welcome__mark"><BrandMark /></div>
-            <span class="eyebrow">CampusQ · 有据可查的校园答案</span>
-            <h1>你好{{ auth.isPreview ? '，' + PREVIEW_PROFILE.nickname : auth.user?.nickname ? '，' + auth.user.nickname : '' }}。<br />今天想了解哪一件事？</h1>
-            <p class="welcome__lead">
-              问选课、奖助、学籍或校园服务。系统会先从已发布的知识库中检索证据，再生成带出处的回答；没有可靠依据时，会明确告诉你。
-            </p>
+            <h1>今天想了解什么？</h1>
+            <p class="welcome__lead">输入选课、奖助、学籍或校园服务问题，获取带原文依据的回答。</p>
 
             <div v-if="topics.length" class="topic-grid">
               <button
-                v-for="topic in topics.slice(0, 6)"
+                v-for="topic in topics.slice(0, 5)"
                 :key="topic.id"
                 type="button"
                 class="topic-card"
                 @click="fillDraft(topic.examples[0] ?? topic.name)"
               >
-                <span class="topic-card__icon"><AppIcon :name="topic.icon || 'folder'" :size="19" /></span>
+                <AppIcon :name="topic.icon || 'folder'" :size="16" />
                 <span class="topic-card__name">{{ topic.name }}</span>
-                <span class="topic-card__desc">{{ topic.description || topic.examples?.[0] || '点击查看示例提问' }}</span>
               </button>
             </div>
 
             <div v-if="hotQuestions.length || recommendedQuestions.length" class="suggest-grid">
               <div v-if="hotQuestions.length" class="suggest-column">
-                <h2 class="suggest-title"><AppIcon name="spark" :size="16" /> 大家最近在问</h2>
-                <button v-for="item in hotQuestions.slice(0, 4)" :key="item.id" type="button" class="suggest-row" @click="quickAsk(item.question)">
+                <h2 class="suggest-title">常见问题</h2>
+                <button
+                  v-for="item in hotQuestions.slice(0, 3)"
+                  :key="item.id"
+                  type="button"
+                  class="suggest-row"
+                  @click="quickAsk(item.question)"
+                >
                   <span>{{ item.question }}</span>
                   <AppIcon name="arrow-up-right" :size="15" />
                 </button>
               </div>
               <div v-if="recommendedQuestions.length" class="suggest-column">
-                <h2 class="suggest-title"><AppIcon name="compass" :size="16" /> 也许你还需要</h2>
+                <h2 class="suggest-title">为你推荐</h2>
                 <button
-                  v-for="item in recommendedQuestions.slice(0, 4)"
+                  v-for="item in recommendedQuestions.slice(0, 3)"
                   :key="item.id"
                   type="button"
                   class="suggest-row"
@@ -987,7 +1063,11 @@ onBeforeUnmount(() => {
             </div>
             <p class="welcome__note">
               <AppIcon name="shield" :size="15" />
-              {{ auth.isPreview ? '当前为开发预览：推荐与回答都是示意数据，不代表学校真实政策。' : '回答仅供咨询参考，以学校正式发布的最新文件为准。' }}
+              {{
+                auth.isPreview
+                  ? '当前为开发预览：推荐与回答都是示意数据，不代表学校真实政策。'
+                  : '回答仅供咨询参考，以学校正式发布的最新文件为准。'
+              }}
             </p>
           </div>
 
@@ -996,7 +1076,10 @@ onBeforeUnmount(() => {
               v-for="message in session?.messages"
               :key="message.id"
               class="message-row"
-              :class="[`message-row--${message.role}`, { 'is-focused': focusedMessageId === message.id }]"
+              :class="[
+                `message-row--${message.role}`,
+                { 'is-focused': focusedMessageId === message.id },
+              ]"
             >
               <template v-if="message.role === 'user'">
                 <div class="user-bubble">
@@ -1006,15 +1089,34 @@ onBeforeUnmount(() => {
                 </div>
               </template>
               <template v-else>
-                <button type="button" class="assistant-mark" aria-label="定位到这一轮回答" title="查看本轮检索与证据" @click="focusedMessageId = message.id">
+                <button
+                  type="button"
+                  class="assistant-mark"
+                  aria-label="定位到这一轮回答"
+                  title="查看本轮检索与证据"
+                  @click="focusedMessageId = message.id"
+                >
                   <BrandMark :compact="true" />
                 </button>
                 <div class="assistant-body">
                   <div class="assistant-meta">
                     <strong>CampusQ 助手</strong>
-                    <StatusChip v-if="message.status === 'streaming'" label="正在生成" tone="info" dot />
-                    <StatusChip v-else-if="message.status === 'cancelled'" label="已停止生成" tone="warn" />
-                    <StatusChip v-else-if="message.status === 'error'" label="本次未完成" tone="danger" />
+                    <StatusChip
+                      v-if="message.status === 'streaming'"
+                      label="正在生成"
+                      tone="info"
+                      dot
+                    />
+                    <StatusChip
+                      v-else-if="message.status === 'cancelled'"
+                      label="已停止生成"
+                      tone="warn"
+                    />
+                    <StatusChip
+                      v-else-if="message.status === 'error'"
+                      label="本次未完成"
+                      tone="danger"
+                    />
                     <StatusChip
                       v-else-if="message.outcome"
                       :label="OUTCOME_LABELS[message.outcome] ?? message.outcome"
@@ -1027,21 +1129,46 @@ onBeforeUnmount(() => {
                     <span></span><span></span><span></span>
                     <em>正在从知识库中寻找依据…</em>
                   </div>
-                  <div v-else-if="message.role === 'assistant' && message.content" class="answer-content" v-html="renderMarkdown(message.content)"></div>
+                  <div
+                    v-else-if="message.role === 'assistant' && message.content"
+                    class="answer-content"
+                    v-html="renderMarkdown(message.content)"
+                  ></div>
                   <p v-if="message.status === 'error'" class="answer-error-note">
                     <AppIcon name="alert-circle" :size="15" />
                     本次回答没有完成，未完成内容不作为正式答案。
-                    <button type="button" class="text-button" @click="retryAnswer(message)">重试</button>
+                    <button type="button" class="text-button" @click="retryAnswer(message)">
+                      重试
+                    </button>
                   </p>
-                  <p v-if="message.status === 'streaming' && message.stages?.length" class="live-stage-note">
-                    当前：{{ STAGE_LABELS[message.stages.find((stage) => stage.state === 'active')?.key ?? 'rewrite'] || '正在理解问题' }}
+                  <p
+                    v-if="message.status === 'streaming' && message.stages?.length"
+                    class="live-stage-note"
+                  >
+                    当前：{{
+                      STAGE_LABELS[
+                        message.stages.find((stage) => stage.state === 'active')?.key ?? 'rewrite'
+                      ] || '正在理解问题'
+                    }}
                   </p>
-                  <p v-if="message.status === 'streaming' && recoveryPendingIds.includes(message.id)" class="live-stage-note">
+                  <p
+                    v-if="message.status === 'streaming' && recoveryPendingIds.includes(message.id)"
+                    class="live-stage-note"
+                  >
                     本轮仍在后台确认最终状态，不会自动重新生成。
-                    <button type="button" class="text-button" @click="void refreshTurnStatus(message)">立即刷新状态</button>
+                    <button
+                      type="button"
+                      class="text-button"
+                      @click="void refreshTurnStatus(message)"
+                    >
+                      立即刷新状态
+                    </button>
                   </p>
 
-                  <div v-if="message.status === 'done' && message.citations?.length" class="inline-citations">
+                  <div
+                    v-if="message.status === 'done' && message.citations?.length"
+                    class="inline-citations"
+                  >
                     <button
                       v-for="citation in message.citations"
                       :key="citation.citationId"
@@ -1053,14 +1180,26 @@ onBeforeUnmount(() => {
                       <span class="citation-card__rank">{{ citation.rank }}</span>
                       <span class="citation-card__body">
                         <strong>{{ citation.docTitle }}</strong>
-                        <small>{{ citation.section || citationPageLabel(citation) }}{{ citation.section && citation.page ? ' · ' + citationPageLabel(citation) : '' }}</small>
+                        <small
+                          >{{ citation.section || citationPageLabel(citation)
+                          }}{{
+                            citation.section && citation.page
+                              ? ' · ' + citationPageLabel(citation)
+                              : ''
+                          }}</small
+                        >
                       </span>
                       <AppIcon name="chevron-right" :size="15" />
                     </button>
                   </div>
 
                   <div v-if="message.status === 'done'" class="message-actions">
-                    <button type="button" class="message-action" title="复制回答" @click="copyMessage(message)">
+                    <button
+                      type="button"
+                      class="message-action"
+                      title="复制回答"
+                      @click="copyMessage(message)"
+                    >
                       <AppIcon name="copy" :size="15" /> 复制
                     </button>
                     <button
@@ -1083,10 +1222,19 @@ onBeforeUnmount(() => {
                     >
                       <AppIcon name="thumb-down" :size="15" /> 需改进
                     </button>
-                    <button type="button" class="message-action" title="提交纠错或补充材料" @click="openCorrection(message)">
+                    <button
+                      type="button"
+                      class="message-action"
+                      title="提交纠错或补充材料"
+                      @click="openCorrection(message)"
+                    >
                       <AppIcon name="flag" :size="15" /> 纠错 / 补充
                     </button>
-                    <button type="button" class="message-action message-action--analysis" @click="focusedMessageId = message.id">
+                    <button
+                      type="button"
+                      class="message-action message-action--analysis"
+                      @click="openAsideFor(message.id)"
+                    >
                       <AppIcon name="layers" :size="15" /> 查看检索
                     </button>
                   </div>
@@ -1111,30 +1259,73 @@ onBeforeUnmount(() => {
               @keydown="onComposerKeydown"
             ></textarea>
             <div class="composer__actions">
-              <span class="composer__count" :class="{ 'is-over': draftLength > 500 }">{{ draftLength }} / 500</span>
-              <button v-if="generating" type="button" class="btn btn-soft btn-sm composer__send" :disabled="cancelling" @click="cancelGeneration">
+              <span class="composer__count" :class="{ 'is-over': draftLength > 500 }"
+                >{{ draftLength }} / 500</span
+              >
+              <button
+                v-if="generating"
+                type="button"
+                class="btn btn-soft btn-sm composer__send"
+                :disabled="cancelling"
+                @click="cancelGeneration"
+              >
                 <AppIcon name="stop" :size="15" />
                 停止生成
               </button>
-              <button v-else type="submit" class="btn btn-primary btn-sm composer__send" :disabled="!canSend">
+              <button
+                v-else
+                type="submit"
+                class="btn btn-primary btn-sm composer__send"
+                :disabled="!canSend"
+              >
                 <AppIcon name="send" :size="15" />
                 发送
               </button>
             </div>
           </form>
-          <p class="composer__hint">Enter 发送，Shift + Enter 换行。请勿输入身份证号、密码等隐私信息。</p>
+          <p class="composer__hint">
+            Enter 发送，Shift + Enter 换行。请勿输入身份证号、密码等隐私信息。
+          </p>
         </div>
       </section>
 
-      <aside class="chat-aside" aria-label="检索与证据">
+      <div
+        v-if="asideOpen"
+        class="chat-aside-scrim"
+        aria-hidden="true"
+        @click="asideOpen = false"
+      />
+      <aside class="chat-aside" :class="{ 'is-open': asideOpen }" aria-label="检索与证据">
+        <div class="aside-drawer-head">
+          <strong>过程与证据</strong>
+          <button
+            type="button"
+            class="btn-icon"
+            aria-label="关闭过程与证据"
+            @click="asideOpen = false"
+          >
+            <AppIcon name="x" :size="17" />
+          </button>
+        </div>
         <section class="aside-card panel">
           <div class="aside-card__head">
             <span class="eyebrow">Retrieval</span>
             <h2>本轮处理过程</h2>
           </div>
           <ol v-if="activeAssistant" class="stage-list">
-            <li v-for="stage in activeStages" :key="stage.key" class="stage-item" :class="`is-${stage.state}`">
-              <span class="stage-dot"><AppIcon :name="stage.state === 'done' ? 'check' : stage.state === 'skipped' ? 'minus' : 'dot'" :size="12" /></span>
+            <li
+              v-for="stage in activeStages"
+              :key="stage.key"
+              class="stage-item"
+              :class="`is-${stage.state}`"
+            >
+              <span class="stage-dot"
+                ><AppIcon
+                  :name="
+                    stage.state === 'done' ? 'check' : stage.state === 'skipped' ? 'minus' : 'dot'
+                  "
+                  :size="12"
+              /></span>
               <div class="stage-copy">
                 <strong>{{ STAGE_LABELS[stage.key] }}</strong>
                 <small>{{ stage.note || stageStateLabel(stage) }}</small>
@@ -1145,13 +1336,18 @@ onBeforeUnmount(() => {
             <span><AppIcon name="layers" :size="22" /></span>
             <p>发送问题后，可在这里查看查询理解、检索、重排与校验阶段。</p>
           </div>
-          <p v-if="activeAssistant" class="aside-footnote">这里仅展示处理状态，不展示模型内部推理，也不虚构精确耗时。</p>
+          <p v-if="activeAssistant" class="aside-footnote">
+            这里仅展示处理状态，不展示模型内部推理，也不虚构精确耗时。
+          </p>
         </section>
 
         <section class="aside-card panel">
           <div class="aside-card__head">
             <span class="eyebrow">Evidence</span>
-            <h2>参考来源 <small v-if="activeCitations.length">· {{ activeCitations.length }} 条</small></h2>
+            <h2>
+              参考来源
+              <small v-if="activeCitations.length">· {{ activeCitations.length }} 条</small>
+            </h2>
           </div>
           <div v-if="activeCitations.length" class="aside-citations">
             <button
@@ -1164,13 +1360,18 @@ onBeforeUnmount(() => {
               <span class="aside-citation__rank">{{ citation.rank }}</span>
               <span>
                 <strong>{{ citation.docTitle }}</strong>
-                <small>{{ citation.section || '原文片段' }} · {{ citationPageLabel(citation) }}</small>
+                <small
+                  >{{ citation.section || '原文片段' }} · {{ citationPageLabel(citation) }}</small
+                >
               </span>
             </button>
           </div>
           <div v-else class="aside-placeholder aside-placeholder--compact">
             <span><AppIcon name="book" :size="21" /></span>
-            <p>回答中出现的角标 [1]、[2] 可在这里和回答下方找到对应证据。没有可靠证据时，系统会明确说明。</p>
+            <p>
+              回答中出现的角标 [1]、[2]
+              可在这里和回答下方找到对应证据。没有可靠证据时，系统会明确说明。
+            </p>
           </div>
         </section>
 
@@ -1199,12 +1400,24 @@ onBeforeUnmount(() => {
           <span v-if="selectedCitation.section">{{ selectedCitation.section }}</span>
         </div>
         <blockquote class="evidence-quote">
-          {{ selectedCitation.excerpt || '此引用未附带摘录。请在真实模式下通过引用原文接口查看对应片段。' }}
+          {{
+            selectedCitation.excerpt ||
+            '此引用未附带摘录。请在真实模式下通过引用原文接口查看对应片段。'
+          }}
         </blockquote>
         <dl class="evidence-facts">
-          <div><dt>文档 ID</dt><dd>{{ selectedCitation.documentId }}</dd></div>
-          <div><dt>知识块 ID</dt><dd>{{ selectedCitation.chunkId || '原文已清理，使用保留快照' }}</dd></div>
-          <div v-if="selectedCitation.score != null"><dt>相关度</dt><dd>{{ selectedCitation.score }}</dd></div>
+          <div>
+            <dt>文档 ID</dt>
+            <dd>{{ selectedCitation.documentId }}</dd>
+          </div>
+          <div>
+            <dt>知识块 ID</dt>
+            <dd>{{ selectedCitation.chunkId || '原文已清理，使用保留快照' }}</dd>
+          </div>
+          <div v-if="selectedCitation.score != null">
+            <dt>相关度</dt>
+            <dd>{{ selectedCitation.score }}</dd>
+          </div>
         </dl>
         <div class="evidence-drawer__actions">
           <RouterLink
@@ -1222,14 +1435,24 @@ onBeforeUnmount(() => {
             <AppIcon name="external" :size="15" />
             打开文档阅读
           </RouterLink>
-          <button type="button" class="btn btn-ghost btn-sm" @click="closeCitation">返回问答</button>
+          <button type="button" class="btn btn-ghost btn-sm" @click="closeCitation">
+            返回问答
+          </button>
         </div>
-        <p class="evidence-drawer__note">引用保留当时的文档版本与知识块定位；正式原文以服务端返回的授权内容为准。</p>
+        <p class="evidence-drawer__note">
+          引用保留当时的文档版本与知识块定位；正式原文以服务端返回的授权内容为准。
+        </p>
       </aside>
     </div>
 
     <div v-if="correctionTarget" class="overlay" @click.self="closeCorrection">
-      <form class="correction-dialog panel" role="dialog" aria-modal="true" aria-label="提交纠错" @submit.prevent="submitCorrection">
+      <form
+        class="correction-dialog panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label="提交纠错"
+        @submit.prevent="submitCorrection"
+      >
         <div class="evidence-drawer__head">
           <span class="eyebrow">Feedback</span>
           <button type="button" class="btn-icon" aria-label="关闭纠错窗口" @click="closeCorrection">
@@ -1237,25 +1460,55 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <h2>帮助我们把答案改得更准确</h2>
-        <p class="correction-dialog__lead">请说明错误之处，或补充可核验的出处。提交后会进入管理员审核，不会直接改写知识库。</p>
+        <p class="correction-dialog__lead">
+          请说明错误之处，或补充可核验的出处。提交后会进入管理员审核，不会直接改写知识库。
+        </p>
         <div class="choice-row">
           <label class="choice-pill" :class="{ 'is-selected': correctionType === 'correction' }">
-            <input v-model="correctionType" type="radio" value="correction" :disabled="correctionBusy" />
+            <input
+              v-model="correctionType"
+              type="radio"
+              value="correction"
+              :disabled="correctionBusy"
+            />
             <AppIcon name="flag" :size="15" /> 内容有误
           </label>
           <label class="choice-pill" :class="{ 'is-selected': correctionType === 'supplement' }">
-            <input v-model="correctionType" type="radio" value="supplement" :disabled="correctionBusy" />
+            <input
+              v-model="correctionType"
+              type="radio"
+              value="supplement"
+              :disabled="correctionBusy"
+            />
             <AppIcon name="plus" :size="15" /> 补充依据
           </label>
         </div>
         <label class="field">
           <span>具体说明</span>
-          <textarea v-model="correctionText" class="textarea" rows="5" :disabled="correctionBusy" placeholder="例如：某条款的适用条件应为……；可核对某部门当年通知。"></textarea>
+          <textarea
+            v-model="correctionText"
+            class="textarea"
+            rows="5"
+            :disabled="correctionBusy"
+            placeholder="例如：某条款的适用条件应为……；可核对某部门当年通知。"
+          ></textarea>
         </label>
-        <small class="correction-dialog__hint">去首尾空白后 1～500 字（按字符计，支持 emoji），当前 {{ correctionCodePointLength }} 字。</small>
-        <p v-if="correctionError" class="correction-dialog__error" role="alert">{{ correctionError }}</p>
+        <small class="correction-dialog__hint"
+          >去首尾空白后 1～500 字（按字符计，支持 emoji），当前
+          {{ correctionCodePointLength }} 字。</small
+        >
+        <p v-if="correctionError" class="correction-dialog__error" role="alert">
+          {{ correctionError }}
+        </p>
         <div class="correction-dialog__actions">
-          <button type="button" class="btn btn-ghost btn-sm" :disabled="correctionBusy" @click="closeCorrection">取消</button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            :disabled="correctionBusy"
+            @click="closeCorrection"
+          >
+            取消
+          </button>
           <button type="submit" class="btn btn-primary btn-sm" :disabled="!canSubmitCorrection">
             <AppIcon name="send" :size="14" />
             {{ correctionBusy ? '提交中…' : '提交审核' }}

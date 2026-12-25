@@ -28,7 +28,13 @@ const previewNote = computed(() => (auth.isPreview ? '已进入预览会话' : '
 function consumeNext(): string | null {
   const raw = route.query.next
   const value = Array.isArray(raw) ? raw[0] : raw
-  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null
+  if (
+    typeof value !== 'string' ||
+    !value.startsWith('/') ||
+    value.startsWith('//') ||
+    value.includes('\\')
+  )
+    return null
   const target = router.resolve(value)
   if (!target.meta.requiresAuth || (target.meta.role === 'admin' && !auth.isAdmin)) return null
   return target.fullPath
@@ -50,7 +56,8 @@ async function submit(): Promise<void> {
     return
   }
   const username = form.username.trim()
-  const attemptId = retryAttempt?.username === username ? retryAttempt.id : globalThis.crypto?.randomUUID?.()
+  const attemptId =
+    retryAttempt?.username === username ? retryAttempt.id : globalThis.crypto?.randomUUID?.()
   const expiredUserId = auth.expiredUserId
   retryAttempt = undefined
   submitting.value = true
@@ -102,66 +109,58 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
 <template>
   <div class="login-page">
     <a class="login-skip" href="#login-main">跳到登录表单</a>
-    <section class="login-story" aria-label="CampusQA 简介">
-      <div class="story-top">
-        <BrandMark inverted />
-        <span class="story-badge">
-          <span class="story-badge__dot" />
-          校园智能咨询
-        </span>
-      </div>
 
-      <div class="story-body">
-        <span class="story-eyebrow">A quiet place for clear answers</span>
-        <h1>让每一个校园问题，<br />都有据可依。</h1>
-        <p class="story-lede">
-          基于大语言模型与检索增强生成（RAG），把分散在制度文档里的答案，
-          变成可以被追溯、被核验、被持续改进的咨询服务。
+    <header class="login-nav">
+      <BrandMark />
+      <span class="login-nav__hint"><span class="login-nav__dot" /> 校园知识服务</span>
+    </header>
+
+    <main id="login-main" class="login-shell" tabindex="-1">
+      <section class="login-intro" aria-label="CampusQA 简介">
+        <span class="login-pill">校园政策 · 有据可查</span>
+        <h1>校园问题，<br />一次问清楚。</h1>
+        <p class="login-lede">
+          从已发布的制度文档中检索、核对并组织回答，每一条结论都能回到原文与页码。
         </p>
-        <div class="story-pillars">
-          <div>
-            <span class="pillar-no">01</span>
-            <strong>有据回答</strong>
-            <p>回答关联到具体文档、章节与页码。</p>
-          </div>
-          <div>
-            <span class="pillar-no">02</span>
-            <strong>边界清晰</strong>
-            <p>证据不足时说明限制，不编造政策。</p>
-          </div>
-          <div>
-            <span class="pillar-no">03</span>
-            <strong>持续校准</strong>
-            <p>审计、纠错与实验组成可度量的改进闭环。</p>
+
+        <div class="product-preview" aria-hidden="true">
+          <div class="preview-question">国家励志奖学金的申请时间是什么时候？</div>
+          <div class="preview-answer">
+            <div class="preview-answer__head">
+              <BrandMark compact />
+              <span>CampusQA</span>
+              <em>已核对引用</em>
+            </div>
+            <p>一般在新学年开学后两周内启动申请，具体截止日期以当年学院通知为准。</p>
+            <div class="preview-cite">
+              <span>1</span>
+              <div><strong>国家励志奖学金评审办法</strong><small>第二章 · 第 2 页</small></div>
+            </div>
           </div>
         </div>
-      </div>
 
-      <div class="story-foot">
-        <span class="story-rule" />
-        <p>面向校园学习与生活场景 · 双端协同的知识服务</p>
-      </div>
-    </section>
+        <ul class="login-points">
+          <li><AppIcon name="shield" :size="15" /> 只基于有效文档作答，证据不足会明确说明</li>
+          <li><AppIcon name="link" :size="15" /> 回答附原文、章节与页码，可随时回查</li>
+        </ul>
+      </section>
 
-    <main id="login-main" class="login-side" tabindex="-1">
-      <div class="login-card">
-        <div class="mobile-brand">
-          <BrandMark />
+      <section class="login-card" aria-label="登录">
+        <div class="login-card__head">
+          <h2>登录咨询空间</h2>
+          <p>使用项目发放的预置账号进入。</p>
         </div>
-        <span class="eyebrow">Welcome back</span>
-        <h2>登录咨询空间</h2>
-        <p class="login-sub">使用项目发放的预置账号登录。</p>
 
         <div v-if="expiredNotice" class="notice notice--warn" role="status">
-          <AppIcon name="clock" :size="17" />
+          <AppIcon name="clock" :size="16" />
           登录状态已失效，请重新登录。
         </div>
         <div v-if="retrySeconds" class="notice notice--warn" role="status">
-          <AppIcon name="clock" :size="17" />
+          <AppIcon name="clock" :size="16" />
           <span>{{ retrySeconds }} 秒后可重试登录。</span>
         </div>
         <div v-else-if="submitError" class="notice notice--danger" role="alert">
-          <AppIcon name="alert-circle" :size="17" />
+          <AppIcon name="alert-circle" :size="16" />
           <span>{{ submitError }}</span>
         </div>
 
@@ -169,7 +168,7 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
           <label class="field" for="login-username">
             <span class="field-label">账号</span>
             <span class="login-input">
-              <AppIcon name="user" :size="18" class="login-input__icon" />
+              <AppIcon name="user" :size="17" class="login-input__icon" />
               <input
                 id="login-username"
                 ref="usernameInput"
@@ -179,13 +178,15 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
                 type="text"
                 name="username"
                 autocomplete="username"
-                placeholder="请输入预置账号"
+                placeholder="请输入账号"
                 :aria-invalid="Boolean(errors.username)"
                 aria-describedby="login-username-error"
                 @blur="errors.username = form.username.trim() ? '' : '请输入账号'"
               />
             </span>
-            <span v-if="errors.username" id="login-username-error" class="field-error">{{ errors.username }}</span>
+            <span v-if="errors.username" id="login-username-error" class="field-error">{{
+              errors.username
+            }}</span>
           </label>
 
           <label class="field" for="login-password">
@@ -194,7 +195,7 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
               <span v-if="expiredNotice" class="field-optional">请重新输入</span>
             </span>
             <span class="login-input">
-              <AppIcon name="lock" :size="18" class="login-input__icon" />
+              <AppIcon name="lock" :size="17" class="login-input__icon" />
               <input
                 id="login-password"
                 ref="passwordInput"
@@ -216,283 +217,321 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
                 :aria-pressed="showPassword"
                 @click="showPassword = !showPassword"
               >
-                <AppIcon :name="showPassword ? 'eye-off' : 'eye'" :size="18" />
+                <AppIcon :name="showPassword ? 'eye-off' : 'eye'" :size="17" />
               </button>
             </span>
-            <span v-if="errors.password" id="login-password-error" class="field-error">{{ errors.password }}</span>
+            <span v-if="errors.password" id="login-password-error" class="field-error">{{
+              errors.password
+            }}</span>
           </label>
 
-          <button type="submit" class="btn btn-primary btn-lg login-submit" :disabled="submitting || retrySeconds > 0">
-            <AppIcon v-if="submitting" name="refresh" :size="18" class="spin" />
-            <AppIcon v-else name="arrow-right" :size="18" />
-            {{ submitting ? '正在登录…' : '登录并进入' }}
+          <button
+            type="submit"
+            class="btn btn-primary login-submit"
+            :disabled="submitting || retrySeconds > 0"
+          >
+            <AppIcon v-if="submitting" name="refresh" :size="16" class="spin" />
+            {{ submitting ? '正在登录…' : '登录' }}
+            <AppIcon v-if="!submitting" name="arrow-right" :size="16" />
           </button>
         </form>
 
         <p class="login-help">
-          <AppIcon name="info" :size="15" />
-          如需重置口令，请联系项目管理员。
+          <AppIcon name="info" :size="14" /> 如需重置口令，请联系项目管理员。
         </p>
 
-        <div v-if="auth.previewEnabled" class="preview-box">
-          <div class="preview-box__head">
-            <span class="chip chip--gold"><AppIcon name="flask" :size="13" /> 仅开发模式</span>
-            <span class="mono">SCAFFOLD PREVIEW</span>
+        <details v-if="auth.previewEnabled" class="preview-drawer">
+          <summary>
+            <span><AppIcon name="flask" :size="14" /> 开发预览入口</span>
+            <AppIcon name="chevron-down" :size="14" class="preview-drawer__chevron" />
+          </summary>
+          <div class="preview-drawer__body">
+            <p>使用示意数据验收双端界面，不调用后端，也不代表真实校园政策。</p>
+            <div class="preview-actions">
+              <button type="button" class="btn btn-soft btn-sm" @click="enterPreview('user')">
+                学生预览
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" @click="enterPreview('admin')">
+                管理员预览
+              </button>
+            </div>
+            <small v-if="previewNote">{{ previewNote }}</small>
           </div>
-          <p>预览模式使用带明确标识的示意数据，用于验收双端页面与交互；不调用后端，也不代表真实校园政策。</p>
-          <div class="preview-actions">
-            <button type="button" class="btn btn-soft" @click="enterPreview('user')">
-              <AppIcon name="user" :size="17" />
-              学生预览
-            </button>
-            <button type="button" class="btn btn-ghost" @click="enterPreview('admin')">
-              <AppIcon name="shield" :size="17" />
-              管理员预览
-            </button>
-          </div>
-          <small v-if="previewNote">{{ previewNote }}</small>
-        </div>
-      </div>
-
-      <p class="login-foot">CampusQA · 校园智能咨询系统 · 开发期基础框架</p>
+        </details>
+      </section>
     </main>
+
+    <footer class="login-foot">CampusQA · 校园智能咨询</footer>
   </div>
 </template>
 
 <style scoped>
 .login-page {
-  display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  display: flex;
+  flex-direction: column;
   min-height: 100vh;
+  padding: 0 clamp(1.25rem, 4vw, 3.5rem);
+  background:
+    radial-gradient(circle at 12% 18%, rgb(15 118 110 / 7%), transparent 30rem), var(--paper);
 }
 
 .login-skip {
   position: fixed;
   z-index: 10;
-  inset: 1rem auto auto 1rem;
-  padding: 0.65rem 1rem;
+  top: 1rem;
+  left: 1rem;
+  padding: 0.55rem 0.85rem;
+  border-radius: 8px;
+  color: #fff;
+  background: var(--forest);
   transform: translateY(-200%);
-  color: #162920;
-  background: #fff;
 }
 
 .login-skip:focus {
   transform: none;
 }
 
-.login-story {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  min-height: 100vh;
-  padding: clamp(1.6rem, 4vw, 3.2rem);
-  overflow: hidden;
-  color: #e7efe8;
-  background:
-    radial-gradient(circle at 88% 8%, rgb(224 188 124 / 21%), transparent 25rem),
-    radial-gradient(circle at 12% 92%, rgb(78 134 109 / 26%), transparent 28rem),
-    linear-gradient(152deg, #174c3d 0%, #103c30 48%, #0b2d25 100%);
-}
-
-.login-story::before {
-  position: absolute;
-  top: 15%;
-  right: -12%;
-  width: 38rem;
-  height: 38rem;
-  border: 1px solid rgb(229 201 149 / 14%);
-  border-radius: 50%;
-  box-shadow:
-    0 0 0 46px rgb(229 201 149 / 4%),
-    0 0 0 92px rgb(229 201 149 / 3%);
-  content: '';
-  pointer-events: none;
-}
-
-.login-story::after {
-  position: absolute;
-  inset: 0;
-  background:
-    repeating-linear-gradient(135deg, transparent 0 34px, rgb(255 253 248 / 2.5%) 34px 35px);
-  content: '';
-  pointer-events: none;
-}
-
-.login-story > * {
-  position: relative;
-  z-index: 1;
-}
-
-.story-top {
+.login-nav {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 1.35rem 0;
 }
 
-.story-badge {
+.login-nav__hint {
   display: inline-flex;
   align-items: center;
-  gap: 0.42rem;
-  padding: 0.28rem 0.65rem;
-  border: 1px solid rgb(226 197 142 / 33%);
-  border-radius: 999px;
-  color: #ead8b8;
-  font-size: 0.7rem;
-  font-weight: 600;
+  gap: 0.45rem;
+  color: var(--muted);
+  font-size: 0.76rem;
 }
 
-.story-badge__dot {
-  width: 0.36rem;
-  height: 0.36rem;
+.login-nav__dot {
+  width: 0.42rem;
+  height: 0.42rem;
   border-radius: 50%;
-  background: #e6c489;
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgb(16 185 129 / 14%);
 }
 
-.story-body {
-  max-width: 38rem;
-  padding: clamp(2rem, 7vh, 5rem) 0;
-  animation: rise-in 0.6s ease both;
-}
-
-.story-eyebrow {
-  display: block;
-  margin-bottom: 1rem;
-  color: #dabd88;
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.story-body h1 {
-  color: #fffaf0;
-  font-size: clamp(2.1rem, 4.5vw, 4.2rem);
-  font-weight: 600;
-  letter-spacing: -0.035em;
-  line-height: 1.25;
-}
-
-.story-lede {
-  max-width: 31rem;
-  margin-top: 1.4rem;
-  color: #c6d7cb;
-  font-size: clamp(0.88rem, 1.25vw, 1rem);
-  line-height: 1.85;
-}
-
-.story-pillars {
+.login-shell {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 1.2rem;
-  max-width: 36rem;
-  margin-top: clamp(2rem, 6vh, 3.5rem);
-  padding-top: 1.35rem;
-  border-top: 1px solid rgb(225 201 157 / 21%);
-}
-
-.pillar-no {
-  display: block;
-  margin-bottom: 0.42rem;
-  color: #dbbf8b;
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  letter-spacing: 0.08em;
-}
-
-.story-pillars strong {
-  display: block;
-  color: #f5f1e5;
-  font-family: var(--font-display);
-  font-size: 0.95rem;
-}
-
-.story-pillars p {
-  margin-top: 0.28rem;
-  color: #a6beb0;
-  font-size: 0.75rem;
-  line-height: 1.65;
-}
-
-.story-foot {
-  display: flex;
+  grid-template-columns: minmax(0, 1.05fr) minmax(22rem, 25rem);
+  gap: clamp(2.5rem, 7vw, 6rem);
   align-items: center;
-  gap: 0.75rem;
-  color: #91ac9d;
+  width: 100%;
+  max-width: 1060px;
+  margin: auto;
+  padding: 1.5rem 0 2.5rem;
+}
+
+.login-intro {
+  min-width: 0;
+}
+
+.login-pill {
+  display: inline-flex;
+  padding: 0.28rem 0.68rem;
+  border: 1px solid #cde9e4;
+  border-radius: 999px;
+  color: var(--forest-deep);
+  background: var(--surface);
   font-size: 0.72rem;
+  font-weight: 600;
 }
 
-.story-rule {
-  display: inline-block;
-  width: 1.8rem;
-  height: 1px;
-  background: #c6a56a;
+.login-intro h1 {
+  margin-top: 1rem;
+  font-size: clamp(2.25rem, 4.4vw, 3.6rem);
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  line-height: 1.14;
 }
 
-.login-side {
+.login-lede {
+  max-width: 30rem;
+  margin-top: 1rem;
+  color: var(--ink-soft);
+  font-size: 0.94rem;
+  line-height: 1.75;
+}
+
+.product-preview {
+  max-width: 29rem;
+  margin-top: 1.8rem;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgb(255 255 255 / 72%);
+  box-shadow: 0 14px 40px rgb(15 23 42 / 5%);
+}
+
+.preview-question {
+  width: fit-content;
+  max-width: 88%;
+  margin-left: auto;
+  padding: 0.55rem 0.8rem;
+  border-radius: 12px 12px 4px 12px;
+  color: #fff;
+  background: var(--forest);
+  font-size: 0.8rem;
+  line-height: 1.55;
+}
+
+.preview-answer {
+  margin-top: 0.65rem;
+  padding: 0.8rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.preview-answer__head {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: clamp(1.4rem, 4vw, 3rem);
+  gap: 0.42rem;
+  color: var(--ink);
+  font-size: 0.77rem;
+  font-weight: 650;
+}
+
+.preview-answer__head :deep(.brand__mark) {
+  width: 1.45rem;
+  height: 1.45rem;
+}
+
+.preview-answer__head em {
+  margin-left: auto;
+  color: var(--ok);
+  font-size: 0.66rem;
+  font-style: normal;
+  font-weight: 500;
+}
+
+.preview-answer > p {
+  margin-top: 0.5rem;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  line-height: 1.7;
+}
+
+.preview-cite {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-top: 0.65rem;
+  padding: 0.5rem 0.55rem;
+  border-radius: 9px;
+  background: var(--surface-soft);
+}
+
+.preview-cite > span {
+  display: grid;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 6px;
+  color: var(--forest);
+  background: var(--forest-soft);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.preview-cite strong,
+.preview-cite small {
+  display: block;
+}
+
+.preview-cite strong {
+  color: var(--ink);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.preview-cite small {
+  margin-top: 0.08rem;
+  color: var(--muted);
+  font-size: 0.64rem;
+}
+
+.login-points {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 1.25rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.login-points li {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.login-points :deep(svg) {
+  flex: none;
+  color: var(--forest);
 }
 
 .login-card {
-  width: min(100%, 28rem);
-  animation: rise-in 0.5s 0.08s ease both;
+  width: 100%;
+  padding: clamp(1.4rem, 3vw, 2rem);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 18px 50px rgb(15 23 42 / 7%);
 }
 
-.mobile-brand {
-  display: none;
-  margin-bottom: 2rem;
+.login-card__head h2 {
+  font-size: 1.45rem;
 }
 
-.login-card h2 {
-  font-size: clamp(1.7rem, 3vw, 2.1rem);
-}
-
-.login-sub {
-  max-width: 24rem;
-  margin-top: 0.6rem;
-  color: var(--ink-soft);
-  font-size: 0.86rem;
-  line-height: 1.75;
+.login-card__head p {
+  margin-top: 0.35rem;
+  color: var(--muted);
+  font-size: 0.82rem;
 }
 
 .notice {
   display: flex;
   align-items: flex-start;
-  gap: 0.5rem;
-  margin-top: 1.15rem;
-  padding: 0.7rem 0.8rem;
+  gap: 0.45rem;
+  margin-top: 1rem;
+  padding: 0.6rem 0.7rem;
   border: 1px solid transparent;
-  border-radius: 10px;
-  font-size: 0.8rem;
+  border-radius: 9px;
+  font-size: 0.78rem;
   line-height: 1.55;
 }
 
 .notice :deep(svg) {
   flex: none;
-  margin-top: 0.07rem;
+  margin-top: 0.1rem;
 }
 
 .notice--danger {
-  color: #8e3d2c;
+  color: #b91c1c;
   background: var(--danger-soft);
-  border-color: #ebc4b9;
+  border-color: #fecaca;
 }
 
 .notice--warn {
-  color: var(--warn);
+  color: #92400e;
   background: var(--warn-soft);
-  border-color: #e8d6b0;
+  border-color: #fde68a;
 }
 
 .login-form {
   display: grid;
-  gap: 1rem;
-  margin-top: 1.45rem;
+  gap: 0.95rem;
+  margin-top: 1.25rem;
+}
+
+.login-form .field-label {
+  font-size: 0.78rem;
 }
 
 .login-input {
@@ -502,34 +541,38 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
 
 .login-input__icon {
   position: absolute;
-  top: 50%;
-  left: 0.8rem;
   z-index: 1;
+  top: 50%;
+  left: 0.78rem;
   color: var(--muted);
   transform: translateY(-50%);
   pointer-events: none;
 }
 
 .login-input .input {
-  min-height: 3rem;
-  padding-left: 2.55rem;
-  padding-right: 2.75rem;
-  border-radius: 12px;
-  background: rgb(255 253 248 / 74%);
+  min-height: 2.85rem;
+  padding-left: 2.4rem;
+  padding-right: 2.65rem;
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+
+.login-input .input:focus {
+  background: var(--surface);
 }
 
 .login-input .input.is-invalid {
-  border-color: #c86e58;
+  border-color: #f87171;
 }
 
 .password-toggle {
   position: absolute;
   top: 50%;
-  right: 0.35rem;
+  right: 0.3rem;
   display: grid;
   place-items: center;
-  width: 2.2rem;
-  height: 2.2rem;
+  width: 2.1rem;
+  height: 2.1rem;
   border-radius: 8px;
   color: var(--muted);
   transform: translateY(-50%);
@@ -542,81 +585,93 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
 
 .field-optional {
   color: var(--muted);
-  font-size: 0.7rem;
-  font-weight: 500;
+  font-size: 0.68rem;
+  font-weight: 400;
 }
 
 .login-submit {
-  margin-top: 0.25rem;
-  border-radius: 12px;
+  width: 100%;
+  min-height: 2.8rem;
+  margin-top: 0.2rem;
+  border-radius: 10px;
 }
 
 .login-help {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 0.4rem;
-  margin-top: 1rem;
+  margin-top: 0.95rem;
   color: var(--muted);
-  font-size: 0.75rem;
-  line-height: 1.6;
+  font-size: 0.73rem;
 }
 
 .login-help :deep(svg) {
   flex: none;
-  margin-top: 0.1rem;
 }
 
-.preview-box {
-  margin-top: 1.4rem;
-  padding: 0.95rem;
-  border: 1px solid #decca9;
-  border-radius: 14px;
-  background:
-    linear-gradient(145deg, rgb(246 235 213 / 80%), rgb(255 253 248 / 85%)),
-    var(--surface);
+.preview-drawer {
+  margin-top: 1.1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--line);
 }
 
-.preview-box__head {
+.preview-drawer summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
   color: var(--muted);
-  font-size: 0.65rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
 }
 
-.preview-box > p {
-  margin-top: 0.55rem;
-  color: var(--ink-soft);
-  font-size: 0.78rem;
-  line-height: 1.65;
+.preview-drawer summary::-webkit-details-marker {
+  display: none;
+}
+
+.preview-drawer summary > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+}
+
+.preview-drawer[open] .preview-drawer__chevron {
+  transform: rotate(180deg);
+}
+
+.preview-drawer__chevron {
+  transition: transform 0.15s ease;
+}
+
+.preview-drawer__body {
+  padding-top: 0.7rem;
+}
+
+.preview-drawer__body p {
+  color: var(--muted);
+  font-size: 0.73rem;
+  line-height: 1.6;
 }
 
 .preview-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.55rem;
-  margin-top: 0.75rem;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin-top: 0.65rem;
 }
 
-.preview-actions .btn {
-  flex: 1;
-  min-width: 8.6rem;
-  min-height: 2.35rem;
-}
-
-.preview-box > small {
+.preview-drawer__body small {
   display: block;
-  margin-top: 0.45rem;
+  margin-top: 0.4rem;
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.68rem;
 }
 
 .login-foot {
-  margin-top: 2.2rem;
-  color: #9a9b8e;
-  font-size: 0.7rem;
-  letter-spacing: 0.02em;
+  padding: 0.7rem 0 1.2rem;
+  color: #94a3b8;
+  font-size: 0.68rem;
   text-align: center;
 }
 
@@ -631,20 +686,29 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
 }
 
 @media (max-width: 900px) {
-  .login-page {
-    grid-template-columns: 1fr;
+  .login-shell {
+    grid-template-columns: minmax(0, 25rem);
+    justify-content: center;
+    padding-top: 1rem;
   }
 
-  .login-story {
+  .login-intro {
     display: none;
   }
+}
 
-  .mobile-brand {
-    display: block;
+@media (max-width: 480px) {
+  .login-page {
+    padding: 0 1rem;
   }
 
-  .login-side {
-    min-height: 100vh;
+  .login-card {
+    padding: 1.25rem;
+    box-shadow: none;
+  }
+
+  .login-nav__hint {
+    display: none;
   }
 }
 </style>
