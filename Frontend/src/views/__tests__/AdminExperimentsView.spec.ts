@@ -167,7 +167,7 @@ describe('AdminExperimentsView G4-A13 真实接线', () => {
     const w = mountView()
     await flushPromises()
     expect(w.text()).not.toContain('示例：学生奖学金申请条件对照')
-    expect(w.text()).toContain('无权限')
+    expect(w.text()).toContain('当前账号无权执行该操作')
     w.unmount()
 
     stubFetch(async (call) => {

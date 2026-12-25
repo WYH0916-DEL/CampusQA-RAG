@@ -109,7 +109,7 @@ const ratingErrors = reactive<Record<string, string>>({})
 const expandedItems = reactive<Record<string, boolean>>({})
 const chunkChecks = reactive<Record<string, { loading: boolean; text: string; mismatch: boolean }>>({})
 
-const previewList = ref<ExperimentSummary[]>(structuredClone(PREVIEW_EXPERIMENTS))
+const previewList = ref<ExperimentSummary[]>(plainCopy(PREVIEW_EXPERIMENTS))
 const previewDetails = new Map<string, ExperimentDetail>()
 const previewCurrentSnapshot: CurrentSnapshot = {
   snapshotId: PREVIEW_SNAPSHOT_ID,
@@ -132,6 +132,10 @@ const previewRuntimeDefaults: RuntimeDefaults = {
   pricesConfigured: false,
 }
 
+function plainCopy<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
 function todayString(): string {
   const now = new Date()
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
@@ -145,12 +149,12 @@ const result = useApiData<ExperimentListResult>(async () => {
         (!kindFilter.value || item.kind === kindFilter.value),
     )
     return {
-      items: structuredClone(filtered),
+      items: plainCopy(filtered),
       page: 1,
       pageSize: pageSize.value,
       total: filtered.length,
-      currentSnapshot: structuredClone(previewCurrentSnapshot),
-      runtimeDefaults: structuredClone(previewRuntimeDefaults),
+      currentSnapshot: plainCopy(previewCurrentSnapshot),
+      runtimeDefaults: plainCopy(previewRuntimeDefaults),
     }
   }
   const params = new URLSearchParams({ page: String(page.value), pageSize: String(pageSize.value) })
@@ -196,7 +200,7 @@ function isAbortError(error: unknown): boolean {
 
 function buildPreviewDetail(summary: ExperimentSummary): ExperimentDetail {
   const cached = previewDetails.get(summary.runId)
-  if (cached) return structuredClone(cached)
+  if (cached) return plainCopy(cached)
   const codes = summary.groupMasked ? ['B', 'C', 'D', 'E', 'F'].slice(0, summary.groupCount) : summary.groups
   const items: ExperimentItem[] = codes.map((code, idx) => {
     const isA = code === 'A'
@@ -266,7 +270,7 @@ function buildPreviewDetail(summary: ExperimentSummary): ExperimentDetail {
     }
   })
   const built: ExperimentDetail = {
-    ...structuredClone(summary),
+    ...plainCopy(summary),
     items,
     frozenSpec: {
       schemaVersion: 1,
@@ -322,7 +326,7 @@ function buildPreviewDetail(summary: ExperimentSummary): ExperimentDetail {
     notice: '实验结果仅用于算法对照与评测复盘，不作办事依据。（本地预览示意数据）',
     blindNotice: summary.groupMasked ? '盲测封存中：组别已匿名打乱，解封前不展示真实组名与他人评分。' : null,
   }
-  previewDetails.set(summary.runId, structuredClone(built))
+  previewDetails.set(summary.runId, plainCopy(built))
   return built
 }
 
@@ -502,7 +506,7 @@ async function cancelExperiment(item: ExperimentSummary): Promise<void> {
     if (detailOpen.value && activeRunId.value === item.runId) {
       stopDetailPolling()
       const pdLocal = previewDetails.get(item.runId)
-      detail.value = pdLocal ? structuredClone(pdLocal) : detail.value
+      detail.value = pdLocal ? plainCopy(pdLocal) : detail.value
     }
     ElMessage.success('本地预览：批次已取消（仅界面演示，未调用真实接口）')
     return
@@ -760,7 +764,7 @@ async function rerunSingleItem(item: ExperimentItem): Promise<void> {
     const childId = String(Number(parent.runId) + 1000)
     const nowIso = new Date().toISOString()
     const childSummary: ExperimentSummary = {
-      ...structuredClone(parent),
+      ...plainCopy(parent),
       runId: childId,
       status: 'queued',
       itemCount: 1,
