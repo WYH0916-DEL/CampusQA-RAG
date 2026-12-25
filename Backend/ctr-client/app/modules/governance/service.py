@@ -31,7 +31,7 @@ _MARK_SELECT = (
     "id,message_id,admin_id,reason,note,status,resolved_by,resolved_at,"
     "created_at,updated_at,revision"
 )
-_ACCEPTED_SUMMARY = "你对回答的纠错已处理：已采纳并修订相关政策说明"
+_ACCEPTED_SUMMARY = "你对回答的纠错已处理：已采纳，将核实后跟进"
 _REJECTED_SUMMARY = "你对回答的纠错已处理：未采纳，请查看处理说明"
 
 
@@ -150,15 +150,6 @@ async def list_corrections(
                 status,
                 page_size,
                 offset,
-            )
-            await _audit(
-                connection,
-                actor_id=actor_id,
-                action="correction.list",
-                target_type="qa_record_query",
-                target_id=actor_id,
-                request_id=request_id,
-                detail={"status": status, "page": page, "pageSize": page_size, "total": total},
             )
     return CorrectionReviewPage(
         items=[_correction_item(row) for row in rows],

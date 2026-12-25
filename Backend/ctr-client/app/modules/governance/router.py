@@ -20,7 +20,6 @@ from app.modules.qa_records.schemas import QualityMarkItem
 from app.schemas.common import ErrorResponse
 
 GOVERNANCE_ENDPOINT_IDS = frozenset({"API-054", "API-055", "API-056"})
-_NO_STORE = {"Cache-Control": "no-store"}
 
 router = APIRouter(
     prefix="/admin",
@@ -69,7 +68,7 @@ def _reject_all_query(request: Request) -> None:
 def _single_header(request: Request, name: str) -> str | None:
     values = request.headers.getlist(name)
     if len(values) > 1:
-        raise AppError(400, "BAD_REQUEST", f"{name} 请求头只能提供一次", headers=_NO_STORE)
+        raise AppError(400, "BAD_REQUEST", f"{name} 请求头只能提供一次")
     return values[0] if values else None
 
 
@@ -78,13 +77,14 @@ def _single_header(request: Request, name: str) -> str | None:
     response_model=CorrectionReviewPage,
     operation_id="api_api_055_corrections",
     summary="GET /admin/corrections",
+    responses=_ERROR_RESPONSES,
 )
 async def list_corrections(
     request: Request,
     response: Response,
     principal: AdminPrincipal,
     status: Annotated[str | None, Query(description="pending/accepted/rejected")] = None,
-    page: Annotated[int, Query(ge=1)] = 1,
+    page: Annotated[int, Query(ge=1, le=1_000_000)] = 1,
     page_size: Annotated[int, Query(alias="pageSize", ge=1, le=100)] = 20,
 ) -> CorrectionReviewPage:
     _reject_query_params(request, frozenset({"status", "page", "pageSize"}))

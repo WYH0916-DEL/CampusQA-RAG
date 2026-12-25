@@ -263,7 +263,7 @@ def test_openapi_mounts_three_endpoints_and_admin_only(auth: Any) -> None:
             client.close()
 
 
-def test_list_corrections_filters_paginates_and_writes_audit(
+def test_list_corrections_filters_paginates_without_audit(
     auth: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pending = _correction()
@@ -290,9 +290,7 @@ def test_list_corrections_filters_paginates_and_writes_audit(
         item = body["items"][0]
         assert item["id"] == "76" and item["messageId"] == "301" and item["kind"] == "correction"
         assert item["status"] == "pending" and item["reply"] is None and item["revision"] == 1
-        assert conn.audits[-1]["action"] == "correction.list"
-        assert conn.audits[-1]["target_type"] == "qa_record_query"
-        assert conn.audits[-1]["detail"]["status"] == "pending"
+        assert conn.audits == []
         assert conn.queries[0][1].startswith("SELECT count(*) FROM public.corrections")
     finally:
         client.close()
@@ -305,14 +303,21 @@ def test_list_corrections_filters_paginates_and_writes_audit(
         assert ok.status_code == 200
         assert ok.json()["items"][0]["reply"] == "已采纳并修订说明"
         assert ok.json()["items"][0]["handledBy"] == "9001"
+        assert conn2.audits == []
+        max_page = client.get("/api/v1/admin/corrections?page=1000000", headers=_headers(ADMIN))
+        assert max_page.status_code == 200 and max_page.json()["page"] == 1000000
+        assert conn2.audits == []
     finally:
         client.close()
 
     for suffix in (
         "?status=unknown",
         "?page=0",
+        "?page=1000001",
+        f"?page={10**23}",
         "?pageSize=101",
         "?foo=bar",
+        "?keyword=x",
         "?status=pending&status=accepted",
     ):
         conn3 = FakeConn()
@@ -424,6 +429,15 @@ def test_patch_correction_accept_reject_notification_audit(
     url = "/api/v1/admin/corrections/76"
     try:
         assert client.patch(url, json={"status": "accepted", "reply": "ok"}).status_code == 401
+        dup_headers = [
+            ("Authorization", _headers(ADMIN)["Authorization"]),
+            ("If-Match", "1"),
+            ("If-Match", "1"),
+        ]
+        dup_resp = client.patch(
+            url, json={"status": "accepted", "reply": "ok"}, headers=dup_headers
+        )
+        assert dup_resp.status_code == 400 and dup_resp.json()["code"] == "BAD_REQUEST"
         assert (
             client.patch(
                 url,
