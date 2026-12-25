@@ -99,6 +99,20 @@ async def exp_pg(
 
     try:
         async with port_owner.transaction():
+            # 前序测试可能显式插入固定 id（OVERRIDING SYSTEM VALUE）导致序列落后于 max(id)，
+            # 每个夹具在事务内先按 max(id) 校准本批用到的 identity 序列，免疫跨文件顺序差异。
+            for seq_tbl in (
+                "users",
+                "departments",
+                "topics",
+                "documents",
+                "document_versions",
+                "chunks",
+            ):
+                await port_owner.execute(
+                    f"SELECT setval(pg_get_serial_sequence('public.{seq_tbl}', 'id'), "
+                    f"GREATEST(1, (SELECT COALESCE(MAX(id), 0) FROM public.{seq_tbl})))"
+                )
             u_admin_a = await port_owner.fetchval(
                 "INSERT INTO public.users(username, password_hash, role, nickname) "
                 "VALUES ($1, 'hash', 'admin', '实验甲') RETURNING id",
