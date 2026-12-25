@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  docs-and-lint:
+    name: docs-and-lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安装锁定版本的 uv
+        run: python -m pip install --disable-pip-version-check uv==0.11.7
+      - name: 文档与契约一致性门禁
+        run: python scripts/dev.py docs-check
+      - name: 后端三处 ruff 检查
+        run: python scripts/dev.py ruff
+
+  test-offline:
+    name: test-offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安装锁定版本的 uv
+        run: python -m pip install --disable-pip-version-check uv==0.11.7
+      - name: 无库全量回归（剥除全部测试 DSN）
+        run: python scripts/dev.py test-offline
+
+  test-pg:
+    name: test-pg
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安装锁定版本的 uv
+        run: python -m pip install --disable-pip-version-check uv==0.11.7
+      - name: 预拉取 pgvector 测试镜像
+        run: docker pull pgvector/pgvector:0.8.2-pg16-bookworm
+      - name: 隔离 PG 沙箱严格真库回归（要求 0 skipped）
+        run: python scripts/dev.py test-pg
+
+  frontend:
+    name: frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: 安装 pnpm 与锁定前端依赖
+        run: |
+          npm install -g --no-fund --no-audit pnpm@12.30.1
+          node --version
+          pnpm --version
+          cd Frontend
+          pnpm install --frozen-lockfile
+      - name: Vitest 全量测试（无过滤）
+        working-directory: Frontend
+        run: node node_modules/vitest/vitest.mjs run
+      - name: vue-tsc 类型检查
+        working-directory: Frontend
+        run: node node_modules/vue-tsc/bin/vue-tsc.js --build
+      - name: oxlint 静态检查
+        working-directory: Frontend
+        run: ./node_modules/.bin/oxlint .
+      - name: eslint 静态检查
+        working-directory: Frontend
+        run: node node_modules/eslint/bin/eslint.js .
+
+  scripts-unit-tests:
+    name: scripts-unit-tests
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安装锁定版本的 uv
+        run: python -m pip install --disable-pip-version-check uv==0.11.7
+      - name: 工程护栏纯单测（junction 用例闭环在临时目录）
+        shell: bash
+        working-directory: Backend/platform
+        run: env -u UV_DEFAULT_INDEX uv run --locked --python 3.13 pytest ../../scripts/tests
