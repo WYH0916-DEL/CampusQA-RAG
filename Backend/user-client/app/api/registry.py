@@ -36,10 +36,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            '7e48b42..22a6f9c，含 PR #7/PR #8 与 G1-A 复核）：用户端 173 passed/0 skipped、管理端 79 passed/0 skipped、平台 96 '
            'passed/17 subtests/0 skipped、前端 12 passed（3 test files）；详见 docs/G1-C-验收记录.md）；已合入主干（d30b3c4）；解除 '
            'TODO 签署（基线 8.4）：负责人 王祎豪（实现合入 PR #6 由梁展榕提交，merge commit d30b3c4，2026-12-23，分支 head e00cb12），复核人 '
-           '梁展榕（本收口 PR #35 指定复核人，GitHub Review Approve 确认后生效），合并后隔离 PG16 真库用户端 595 passed / 0 skipped '
-           '覆盖通过；收口最终合并树真库实测【API-001 健康探针在最终合并树隔离 PG16 真库由王祎豪 2026-12-25 实跑 2 passed/0 '
-           'skipped；复核人梁展榕另实测全量真库用户端 747 passed/0 skipped、管理端 267 passed/0 skipped（均 0 skipped）】（详见本 PR '
-           '最新评论）'},
+           '梁展榕（本收口 PR #35 指定复核人，GitHub Review Approve 确认后生效），收口证据【王祎豪 2026-12-25 在合并 main 9648dd5 的最终合并树隔离 '
+           'PG16 真库实跑 API-001 健康探针专项 2 passed/0 skipped；复核人梁展榕独立全量基线（PR #32 合并树实测）用户端 747 passed/0 '
+           'skipped、管理端 267 passed/0 skipped，均 0 skipped（非最终树逐项重跑）】（详见本 PR 最新评论）'},
  {'id': 'API-002',
   'group': '认证与权限',
   'method': 'POST',
