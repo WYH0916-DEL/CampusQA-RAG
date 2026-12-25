@@ -331,7 +331,11 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            'users.notify_enabled 决定是否插入 notifications（event_key=correction_result:{id} '
            '去重、category/kind=correction_result、content 为不含原文/回复的固定脱敏摘要 1～300 字、correction_id '
            '关联）；关闭通知不新增仍可查处理结果；不存在 404；未登录 401、非管理员 403、存储异常 503、no-store。证据 '
-           'tests/test_governance_review_api.py；离线管理端 217 passed/49 skipped；隔离 PG 未在本机复跑'},
+           'tests/test_governance_review_api.py；离线管理端 217 passed/49 skipped；隔离 PG 未在本机复跑；后续补强 '
+           'feat/g4c-correction-gap（基于 PR #42 head f2bca70，待合入）：仅 status=accepted '
+           '的裁决在更新纠错/通知/审计后于同一事务调用自动缺口归并，将原助手回答（outcome answered/refused/partial、启用主题、脱敏提问摘要）写入 '
+           'knowledge_gaps/gap_occurrences(reason=correction) 与 gap.create/contribute 审计；pending/rejected 与 '
+           'clarify/unsupported 不自动登记；旁路 savepoint 隔离不阻断裁决事务；CSV仍TODO待复核签字'},
  {'id': 'API-057',
   'group': '管理端·审计与治理',
   'method': 'GET',
@@ -371,7 +375,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            'Idempotency-Key；拒绝clarify/unsupported返回422，answered须有点踩/纠错/开放质量标记信号；同主题规范化摘要合并、同消息同原因不重复计数；证据 '
            'docs/G4-C-知识缺口实施记录.md；实现状态仍TODO；同主题同归一键采用ON '
            'CONFLICT原子行锁并发自动归并（独立幂等键不抛409给客户端）；feat/g4c-auto-gap-events（基于 main '
-           'fec5dc4，待复核合入）补强：真实拒答/partial终态（G3-A）、点踩down、管理员开放质量标记自动调用同一规范化脱敏归并逻辑写入knowledge_gaps/gap_occurrences；clarify/unsupported/error/cancel与待审纠错不自动登记；correction待API-055/056管理员裁决确认后接入；CSV仍TODO待复核签字'},
+           'fec5dc4，待复核合入）补强：真实拒答/partial终态（G3-A）、点踩down、管理员开放质量标记自动调用同一规范化脱敏归并逻辑写入knowledge_gaps/gap_occurrences；clarify/unsupported/error/cancel与待审纠错不自动登记；correction待API-055/056管理员裁决确认后接入；CSV仍TODO待复核签字；后续 '
+           'feat/g4c-correction-gap 已在 API-056 accepted 裁决事务接入 correction 自动归并（仅 accepted '
+           '触发，pending/rejected 不登记；基于 PR42 head f2bca70，待合入）'},
  {'id': 'API-060',
   'group': '管理端·审计与治理',
   'method': 'GET',
