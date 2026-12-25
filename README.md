@@ -143,6 +143,21 @@ curl.exe http://127.0.0.1:8002/livez
 
 ## 质量检查
 
+**推荐统一工程入口**：跨平台环境封装脚本 [scripts/dev.py](scripts/dev.py)（纯标准库，说明见 [scripts/README.md](scripts/README.md)）自动处理 Node 24 PATH、`UV_DEFAULT_INDEX` 与 UTF-8 编码，并提供安全 worktree 依赖隔离工具与一次性 PostgreSQL 测试沙箱；设计取舍与后续演进见 [工程化护栏与契约优先演进ADR](docs/工程化护栏与契约优先演进ADR.md)。
+
+```bash
+python scripts/dev.py doctor        # 只读环境体检（不读取 .env）
+python scripts/dev.py ruff          # 后端三处 ruff
+python scripts/dev.py typecheck     # 前端 vue-tsc --build（Node 24）
+python scripts/dev.py lint          # ruff + oxlint + eslint
+python scripts/dev.py test-offline  # 无库回归（自动剥除测试 DSN）
+python scripts/dev.py test-pg       # 一次性隔离 PG 沙箱严格真库回归（0 skipped）
+python scripts/dev.py docs-check    # 契约生成与文档一致性只读校验
+python scripts/pg_sandbox.py run -- uv run --locked --python 3.13 pytest
+```
+
+在 worktree 中安装前端依赖请用独立离线安装（`python scripts/worktree_tool.py create` 默认行为），不要为省事建指向主仓库 `node_modules` 的 junction；删除 worktree 用 `python scripts/worktree_tool.py remove <路径>`（默认拒绝含任何链接的目录）。
+
 安装依赖后可按以下命令验证（均在对应子目录执行；PR #13 历史实测为合并主干 `b78fd93` 后的结果：管理端 103 passed/0 skipped、用户端 368 passed/0 skipped、平台 96 passed/0 skipped（均 Ruff 通过、真实独立 PG 0 skipped），前端 `pnpm test --pool=threads` **11 files / 73 passed**，`type-check`、`exec oxlint .`、`exec eslint .`、`build-only` 全部通过，详见 [G4-A03 实施记录](docs/G4-A03-版本恢复与差异实施记录.md)；历史合并前与 PR #19 切片记录见 [G1-C 验收记录](docs/G1-C-验收记录.md)、[G2-C 实施记录](docs/G2-C-入库与发布实施记录.md)、[G3-C 实施记录](docs/G3-C-反馈与问答审计实施记录.md)；`pnpm lint`/`pnpm build` 聚合脚本受沙箱 spawn EPERM 限制不写成全量通过；不能把跳过集成测试写成全量通过）：
 
 ```pwsh

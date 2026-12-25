@@ -3,6 +3,16 @@ import { computed, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
+import {
+  EXPERIMENT_BATCH_STATUS_LABELS,
+  EXPERIMENT_GROUP_LABELS,
+  EXPERIMENT_KIND_LABELS,
+  ONLINE_EXPERIMENT_GROUP_CODES,
+  isExperimentKind,
+  safeExperimentStatusLabel,
+  type ExperimentBatchStatus,
+  type ExperimentKind,
+} from '@/api/contractEnums'
 import { apiGet, apiPost } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -13,7 +23,9 @@ import { PREVIEW_EXPERIMENTS, type Experiment, type ExperimentGroup } from '@/da
 import { useAuthStore } from '@/stores/auth'
 import { notifyApiError } from '@/utils/feedback'
 
-interface ExperimentRow extends Experiment {
+type ExperimentRow = Omit<Experiment, 'status'> & {
+  // 保留接口原始 status 文案，展示时统一经安全映射，不把未知状态强转为 draft。
+  status: string
   revision?: string
 }
 
@@ -37,28 +49,62 @@ interface ExperimentDetail {
   note: string
 }
 
-const GROUP_OPTIONS = ['B', 'C', 'D', 'E', 'F'].map((id) => ({
-  id,
-  label: `${{ B: 'B 组 · 纯基线', C: 'C 组 · 混合检索', D: 'D 组 · 开启重排', E: 'E 组 · 无 FAQ 主链路', F: 'F 组 · 完整方案' }[id]}`,
+const GROUP_OPTIONS = ONLINE_EXPERIMENT_GROUP_CODES.map((code) => ({
+  id: code,
+  label: `${code} 组 · ${EXPERIMENT_GROUP_LABELS[code]}`,
 }))
 
-const STATUS_LABELS: Record<string, string> = {
-  draft: '草稿',
-  running: '运行中',
-  completed: '已完成',
-  cancelled: '已取消',
-}
+type StatusTone = 'neutral' | 'info' | 'ok' | 'warn' | 'danger'
 
-const STATUS_TONES: Record<string, 'neutral' | 'info' | 'ok' | 'warn'> = {
-  draft: 'neutral',
+const CONTRACT_STATUS_TONES: Record<ExperimentBatchStatus, StatusTone> = {
+  queued: 'neutral',
   running: 'info',
-  completed: 'ok',
+  succeeded: 'ok',
+  partial_failed: 'warn',
+  failed: 'danger',
   cancelled: 'warn',
 }
 
-const MODE_LABELS: Record<string, string> = {
-  sandbox: '沙盒隔离',
-  offline: '离线对照',
+// draft/completed 仅作为旧预览兼容项保留，契约正式状态以 EXPERIMENT_BATCH_STATUS_LABELS 为准。
+const LEGACY_STATUS_LABELS: Record<string, string> = {
+  draft: '草稿（旧预览）',
+  completed: '已完成（旧预览）',
+}
+
+const LEGACY_STATUS_TONES: Record<string, StatusTone> = {
+  draft: 'neutral',
+  completed: 'ok',
+}
+
+const STATUS_LABELS: Record<string, string> = {
+  ...LEGACY_STATUS_LABELS,
+  ...EXPERIMENT_BATCH_STATUS_LABELS,
+}
+
+const STATUS_TONES: Record<string, StatusTone> = {
+  ...LEGACY_STATUS_TONES,
+  ...CONTRACT_STATUS_TONES,
+}
+
+const MODE_LABELS: Record<ExperimentKind, string> = EXPERIMENT_KIND_LABELS
+
+function lookupOwn(table: Record<string, string>, key: string): string | undefined {
+  return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined
+}
+
+function statusLabel(status: string): string {
+  const formal = lookupOwn(EXPERIMENT_BATCH_STATUS_LABELS, status)
+  if (formal !== undefined) return formal
+  return lookupOwn(LEGACY_STATUS_LABELS, status) ?? safeExperimentStatusLabel(status)
+}
+
+function statusTone(status: string): StatusTone {
+  if (!Object.prototype.hasOwnProperty.call(STATUS_TONES, status)) return 'neutral'
+  return STATUS_TONES[status] ?? 'neutral'
+}
+
+function isSucceededStatus(status: string): boolean {
+  return status === 'succeeded' || status === 'completed'
 }
 
 const VERDICT_LABELS: Record<string, string> = {
@@ -117,13 +163,13 @@ function normalizeGroup(item: unknown): ExperimentGroup {
 
 function normalizeExperiment(item: Record<string, unknown>, index: number): ExperimentRow {
   const rawGroups = Array.isArray(item.groups) ? item.groups.map(normalizeGroup) : []
-  const rawStatus = String(item.status ?? 'draft')
+  const rawStatus = item.status == null ? '' : String(item.status)
   const rawMode = String(item.mode ?? 'sandbox')
   return {
     id: String(item.id ?? item.runId ?? `exp-${index + 1}`),
     name: String(item.name ?? item.question ?? '未命名实验批次'),
-    status: (['draft', 'running', 'completed', 'cancelled'].includes(rawStatus) ? rawStatus : 'draft') as ExperimentRow['status'],
-    mode: (['sandbox', 'offline'].includes(rawMode) ? rawMode : 'sandbox') as ExperimentRow['mode'],
+    status: rawStatus,
+    mode: isExperimentKind(rawMode) ? rawMode : 'sandbox',
     creator: String(item.creator ?? item.createdBy ?? '待确认'),
     createdAt: String(item.createdAt ?? ''),
     finishedAt: item.finishedAt ? String(item.finishedAt) : undefined,
@@ -142,6 +188,7 @@ const result = useApiData<ExperimentRow[]>(async () => {
     )
   }
   const params = new URLSearchParams({ page: '1', pageSize: '100' })
+  // `kind` 与 `status` 契约名以 A13 详细设计为准；这里不改 API 路径与 mode 请求参数行为。
   if (statusFilter.value) params.set('status', statusFilter.value)
   if (modeFilter.value) params.set('mode', modeFilter.value)
   return extractItems<Record<string, unknown>>(await apiGet<unknown>(`/admin/experiments?${params.toString()}`)).map(normalizeExperiment)
@@ -149,7 +196,7 @@ const result = useApiData<ExperimentRow[]>(async () => {
 
 const experiments = computed(() => result.data.value ?? [])
 const runningCount = computed(() => experiments.value.filter((item) => item.status === 'running').length)
-const completedCount = computed(() => experiments.value.filter((item) => item.status === 'completed').length)
+const completedCount = computed(() => experiments.value.filter((item) => isSucceededStatus(item.status)).length)
 const previewMode = computed(() => auth.isPreview)
 
 function openCreate(): void {
@@ -211,7 +258,7 @@ async function createExperiment(): Promise<void> {
 
 async function cancelExperiment(item: ExperimentRow): Promise<void> {
   if (busyId.value) return
-  if (item.status !== 'running' && item.status !== 'draft') return
+  if (!['queued', 'running', 'draft'].includes(item.status)) return
   try {
     await ElMessageBox.confirm('取消只停止未完成项，已完成结果保留；已结束的重复操作不会改写状态。', '取消实验批次', { type: 'warning', confirmButtonText: '确认取消', cancelButtonText: '继续保留' })
   } catch {
@@ -422,7 +469,7 @@ async function submitRating(item: ExperimentItem): Promise<void> {
                   <strong>{{ item.name }}</strong>
                   <small class="ap-mono">{{ item.id }}</small>
                 </td>
-                <td><StatusChip :label="STATUS_LABELS[item.status] || item.status" :tone="STATUS_TONES[item.status] || 'neutral'" /></td>
+                <td><StatusChip :label="statusLabel(item.status)" :tone="statusTone(item.status)" /></td>
                 <td>
                   <StatusChip :label="MODE_LABELS[item.mode] || item.mode" :tone="item.mode === 'sandbox' ? 'info' : 'gold'" />
                   <small>{{ item.blind ? '盲测封存' : '非盲测' }}</small>
@@ -430,11 +477,11 @@ async function submitRating(item: ExperimentItem): Promise<void> {
                 <td>{{ item.creator }}</td>
                 <td>
                   {{ item.createdAt || '—' }}
-                  <small>完成：{{ item.finishedAt || (item.status === 'completed' ? '待返回' : '—') }}</small>
+                  <small>完成：{{ item.finishedAt || (isSucceededStatus(item.status) ? '待返回' : '—') }}</small>
                 </td>
                 <td>
-                  <div class="ex-progress" :aria-label="`进度 ${item.progress ?? 0}%`"><i :style="{ width: `${Math.min(100, Math.max(0, item.progress ?? (item.status === 'completed' ? 100 : 0)))}%` }"></i></div>
-                  <small>{{ item.progress ?? (item.status === 'completed' ? 100 : 0) }}% · {{ item.groups.length }} 组</small>
+                  <div class="ex-progress" :aria-label="`进度 ${item.progress ?? 0}%`"><i :style="{ width: `${Math.min(100, Math.max(0, item.progress ?? (isSucceededStatus(item.status) ? 100 : 0)))}%` }"></i></div>
+                  <small>{{ item.progress ?? (isSucceededStatus(item.status) ? 100 : 0) }}% · {{ item.groups.length }} 组</small>
                 </td>
                 <td>
                   <div class="ex-actions">
@@ -442,7 +489,7 @@ async function submitRating(item: ExperimentItem): Promise<void> {
                       <AppIcon name="eye" :size="14" />
                       查看详情
                     </button>
-                    <button v-if="item.status === 'running' || item.status === 'draft'" type="button" class="btn btn-ghost btn-sm ex-cancel" :disabled="busyId === item.id" @click="cancelExperiment(item)">取消批次</button>
+                    <button v-if="['queued', 'running', 'draft'].includes(item.status)" type="button" class="btn btn-ghost btn-sm ex-cancel" :disabled="busyId === item.id" @click="cancelExperiment(item)">取消批次</button>
                   </div>
                 </td>
               </tr>
@@ -501,7 +548,7 @@ async function submitRating(item: ExperimentItem): Promise<void> {
         <header>
           <div>
             <h2>{{ activeExperiment.name }}</h2>
-            <span class="ap-mono">{{ activeExperiment.id }} · {{ STATUS_LABELS[activeExperiment.status] || activeExperiment.status }}</span>
+            <span class="ap-mono">{{ activeExperiment.id }} · {{ statusLabel(activeExperiment.status) }}</span>
           </div>
           <button type="button" class="ap-icon-button" aria-label="关闭详情窗口" @click="closeDetail"><AppIcon name="x" :size="17" /></button>
         </header>
