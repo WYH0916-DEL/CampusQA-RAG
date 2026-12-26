@@ -1,0 +1,128 @@
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "确认手动部署当前 main HEAD（输入 deploy-main）"
+        required: true
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  checks: read
+
+concurrency:
+  group: campusqa-app-production
+  cancel-in-progress: false
+
+jobs:
+  deploy-app:
+    name: deploy-main-artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: production
+    env:
+      DEPLOY_HOST: 8.138.168.223
+      DEPLOY_USER: deploy
+    steps:
+      - name: 校验仅手动触发 main 分支且确认串正确
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+            echo "仅允许 workflow_dispatch 手动触发"; exit 1
+          fi
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "禁止从非 main 分支触发部署：${{ github.ref }}"; exit 1
+          fi
+          if [ "${{ inputs.confirm }}" != "deploy-main" ]; then
+            echo "确认参数必须为 deploy-main"; exit 1
+          fi
+
+      - name: 检出 main（完整历史）
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: 锁定 main 当前 HEAD 并校验五项 CI 全绿
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TARGET_SHA="$(git rev-parse origin/main)"
+          if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "非法 main HEAD SHA"; exit 1
+          fi
+          echo "RELEASE_SHA=$TARGET_SHA" >> "$GITHUB_ENV"
+          # 同一 step 内必须用行内环境变量或 export 传递（写 $GITHUB_ENV 仅后续 step 生效）。
+          RELEASE_SHA="$TARGET_SHA" python3 scripts/check_release_ci_gate.py
+
+      - name: 安装 Node 24 与 pnpm（版本固定）
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: 云端构建前端不可变 dist
+        working-directory: Frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install -g --no-fund --no-audit pnpm@12.30.1
+          pnpm install --frozen-lockfile
+          node node_modules/vite/bin/vite.js build
+          test -f dist/index.html
+
+      - name: 打包不可变发布归档并生成 SHA256 清单（不含 .env）
+        shell: bash
+        run: |
+          set -euo pipefail
+          ART_NAME="campusqa-release-${RELEASE_SHA}-${GITHUB_RUN_ID}.tar.gz"
+          ART="/tmp/$ART_NAME"
+          tar --exclude='.env' --exclude='.venv' --exclude='__pycache__' --exclude='storage' \
+            --exclude='node_modules' --exclude='.pytest_cache' --exclude='.ruff_cache' \
+            -czf "$ART" Backend Frontend/dist
+          if tar -tzf "$ART" | grep -E '(^|/)\.env$'; then
+            echo "归档包含 .env 文件，终止发布"; exit 1
+          fi
+          (cd /tmp && sha256sum "$ART_NAME" > "$ART_NAME.sha256")
+          echo "REMOTE_TAR=$ART" >> "$GITHUB_ENV"
+          ls -lh "$ART"
+
+      - name: 配置受限部署 SSH 密钥与已验证主机公钥
+        env:
+          CD_SSH_PRIVATE_KEY: ${{ secrets.CD_SSH_PRIVATE_KEY }}
+          CD_SSH_KNOWN_HOSTS: ${{ secrets.CD_SSH_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$CD_SSH_PRIVATE_KEY" ] || [ -z "$CD_SSH_KNOWN_HOSTS" ]; then
+            echo "缺少 CD_SSH_PRIVATE_KEY 或 CD_SSH_KNOWN_HOSTS secret"; exit 1
+          fi
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$CD_SSH_PRIVATE_KEY" > ~/.ssh/cd_key
+          chmod 600 ~/.ssh/cd_key
+          printf '%s\n' "$CD_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: 上传归档并调用服务器预装的 root 部署器（绝不覆盖 root 脚本）
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_NAME="$(basename "$REMOTE_TAR")"
+          SSH_OPTS=(-i ~/.ssh/cd_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes)
+          scp "${SSH_OPTS[@]}" "$REMOTE_TAR" "$REMOTE_TAR.sha256" \
+            "$DEPLOY_USER@$DEPLOY_HOST:/tmp/"
+          ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
+            "sudo -n /usr/local/sbin/campusqa-deploy '/tmp/$BASE_NAME' '$RELEASE_SHA'"
+
+      - name: 清理 runner 本地私钥与临时归档（无论成败）
+        if: always()
+        shell: bash
+        run: |
+          rm -f ~/.ssh/cd_key ~/.ssh/known_hosts
+          rm -f /tmp/campusqa-release-*.tar.gz /tmp/campusqa-release-*.tar.gz.sha256
