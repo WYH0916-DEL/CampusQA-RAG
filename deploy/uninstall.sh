@@ -38,9 +38,21 @@ else
     echo "没有发现 ${PROJECT} 的容器。"
 fi
 
-# 兼容早期单独部署过的 BGE 开发容器（docker-compos-bge.yml）。
+# 兼容早期 Compose 部署的 BGE 开发容器：仅在带可核对的 Compose 项目/配置文件标签时清理，
+# 绝不按同名误删用户手动 run 或其他来源的容器。
 if docker ps -a --format '{{.Names}}' | grep -Fxq 'bge-reranker-dev'; then
-    docker rm -f bge-reranker-dev
+    legacy_project=$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' bge-reranker-dev 2>/dev/null || true)
+    legacy_files=$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project.config_files" }}' bge-reranker-dev 2>/dev/null || true)
+    case "$legacy_files" in
+        *dev-evir*|*docker-compos-bge*) legacy_match=1 ;;
+        *) legacy_match=0 ;;
+    esac
+    if [ -n "$legacy_project" ] && { [ "$legacy_project" = "$PROJECT" ] || [ "$legacy_match" = "1" ]; }; then
+        echo "清理带 Compose 项目标签的遗留容器 bge-reranker-dev（project=${legacy_project}）..."
+        docker rm -f bge-reranker-dev
+    else
+        echo "同名容器 bge-reranker-dev 无匹配 Compose 项目标签，已跳过保护。" >&2
+    fi
 fi
 
 echo "清理项目 ${PROJECT} 的网络..."

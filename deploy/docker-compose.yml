@@ -19,7 +19,7 @@ services:
       CAMPUSQA_DB_MIGRATION_PASSWORD: ${CAMPUSQA_DB_MIGRATION_PASSWORD:?请在 .env 设置数据库迁移口令}
       CAMPUSQA_DB_RUNTIME_PASSWORD: ${CAMPUSQA_DB_RUNTIME_PASSWORD:?请在 .env 设置数据库运行口令}
     ports:
-      - "${DB_BIND_ADDR:-0.0.0.0}:${DB_PORT:-5432}:5432"
+      - "${DB_BIND_ADDR:-127.0.0.1}:${DB_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/database-entrypoint.sh:/usr/local/bin/campusqa-entrypoint.sh:ro
@@ -77,7 +77,7 @@ services:
     volumes:
       - bge_cache:/data:ro
     ports:
-      - "${BGE_BIND_ADDR:-0.0.0.0}:${BGE_PORT:-8000}:80"
+      - "${BGE_BIND_ADDR:-127.0.0.1}:${BGE_PORT:-8000}:80"
     depends_on:
       bge-model:
         condition: service_completed_successfully
