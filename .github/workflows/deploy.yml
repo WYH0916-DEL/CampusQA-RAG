@@ -50,6 +50,7 @@ jobs:
       - name: 锁定 main 当前 HEAD 并校验五项 CI 全绿
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
@@ -58,26 +59,8 @@ jobs:
             echo "非法 main HEAD SHA"; exit 1
           fi
           echo "RELEASE_SHA=$TARGET_SHA" >> "$GITHUB_ENV"
-          mkdir -p /tmp/deploy-gate
-          gh api "repos/${{ github.repository }}/commits/$TARGET_SHA/check-runs?per_page=100" > /tmp/deploy-gate/check-runs.json
-          python3 - <<'PY'
-          import json, os, sys
-          target = os.environ["RELEASE_SHA"]
-          with open("/tmp/deploy-gate/check-runs.json", encoding="utf-8") as f:
-              runs = json.load(f).get("check_runs", [])
-          required = {"docs-and-lint", "test-offline", "test-pg", "frontend", "scripts-unit-tests"}
-          ok_by_name = {}
-          for r in runs:
-              name = r.get("name")
-              if name in required and r.get("status") == "completed" and r.get("conclusion") == "success":
-                  ok_by_name[name] = r.get("head_sha")
-          missing = sorted(required - set(ok_by_name))
-          bad_sha = {k: v for k, v in ok_by_name.items() if v != target}
-          if missing or bad_sha:
-              print(f"CI_GATE_FAIL missing={missing} bad_sha={bad_sha}")
-              sys.exit(1)
-          print("CI_GATE_OK sha=" + target)
-          PY
+          # 同一 step 内必须用行内环境变量或 export 传递（写 $GITHUB_ENV 仅后续 step 生效）。
+          RELEASE_SHA="$TARGET_SHA" python3 scripts/check_release_ci_gate.py
 
       - name: 安装 Node 24 与 pnpm（版本固定）
         uses: actions/setup-node@v4
@@ -143,4 +126,3 @@ jobs:
         run: |
           rm -f ~/.ssh/cd_key ~/.ssh/known_hosts
           rm -f /tmp/campusqa-release-*.tar.gz /tmp/campusqa-release-*.tar.gz.sha256
-          rm -rf /tmp/deploy-gate

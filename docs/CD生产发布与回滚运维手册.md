@@ -7,7 +7,11 @@
 
 1. **代码合入绝不等于自动上线**：`deploy.yml` 只有 `workflow_dispatch` 手动触发（确认串 `deploy-main`），强制 `github.ref == 'refs/heads/main'`，且只能部署当前 `origin/main` HEAD（不接受任意 SHA 输入）；部署 job 绑定 GitHub `environment: production` 以启用人工审批保护。job 内先查 GitHub check-runs API 断言 `docs-and-lint / test-offline / test-pg / frontend / scripts-unit-tests` 五项在目标 `head_sha` 上全部 `completed/success` 才允许构建。
 2. **不可变制品与产物校验**：前端在 runner 用 Node 24 构建 `dist`（小内存生产机不跑前端构建），打包归档显式排除 `.env`、`.venv`、`storage` 与缓存，并用 `sha256sum` 生成 `.sha256` 伴随文件；服务器 root 发布器先校验路径模式（只允许 `/tmp/campusqa-release-<40位sha>-<run_id>.tar.gz`，非软链、属主为 root/deploy）与 SHA256 后才解包。
-3. **去提权链（self-modifying sudoer 禁令）**：仓库工作流**绝不包含** `sudo install` 或任何把仓库脚本覆盖为 root 属主脚本的步骤。`/usr/local/sbin/campusqa-deploy` 由管理员在服务器一次性安装并人工维护；脚本启动时自检：必须是 `/usr/local/sbin/campusqa-deploy` 真实路径、`root` 属主、组/他人不可写（`! -perm /022`）。
+3. **去提权链（self-modifying sudoer 禁令 + 降权构建边界）**：仓库工作流**绝不包含** `sudo install` 或任何把仓库脚本覆盖为 root 属主脚本的步骤。`/usr/local/sbin/campusqa-deploy` 由管理员在服务器一次性安装并人工维护；脚本启动时自检：必须是 `/usr/local/sbin/campusqa-deploy` 真实路径、`root` 属主、组/他人不可写（`-type f -perm /022`）。
+   - **为什么 sha256 不是防提权边界**：`deploy` 是 CI SSH 低权限主体，能自造归档并自算 sha256；若 root 直接解包并跑 `uv pip install`（PEP 517 构建后端代码），`deploy` 就能借自造包提权到 root。因此本脚本只把 sha256 当完整性校验，**tar 解包、`uv venv`、`uv pip install` 全部通过 `runuser -u deploy -- env -i ... bash --noprofile --norc -s` 在降权子进程与干净环境中执行**；root 不直接解包或运行归档代码。
+   - **构建后 root 锁定**：构建完成后 root 立即 `chown -h -R root:root` 并把目录/文件权限固定为 `0755`（目录与可执行文件）/`0644`（普通文件），二次校验零组/他人可写后才由 root 运行 `alembic` 与 `Settings` 预检——既挡住构建期 root 提权，也挡住构建后 `deploy` 或运行账号 `campusqa` 篡改已发布代码。
+   - **工具链自身不可被非 root 篡改**：脚本启动时校验 `uv` 真实路径文件、`uv` 父目录与基准 Python 解释器均为 `root` 属主且非组/他人可写；构建时把 `UV` 绝对路径作为参数传入降权脚本，并在干净环境用已有 `BASE_PYTHON` 绝对路径建 venv（不让构建账号写 `/opt/uv-python`）。
+   - **管理员策略文件等价 root 权限**：`/etc/campusqa/deploy-policy.env` 与其中的 `PRE_MIGRATION_BACKUP_CMD` 由 root 脚本 `bash -c` 执行，**等价于 root 代码执行权限**。脚本强制校验该文件为 root 属主且无组/他人写权限（`0600 root:root`）；运维纪律要求该文件与命令内容只能由服务器 root 管理员维护，任何非管理员获得写权限都等同于拿到 root。
 
 ## 2. 管理员一次性准备（在服务器上以 root 完成，不用 CD 自动更新）
 
@@ -20,7 +24,7 @@
 3. 配置 `deploy` 用户的受限 SSH 密钥（专用 CD 密钥对，公钥放 `deploy:~/.ssh/authorized_keys`），在 GitHub 仓库 Secrets 配置 `CD_SSH_PRIVATE_KEY` 与 `CD_SSH_KNOWN_HOSTS`（用 `ssh-keyscan` 核对后固定公钥，工作流强制 `StrictHostKeyChecking=yes`）。注意：本机 SSH config 中给管理员的 `root` 免密登录用于管理员人工运维，不应把 root 私钥交给 CI；CI 只用 `deploy` 密钥。
 4. 配置 GitHub `Settings → Environments → production`：开启 **Required reviewers**（人工审批人）、**Deployment branches** 限制为 `main`。未配置人工审批人时不得在生产环境启用自动放行。
 5. 可选预迁移备份策略文件 `/etc/campusqa/deploy-policy.env`（`root:root`、权限 `0600` 或 `0640` 不可组写）：
-   - 示例 `PRE_MIGRATION_BACKUP_CMD='sudo -u postgres pg_dump -Fc campusqa -f /var/backups/campusqa-predeploy-$(date +%s).dump'`
+   - 示例（已在生产机实测通过：`postgres` 只写 stdout、root shell 建 `0600` 文件，避免 `postgres` 对 `/var/backups` 目录无写权限）：`PRE_MIGRATION_BACKUP_CMD='umask 077 && runuser -u postgres -- /usr/bin/pg_dump -Fc campusqa > /var/backups/campusqa-predeploy-$(date +%Y%m%d%H%M%S).dump'`（反引号内为字面命令文本，由发布器在 root 子 shell 执行时求值；对应部署器为 `/usr/sbin/runuser` 或系统 PATH 可找到，配置后可先用同款命令手动试跑一次并 `pg_restore -l` 校验归档可读）。
    - 发布器只在确认该文件为 root 属主且无组/他人写权限时才读取执行；备份命令失败即中止迁移与切换。生产切换前建议显式配置该钩子。
 
 ## 3. 发布、失败与回滚状态机（对齐 8 项评审阻断项）
@@ -39,5 +43,6 @@
 2. **第一轮自动回滚实测**：初版脚本在 `.staging.<pid>` 临时目录构建 `.venv` 后 `mv` 到最终 SHA 目录，因 uv 控制台脚本 shebang 写死 `.staging` 绝对路径，切换后新实例执行 `uvicorn` 报 `No such file or directory` 未能通过健康门禁。回滚逻辑自动把 `Backend` 与 `Frontend/dist` 软链及 `DEPLOYED_SHA` 恢复到旧版本 `2340868bbc4c93e21011758b7db638effcd4b28c` 并重启服务，输出 **`ROLLBACK_HEALTH_OK`**，恢复后 `8101/livez`、`8102/livez` 与 `/api/v1/health` 实测 HTTP **200**（`ROLLBACK` 后旧服务正常稳定运行）。
 3. **修复 shebang 根因后的成功发布**：改为直接在全新最终 `$RELEASES/<SHA>` 目录原地构建 `.venv` 并在切换前显式执行 `uvicorn --version` 校验 shebang，第二轮在约 19 秒内完成：`alembic upgrade head` 到 `0013_embedding_space_switch`（纯增量迁移，旧版本运行中无中断），切换 `DEPLOYED_SHA=26e2d7b...`，三服务（`campusqa-user`、`campusqa-ctr`、`nginx`）全部 `active`，`8101/livez`、`8102/livez`、`/api/v1/health`、前端 `/` 与 `/login` 全部 HTTP **200**。
 4. **回滚后数据库兼容性实证**：第一轮自动回滚发生时数据库已完成 `0013` 升级，旧代码 `2340868` 在 `0013` schema 上正常恢复并健康运行（验证 `0013` 向后兼容 expand 规则）。
-5. **sudoers 提权口收紧**：已在服务器现场备份并删除原 `/etc/sudoers.d/campusqa-deploy` 中的 `/usr/bin/install ... /usr/local/sbin/campusqa-deploy` 行，经 `visudo -c` 全量校验通过，`sudo -l -U deploy` 确认仅剩 `/usr/local/sbin/campusqa-deploy *`。
+5. **sudoers 与工具链权限现场收紧**：已在服务器现场备份并删除原 `/etc/sudoers.d/campusqa-deploy` 中的 `/usr/bin/install ... /usr/local/sbin/campusqa-deploy` 行，经 `visudo -c` 全量校验通过，`sudo -l -U deploy` 确认仅剩 `/usr/local/sbin/campusqa-deploy *`。同轮探查发现 `/usr/local/bin/uv` 软链目标 `/usr/local/local/bin/uv` 文件权限为 `777`（任何本机用户可写 root 可执行二进制）及 `/opt/uv-python` 部分库/pkgconfig 文件有非 root 写权限，已在生产机全部收回（uv 目标 `0755 root:root`、父目录去组/他人写权限、`/opt/uv-python` 零普通文件组/他人可写），并实测 `runuser -u deploy` 干净环境下可正常执行 `uv`。
+5.1 **第三轮评审两项阻断修复说明**：① CI 门禁改为独立脚本 `scripts/check_release_ci_gate.py` 并以 `RELEASE_SHA="$TARGET_SHA" python3 ...` 行内环境变量调用（根除同 step 写 `$GITHUB_ENV` 不进当前 shell 的 `KeyError`），配套纯函数与 main 缺参单测；② 构建全流程改 `runuser` 降权 + `env -i` + 构建后 root 属主与不可写锁定，彻底闭合 `deploy` 自备归档提权面。
 6. **尚未闭环的环境与外部项（如实披露）**：本轮未在非生产 staging 机演练（无独立 staging 机）；`129.204.148.252` 模型机当前从管理机和应用机均无免密 SSH key 权限，且推理端口目前为无鉴权明文 HTTP，安全组/鉴权收敛需模型机所有者在云控制台或模型机本地执行（安全组仅放行应用机 `8.138.168.223/32` 的 TCP 8081/8082，或启用推理服务 Bearer 鉴权与客户端 `MODEL_SERVICE_API_KEY` 配套上线）；GitHub `production` environment 的审批人与 Secrets 需仓库管理员在网页配置后才能启用 PR #63 工作流。

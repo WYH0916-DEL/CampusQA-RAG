@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# CampusQA-RAG 生产原子发布器（root 属主，管理员在服务器一次性安装维护；CI 只调用不覆盖）。
-# 调用方式：sudo -n /usr/local/sbin/campusqa-deploy /tmp/campusqa-release-<sha>-<run_id>.tar.gz <40位sha>
-# 边界：迁移必须先向后兼容（expand/contract 第一阶段），脚本绝不执行数据库 downgrade；
-# 健康检查或重启失败只回滚代码软链接与 DEPLOYED_SHA，回滚健康同样轮询验证。
+# CampusQA-RAG 生产原子发布器（root 属主，管理员一次性安装维护；CI 只调用不覆盖）。
+# 安全边界设计：
+#   1) deploy 上传的归档与 sha256 只是完整性校验，不能当来源可信证明；
+#      因此 tar 解包、venv 创建、PEP 517 构建与 uv pip install 全部在 deploy 降权子进程（env -i）执行；
+#   2) 构建完成后 root 立即把发布目录收回 root:root 并规范化为不可写权限，root 才运行 alembic 与预检；
+#   3) root 脚本自身与 uv/python 解释器二进制必须 root 属主且非组/他人可写，防止可写二进制链提权；
+#   4) /etc/campusqa/deploy-policy.env 与其 PRE_MIGRATION_BACKUP_CMD 等价于 root 权限，只允许 root 维护。
+# 迁移边界：只执行向后兼容的 alembic upgrade head，绝不执行 downgrade；回滚只回代码与指针并复验健康。
 
 set -euo pipefail
 
@@ -10,6 +14,7 @@ readonly EXPECTED_SCRIPT="/usr/local/sbin/campusqa-deploy"
 readonly BASE="/var/www/campusqa"
 readonly RELEASES="$BASE/releases"
 readonly MIRROR="https://mirrors.aliyun.com/pypi/simple/"
+readonly BUILD_USER="deploy"
 
 fail_early() {
   echo "ERROR: $1" >&2
@@ -21,8 +26,8 @@ fail_early() {
 
 SELF_REAL="$(realpath "$0")"
 [ "$SELF_REAL" = "$EXPECTED_SCRIPT" ] || fail_early "must execute installed root script $EXPECTED_SCRIPT"
-[ "$(stat -c %u "$SELF_REAL")" = "0" ] || fail_early "root script must be owned by root"
-if find "$SELF_REAL" -perm /022 -print -quit | grep -q .; then
+[ "$(stat -L -c %u "$SELF_REAL")" = "0" ] || fail_early "root script must be owned by root"
+if find "$SELF_REAL" -type f -perm /022 -print -quit | grep -q .; then
   fail_early "root script must not be group/world writable"
 fi
 
@@ -33,21 +38,44 @@ RAW_ARCHIVE="$1"
 [ ! -L "$RAW_ARCHIVE" ] || fail_early "archive must not be a symlink"
 REAL_ARCHIVE="$(realpath "$RAW_ARCHIVE")"
 [[ "$REAL_ARCHIVE" =~ ^/tmp/campusqa-release-[0-9a-f]{40}-[0-9]+\.tar\.gz$ ]] || fail_early "archive path not allowed"
-ARCHIVE_OWNER="$(stat -c %u "$REAL_ARCHIVE")"
-DEPLOY_UID="$(id -u deploy 2>/dev/null || echo -1)"
+ARCHIVE_OWNER="$(stat -L -c %u "$REAL_ARCHIVE")"
+DEPLOY_UID="$(id -u "$BUILD_USER" 2>/dev/null || echo -1)"
+[ "$DEPLOY_UID" -ge 0 ] || fail_early "build user deploy missing"
 if [ "$ARCHIVE_OWNER" != "0" ] && [ "$ARCHIVE_OWNER" != "$DEPLOY_UID" ]; then
   fail_early "archive owner must be root or deploy"
 fi
 
 SUM_FILE="${REAL_ARCHIVE}.sha256"
 [ -f "$SUM_FILE" ] && [ ! -L "$SUM_FILE" ] || fail_early "sha256 sidecar missing or symlink"
+SUM_OWNER="$(stat -L -c %u "$SUM_FILE")"
+if [ "$SUM_OWNER" != "0" ] && [ "$SUM_OWNER" != "$DEPLOY_UID" ]; then
+  fail_early "sha256 sidecar owner must be root or deploy"
+fi
 (cd /tmp && sha256sum -c --strict "$(basename "$SUM_FILE")") || fail_early "archive sha256 mismatch"
+
+# 检查 uv 二进制与解释器目录链不可被非 root 写（防止 PATH/二进制劫持）。
+UV_BIN="$(realpath "$(command -v uv 2>/dev/null || true)" 2>/dev/null || true)"
+[ -n "$UV_BIN" ] && [ -f "$UV_BIN" ] || fail_early "uv binary not found"
+[ "$(stat -L -c %u "$UV_BIN")" = "0" ] || fail_early "uv binary must be root-owned"
+if find "$UV_BIN" -type f -perm /022 -print -quit | grep -q .; then
+  fail_early "uv binary must not be group/world writable"
+fi
+UV_DIR="$(dirname "$UV_BIN")"
+if find "$UV_DIR" -maxdepth 0 -type d -perm /022 -print -quit | grep -q .; then
+  fail_early "uv binary directory must not be group/world writable"
+fi
 
 for required_env in /etc/campusqa/migrate.env /etc/campusqa/ctr.env /etc/campusqa/user.env; do
   [ -f "$required_env" ] || fail_early "$required_env missing"
 done
-if find /etc/campusqa/migrate.env -perm /022 -print -quit | grep -q .; then
+if find /etc/campusqa/migrate.env -type f -perm /022 -print -quit | grep -q .; then
   fail_early "migrate.env must not be group/world writable"
+fi
+if [ -f /etc/campusqa/deploy-policy.env ]; then
+  [ "$(stat -L -c %u /etc/campusqa/deploy-policy.env)" = "0" ] || fail_early "deploy-policy.env must be root-owned"
+  if find /etc/campusqa/deploy-policy.env -type f -perm /022 -print -quit | grep -q .; then
+    fail_early "deploy-policy.env must not be group/world writable (root-equivalent config)"
+  fi
 fi
 
 mkdir -p "$RELEASES" /run/lock
@@ -58,16 +86,32 @@ RELEASE_DIR="$RELEASES/$SHA"
 PREV_BACKEND_LINK="$(readlink "$BASE/Backend" 2>/dev/null || true)"
 PREV_DIST_LINK="$(readlink "$BASE/Frontend/dist" 2>/dev/null || true)"
 [ -n "$PREV_BACKEND_LINK" ] && [ -n "$PREV_DIST_LINK" ] || fail_early "current symlinks missing"
-PREV_RELEASE_DIR="$(readlink -f "$BASE/Backend")"
-PREV_RELEASE_DIR="${PREV_RELEASE_DIR%/Backend}"
-[ -d "$PREV_RELEASE_DIR" ] || fail_early "previous release dir missing"
+PREV_RELEASE_REAL="$(readlink -f "$BASE/Backend")"
+PREV_RELEASE_ROOT="${PREV_RELEASE_REAL%/Backend}"
+[ -d "$PREV_RELEASE_ROOT" ] || fail_early "previous release dir missing"
 PREV_SHA="$(cat "$BASE/DEPLOYED_SHA" 2>/dev/null || true)"
 if [[ ! "$PREV_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-  PREV_SHA="$(basename "$PREV_RELEASE_DIR")"
+  PREV_SHA="$(basename "$PREV_RELEASE_ROOT")"
+fi
+
+# 使用已有系统 python 解释器绝对路径构建（避免 deploy 用户写 /opt/uv-python 或下载解释器）。
+BASE_PYTHON="$(readlink -f "$PREV_RELEASE_ROOT/Backend/user-client/.venv/bin/python" 2>/dev/null || true)"
+[ -n "$BASE_PYTHON" ] && [ -f "$BASE_PYTHON" ] || fail_early "base python interpreter not found"
+[ "$(stat -L -c %u "$BASE_PYTHON")" = "0" ] || fail_early "base python must be root-owned"
+if find "$BASE_PYTHON" -type f -perm /022 -print -quit | grep -q .; then
+  fail_early "base python must not be group/world writable"
 fi
 
 CREATED_RELEASE=0
 SWITCHED=0
+BUILD_TMP=""
+
+cleanup_build_tmp() {
+  if [ -n "${BUILD_TMP:-}" ] && [[ "$BUILD_TMP" =~ ^/var/tmp/campusqa-build-[0-9a-f]{40}\.[A-Za-z0-9]+$ ]] && [ -d "$BUILD_TMP" ]; then
+    rm -rf -- "$BUILD_TMP"
+  fi
+  BUILD_TMP=""
+}
 
 atomic_link() {
   local target="$1" link="$2" tmp="$2.lnk.$$"
@@ -107,16 +151,15 @@ rollback_and_exit() {
   systemctl restart campusqa-user.service campusqa-ctr.service
   local restart_rc=$?
   systemctl reload nginx
-  local health_ok=1
+  local health_ok=0
   if [ "$restart_rc" -eq 0 ] && poll_health; then
     health_ok=1
-  else
-    health_ok=0
   fi
   SWITCHED=0
-  if [ "$CREATED_RELEASE" -eq 1 ] && [ "$(readlink -f "$BASE/Backend")" != "$RELEASE_DIR/Backend" ]; then
+  if [ "$CREATED_RELEASE" -eq 1 ] && [ "$(readlink -f "$BASE/Backend")" != "$RELEASE_DIR/Backend" ] && [ -d "$RELEASE_DIR" ]; then
     case "$RELEASE_DIR" in "$RELEASES"/*) rm -rf -- "$RELEASE_DIR" ;; esac
   fi
+  cleanup_build_tmp
   if [ "$health_ok" -eq 1 ]; then
     echo "ROLLBACK_RESULT=OK reason=$reason restored_sha=$PREV_SHA" >&2
   else
@@ -132,6 +175,7 @@ cleanup_on_exit() {
       case "$RELEASE_DIR" in "$RELEASES"/*) rm -rf -- "$RELEASE_DIR" ;; esac
     fi
   fi
+  cleanup_build_tmp
   if [ -n "${REAL_ARCHIVE:-}" ] && [[ "$REAL_ARCHIVE" =~ ^/tmp/campusqa-release-[0-9a-f]{40}-[0-9]+\.tar\.gz$ ]]; then
     rm -f -- "$REAL_ARCHIVE" "$REAL_ARCHIVE.sha256"
   fi
@@ -146,50 +190,86 @@ if [ -e "$RELEASE_DIR" ]; then
 else
   CREATED_RELEASE=1
   mkdir -p "$RELEASE_DIR"
-  # tar 成员安全校验：拒绝绝对路径、.. 路径分量、软链与硬链接（防解包越界）
-  python3 - "$REAL_ARCHIVE" <<'PY'
+  chown "$DEPLOY_UID:$(id -g "$BUILD_USER")" "$RELEASE_DIR"
+
+  BUILD_TMP="$(mktemp -d "/var/tmp/campusqa-build-${SHA}.XXXXXX")"
+  chown "$DEPLOY_UID:$(id -g "$BUILD_USER")" "$BUILD_TMP"
+  chmod 0700 "$BUILD_TMP"
+
+  # 核心防提权：整段脚本通过 stdin 交给降权后的 deploy 子 bash 执行，env -i 清空 root 环境与导出函数；
+  # root 只按位置参数传已校验路径，归档内容（含 PEP 517 构建后端）全程在 deploy 权限下运行。
+  runuser -u "$BUILD_USER" -- env -i \
+    PATH="/usr/local/bin:/usr/bin:/bin" \
+    HOME="$BUILD_TMP" TMPDIR="$BUILD_TMP" UV_CACHE_DIR="$BUILD_TMP/uv-cache" \
+    MIRROR="$MIRROR" \
+    bash --noprofile --norc -s -- \
+    "$REAL_ARCHIVE" "$RELEASE_DIR" "$BASE_PYTHON" "$UV_BIN" "$BUILD_TMP" <<'BUILD_EOF'
+set -euo pipefail
+ARCHIVE="$1"; DEST="$2"; BASE_PY="$3"; UV="$4"; TMPD="$5"
+
+# tar 成员严格类型检查：只允许普通文件与目录；拒绝绝对路径、..、软/硬链接、设备/FIFO、setuid/setgid。
+/usr/bin/python3 - "$ARCHIVE" <<'PY'
 import sys, tarfile
 
 with tarfile.open(sys.argv[1], "r:gz") as tf:
     for m in tf.getmembers():
         name = m.name.replace("\\", "/")
         parts = [p for p in name.split("/") if p]
-        if name.startswith("/") or ".." in parts or m.issym() or m.islnk():
-            raise SystemExit(f"unsafe tar member: {name}")
+        if (
+            name.startswith("/")
+            or ".." in parts
+            or not (m.isfile() or m.isdir())
+            or (m.mode & 0o6000)
+        ):
+            raise SystemExit(f"unsafe tar member (type/mode/path): {name}")
 PY
-  tar -xzf "$REAL_ARCHIVE" -C "$RELEASE_DIR" --no-same-owner
-  [ -d "$RELEASE_DIR/Backend/ctr-client" ] && [ -f "$RELEASE_DIR/Frontend/dist/index.html" ] \
-    || fail_early "archive layout invalid"
 
-  export UV_PYTHON_INSTALL_DIR=/opt/uv-python
-  export PATH="/usr/local/bin:$PATH"
-  export UV_HTTP_TIMEOUT=120
-  for svc in ctr-client user-client; do
-    SVC_DIR="$RELEASE_DIR/Backend/$svc"
-    uv venv "$SVC_DIR/.venv" --python 3.13 --clear >/dev/null
-    if [ "$svc" = "ctr-client" ]; then
-      uv pip install --python "$SVC_DIR/.venv/bin/python" --index-url "$MIRROR" \
-        "$SVC_DIR" "$RELEASE_DIR/Backend/shared" "$RELEASE_DIR/Backend/platform" alembic uvicorn >/dev/null
-    else
-      uv pip install --python "$SVC_DIR/.venv/bin/python" --index-url "$MIRROR" \
-        "$SVC_DIR" "$RELEASE_DIR/Backend/shared" "$RELEASE_DIR/Backend/platform" uvicorn >/dev/null
-    fi
-    # 在最终目录直接构建且原地验证控制台脚本 shebang，杜绝移动 venv 造成 ENOENT。
-    "$SVC_DIR/.venv/bin/uvicorn" --version >/dev/null
-  done
+tar -xzf "$ARCHIVE" -C "$DEST" --no-same-owner
+[ -d "$DEST/Backend/ctr-client" ] && [ -f "$DEST/Frontend/dist/index.html" ]
+
+export PATH="/usr/local/bin:/usr/bin:/bin"
+export UV_PYTHON_INSTALL_DIR="$TMPD/uv-python"
+export UV_HTTP_TIMEOUT=120
+
+for svc in ctr-client user-client; do
+  SVC_DIR="$DEST/Backend/$svc"
+  "$UV" venv "$SVC_DIR/.venv" --python "$BASE_PY" --clear >/dev/null
+  if [ "$svc" = "ctr-client" ]; then
+    "$UV" pip install --python "$SVC_DIR/.venv/bin/python" --index-url "$MIRROR" \
+      "$SVC_DIR" "$DEST/Backend/shared" "$DEST/Backend/platform" alembic uvicorn >/dev/null
+  else
+    "$UV" pip install --python "$SVC_DIR/.venv/bin/python" --index-url "$MIRROR" \
+      "$SVC_DIR" "$DEST/Backend/shared" "$DEST/Backend/platform" uvicorn >/dev/null
+  fi
+  "$SVC_DIR/.venv/bin/uvicorn" --version >/dev/null
+done
+BUILD_EOF
+
+  # 构建结束立即由 root 收回全部属主并固定权限：deploy 与运行用户从此均无法改写代码。
+  chown -h -R root:root "$RELEASE_DIR"
+  find "$RELEASE_DIR" -type d -exec chmod 0755 {} +
+  find "$RELEASE_DIR" -type f -perm /0100 -exec chmod 0755 {} +
+  find "$RELEASE_DIR" -type f ! -perm /0100 -exec chmod 0644 {} +
+  if find "$RELEASE_DIR" -type f -perm /022 -print -quit | grep -q . \
+     || find "$RELEASE_DIR" -type d -perm /022 -print -quit | grep -q .; then
+    fail_early "post-build root lock failed: release still group/world writable"
+  fi
+  cleanup_build_tmp
 
   mkdir -p /var/www/campusqa/shared-storage
-  if [ -d "$PREV_RELEASE_DIR/ctr-client/storage" ]; then
-    cp -rn "$PREV_RELEASE_DIR/ctr-client/storage/." /var/www/campusqa/shared-storage/ 2>/dev/null || true
+  chown campusqa:campusqa /var/www/campusqa/shared-storage
+  if [ -d "$PREV_RELEASE_ROOT/ctr-client/storage" ]; then
+    cp -rn "$PREV_RELEASE_ROOT/ctr-client/storage/." /var/www/campusqa/shared-storage/ 2>/dev/null || true
   fi
   if [ -f /etc/campusqa/ctr.env ]; then
     sed -i '/^FILE_ROOT=/d' /etc/campusqa/ctr.env
     printf 'FILE_ROOT=/var/www/campusqa/shared-storage\n' >> /etc/campusqa/ctr.env
+    chown root:campusqa /etc/campusqa/ctr.env
+    chmod 0640 /etc/campusqa/ctr.env
   fi
 
-  # 可选管理员预迁移备份钩子：仅允许 root 属主且非组/他人可写的 /etc/campusqa/deploy-policy.env 提供。
-  if [ -f /etc/campusqa/deploy-policy.env ] && [ "$(stat -c %u /etc/campusqa/deploy-policy.env)" = "0" ] \
-     && ! find /etc/campusqa/deploy-policy.env -perm /022 -print -quit | grep -q .; then
+  # 此处以下只运行已锁定为 root 属主不可写的代码：预迁移备份（管理员策略，等价 root）与迁移。
+  if [ -f /etc/campusqa/deploy-policy.env ]; then
     set -a
     # shellcheck disable=SC1091
     . /etc/campusqa/deploy-policy.env
@@ -200,7 +280,6 @@ PY
     fi
   fi
 
-  # 迁移失败绝不触碰软链接与运行中服务；绝不执行 downgrade。
   export MIGRATE_ENV_FILE=/etc/campusqa/migrate.env
   export REL_BACKEND="$RELEASE_DIR/Backend"
   if ! "$RELEASE_DIR/Backend/ctr-client/.venv/bin/python" - <<'PY'
@@ -222,7 +301,6 @@ PY
     fail_early "alembic upgrade head failed; previous release still running"
   fi
 
-  # 切换前用真实环境文件预检两端 Settings（提前暴露 URL 白名单/配置错误，不进切换）。
   for pair in "ctr-client:ctr.env" "user-client:user.env"; do
     svc="${pair%%:*}"; ef="${pair##*:}"
     export SVC_DIR="$RELEASE_DIR/Backend/$svc" ENV_FILE_PATH="/etc/campusqa/$ef"
@@ -236,8 +314,6 @@ for k, v in vals.items():
 Settings(_env_file=None)
 PY
   done
-
-  chown -R campusqa:campusqa "$RELEASE_DIR"
 fi
 
 switch_to_and_restart() {
@@ -256,7 +332,6 @@ switch_to_and_restart() {
 
 switch_to_and_restart
 
-# 清理旧发布目录：仅纯 40 位十六进制非软链目录，保留最近 3 个且绝不删当前运行目录。
 CURRENT_REL="$(readlink -f "$BASE/Backend")"
 mapfile -t OLD_DIRS < <(ls -1dt "$RELEASES"/* 2>/dev/null | grep -E '/[0-9a-f]{40}$' || true)
 count=0
