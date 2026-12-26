@@ -9,6 +9,7 @@ import re
 import httpx
 
 EMBEDDING_DIMENSION = 1024
+EMBEDDING_BATCH_SIZE = 32
 
 
 class EmbeddingUnavailableError(RuntimeError):
@@ -59,8 +60,30 @@ class LocalHashEmbedding:
         return hash_embed_text(text)
 
 
+def _normalize_vector(row: object) -> list[float]:
+    """按基线 5.3 校验 1024 维有限数值并做 L2 归一化，拒绝零向量。"""
+    if not isinstance(row, list) or len(row) != EMBEDDING_DIMENSION:
+        raise EmbeddingUnavailableError("BGE-M3 推理返回向量维度异常")
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in row):
+        raise EmbeddingUnavailableError("BGE-M3 推理返回非数值向量")
+    try:
+        values = [float(v) for v in row]
+    except (TypeError, ValueError, OverflowError):
+        raise EmbeddingUnavailableError("BGE-M3 推理返回非数值向量") from None
+    if not all(math.isfinite(v) for v in values):
+        raise EmbeddingUnavailableError("BGE-M3 推理返回非有限数值")
+    scale = max(abs(v) for v in values)
+    if scale == 0.0:
+        raise EmbeddingUnavailableError("BGE-M3 推理返回零向量")
+    scaled = [v / scale for v in values]
+    norm = math.hypot(*scaled)
+    if not math.isfinite(norm) or norm <= 0.0:
+        raise EmbeddingUnavailableError("BGE-M3 推理返回无效范数")
+    return [v / norm for v in scaled]
+
+
 class BgeM3Embedding:
-    """BGE-M3 推理服务 HTTP 适配骨架：未配置推理服务地址时明确不可用，不混空间。"""
+    """BGE-M3 推理服务 HTTP 适配器：分批请求 TEI `/embed`、统一 L2 归一化，不混空间。"""
 
     def __init__(
         self,
@@ -68,26 +91,50 @@ class BgeM3Embedding:
         model_id: str = "BAAI/bge-m3",
         base_url: str | None = None,
         client: httpx.AsyncClient | None = None,
+        api_key: str | None = None,
+        timeout_seconds: float = 20.0,
     ) -> None:
         self.model_id = model_id
         self._base_url = (base_url or "").strip().rstrip("/")
         self._client = client
+        self._api_key = (api_key or "").strip()
+        self._timeout = float(timeout_seconds)
 
     async def embed_query(self, text: str) -> list[float]:
+        vectors = await self.embed_texts([text])
+        return vectors[0]
+
+    async def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        """按固定批大小请求 TEI `/embed` 并逐条校验归一化；任一批失败则不返回半截结果。"""
+        if not texts:
+            return []
         if not self._base_url:
             raise EmbeddingUnavailableError("未配置 BGE-M3 推理服务地址")
+        headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
         owns_client = self._client is None
-        client = self._client or httpx.AsyncClient(timeout=10.0, follow_redirects=False)
+        client = self._client or httpx.AsyncClient(
+            timeout=self._timeout, follow_redirects=False, trust_env=False
+        )
+        out: list[list[float]] = []
         try:
-            response = await client.post(f"{self._base_url}/embed", json={"inputs": [text]})
-            response.raise_for_status()
-            data = response.json()
-            vector = data[0] if isinstance(data, list) and data else None
-            if not isinstance(vector, list) or len(vector) != EMBEDDING_DIMENSION:
-                raise EmbeddingUnavailableError("BGE-M3 推理返回向量维度异常")
-            return [float(v) for v in vector]
-        except (httpx.HTTPError, ValueError) as exc:
-            raise EmbeddingUnavailableError("BGE-M3 推理服务调用失败") from exc
+            for start in range(0, len(texts), EMBEDDING_BATCH_SIZE):
+                batch = texts[start : start + EMBEDDING_BATCH_SIZE]
+                response = await client.post(
+                    f"{self._base_url}/embed",
+                    json={"inputs": list(batch)},
+                    headers=headers,
+                    follow_redirects=False,
+                )
+                response.raise_for_status()
+                data = response.json()
+                if not isinstance(data, list) or len(data) != len(batch):
+                    raise EmbeddingUnavailableError("BGE-M3 推理返回向量数量与请求不一致")
+                out.extend(_normalize_vector(row) for row in data)
+            return out
+        except EmbeddingUnavailableError:
+            raise
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError, OverflowError):
+            raise EmbeddingUnavailableError("BGE-M3 推理服务调用失败或响应异常") from None
         finally:
             if owns_client:
                 await client.aclose()

@@ -18,6 +18,8 @@ from campusqa_platform.gap_events import record_auto_gap_event_safe
 from campusqa_shared.llm.llm_errors import LlmConfigurationError, LlmError
 from campusqa_shared.llm.llm_router import LlmRouter
 from campusqa_shared.llm.llm_types import LlmStreamEvent, LlmStreamEventType
+from campusqa_shared.rag.embeddings import BgeM3Embedding
+from campusqa_shared.rag.rerank import HttpReranker
 from fastapi import Depends, Request
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
@@ -1211,4 +1213,26 @@ def get_chat_ask_service(
     if registry is None:
         registry = ActiveTurnRegistry()
         request.app.state.chat_active_turns = registry
-    return ChatAskService(settings, health_gate=gate, registry=registry)
+    embedding_port: Any | None = None
+    if settings.embedding_base_url.strip():
+        embedding_port = BgeM3Embedding(
+            model_id=settings.embedding_model,
+            base_url=settings.embedding_base_url.strip(),
+            api_key=settings.model_service_api_key.get_secret_value().strip() or None,
+            timeout_seconds=settings.model_service_timeout_seconds,
+        )
+    rerank_port: Any | None = None
+    if settings.reranker_base_url.strip():
+        rerank_port = HttpReranker(
+            base_url=settings.reranker_base_url.strip(),
+            model_id=settings.reranker_model,
+            api_key=settings.model_service_api_key.get_secret_value().strip() or None,
+            timeout_seconds=settings.model_service_timeout_seconds,
+        )
+    return ChatAskService(
+        settings,
+        health_gate=gate,
+        registry=registry,
+        embedding_port=embedding_port,
+        rerank_port=rerank_port,
+    )

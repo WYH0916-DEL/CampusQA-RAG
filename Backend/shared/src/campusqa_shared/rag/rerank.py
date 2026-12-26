@@ -7,6 +7,8 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+import httpx
+
 from campusqa_shared.rag.config import RagConfig
 from campusqa_shared.rag.contracts import EvidenceCandidate, RerankPort
 
@@ -28,6 +30,84 @@ class UnavailableReranker:
 
     async def score_pairs(self, query: str, passages: Sequence[str]) -> list[float]:
         raise RerankUnavailableError("bge-reranker-v2-m3 推理服务未配置")
+
+
+class HttpReranker:
+    """HTTP 重排客户端：调用 TEI 风格 `/rerank` 接口并返回原始 logit 供上层一次 sigmoid。"""
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        model_id: str = "BAAI/bge-reranker-v2-m3",
+        api_key: str | None = None,
+        timeout_seconds: float = 20.0,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self.model_id = model_id
+        self._base_url = (base_url or "").strip().rstrip("/")
+        self._api_key = (api_key or "").strip()
+        self._timeout = float(timeout_seconds)
+        self._client = client
+
+    async def score_pairs(self, query: str, passages: Sequence[str]) -> list[float]:
+        texts = [str(p) for p in passages]
+        if not texts:
+            return []
+        if not self._base_url:
+            raise RerankUnavailableError("重排推理服务地址未配置")
+        headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
+        owns_client = self._client is None
+        client = self._client or httpx.AsyncClient(
+            timeout=self._timeout, follow_redirects=False, trust_env=False
+        )
+        try:
+            response = await client.post(
+                f"{self._base_url}/rerank",
+                json={"query": str(query), "texts": texts},
+                headers=headers,
+                follow_redirects=False,
+            )
+            response.raise_for_status()
+            data = response.json()
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError, OverflowError):
+            raise RerankUnavailableError("重排推理服务调用失败或返回非 JSON") from None
+        finally:
+            if owns_client:
+                await client.aclose()
+
+        if not isinstance(data, list) or len(data) != len(texts):
+            raise RerankUnavailableError("重排服务返回分数数量与候选不一致")
+
+        scores: list[float | None] = [None] * len(texts)
+        for pos, entry in enumerate(data):
+            target_idx = pos
+            raw_val: object
+            if isinstance(entry, (int, float)) and not isinstance(entry, bool):
+                raw_val = entry
+            elif isinstance(entry, dict) and "score" in entry:
+                idx = entry.get("index", pos)
+                if not isinstance(idx, int) or isinstance(idx, bool) or not (0 <= idx < len(texts)):
+                    raise RerankUnavailableError("重排服务返回非法候选下标")
+                target_idx = idx
+                raw_val = entry["score"]
+            else:
+                raise RerankUnavailableError("重排服务返回结构异常")
+            if scores[target_idx] is not None:
+                raise RerankUnavailableError("重排服务返回重复候选下标")
+            if not isinstance(raw_val, (int, float)) or isinstance(raw_val, bool):
+                raise RerankUnavailableError("重排服务返回非法数值类型")
+            try:
+                score = float(raw_val)
+            except (TypeError, ValueError, OverflowError):
+                raise RerankUnavailableError("重排服务返回非法数值") from None
+            if not math.isfinite(score):
+                raise RerankUnavailableError("重排服务返回非有限数值")
+            scores[target_idx] = score
+
+        if any(s is None for s in scores):
+            raise RerankUnavailableError("重排服务未覆盖全部候选下标")
+        return [float(s) for s in scores if s is not None]
 
 
 @dataclass(slots=True)
