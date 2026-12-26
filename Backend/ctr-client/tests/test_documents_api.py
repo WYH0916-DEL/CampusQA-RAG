@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.main import create_app
-from app.modules.documents import service
+from app.modules.documents import backfill, service
 
 _SECRET = "documents-test-secret-" + "x" * 40
 _ADMIN = User(id=900001, username="documents_admin", role="admin", nickname="文档测试管理员")
@@ -243,6 +243,13 @@ def _publish_ready_version(
         )
         assert patched.status_code == 200, patched.text
         revision = patched.json()["revision"]
+
+    async def _drain_main_backfill() -> None:
+        for _ in range(50):
+            if not await backfill.process_main_embedding_backfill_once(128):
+                break
+
+    asyncio.run(_drain_main_backfill())
     published = client.post(
         f"/api/v1/admin/documents/{document_id}/publish",
         json={"versionNo": version_no},

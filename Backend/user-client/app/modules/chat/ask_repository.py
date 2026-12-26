@@ -442,3 +442,17 @@ async def load_rag_config_snapshot(
     cfg_obj = json.loads(raw_cfg) if isinstance(raw_cfg, str) else raw_cfg
     config = RagConfig.model_validate(cfg_obj)
     return RagConfigSnapshot(config=config, version_no=int(row["version_no"]), source="db_active")
+
+
+LOAD_ACTIVE_EMBEDDING_MODEL_SQL = (
+    "SELECT CASE WHEN to_regclass('public.embedding_space_state') IS NULL THEN 'local-hash-v1' "
+    "ELSE COALESCE((SELECT active_model_id FROM public.embedding_space_state WHERE id = 1), "
+    "'local-hash-v1') END"
+)
+
+
+async def load_active_embedding_model_id(conn: asyncpg.Connection) -> str:
+    """读取当前激活向量空间模型标识；未迁移到 0013 的库回退 local-hash-v1。"""
+
+    value = await conn.fetchval(LOAD_ACTIVE_EMBEDDING_MODEL_SQL)
+    return str(value) if value else "local-hash-v1"

@@ -93,6 +93,9 @@ def build_candidate_snapshots(
     selected: Sequence[EvidenceCandidate],
     rerank_skipped_by_config: bool,
     drop_override: str | None = None,
+    rerank_logits: Mapping[int, float] | None = None,
+    rerank_scores_all: Mapping[int, float] | None = None,
+    rerank_threshold: float | None = None,
 ) -> list[dict[str, Any]]:
     """生成写入 chat_messages.trace["candidates"] 的有界候选事实快照。"""
 
@@ -141,6 +144,19 @@ def build_candidate_snapshots(
                 "rrfRank": rrf_rank,
                 "rerankScore": rerank_score,
                 "rerankRank": rerank_ranks.get(cid),
+                "rerankLogit": (
+                    _finite_score(rerank_logits.get(cid))
+                    if rerank_logits is not None and cid in rerank_logits
+                    else None
+                ),
+                "rerankPassed": (
+                    _finite_score(rerank_scores_all.get(cid)) is not None
+                    and rerank_scores_all[cid] >= rerank_threshold
+                    if rerank_scores_all is not None
+                    and cid in rerank_scores_all
+                    and rerank_threshold is not None
+                    else None
+                ),
                 "kept": kept,
                 "fusionKept": fusion_kept,
                 "policyExcluded": policy_excluded,

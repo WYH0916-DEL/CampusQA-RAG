@@ -42,6 +42,8 @@ class TraceRetrievalOut(Schema):
     rrf_k: int = Field(alias="rrfK")
     fusion_limit: int = Field(alias="fusionLimit")
     policy_excluded_count: int | None = Field(default=None, alias="policyExcludedCount")
+    degraded: bool = Field(default=False)
+    vector_expanded: bool = Field(default=False, alias="vectorExpanded")
 
 
 class TraceRerankOut(Schema):
@@ -55,6 +57,7 @@ class TraceRerankOut(Schema):
     top_k: int | None = Field(default=None, alias="topK")
     selected_count: int | None = Field(default=None, alias="selectedCount")
     reason: str | None = None
+    rerank_model_id: str | None = Field(default=None, alias="rerankModelId")
 
 
 class TraceCandidateOut(Schema):
@@ -76,6 +79,8 @@ class TraceCandidateOut(Schema):
     fusion_kept: bool = Field(alias="fusionKept")
     policy_excluded: bool = Field(alias="policyExcluded")
     drop_reason: str | None = Field(default=None, alias="dropReason")
+    rerank_logit: float | None = Field(default=None, alias="rerankLogit")
+    rerank_passed: bool | None = Field(default=None, alias="rerankPassed")
 
 
 class TraceCitationOut(Schema):

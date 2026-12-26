@@ -18,6 +18,13 @@ from campusqa_platform.gap_events import record_auto_gap_event_safe
 from campusqa_shared.llm.llm_errors import LlmConfigurationError, LlmError
 from campusqa_shared.llm.llm_router import LlmRouter
 from campusqa_shared.llm.llm_types import LlmStreamEvent, LlmStreamEventType
+from campusqa_shared.rag.embeddings import EmbeddingUnavailableError
+from campusqa_shared.rag.model_ports import (
+    build_embedder_resolver,
+    build_embedding_port,
+    build_rerank_port,
+)
+from campusqa_shared.rag.retrieve import VECTOR_TOP_K
 from fastapi import Depends, Request
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
@@ -70,6 +77,7 @@ from app.rag.turn.rerank import (
     RerankDegradedFailure,
     UnavailableReranker,
     apply_rerank,
+    has_independent_corroboration,
 )
 from app.rag.turn.retrieve import fulltext_search, rrf_fuse, vector_search
 from app.rag.turn.trace_summary import build_candidate_snapshots, snapshot_route_hits
@@ -81,6 +89,10 @@ logger = logging.getLogger(__name__)
 NO_EVIDENCE_REPLY = (
     "未在现行已发布的政策资料中找到足以支撑该问题的依据，建议补充对象或事项条件后再咨询。"
 )
+
+
+class EmbeddingSpaceChangedDuringTurn(RuntimeError):
+    """读取指针到向量查询之间发生空间切换，按本轮向量路降级处理。"""
 UNSUPPORTED_REPLY = (
     "该问题涉及个人学业等私人信息查询，超出校园公开规则咨询范围，请前往对应校内业务系统查询。"
 )
@@ -299,6 +311,7 @@ class ChatAskService:
         rerank_port: RerankPort | None = None,
         policy_judge: PolicyJudgePort | None = None,
         registry: ActiveTurnRegistry | None = None,
+        embedder_resolver: Any | None = None,
     ) -> None:
         self._settings = settings
         if model_provider is not None:
@@ -307,6 +320,7 @@ class ChatAskService:
             gate = health_gate or ConsecutiveHealthGate()
             self._models = RuntimeModelProvider(settings, gate, transport=llm_transport)
         self._embedder = embedding_port or LocalHashEmbedding()
+        self._embedder_resolver = embedder_resolver
         self._reranker = rerank_port or UnavailableReranker()
         self._policy_judge = policy_judge or BasicPolicyJudge()
         self._registry = registry or ActiveTurnRegistry()
@@ -613,6 +627,11 @@ class ChatAskService:
                 current_assistant_id=reg.assistant_id,
                 limit=max(config.context_turns * 2, 2),
             )
+            active_model_id_snapshot = (
+                await ask_repository.load_active_embedding_model_id(conn)
+                if self._embedder_resolver is not None
+                else None
+            )
 
         base_frame = (
             SemanticFrame.from_dict(base_row["frame_effective"])
@@ -656,23 +675,52 @@ class ChatAskService:
             else datetime.now(BEIJING_TZ).date()
         )
 
-        async def _vector_route() -> list[EvidenceCandidate]:
-            # 嵌入计算不占用 DB 连接，算完再开短只读事务查向量。
-            query_vec = await self._embedder.embed_query(rewritten_query)
+        expected_embedding_model_id = (
+            active_model_id_snapshot
+            if self._embedder_resolver is not None and active_model_id_snapshot
+            else self._embedder.model_id
+        )
+
+        async def _vector_route() -> tuple[list[EvidenceCandidate], bool]:
+            # 按 DB 指针选编码器并在事务外算向量；同一 REPEATABLE READ 事务复核指针后检索。
+            embedder = self._embedder
+            model_id = self._embedder.model_id
+            if self._embedder_resolver is not None and active_model_id_snapshot is not None:
+                resolved = self._embedder_resolver(active_model_id_snapshot)
+                if resolved is None:
+                    raise EmbeddingUnavailableError("当前进程未配置激活向量空间对应的嵌入端口")
+                embedder = resolved
+                model_id = active_model_id_snapshot
+            query_vec = await embedder.embed_query(rewritten_query)
+            search_kwargs = {
+                "query_vector": query_vec,
+                "model_id": model_id,
+                "similarity_threshold": config.similarity_threshold,
+                "effective_date": effective_date,
+                "explicit_topic_id": reg.explicit_topic_id,
+                "audience": effective_frame.audience,
+                "grade": effective_frame.grade,
+                "campus": effective_frame.campus,
+            }
             async with repository._chat_db(
                 self._settings, isolation="repeatable read", readonly=True
             ) as vconn:
-                return await vector_search(
-                    vconn,
-                    query_vector=query_vec,
-                    model_id=self._embedder.model_id,
-                    similarity_threshold=config.similarity_threshold,
-                    effective_date=effective_date,
-                    explicit_topic_id=reg.explicit_topic_id,
-                    audience=effective_frame.audience,
-                    grade=effective_frame.grade,
-                    campus=effective_frame.campus,
-                )
+                if self._embedder_resolver is not None and active_model_id_snapshot is not None:
+                    current_model_id = await ask_repository.load_active_embedding_model_id(
+                        vconn
+                    )
+                    if current_model_id != model_id:
+                        raise EmbeddingSpaceChangedDuringTurn(
+                            f"active embedding model changed from {model_id} to {current_model_id}"
+                        )
+                hits = await vector_search(vconn, **search_kwargs)
+                expanded = False
+                if self._embedder_resolver is not None and len(hits) < VECTOR_TOP_K:
+                    wider = await vector_search(vconn, **search_kwargs, ef_search=200)
+                    expanded = True
+                    if len(wider) > len(hits):
+                        hits = wider
+                return hits, expanded
 
         async def _fulltext_route() -> list[EvidenceCandidate]:
             async with repository._chat_db(
@@ -701,18 +749,26 @@ class ChatAskService:
 
         vec_ok = not isinstance(vec_res, BaseException)
         ft_ok = not isinstance(ft_res, BaseException)
+        vec_hits = (
+            list(vec_res[0])
+            if vec_ok and isinstance(vec_res, tuple)
+            else (vec_res if vec_ok and isinstance(vec_res, list) else [])
+        )
+        vector_expanded = bool(vec_res[1]) if vec_ok and isinstance(vec_res, tuple) else False
         state.trace_parts["retrieval"] = {
-            "vectorCount": len(vec_res) if vec_ok and isinstance(vec_res, list) else 0,
+            "vectorCount": len(vec_hits) if vec_ok else 0,
             "fulltextCount": len(ft_res) if ft_ok and isinstance(ft_res, list) else 0,
             "vectorDegraded": not vec_ok,
             "fulltextDegraded": not ft_ok,
+            "degraded": (not vec_ok or not ft_ok),
+            "vectorExpanded": vector_expanded,
             "vectorErrorCategory": (
                 type(vec_res).__name__ if isinstance(vec_res, BaseException) else None
             ),
             "fulltextErrorCategory": (
                 type(ft_res).__name__ if isinstance(ft_res, BaseException) else None
             ),
-            "embeddingModelId": self._embedder.model_id,
+            "embeddingModelId": expected_embedding_model_id,
         }
         if not vec_ok and not ft_ok:
             async for frame in self._finalize_error_frames(
@@ -726,8 +782,7 @@ class ChatAskService:
                 yield frame
             return
 
-        vec_hits = vec_res if isinstance(vec_res, list) else []
-        ft_hits = ft_res if isinstance(ft_res, list) else []
+        ft_hits = ft_res if ft_ok and isinstance(ft_res, list) else []
         route_snapshot = snapshot_route_hits(vec_hits, ft_hits)
         fused_raw = rrf_fuse(vec_hits, ft_hits)
         fused = [
@@ -750,6 +805,18 @@ class ChatAskService:
             "excludedCount": policy_excluded_count,
             "excludedReasons": {"policy_conditions": policy_excluded_count},
         }
+
+        # 基线 5.5 降级表：单路检索技术失败时，候选须另有关键词/条款/实体佐证，否则走业务无据结果。
+        corroboration_filtered_count = 0
+        if (not vec_ok and ft_ok) or (vec_ok and not ft_ok):
+            before_corroboration = len(fused)
+            fused = [
+                c
+                for c in fused
+                if has_independent_corroboration(rewritten_query, c)
+            ]
+            corroboration_filtered_count = before_corroboration - len(fused)
+        state.trace_parts["retrieval"]["corroborationFilteredCount"] = corroboration_filtered_count
 
         clarify_info = decide_clarification(effective_frame, fused)
         if clarify_info is not None:
@@ -812,6 +879,8 @@ class ChatAskService:
                 "degraded": True,
                 "rerankSkippedDueToError": True,
                 "reason": exc.reason,
+                "rerankModelId": getattr(self._reranker, "model_id", None),
+                "rerankThreshold": float(config.rerank_threshold),
             }
             async for frame in self._finalize_error_frames(
                 reg,
@@ -834,6 +903,8 @@ class ChatAskService:
             "rerankSkippedByConfig": rr.rerank_skipped_by_config,
             "scoreSource": rr.score_source,
             "selectedCount": len(rr.candidates),
+            "rerankModelId": getattr(self._reranker, "model_id", None),
+            "rerankThreshold": float(config.rerank_threshold),
         }
         state.candidate_snapshots = build_candidate_snapshots(
             route_snapshot,
@@ -841,6 +912,9 @@ class ChatAskService:
             policy_kept_ids={c.chunk_id for c in fused},
             selected=rr.candidates,
             rerank_skipped_by_config=rr.rerank_skipped_by_config,
+            rerank_logits=rr.candidate_logits,
+            rerank_scores_all=rr.candidate_scores_all,
+            rerank_threshold=config.rerank_threshold,
         )
         if not rr.candidates:
             async for frame in self._emit_controlled_token(state, NO_EVIDENCE_REPLY):
@@ -1211,4 +1285,17 @@ def get_chat_ask_service(
     if registry is None:
         registry = ActiveTurnRegistry()
         request.app.state.chat_active_turns = registry
-    return ChatAskService(settings, health_gate=gate, registry=registry)
+    bge_embedder: Any | None = None
+    if settings.embedding_base_url.strip():
+        bge_embedder = build_embedding_port(settings)
+    default_embedder = bge_embedder or LocalHashEmbedding()
+    rerank_port = build_rerank_port(settings)
+    resolver = build_embedder_resolver(settings, bge_embedder=bge_embedder)
+    return ChatAskService(
+        settings,
+        health_gate=gate,
+        registry=registry,
+        embedding_port=default_embedder,
+        rerank_port=rerank_port,
+        embedder_resolver=resolver,
+    )

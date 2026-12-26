@@ -41,6 +41,11 @@ class Settings(ModelRouteKeySettings):
     embedding_model: str = "BAAI/bge-m3"
     embedding_dimension: int = 1024
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
+    embedding_base_url: str = ""
+    reranker_base_url: str = ""
+    model_service_api_key: SecretStr = SecretStr("")
+    model_service_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
+    model_service_insecure_hosts: str = ""
     deepseek_api_key: SecretStr = SecretStr("")
     deepseek_model: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
@@ -118,7 +123,10 @@ class Settings(ModelRouteKeySettings):
 
     @model_validator(mode="after")
     def check_production_signing_secret(self) -> Self:
+        from campusqa_shared.rag.model_ports import validate_model_service_urls
+
         validate_jwt_secret(self.jwt_secret.get_secret_value(), environment=self.environment)
+        validate_model_service_urls(self)
         return self
 
 

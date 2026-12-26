@@ -8,7 +8,11 @@ import math
 import re
 import zipfile
 from dataclasses import dataclass
+from typing import Any
 from xml.etree import ElementTree
+
+import httpx
+from campusqa_shared.rag.embeddings import BgeM3Embedding, EmbeddingUnavailableError
 
 EMBEDDING_DIMENSION = 1024
 EMBEDDING_MODEL = "local-hash-v1"
@@ -241,6 +245,60 @@ def embed_text(text: str) -> list[float]:
     return [value / norm for value in vector]
 
 
+def embedding_model_name(settings: Any, model_id: str | None = None) -> str:
+    """配置了远程嵌入地址时返回真实模型标识，否则返回本地哈希替身标识。"""
+
+    if model_id is not None:
+        return str(model_id)
+    base_url = str(getattr(settings, "embedding_base_url", "") or "").strip()
+    return str(settings.embedding_model) if base_url else EMBEDDING_MODEL
+
+
+async def embed_texts_async(
+    texts: list[str],
+    settings: Any,
+    *,
+    client: httpx.AsyncClient | None = None,
+    model_id: str | None = None,
+) -> list[list[float]]:
+    """批量生成知识块向量；显式传 model_id 时严格按指定向量空间编码，不混空间。"""
+
+    if not texts:
+        return []
+    base_url = str(getattr(settings, "embedding_base_url", "") or "").strip().rstrip("/")
+    if model_id is not None and model_id == EMBEDDING_MODEL:
+        return [embed_text(t) for t in texts]
+    if not base_url and model_id is None:
+        return [embed_text(t) for t in texts]
+    target_model = str(settings.embedding_model)
+    if model_id is not None and model_id != target_model:
+        raise DocumentParseError(
+            "EMBEDDING_FAILED", "嵌入推理模型与目标向量空间不一致，未产生可用向量"
+        )
+    if not base_url:
+        raise DocumentParseError(
+            "EMBEDDING_FAILED", "目标向量空间需要远程嵌入服务，但未配置嵌入服务地址"
+        )
+    embedder = BgeM3Embedding(
+        model_id=target_model,
+        base_url=base_url,
+        api_key=settings.model_service_api_key.get_secret_value(),
+        timeout_seconds=getattr(settings, "model_service_timeout_seconds", 20.0),
+        client=client,
+    )
+    try:
+        return await embedder.embed_texts(texts)
+    except EmbeddingUnavailableError as exc:
+        raise DocumentParseError("EMBEDDING_FAILED", "嵌入推理服务调用失败或响应异常") from exc
+
+
+async def embed_text_async(text: str, settings: Any) -> list[float]:
+    """单条知识块向量生成入口（语义同 `embed_texts_async`）。"""
+
+    vectors = await embed_texts_async([text], settings)
+    return vectors[0]
+
+
 def search_tokens(text: str) -> list[str]:
     """应用侧中文二元切词 + ASCII 词元；结果写入 simple 全文检索列。"""
 
@@ -263,6 +321,10 @@ def search_index_fields(text: str, *, context: str = "") -> tuple[str, int]:
 
 
 def vector_literal(vector: list[float]) -> str:
-    if len(vector) != EMBEDDING_DIMENSION or sum(v * v for v in vector) <= 0:
-        raise ValueError("向量必须为 1024 维非零值")
+    if (
+        len(vector) != EMBEDDING_DIMENSION
+        or not all(math.isfinite(v) for v in vector)
+        or sum(v * v for v in vector) <= 0
+    ):
+        raise ValueError("向量必须为 1024 维有限非零值")
     return "[" + ",".join(f"{value:.8f}" for value in vector) + "]"

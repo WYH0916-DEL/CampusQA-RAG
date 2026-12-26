@@ -20,10 +20,10 @@ from campusqa_platform.db import DatabaseUnavailable, normalize_database_url
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.modules.documents.parsing import (
-    EMBEDDING_MODEL,
     DocumentParseError,
     chunk_document,
-    embed_text,
+    embed_texts_async,
+    embedding_model_name,
     parse_document,
     search_index_fields,
     vector_literal,
@@ -681,7 +681,27 @@ def _jsonb_text(value: Any) -> str:
 async def _finalize_rollback_snapshot(
     *, document_id: int, version_id: int, version_no: int, run_id: Any
 ) -> bool:
-    """回滚候选收尾：保留已复制历史块快照，校验齐备后置 ready，绝不重切原件。"""
+    """回滚候选收尾：非激活空间向量在事务外重算补齐，校验齐备后按激活空间置 ready。"""
+
+    async with _db(timeout=30.0) as ro_conn:
+        active_model = await load_active_model_id(ro_conn)
+        pre_rows = await ro_conn.fetch(
+            "SELECT * FROM public.chunks WHERE document_id=$1 AND version_no=$2 "
+            "AND NOT is_deleted ORDER BY chunk_index ASC, id ASC",
+            document_id,
+            version_no,
+        )
+    mismatched = [r for r in pre_rows if str(r["embedding_model"] or "") != active_model]
+    recomputed: list[tuple[int, str]] = []
+    if mismatched:
+        vectors = await embed_texts_async(
+            [str(r["content"]) for r in mismatched],
+            get_settings(),
+            model_id=active_model,
+        )
+        recomputed = [
+            (int(r["id"]), vector_literal(v)) for r, v in zip(mismatched, vectors, strict=True)
+        ]
 
     async with _db(timeout=60.0) as conn:
         async with conn.transaction():
@@ -694,17 +714,25 @@ async def _finalize_rollback_snapshot(
             )
             if current is None:
                 return False
+            for cid, literal in recomputed:
+                await conn.execute(
+                    "UPDATE public.chunks SET embedding = $2::text::vector, embedding_model = $3, "
+                    "updated_at = now() WHERE id = $1 AND NOT is_deleted",
+                    cid,
+                    literal,
+                    active_model,
+                )
             rows = await conn.fetch(
                 "SELECT * FROM public.chunks WHERE document_id=$1 AND version_no=$2 "
                 "AND NOT is_deleted ORDER BY chunk_index ASC, id ASC",
                 document_id,
                 version_no,
             )
-            if not _rollback_chunk_rows_valid(rows, int(current["chunk_count"])):
+            if not _rollback_chunk_rows_valid(rows, int(current["chunk_count"])) or any(
+                str(r["embedding_model"] or "") != active_model for r in rows
+            ):
                 raise DocumentParseError("NOT_READY", "回滚快照块资产不完整，无法完成恢复")
-            model_name = str(
-                current["embedding_model"] or rows[0]["embedding_model"] or EMBEDDING_MODEL
-            )
+            model_name = active_model
             updated = await conn.fetchval(
                 "UPDATE public.document_versions SET status='ready', stage='ready', "
                 "progress=100, chunk_count=$2, embedding_model=$3, error_code=NULL, "
@@ -777,7 +805,12 @@ async def process_pending_document(document_id: int) -> bool:
         drafts = chunk_document(parsed)
         if not drafts:
             raise DocumentParseError("NO_TEXT", "未生成有效知识块")
-        embedded = [(item, embed_text(item.content)) for item in drafts]
+        async with _db() as ro_conn:
+            active_model = await load_active_model_id(ro_conn)
+        vectors = await embed_texts_async(
+            [item.content for item in drafts], get_settings(), model_id=active_model
+        )
+        embedded = list(zip(drafts, vectors, strict=True))
         async with _db(timeout=60.0) as conn:
             async with conn.transaction():
                 current = await conn.fetchrow(
@@ -825,7 +858,7 @@ async def process_pending_document(document_id: int) -> bool:
                         search_text,
                         token_count,
                         vector_literal(vector),
-                        EMBEDDING_MODEL,
+                        active_model,
                     )
                 await conn.execute(
                     "UPDATE public.document_versions SET status = 'ready', stage = 'ready', "
@@ -835,7 +868,7 @@ async def process_pending_document(document_id: int) -> bool:
                     version_id,
                     len(embedded),
                     parsed.text,
-                    EMBEDDING_MODEL,
+                    active_model,
                     run_id,
                 )
                 await conn.execute(
@@ -1150,6 +1183,7 @@ async def publish_document(
                     """,
                     cursor,
                 )
+            active_model = await load_active_model_id(conn)
             stats = await conn.fetchrow(
                 """
                 SELECT count(*) AS total,
@@ -1162,7 +1196,7 @@ async def publish_document(
                 """,
                 doc_id,
                 body.version_no,
-                row["embedding_model"],
+                active_model,
             )
             valid = stats["total"] if stats else None
             if (
@@ -1353,6 +1387,19 @@ async def _reindex_chunks(
     )
 
 
+LOAD_ACTIVE_MODEL_ID_SQL = (
+    "SELECT CASE WHEN to_regclass('public.embedding_space_state') IS NULL THEN 'local-hash-v1' "
+    "ELSE COALESCE((SELECT active_model_id FROM public.embedding_space_state WHERE id = 1), "
+    "'local-hash-v1') END"
+)
+
+
+async def load_active_model_id(conn: asyncpg.Connection) -> str:
+    """读取 DB 当前激活向量空间模型标识（未建表库回退 local-hash-v1）。"""
+
+    return str(await conn.fetchval(LOAD_ACTIVE_MODEL_ID_SQL))
+
+
 async def _after_chunk_change(
     conn: asyncpg.Connection,
     *,
@@ -1364,31 +1411,30 @@ async def _after_chunk_change(
     target_id: int,
     extra: dict[str, Any] | None = None,
 ) -> None:
-    rows = await conn.fetch(
-        "SELECT id, content, embedding FROM public.chunks WHERE document_id = $1 "
-        "AND version_no = $2 AND NOT is_deleted ORDER BY chunk_index, id",
+    # H7：草稿编辑事务内绝不做嵌入 HTTP 推理，仅按 DB 激活空间统计脏块并由 Worker 事务外补齐。
+    active_model = await load_active_model_id(conn)
+    stats = await conn.fetchrow(
+        "SELECT count(*) AS total, count(*) FILTER ("
+        "WHERE embedding IS NOT NULL AND embedding_model = $3"
+        ") AS matched FROM public.chunks WHERE document_id = $1 "
+        "AND version_no = $2 AND NOT is_deleted",
         document_id,
         version["version_no"],
+        active_model,
     )
-    count = len(rows)
+    count = int(stats["total"]) if stats else 0
+    dirty = count == 0 or int(stats["matched"]) != count
     if count:
-        for row in rows:
-            if row["embedding"] is None:
-                await conn.execute(
-                    "UPDATE public.chunks SET embedding = $2::text::vector, embedding_model = $3, "
-                    "updated_at = now() WHERE id = $1",
-                    row["id"],
-                    vector_literal(embed_text(str(row["content"]))),
-                    EMBEDDING_MODEL,
-                )
         await conn.execute(
-            "UPDATE public.document_versions SET status = 'ready', stage = 'ready', "
-            "progress = 100, chunk_count = $2, error_code = NULL, error_msg = NULL, "
-            "embedding_model = $3, "
+            "UPDATE public.document_versions SET status = 'ready', stage = $3, "
+            "chunk_count = $2, error_code = NULL, error_msg = NULL, "
+            "embedding_model = CASE WHEN $5 THEN embedding_model ELSE $4 END, "
             "revision = revision + 1, updated_at = now() WHERE id = $1",
             version["id"],
             count,
-            EMBEDDING_MODEL,
+            "indexing" if dirty else "ready",
+            active_model,
+            dirty,
         )
     else:
         await conn.execute(
@@ -1500,8 +1546,8 @@ async def add_chunk(
                 INSERT INTO public.chunks (
                     document_id, version_no, chunk_index, section_title,
                     char_start, char_end, content, source_text, search_text,
-                    token_count, embedding, embedding_model
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10::text::vector,$11)
+                    token_count
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9)
                 RETURNING *
                 """,
                 doc_id,
@@ -1513,8 +1559,6 @@ async def add_chunk(
                 content,
                 search_text,
                 token_count,
-                vector_literal(embed_text(content)),
-                EMBEDDING_MODEL,
             )
             await _after_chunk_change(
                 conn,
@@ -1567,7 +1611,8 @@ async def edit_chunk(
             row = await conn.fetchrow(
                 "UPDATE public.chunks SET content = $2, section_title = $3, "
                 "search_text = $4, token_count = $5, edit_reason = $6, "
-                "embedding = $7::text::vector, embedding_model = $8, "
+                "embedding = NULL, embedding_model = NULL, "
+                "shadow_embedding = NULL, shadow_embedding_model = NULL, "
                 "revision = revision + 1, updated_at = now() "
                 "WHERE id = $1 RETURNING *",
                 cid,
@@ -1576,8 +1621,6 @@ async def edit_chunk(
                 search_text,
                 token_count,
                 body.reason.strip(),
-                vector_literal(embed_text(new_content)),
-                EMBEDDING_MODEL,
             )
             await _after_chunk_change(
                 conn,
@@ -1602,7 +1645,9 @@ async def delete_chunk(
             _, version, chunk = await _get_draft_chunk(conn, cid)
             _require_revision(int(chunk["revision"]), expected_revision)
             await conn.execute(
-                "UPDATE public.chunks SET is_deleted = true, revision = revision + 1, "
+                "UPDATE public.chunks SET is_deleted = true, embedding = NULL, "
+                "embedding_model = NULL, shadow_embedding = NULL, "
+                "shadow_embedding_model = NULL, revision = revision + 1, "
                 "updated_at = now() WHERE id = $1",
                 cid,
             )
@@ -1659,12 +1704,12 @@ async def merge_chunks(*, body: MergeChunksRequest, actor_id: int, request_id: s
                 merged = _merge_texts(merged, str(row["content"]))
             if not merged.strip():
                 raise AppError(422, "INVALID_BOUNDARY", "合并结果为空")
-            vector = vector_literal(embed_text(merged))
             merged_search, merged_tokens = search_index_fields(merged)
             updated = await conn.fetchrow(
                 "UPDATE public.chunks SET content = $2, search_text = $3, token_count = $4, "
                 "edit_reason = $5, page_no = $6, page_end = $7, char_start = $8, char_end = $9, "
-                "embedding = $10::text::vector, embedding_model = $11, "
+                "embedding = NULL, embedding_model = NULL, "
+                "shadow_embedding = NULL, shadow_embedding_model = NULL, "
                 "revision = revision + 1, updated_at = now() WHERE id = $1 RETURNING *",
                 ids[0],
                 merged,
@@ -1675,11 +1720,11 @@ async def merge_chunks(*, body: MergeChunksRequest, actor_id: int, request_id: s
                 ordered[-1]["page_end"],
                 ordered[0]["char_start"],
                 ordered[-1]["char_end"],
-                vector,
-                EMBEDDING_MODEL,
             )
             await conn.execute(
-                "UPDATE public.chunks SET is_deleted = true, revision = revision + 1, "
+                "UPDATE public.chunks SET is_deleted = true, embedding = NULL, "
+                "embedding_model = NULL, shadow_embedding = NULL, "
+                "shadow_embedding_model = NULL, revision = revision + 1, "
                 "updated_at = now() WHERE id = ANY($1::bigint[]) AND id <> $2",
                 ids[1:],
                 ids[0],
@@ -1723,16 +1768,15 @@ async def split_chunk(
             right_search, right_tokens = search_index_fields(right)
             await conn.execute(
                 "UPDATE public.chunks SET content = $2, search_text = $3, token_count = $4, "
-                "edit_reason = $5, char_end = $6, embedding = $7::text::vector, "
-                "embedding_model = $8, revision = revision + 1, updated_at = now() WHERE id = $1",
+                "edit_reason = $5, char_end = $6, embedding = NULL, embedding_model = NULL, "
+                "shadow_embedding = NULL, shadow_embedding_model = NULL, "
+                "revision = revision + 1, updated_at = now() WHERE id = $1",
                 cid,
                 left,
                 left_search,
                 left_tokens,
                 (body.reason or "拆分知识块").strip(),
                 boundary,
-                vector_literal(embed_text(left)),
-                EMBEDDING_MODEL,
             )
             max_index = int(
                 await conn.fetchval(
@@ -1757,8 +1801,8 @@ async def split_chunk(
                 INSERT INTO public.chunks (
                     document_id, version_no, chunk_index, section_title,
                     page_no, page_end, char_start, char_end, content,
-                    source_text, search_text, token_count, edit_reason, embedding, embedding_model
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::text::vector,$15)
+                    source_text, search_text, token_count, edit_reason
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
                 RETURNING id
                 """,
                 chunk["document_id"],
@@ -1774,8 +1818,6 @@ async def split_chunk(
                 right_search,
                 right_tokens,
                 (body.reason or "拆分知识块").strip(),
-                vector_literal(embed_text(right)),
-                EMBEDDING_MODEL,
             )
             await _reindex_chunks(conn, int(chunk["document_id"]), int(chunk["version_no"]))
             rows = await conn.fetch(
@@ -1887,7 +1929,7 @@ async def rollback_document(
                     "NOT_READY",
                     "历史版本块资产不完整（块数/正文/定位/向量缺失），禁止回滚",
                 )
-            model_name = str(source["embedding_model"] or EMBEDDING_MODEL)
+            model_name = str(source["embedding_model"] or embedding_model_name(get_settings()))
             version_id, new_version_no, _ = await _create_version_row(
                 conn,
                 document_id=doc_id,
@@ -1903,9 +1945,7 @@ async def rollback_document(
                 source=source,
                 reuse_storage=True,
                 task_key=(
-                    f"{idempotency_key}:rollback:{doc_id}:{version_no}"
-                    if idempotency_key
-                    else None
+                    f"{idempotency_key}:rollback:{doc_id}:{version_no}" if idempotency_key else None
                 ),
             )
             for row in source_chunks:
