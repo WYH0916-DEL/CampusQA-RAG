@@ -1,0 +1,82 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: campusqa-app-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-app:
+    name: build-and-deploy-to-ali-app
+    if: >-
+      (github.event_name == 'workflow_dispatch') ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DEPLOY_HOST: 8.138.168.223
+      DEPLOY_USER: deploy
+    steps:
+      - name: 检出目标发布提交
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
+
+      - name: 记录本次发布 SHA
+        run: |
+          TARGET_SHA="${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}"
+          echo "RELEASE_SHA=$TARGET_SHA" >> "$GITHUB_ENV"
+          echo "Deploying commit $TARGET_SHA"
+
+      - name: 安装 Node 24 与 pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: 云端构建前端 dist（不在小内存应用机跑构建）
+        working-directory: Frontend
+        run: |
+          npm install -g --no-fund --no-audit pnpm@12.30.1
+          pnpm install --frozen-lockfile
+          node node_modules/vite/bin/vite.js build
+
+      - name: 打包发布归档（后端源码 + 前端 dist）
+        run: |
+          tar --exclude='__pycache__' --exclude='.venv' --exclude='storage' \
+            -czf /tmp/campusqa-release.tar.gz Backend Frontend/dist
+          ls -lh /tmp/campusqa-release.tar.gz
+
+      - name: 配置受限部署 SSH 密钥与已验证主机公钥
+        env:
+          CD_SSH_PRIVATE_KEY: ${{ secrets.CD_SSH_PRIVATE_KEY }}
+          CD_SSH_KNOWN_HOSTS: ${{ secrets.CD_SSH_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$CD_SSH_PRIVATE_KEY" > ~/.ssh/cd_key
+          chmod 600 ~/.ssh/cd_key
+          printf '%s\n' "$CD_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: 同步服务器原子发布脚本（经审核工作流更新 root 属主脚本）
+        run: |
+          ssh -i ~/.ssh/cd_key -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cat > /tmp/.campusqa-deploy-new.sh" < Backend/scripts/deploy_release.sh
+          ssh -i ~/.ssh/cd_key -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            "sudo -n /usr/bin/install -m 0755 -o root -g root /tmp/.campusqa-deploy-new.sh /usr/local/sbin/campusqa-deploy && rm -f /tmp/.campusqa-deploy-new.sh"
+
+      - name: 上传归档并执行迁移-原子切换-健康检查部署
+        run: |
+          REMOTE_TAR="/tmp/campusqa-release-$RELEASE_SHA.tar.gz"
+          scp -i ~/.ssh/cd_key -o BatchMode=yes /tmp/campusqa-release.tar.gz \
+            "$DEPLOY_USER@$DEPLOY_HOST:$REMOTE_TAR"
+          ssh -i ~/.ssh/cd_key -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            "sudo -n /usr/local/sbin/campusqa-deploy '$REMOTE_TAR' '$RELEASE_SHA'"
