@@ -876,7 +876,7 @@
 | API-007 | PATCH | `/chat/sessions/{id}` | 重命名或置顶本人会话 | FR-U08 | P0 | **已实现** |
 | API-008 | DELETE | `/chat/sessions/{id}` | 软删本人会话；生成中返回 409 SESSION_BUSY | FR-U08 | P0 | **已实现** |
 | API-009 | GET | `/chat/sessions/{id}/messages` | 按时间升序取消息；可按 clientRequestId 精确查一轮 | FR-U01 / FR-U08 | P0 | **已实现** |
-| API-010 | POST | `/chat/sessions/{id}/messages` | 提交问题并建立 SSE；同会话仅一轮生成中 | FR-U01 / FR-U02 / FR-U14 | P0 | **TODO** |
+| API-010 | POST | `/chat/sessions/{id}/messages` | 提交问题并建立 SSE；同会话仅一轮生成中 | FR-U01 / FR-U02 / FR-U14 | P0 | **已实现** |
 | API-011 | POST | `/chat/sessions/{id}/cancel` | 用 clientRequestId 取消当前轮，不覆盖已成功终态 | FR-U02 | P0 | **已实现** |
 
 #### 推荐、反馈与收藏
