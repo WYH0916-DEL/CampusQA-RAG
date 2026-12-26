@@ -106,6 +106,22 @@ test('成功响应不是 application/pdf、为空或断网时给出明确错误'
   })
 })
 
+test('兼容 base64 JSON 预览传输并解码为 PDF 字节', async () => {
+  setActiveToken('preview-jwt')
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        contentType: 'application/pdf',
+        size: PDF_BYTES.byteLength,
+        base64: btoa(String.fromCharCode(...PDF_BYTES)),
+      }),
+    ),
+  )
+
+  await expect(fetchPreviewPdf('401')).resolves.toEqual(PDF_BYTES)
+})
+
 test('调用方取消时原样传播 AbortError', async () => {
   setActiveToken('preview-jwt')
   const abort = new DOMException('Aborted', 'AbortError')

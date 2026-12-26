@@ -989,8 +989,11 @@ async def list_documents(
     list_sql = f"""
         SELECT d.*, count(*) OVER() AS total_count
         FROM public.documents AS d
+        LEFT JOIN public.document_versions AS v
+          ON v.document_id = d.id
+         AND v.version_no = COALESCE(d.current_version, d.candidate_version)
         WHERE {where}
-        ORDER BY d.updated_at DESC, d.id DESC
+        ORDER BY v.issued_on DESC NULLS LAST, d.id DESC
         LIMIT ${len(args) - 1} OFFSET ${len(args)}
     """
     async with _db() as conn:

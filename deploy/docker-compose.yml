@@ -1,0 +1,95 @@
+name: campusqa
+
+# 云端只运行数据库与 BGE 重排；本地运行 user-client / ctr-client / frontend。
+# 首次启动前复制 .env.example 为 .env 并填写数据库口令。
+# 启动：docker compose up -d；随后检查 docker compose ps
+# 仅删除容器/网络、保留数据卷：bash uninstall.sh
+# 同时删除数据卷（会清空知识库与向量）：bash uninstall.sh --purge
+
+services:
+  db:
+    image: docker.m.daocloud.io/pgvector/pgvector:0.8.2-pg16-bookworm
+    entrypoint: ["sh", "/usr/local/bin/campusqa-entrypoint.sh"]
+    command: ["postgres"]
+    environment:
+      POSTGRES_DB: ${CAMPUSQA_DB_NAME:-campusqa}
+      POSTGRES_USER: campusqa_bootstrap
+      POSTGRES_PASSWORD: ${CAMPUSQA_DB_BOOTSTRAP_PASSWORD:?请在 .env 设置数据库引导口令}
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      CAMPUSQA_DB_MIGRATION_PASSWORD: ${CAMPUSQA_DB_MIGRATION_PASSWORD:?请在 .env 设置数据库迁移口令}
+      CAMPUSQA_DB_RUNTIME_PASSWORD: ${CAMPUSQA_DB_RUNTIME_PASSWORD:?请在 .env 设置数据库运行口令}
+    ports:
+      - "${DB_BIND_ADDR:-127.0.0.1}:${DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/database-entrypoint.sh:/usr/local/bin/campusqa-entrypoint.sh:ro
+      - ./db/bootstrap.sql:/docker-entrypoint-initdb.d/10-campusqa.sql:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$${CAMPUSQA_DB_RUNTIME_PASSWORD}" psql -X -w
+          -h 127.0.0.1 -U campusqa_app -d "$${POSTGRES_DB}" -Atqc
+          "SELECT current_setting('server_version_num')::int / 10000 = 16
+          AND current_setting('TimeZone') = 'Asia/Shanghai' AND count(*) = 2
+          FROM pg_catalog.pg_extension WHERE extname IN ('vector', 'pg_trgm')
+          AND extnamespace = 'public'::regnamespace"
+          | grep -qx t
+      interval: 3s
+      timeout: 5s
+      start_period: 15s
+      retries: 30
+    restart: unless-stopped
+    logging: &default-logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  bge-model:
+    image: ${PYTHON_IMAGE:-docker.m.daocloud.io/library/python:3.13-slim-bookworm}
+    command: ["python", "-u", "/fetch_bge.py"]
+    environment:
+      BGE_MODEL_SOURCE: ${BGE_MODEL_SOURCE:-https://www.modelscope.cn}
+    volumes:
+      - ./fetch_bge.py:/fetch_bge.py:ro
+      - bge_cache:/data
+    restart: "no"
+    logging: *default-logging
+
+  bge-reranker:
+    image: ${BGE_IMAGE:-ghcr.m.daocloud.io/huggingface/text-embeddings-inference:cpu-1.10@sha256:65757d88b73e0a897d63716e4069116e90789b3dd7524dab420133f175e3718f}
+    command:
+      - --model-id
+      - /data/bge-reranker-v2-m3
+      - --max-batch-tokens
+      - "256"
+      - --max-client-batch-size
+      - "8"
+      - --max-concurrent-requests
+      - "40"
+      - --json-output
+    environment:
+      AUTO_TRUNCATE: "true"
+      OMP_NUM_THREADS: ${BGE_CPU_THREADS:-2}
+      MKL_NUM_THREADS: ${BGE_CPU_THREADS:-2}
+      RAYON_NUM_THREADS: ${BGE_CPU_THREADS:-2}
+    volumes:
+      - bge_cache:/data:ro
+    ports:
+      - "${BGE_BIND_ADDR:-127.0.0.1}:${BGE_PORT:-8000}:80"
+    depends_on:
+      bge-model:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "8", "http://127.0.0.1/health"]
+      interval: 15s
+      timeout: 10s
+      start_period: 90s
+      retries: 12
+    restart: unless-stopped
+    logging: *default-logging
+
+volumes:
+  pgdata:
+  bge_cache:

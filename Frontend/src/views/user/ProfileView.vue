@@ -13,6 +13,7 @@ import { PREVIEW_PROFILE } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
 import type { PreviewProfile } from '@/types/domain'
 import { notifyApiError } from '@/utils/feedback'
+import { createUuid } from '@/utils/uuid'
 
 interface NotificationItem {
   id: string
@@ -337,7 +338,7 @@ async function onAvatarChange(event: Event): Promise<void> {
   uploading.value = true
   const signature = JSON.stringify([file.name, file.size, file.lastModified, file.type])
   if (avatarAttempt?.signature !== signature) {
-    avatarAttempt = { signature, key: crypto.randomUUID() }
+    avatarAttempt = { signature, key: createUuid() }
     avatarInProgressCount = 0
   }
   const idempotencyKey = avatarAttempt.key

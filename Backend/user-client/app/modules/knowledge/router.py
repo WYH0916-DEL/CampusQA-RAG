@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.api.deps import CurrentPrincipal, get_current_principal
 from app.core.errors import AppError
@@ -411,8 +413,26 @@ async def get_document_preview(
         int | None,
         Query(alias="versionNo", ge=1, le=2_147_483_647, description="期望的线上版本号（可选）"),
     ] = None,
-) -> StreamingResponse:
+) -> Response:
     preview = await service.open_document_preview(id, version_no)
+    if request.headers.get("x-campusqa-preview-encoding", "").strip().lower() == "base64":
+        try:
+            data = await asyncio.to_thread(preview.handle.read)
+        finally:
+            await asyncio.to_thread(preview.handle.close)
+        headers = {
+            key: value
+            for key, value in _PREVIEW_BASE_HEADERS.items()
+            if key != "Accept-Ranges"
+        }
+        return JSONResponse(
+            {
+                "contentType": "application/pdf",
+                "size": len(data),
+                "base64": base64.b64encode(data).decode("ascii"),
+            },
+            headers=headers,
+        )
     try:
         range_values = request.headers.getlist("range")
         if len(range_values) > 1:
