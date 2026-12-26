@@ -48,4 +48,4 @@ def test_deploy_script_heredocs_and_ci_bash_n_guard() -> None:
     assert opening == 3 and closing == opening
 
     ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
-    assert "bash -n" in ci_text and "deploy_release.sh" in ci_text
+    assert "bash -n" in ci_text and "Backend/scripts/*.sh" in ci_text
