@@ -40,7 +40,7 @@ class Settings(ModelRouteKeySettings):
 
     embedding_model: str = "BAAI/bge-m3"
     embedding_dimension: int = 1024
-    embedding_model: str = "BAAI/bge-m3"
+    reranker_model: str = "BAAI/bge-reranker-v2-m3"
     embedding_base_url: str = ""
     reranker_base_url: str = ""
     model_service_api_key: SecretStr = SecretStr("")

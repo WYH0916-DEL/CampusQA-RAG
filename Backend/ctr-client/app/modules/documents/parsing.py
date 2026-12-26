@@ -12,9 +12,7 @@ from typing import Any
 from xml.etree import ElementTree
 
 import httpx
-from campusqa_shared.rag.embeddings import (
-    EMBEDDING_DIMENSION as SHARED_EMBEDDING_DIMENSION,
-)
+from campusqa_shared.rag.embeddings import BgeM3Embedding, EmbeddingUnavailableError
 
 EMBEDDING_DIMENSION = 1024
 EMBEDDING_MODEL = "local-hash-v1"
@@ -264,38 +262,17 @@ async def embed_texts_async(
     base_url = str(getattr(settings, "embedding_base_url", "") or "").strip().rstrip("/")
     if not base_url:
         return [embed_text(t) for t in texts]
-    api_key = settings.model_service_api_key.get_secret_value().strip()
-    extra: dict[str, Any] = {}
-    if api_key:
-        extra["headers"] = {"Authorization": f"Bearer {api_key}"}
-    timeout = float(getattr(settings, "model_service_timeout_seconds", 20.0))
-    owns_client = client is None
-    bound_client = client or httpx.AsyncClient(timeout=timeout, follow_redirects=False)
+    embedder = BgeM3Embedding(
+        model_id=settings.embedding_model,
+        base_url=base_url,
+        api_key=settings.model_service_api_key.get_secret_value(),
+        timeout_seconds=getattr(settings, "model_service_timeout_seconds", 20.0),
+        client=client,
+    )
     try:
-        response = await bound_client.post(
-            f"{base_url}/embed", json={"inputs": list(texts)}, **extra
-        )
-        response.raise_for_status()
-        data = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
+        return await embedder.embed_texts(texts)
+    except EmbeddingUnavailableError as exc:
         raise DocumentParseError("EMBEDDING_FAILED", "嵌入推理服务调用失败或响应异常") from exc
-    finally:
-        if owns_client:
-            await bound_client.aclose()
-    if not isinstance(data, list) or len(data) != len(texts):
-        raise DocumentParseError("EMBEDDING_FAILED", "嵌入推理返回数量与请求不一致")
-    out: list[list[float]] = []
-    for row in data:
-        if not isinstance(row, list) or len(row) != SHARED_EMBEDDING_DIMENSION:
-            raise DocumentParseError("EMBEDDING_FAILED", "嵌入推理返回向量维度异常")
-        try:
-            vec = [float(v) for v in row]
-        except (TypeError, ValueError) as exc:
-            raise DocumentParseError("EMBEDDING_FAILED", "嵌入推理返回非数值向量") from exc
-        if not all(math.isfinite(v) for v in vec):
-            raise DocumentParseError("EMBEDDING_FAILED", "嵌入推理返回非有限数值")
-        out.append(vec)
-    return out
 
 
 async def embed_text_async(text: str, settings: Any) -> list[float]:
@@ -327,6 +304,10 @@ def search_index_fields(text: str, *, context: str = "") -> tuple[str, int]:
 
 
 def vector_literal(vector: list[float]) -> str:
-    if len(vector) != EMBEDDING_DIMENSION or sum(v * v for v in vector) <= 0:
-        raise ValueError("向量必须为 1024 维非零值")
+    if (
+        len(vector) != EMBEDDING_DIMENSION
+        or not all(math.isfinite(v) for v in vector)
+        or sum(v * v for v in vector) <= 0
+    ):
+        raise ValueError("向量必须为 1024 维有限非零值")
     return "[" + ",".join(f"{value:.8f}" for value in vector) + "]"

@@ -56,20 +56,21 @@ class HttpReranker:
             return []
         if not self._base_url:
             raise RerankUnavailableError("重排推理服务地址未配置")
-        extra: dict[str, object] = {}
-        if self._api_key:
-            extra["headers"] = {"Authorization": f"Bearer {self._api_key}"}
+        headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
         owns_client = self._client is None
-        client = self._client or httpx.AsyncClient(timeout=self._timeout, follow_redirects=False)
+        client = self._client or httpx.AsyncClient(
+            timeout=self._timeout, follow_redirects=False, trust_env=False
+        )
         try:
             response = await client.post(
                 f"{self._base_url}/rerank",
                 json={"query": str(query), "texts": texts},
-                **extra,
+                headers=headers,
+                follow_redirects=False,
             )
             response.raise_for_status()
             data = response.json()
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError, OverflowError):
             raise RerankUnavailableError("重排推理服务调用失败或返回非 JSON") from None
         finally:
             if owns_client:
@@ -92,13 +93,17 @@ class HttpReranker:
                 raw_val = entry["score"]
             else:
                 raise RerankUnavailableError("重排服务返回结构异常")
-            if not (
-                isinstance(raw_val, (int, float))
-                and not isinstance(raw_val, bool)
-                and math.isfinite(float(raw_val))
-            ):
+            if scores[target_idx] is not None:
+                raise RerankUnavailableError("重排服务返回重复候选下标")
+            if not isinstance(raw_val, (int, float)) or isinstance(raw_val, bool):
+                raise RerankUnavailableError("重排服务返回非法数值类型")
+            try:
+                score = float(raw_val)
+            except (TypeError, ValueError, OverflowError):
+                raise RerankUnavailableError("重排服务返回非法数值") from None
+            if not math.isfinite(score):
                 raise RerankUnavailableError("重排服务返回非有限数值")
-            scores[target_idx] = float(raw_val)
+            scores[target_idx] = score
 
         if any(s is None for s in scores):
             raise RerankUnavailableError("重排服务未覆盖全部候选下标")
