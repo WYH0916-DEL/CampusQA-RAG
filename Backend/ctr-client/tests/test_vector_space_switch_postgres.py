@@ -60,7 +60,7 @@ async def _insert_doc(
     doc_id = int(
         await owner.fetchval(
             "INSERT INTO public.documents (title, dept_id, topic_id, uploaded_by, status, "
-            "publish_status, candidate_version) VALUES ($1, $2, $3, $4, 'ready', $5, 1) "
+            "publish_status, candidate_version) VALUES ($1, $2, $3, $4, 'ready', $5, NULL) "
             "RETURNING id",
             title,
             dept_id,
@@ -110,6 +110,11 @@ async def _insert_doc(
         await owner.execute(
             "UPDATE public.documents SET current_version = 1, candidate_version = NULL "
             "WHERE id = $1",
+            doc_id,
+        )
+    else:
+        await owner.execute(
+            "UPDATE public.documents SET candidate_version = 1 WHERE id = $1",
             doc_id,
         )
     return doc_id
@@ -303,7 +308,7 @@ async def test_vector_space_cutover_mvcc_rollback_and_chunk_h7_pg(
             request_id="req-h7-edit",
             if_match=str(chunk_row["revision"]),
         )
-        post_rev = int(edited.revision)
+        post_rev = int(edited["revision"])
         db_row = await owner.fetchrow(
             "SELECT embedding, revision FROM public.chunks WHERE id = $1", chunk_row["id"]
         )
@@ -361,7 +366,7 @@ async def test_vector_space_cutover_mvcc_rollback_and_chunk_h7_pg(
             request_id="req-h7-pub-ok",
             if_match=str(fresh_rev),
         )
-        assert published.publishStatus == "published"
+        assert published.publish_status == "published"
     finally:
         async with owner.transaction():
             if initial_state is not None:

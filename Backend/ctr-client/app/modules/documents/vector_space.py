@@ -421,7 +421,7 @@ async def probe_space_batch(
     probe_items: list[tuple[int, list[int]]] = []
     async with _db(timeout=30.0) as conn:
         async with conn.transaction(isolation="repeatable_read", readonly=True):
-            for doc_id, vec in zip(doc_rows, vectors, strict=True):
+            for doc_row, vec in zip(doc_rows, vectors, strict=True):
                 rows = await conn.fetch(
                     "SELECT c.document_id FROM public.chunks AS c "
                     "JOIN public.document_versions AS v "
@@ -435,7 +435,7 @@ async def probe_space_batch(
                     vector_literal(vec),
                 )
                 probe_items.append(
-                    (int(doc_id), [int(r["document_id"]) for r in rows])
+                    (int(doc_row["document_id"]), [int(r["document_id"]) for r in rows])
                 )
 
     passed, full_report = build_probe_report(

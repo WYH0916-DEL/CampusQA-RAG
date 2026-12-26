@@ -28,6 +28,7 @@ def _settings(**kw) -> Settings:
         "database_url": "",
         "embedding_base_url": "",
         "reranker_base_url": "",
+        "model_service_insecure_hosts": "m,model.test",
     }
     base.update(kw)
     return Settings(**base)

@@ -15,6 +15,7 @@ MODEL_ENV_KEYS = (
     "RERANKER_BASE_URL",
     "MODEL_SERVICE_API_KEY",
     "MODEL_SERVICE_TIMEOUT_SECONDS",
+    "MODEL_SERVICE_INSECURE_HOSTS",
 )
 
 
@@ -46,6 +47,7 @@ def test_model_fields_defaults_and_unique_names() -> None:
 def test_model_service_env_parsing_and_secret_masking(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("EMBEDDING_BASE_URL", "http://embed.example:8081")
     monkeypatch.setenv("RERANKER_BASE_URL", "http://rerank.example:8082")
+    monkeypatch.setenv("MODEL_SERVICE_INSECURE_HOSTS", "embed.example,rerank.example")
     monkeypatch.setenv("RERANKER_MODEL", "custom-reranker")
     monkeypatch.setenv("MODEL_SERVICE_API_KEY", "tok-secret-canary")
     monkeypatch.setenv("MODEL_SERVICE_TIMEOUT_SECONDS", "12.5")

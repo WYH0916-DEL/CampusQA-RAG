@@ -54,6 +54,7 @@ def test_get_chat_ask_service_real_ports_when_configured() -> None:
         database_url="",
         embedding_base_url="http://129.204.148.252:8081",
         reranker_base_url="http://129.204.148.252:8082",
+        model_service_insecure_hosts="129.204.148.252",
         model_service_api_key="optional-token",
     )
     app = FastAPI()
@@ -87,6 +88,7 @@ async def test_configured_service_query_normalize_and_single_sigmoid(monkeypatch
         database_url="",
         embedding_base_url="http://embedding.test:8081",
         reranker_base_url="http://reranker.test:8082",
+        model_service_insecure_hosts="embedding.test,reranker.test",
         model_service_api_key="optional-token",
         _env_file=None,
     )
