@@ -89,6 +89,7 @@ const modalOpen = ref(false)
 const saving = ref(false)
 const createForm = reactive({ question: '', asOf: todayString(), snapshotId: '', groups: [] as string[] })
 const createAttempt = reactive({ key: crypto.randomUUID(), fingerprint: '' })
+const rerunAttempt = reactive({ key: crypto.randomUUID(), fingerprint: '' })
 const createErrors = ref<Record<string, string>>({})
 const createWarning = ref('')
 const lastSnapshotHint = ref<string | null>(null)
@@ -752,6 +753,7 @@ async function rerunSingleItem(item: ExperimentItem): Promise<void> {
   } catch {
     return
   }
+  if (busyId.value) return
   const body = {
     question: parent.question,
     groups: [...parent.groups],
@@ -786,12 +788,18 @@ async function rerunSingleItem(item: ExperimentItem): Promise<void> {
     openDetailById(childId)
     return
   }
+  const fingerprint = JSON.stringify(body)
+  if (fingerprint !== rerunAttempt.fingerprint) {
+    rerunAttempt.fingerprint = fingerprint
+    rerunAttempt.key = crypto.randomUUID()
+  }
   busyId.value = item.itemId
   try {
     const raw = await apiPost<unknown>('/admin/experiments', body, {
-      headers: { 'Idempotency-Key': crypto.randomUUID() },
+      headers: { 'Idempotency-Key': rerunAttempt.key },
     })
     const accepted = parseExperimentAccepted(raw)
+    rerunAttempt.fingerprint = ''
     await result.reload()
     ElMessage.success(`已创建重跑子批次 #${accepted.runId}（父批次 #${parent.runId}）`)
     openDetailById(accepted.runId)
