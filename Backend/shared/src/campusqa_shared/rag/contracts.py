@@ -110,6 +110,7 @@ class EvidenceCandidate:
     fulltext_rank: int | None = None
     rrf_score: float = 0.0
     rerank_score: float | None = None
+    rerank_logit: float | None = None
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> EvidenceCandidate:

@@ -26,6 +26,7 @@ from app.modules.experiments.freeze import (
 _EXP_TABLES = {"experiment_runs", "experiment_items", "experiment_ratings"}
 _RAG_REVISION = "0011_rag_configs"
 _EXP_REVISION = "0012_experiment_tables"
+_HEAD_REVISION = "0013_embedding_space_switch"
 
 
 def _sample_frozen_spec() -> str:
@@ -92,7 +93,7 @@ async def test_0012_migration_roundtrip_privileges_and_guards() -> None:
             assert not await owner.fetchval("SELECT to_regclass($1) IS NOT NULL", f"public.{tbl}")
 
         await asyncio.to_thread(run_alembic, migration_url, "upgrade", "head")
-        assert await owner.fetchval("SELECT version_num FROM alembic_version") == _EXP_REVISION
+        assert await owner.fetchval("SELECT version_num FROM alembic_version") == _HEAD_REVISION
         for tbl in _EXP_TABLES:
             assert await owner.fetchval("SELECT to_regclass($1) IS NOT NULL", f"public.{tbl}")
             assert await owner.fetchval(f"SELECT count(*) FROM public.{tbl}") == 0
@@ -169,7 +170,7 @@ async def test_0012_migration_roundtrip_privileges_and_guards() -> None:
         await asyncio.to_thread(run_alembic, migration_url, "downgrade", _RAG_REVISION)
         assert await owner.fetchval("SELECT version_num FROM alembic_version") == _RAG_REVISION
         await asyncio.to_thread(run_alembic, migration_url, "upgrade", "head")
-        assert await owner.fetchval("SELECT version_num FROM alembic_version") == _EXP_REVISION
+        assert await owner.fetchval("SELECT version_num FROM alembic_version") == _HEAD_REVISION
         run_cnt = await owner.fetchval("SELECT count(*) FROM public.experiment_runs")
         assert run_cnt == 0
     finally:
@@ -178,7 +179,7 @@ async def test_0012_migration_roundtrip_privileges_and_guards() -> None:
             cur = await owner.fetchval("SELECT version_num FROM alembic_version")
         except Exception:
             cur = None
-        if cur != _EXP_REVISION:
+        if cur != _HEAD_REVISION:
             await asyncio.to_thread(run_alembic, migration_url, "upgrade", "head")
         await owner.execute(
             "DELETE FROM public.experiment_ratings WHERE item_id IN "
@@ -195,6 +196,6 @@ async def test_0012_migration_roundtrip_privileges_and_guards() -> None:
             await owner.execute("DELETE FROM public.audit_logs WHERE actor_id = $1", uid)
             await owner.execute("DELETE FROM public.users WHERE id = $1", uid)
         assert await owner.fetchval("SELECT count(*) FROM public.experiment_runs") == 0
-        assert await owner.fetchval("SELECT version_num FROM alembic_version") == _EXP_REVISION
+        assert await owner.fetchval("SELECT version_num FROM alembic_version") == _HEAD_REVISION
         await runtime.close()
         await owner.close()

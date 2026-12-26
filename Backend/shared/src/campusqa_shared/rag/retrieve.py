@@ -207,8 +207,16 @@ async def vector_search(
     grade: int | None = None,
     campus: str | None = None,
     limit: int = VECTOR_TOP_K,
+    ef_search: int | None = None,
 ) -> list[EvidenceCandidate]:
-    """向量路余弦相似度召回（asyncpg 连接原签名）。"""
+    """向量路余弦相似度召回（asyncpg 连接原签名）；可选同事务设置 HNSW ef_search。"""
+
+    if ef_search is not None:
+        ef_value = int(ef_search)
+        if not (40 <= ef_value <= 1000):
+            raise ValueError("ef_search 必须在 40～1000 范围内")
+        # SET LOCAL 不支持绑定参数，此处仅拼接已校验的整数常量且须在事务内执行。
+        await conn.execute(f"SET LOCAL hnsw.ef_search = {ef_value}")
 
     sql, raw_params = _build_vector_query(
         query_vector=query_vector,
@@ -268,8 +276,15 @@ async def vector_search_sa(
     grade: int | None = None,
     campus: str | None = None,
     limit: int = VECTOR_TOP_K,
+    ef_search: int | None = None,
 ) -> list[EvidenceCandidate]:
     """向量路余弦相似度召回（SQLAlchemy AsyncSession 入口）。"""
+
+    if ef_search is not None:
+        ef_value = int(ef_search)
+        if not (40 <= ef_value <= 1000):
+            raise ValueError("ef_search 必须在 40～1000 范围内")
+        await session.execute(text(f"SET LOCAL hnsw.ef_search = {ef_value}"))
 
     sql, params = _build_vector_query(
         query_vector=query_vector,

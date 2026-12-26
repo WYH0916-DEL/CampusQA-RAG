@@ -120,6 +120,8 @@ class RerankResult:
     degraded_reason: str | None = None
     score_source: str = "rerank_sigmoid"
     candidate_scores: dict[int, float] = field(default_factory=dict)
+    candidate_logits: dict[int, float] = field(default_factory=dict)
+    candidate_scores_all: dict[int, float] = field(default_factory=dict)
 
 
 def _sigmoid(x: float) -> float:
@@ -197,19 +199,24 @@ async def apply_rerank(
         )
 
     scored = [
-        (cand, _sigmoid(float(logit))) for cand, logit in zip(fused_candidates, logits, strict=True)
+        (cand, _sigmoid(float(logit)), float(logit))
+        for cand, logit in zip(fused_candidates, logits, strict=True)
     ]
-    filtered = [(c, s) for c, s in scored if s >= config.rerank_threshold]
+    candidate_logits = {cand.chunk_id: logit for cand, _, logit in scored}
+    filtered = [(c, s) for c, s, _ in scored if s >= config.rerank_threshold]
     filtered.sort(key=lambda pair: (-pair[1], pair[0].chunk_id))
     result: list[EvidenceCandidate] = []
     for cand, score in filtered[:top_n]:
         cand.rerank_score = score
+        cand.rerank_logit = candidate_logits[cand.chunk_id]
         result.append(cand)
     return RerankResult(
         candidates=result,
         ran_rerank_stage=True,
         degraded=False,
         score_source="rerank_sigmoid",
+        candidate_logits=candidate_logits,
+        candidate_scores_all={cand.chunk_id: sig for cand, sig, _ in scored},
     )
 
 

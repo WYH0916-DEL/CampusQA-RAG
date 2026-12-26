@@ -229,6 +229,27 @@ uv run --locked pytest
 
 后端两个子服务的启动、接口与测试说明见 [用户端 API 说明](Backend/user-client/README.md) 和 [管理端 API 说明](Backend/ctr-client/README.md)。
 
+## 真实 BGE-M3 / reranker 向量空间切量与回滚运维（G3-A）
+
+代码分支 `feat/g3a-real-rag-cutover` 已实现按数据库激活指针的原子切量与回滚（详细设计见 `docs/G3-A-真实检索主链切换与向量空间迁移详细设计.md`，基线 D-27）。`API-010` 在合入主干并按基线 8.4 完成复核签署前 CSV `实现状态` 仍为 `TODO`。
+
+1. **两端一致环境变量**（user-client 与 ctr-client）：`EMBEDDING_BASE_URL`、`RERANKER_BASE_URL`、`EMBEDDING_MODEL`（默认 `BAAI/bge-m3`）、`RERANKER_MODEL`（默认 `BAAI/bge-reranker-v2-m3`）、可选 `MODEL_SERVICE_API_KEY`、可选 `MODEL_SERVICE_TIMEOUT_SECONDS`（默认 20，≤120）。推理 URL 禁止内嵌账号密码、query 或 fragment；非回环地址默认必须 `https://`，仅在使用裸 IP 明文 HTTP 过渡时可把精确主机/IP 填入 `MODEL_SERVICE_INSECURE_HOSTS`（逗号分隔，禁止 `*`）。公网裸 IP 推理服务应在云安全组限制来源为应用机 IP，并尽快启用服务端 Bearer 鉴权。
+2. **切量与回滚顺序**：先完成 Alembic 升级到 `0013_embedding_space_switch`（`active_model_id` 初始为 `local-hash-v1`，切量前线上仍按 `local-hash-v1` 检索，即使进程已配 BGE 地址也不会提前切向量空间）；后台 `document_worker` 会自动在事务外补齐影子向量与草稿脏块向量。在 `Backend/ctr-client` 目录执行（`DATABASE_URL` 指向目标库运行角色连接）：
+
+```bash
+uv run --locked --python 3.13 python -m app.modules.documents.vector_space status
+uv run --locked --python 3.13 python -m app.modules.documents.vector_space start --model BAAI/bge-m3
+# 轮询 status 直到 scope.shadowReady == scope.total（由 document_worker 自动回填）
+uv run --locked --python 3.13 python -m app.modules.documents.vector_space probe --min-doc-recall-at-5 0.8
+uv run --locked --python 3.13 python -m app.modules.documents.vector_space switch
+# 切量后如需即时回滚（仅一层，回滚后再次切入须重新走 start→probe→switch）：
+uv run --locked --python 3.13 python -m app.modules.documents.vector_space rollback
+# 未切换前可 cancel 取消迁移批次：
+uv run --locked --python 3.13 python -m app.modules.documents.vector_space cancel
+```
+
+- 探针只使用库内已发布公开文档标题做自检索，不接触任何盲测题面或金标。FAQ 向量近似直答依赖上游 `faqs` 表与 `API-065～069`（归曾谞炫），不在本切片闭环范围内。
+
 ## 开发约定
 
 - **唯一接口数据源**：`docs/Api/api-todo.csv`。修改清单后执行 `python Backend/scripts/generate_contracts.py` 并以 `python Backend/scripts/generate_contracts.py --check` 复核（仅使用 Python 标准库），同步更新 `Backend/user-client/app/api/registry.py`、`Backend/ctr-client/app/api/registry.py` 与 `Frontend/src/api/generated/endpoints.ts`；不要手工编辑生成文件。

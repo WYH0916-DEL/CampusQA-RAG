@@ -192,7 +192,15 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'citation/done；取消/断流走 shield 清理置 cancelled 直接关流不发 done/error（D-15）；D-12 重排无独立佐证记技术 error '
            'UNAVAILABLE；A07 表未建前 to_regclass 回退默认七键，嵌入默认 local-hash-v1 如实入 trace（未接真实 '
            'BGE-M3/reranker）；实测：无库用户端 367 passed/44 skipped（新增纯单测 33 项），独立 PG16 容器迁移至 0006_feedbacks_quality '
-           '以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 411 passed/0 skipped（新增真实 PG 集成测试 16 项）'},
+           '以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 411 passed/0 skipped（新增真实 PG 集成测试 16 项）；G3-A '
+           '真实检索主链切片 feat/g3a-real-rag-cutover 已挂载共享端口工厂与按 DB embedding_space_state.active_model_id '
+           '选编码器的查询协议（同事务 MVCC 复核指针、指针漂移按单路降级、HNSW ef_search 不足扩大重查、单路降级佐证过滤），重排原始 logit 与阈值通过布尔入 trace 并经 '
+           'API-052 可选白名单输出，含迁移 0013 影子向量与切量批次；待独立全量测试、真实远端 ONNX 联调与复核签署，按基线 8.4 实现状态保持 TODO，设计见 '
+           'docs/G3-A-真实检索主链切换与向量空间迁移详细设计.md；独立测试复核：GitHub CI 五项于 74045ec 全绿（docs/test-offline/test-pg(0 '
+           'skipped)/frontend/scripts），真实远端 BGE-M3/reranker 隔离库联调通过（影子重算+公开标题探针 docRecallAt5=1.0、原子 switch 至 '
+           'BAAI/bge-m3、API-010 SSE embeddingModelId=BAAI/bge-m3 且 vectorCount=3、原始 logit 单次 sigmoid '
+           '核验通过、API-052 白名单新字段正常、D-12 重排故障 error/UNAVAILABLE 且零新增缺口、rollback 恢复 local-hash-v1；API-010 '
+           '待合入主干与 8.4 签署解除 TODO）'},
  {'id': 'API-011',
   'group': '会话与流式问答',
   'method': 'POST',

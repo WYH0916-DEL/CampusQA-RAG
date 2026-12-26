@@ -232,6 +232,8 @@ export interface TraceCandidateViewItem {
   rrfScore: number | null
   rrfRank: number | null
   rerankScore: number | null
+  rerankLogit?: number | null
+  rerankPassed?: boolean | null
   kept: boolean
   cited: boolean
   citationRanks: number[]
@@ -277,6 +279,9 @@ export interface TraceSummaryView {
   fulltextCount: number | null
   vectorDegraded: boolean
   fulltextDegraded: boolean
+  retrievalDegraded?: boolean
+  vectorExpanded?: boolean
+  rerankModelId?: string | null
   rrfTopCount: number | null
   policyExcludedCount: number | null
   rerankSkippedByConfig: boolean
@@ -350,6 +355,10 @@ export function mapTraceSummary(value: unknown): TraceSummaryView {
     fulltextCount: asNullableInt(retrieval.fulltextCount),
     vectorDegraded: retrieval.vectorDegraded === true,
     fulltextDegraded: retrieval.fulltextDegraded === true,
+    retrievalDegraded:
+      retrieval.degraded === true || retrieval.vectorDegraded === true || retrieval.fulltextDegraded === true,
+    vectorExpanded: retrieval.vectorExpanded === true,
+    rerankModelId: asNullableText(rerank.rerankModelId),
     rrfTopCount: asNullableInt(retrieval.rrfTopCount),
     policyExcludedCount: asNullableInt(retrieval.policyExcludedCount),
     rerankSkippedByConfig: rerank.skippedByConfig === true,
@@ -369,6 +378,8 @@ export function mapTraceSummary(value: unknown): TraceSummaryView {
         rrfScore: asNullableNumber(item.rrfScore),
         rrfRank: asNullableInt(item.rrfRank),
         rerankScore: asNullableNumber(item.rerankScore),
+        rerankLogit: asNullableNumber(item.rerankLogit),
+        rerankPassed: typeof item.rerankPassed === 'boolean' ? item.rerankPassed : null,
         kept,
         cited: item.cited === true,
         citationRanks: Array.isArray(item.citationRanks)
