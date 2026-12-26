@@ -7,6 +7,7 @@ import json
 import logging
 from typing import Any
 
+from campusqa_shared.rag.model_ports import build_embedding_port, build_rerank_port
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings, get_settings
@@ -127,8 +128,8 @@ async def run_experiment_worker_once(
     runner = ExperimentArmRunner(
         PostgresArmSearcher(session_factory),
         settings,
-        embedder=embedder,
-        reranker=reranker,
+        embedder=embedder if embedder is not None else build_embedding_port(settings),
+        reranker=reranker if reranker is not None else build_rerank_port(settings),
         llm_transport=llm_transport,
         router_factory=router_factory,
     )
