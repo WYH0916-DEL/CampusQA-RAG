@@ -92,6 +92,26 @@ def test_parse_and_chunk_three_formats(file_type: str, payload: bytes) -> None:
         assert chunks[0].page_start == 1
 
 
+def test_docx_table_rows_are_reflowed_instead_of_cell_per_line() -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            (
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                "<w:body><w:p><w:r><w:t>附件2 考试科目</w:t></w:r></w:p>"
+                "<w:tbl><w:tr>"
+                "<w:tc><w:p><w:r><w:t>会计学</w:t></w:r></w:p></w:tc>"
+                "<w:tc><w:p><w:r><w:t>财务管理</w:t></w:r></w:p></w:tc>"
+                "<w:tc><w:p><w:r><w:t>ISBN978-7-300-29391-2</w:t></w:r></w:p></w:tc>"
+                "</w:tr></w:tbl></w:body></w:document>"
+            ),
+        )
+    parsed = parse_document("docx", buffer.getvalue())
+    assert "会计学 | 财务管理 | ISBN978-7-300-29391-2" in parsed.text
+    assert "会计学\n财务管理" not in parsed.text
+
+
 def test_long_document_chunks_are_bounded_with_overlap() -> None:
     text = "。".join(f"第{index}条 校园服务说明" for index in range(120))
     parsed = parse_document("docx", _docx(text))

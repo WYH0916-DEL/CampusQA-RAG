@@ -6,6 +6,7 @@ import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import { ApiError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
+import { createUuid } from '@/utils/uuid'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -56,8 +57,7 @@ async function submit(): Promise<void> {
     return
   }
   const username = form.username.trim()
-  const attemptId =
-    retryAttempt?.username === username ? retryAttempt.id : globalThis.crypto?.randomUUID?.()
+  const attemptId = retryAttempt?.username === username ? retryAttempt.id : createUuid()
   const expiredUserId = auth.expiredUserId
   retryAttempt = undefined
   submitting.value = true

@@ -15,6 +15,7 @@ import { useAuthStore } from '@/stores/auth'
 import type { ParseStatus, PublishStatus } from '@/types/domain'
 import { notifyApiError } from '@/utils/feedback'
 import { PARSE_LABELS, PARSE_TONES, PUBLISH_LABELS, PUBLISH_TONES } from '@/utils/labels'
+import { createUuid } from '@/utils/uuid'
 
 type DepartmentState = 'idle' | 'loading' | 'ready' | 'error'
 type ChipTone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info' | 'gold'
@@ -438,7 +439,7 @@ async function uploadFiles(event: Event): Promise<void> {
   uploadResults.value = []
   const signature = uploadSignature(target, files)
   if (uploadAttempt?.signature !== signature) {
-    uploadAttempt = { signature, key: crypto.randomUUID() }
+    uploadAttempt = { signature, key: createUuid() }
   }
   const idempotencyKey = uploadAttempt.key
   try {

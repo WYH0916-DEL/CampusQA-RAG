@@ -157,6 +157,35 @@ def test_complete_success_captures_actual_model_and_usage() -> None:
     assert captured[0].headers["X-Request-Id"] == "req-001"
 
 
+def test_opencode_go_requests_carry_session_and_user_agent() -> None:
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(
+            200,
+            json=completion_payload("正常", model="deepseek-v4.1-flash"),
+        )
+
+    route = make_route(
+        base_url="https://opencode.ai/inference/go/openai/v1",
+        model="deepseek-v4.1-flash",
+    )
+
+    async def run():
+        async with OpenAICompatibleChatClient(
+            route, transport=httpx.MockTransport(handler)
+        ) as client:
+            return await client.complete(messages=MESSAGES)
+
+    result = asyncio.run(run())
+    assert result.text == "正常"
+    assert captured[0].url == "https://opencode.ai/inference/go/openai/v1/chat/completions"
+    assert captured[0].headers["x-opencode-session"].startswith("ses_")
+    assert captured[0].headers["User-Agent"] == "CampusQA-RAG/1.0"
+    assert captured[0].headers["Authorization"] == f"Bearer {KEY}"
+
+
 def test_complete_missing_usage_returns_none_not_zero() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         body = completion_payload()

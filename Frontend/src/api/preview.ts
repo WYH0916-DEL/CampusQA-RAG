@@ -18,7 +18,10 @@ export async function fetchPreviewPdf(
       ? `?versionNo=${options.versionNo}`
       : ''
   const token = getStoredToken()
-  const headers = new Headers({ Accept: 'application/pdf' })
+  const headers = new Headers({
+    Accept: 'application/pdf',
+    'X-CampusQA-Preview-Encoding': 'base64',
+  })
   if (token) headers.set('Authorization', `Bearer ${token}`)
   let response: Response
   try {
@@ -27,6 +30,7 @@ export async function fetchPreviewPdf(
       {
         method: 'GET',
         headers,
+        cache: 'no-store',
         signal: token ? authenticatedSignal(options.signal) : options.signal,
       },
     )
@@ -38,13 +42,57 @@ export async function fetchPreviewPdf(
     throw await createApiError(response, token ?? undefined)
   }
   const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
-  if (!contentType.startsWith('application/pdf')) {
-    throw new ApiError(
-      response.status,
-      'INVALID_RESPONSE',
-      '文档预览响应格式异常，请稍后重试。',
-      response.headers.get('X-Request-Id'),
-    )
+  if (contentType.includes('application/json')) {
+    let payload: unknown
+    try {
+      payload = await response.json()
+    } catch {
+      throw new ApiError(
+        response.status,
+        'INVALID_RESPONSE',
+        '文档预览响应格式异常，请稍后重试。',
+        response.headers.get('X-Request-Id'),
+      )
+    }
+    const encoded =
+      payload && typeof payload === 'object'
+        ? (payload as Record<string, unknown>).base64
+        : undefined
+    if (typeof encoded !== 'string' || encoded.length === 0) {
+      throw new ApiError(
+        response.status,
+        'INVALID_RESPONSE',
+        '文档预览响应格式异常，请稍后重试。',
+        response.headers.get('X-Request-Id'),
+      )
+    }
+    let decoded: string
+    try {
+      decoded = atob(encoded)
+    } catch {
+      throw new ApiError(
+        response.status,
+        'INVALID_RESPONSE',
+        '文档预览响应格式异常，请稍后重试。',
+        response.headers.get('X-Request-Id'),
+      )
+    }
+    const bytes = new Uint8Array(decoded.length)
+    for (let index = 0; index < decoded.length; index += 1) {
+      bytes[index] = decoded.charCodeAt(index)
+    }
+    const looksPdf =
+      bytes.length >= 5 &&
+      bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d
+    if (!looksPdf) {
+      throw new ApiError(
+        response.status,
+        'INVALID_RESPONSE',
+        '文档预览响应格式异常，请稍后重试。',
+        response.headers.get('X-Request-Id'),
+      )
+    }
+    return bytes
   }
   let buffer: ArrayBuffer
   try {
@@ -53,7 +101,19 @@ export async function fetchPreviewPdf(
     if (error instanceof DOMException && error.name === 'AbortError') throw error
     throw new ApiError(0, 'NETWORK_ERROR', '预览文件读取中断，请稍后重试。')
   }
-  if (buffer.byteLength === 0) {
+  const bytes = new Uint8Array(buffer)
+  const looksPdf =
+    bytes.length >= 5 &&
+    bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d
+  if (!contentType.startsWith('application/pdf') && !looksPdf) {
+    throw new ApiError(
+      response.status,
+      'INVALID_RESPONSE',
+      '文档预览响应格式异常，请稍后重试。',
+      response.headers.get('X-Request-Id'),
+    )
+  }
+  if (bytes.length === 0) {
     throw new ApiError(
       response.status,
       'INVALID_RESPONSE',

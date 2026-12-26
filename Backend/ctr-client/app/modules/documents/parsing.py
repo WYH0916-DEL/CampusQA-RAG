@@ -105,13 +105,64 @@ def _xml_text(xml_bytes: bytes, paragraphs: str) -> list[str]:
     return result
 
 
+def _docx_text(element: ElementTree.Element, namespace: str) -> str:
+    """提取段落/单元格内文字，保留 Word 制表符为空格。"""
+    parts: list[str] = []
+    for node in element.iter():
+        if node.tag == f"{{{namespace}}}tab":
+            parts.append(" ")
+        elif node.tag == f"{{{namespace}}}t" and node.text:
+            parts.append(node.text)
+    return _normalize_text("".join(parts))
+
+
+def _docx_lines(root: ElementTree.Element) -> list[str]:
+    """按文档顺序提取段落与表格；表格每行用 `` | `` 连接单元格，避免逐格断行。"""
+    namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    ns = {"w": namespace}
+    body = root.find("w:body", ns)
+    if body is None:
+        return []
+    lines: list[str] = []
+
+    def visit(container: ElementTree.Element) -> None:
+        for child in container:
+            tag = child.tag.rsplit("}", 1)[-1]
+            if tag == "p":
+                value = _docx_text(child, namespace)
+                if value:
+                    lines.append(value)
+            elif tag == "tbl":
+                for row in child.findall("w:tr", ns):
+                    cells: list[str] = []
+                    for cell in row.findall("w:tc", ns):
+                        cell_text = " ".join(
+                            text
+                            for paragraph in cell.findall(".//w:p", ns)
+                            if (text := _docx_text(paragraph, namespace))
+                        )
+                        if cell_text:
+                            cells.append(cell_text)
+                    if cells:
+                        lines.append(" | ".join(cells))
+            elif tag in {"sdt", "sdtContent", "customXml", "ins", "smartTag"}:
+                visit(child)
+
+    visit(body)
+    return lines
+
+
 def _parse_docx(data: bytes) -> list[ParsedBlock]:
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             xml_data = archive.read("word/document.xml")
     except (zipfile.BadZipFile, KeyError) as exc:
         raise DocumentParseError("UNSUPPORTED_TYPE", "DOCX 结构无效或已加密") from exc
-    paragraphs = _xml_text(xml_data, ".//w:body//w:p")
+    try:
+        root = ElementTree.fromstring(xml_data)
+    except ElementTree.ParseError as exc:
+        raise DocumentParseError("UNSUPPORTED_TYPE", "文档 XML 结构损坏") from exc
+    paragraphs = _docx_lines(root)
     if not paragraphs:
         raise DocumentParseError("NO_TEXT", "DOCX 未提取到有效文本")
     return [ParsedBlock(page_no=None, text="\n".join(paragraphs))]

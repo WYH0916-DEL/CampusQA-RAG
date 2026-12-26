@@ -23,6 +23,7 @@ class SentenceBuffer:
     def __init__(self, *, max_unpunctuated: int = MAX_UNPUNCTUATED_LENGTH) -> None:
         self._buf = ""
         self._max = max_unpunctuated
+        self._pending_prefix = ""
 
     def feed(self, delta: str) -> list[str]:
         if not delta:
@@ -39,10 +40,18 @@ class SentenceBuffer:
             match = _SENTENCE_BOUNDARY_RE.search(self._buf)
             if match is not None:
                 raw = self._buf[: match.end()]
-                unit = raw.strip()
-                self._buf = self._buf[match.end() :].lstrip("\r\n")
-                if unit:
-                    units.append(unit)
+                self._buf = self._buf[match.end() :]
+                if raw.endswith("\n"):
+                    text = raw[:-1].strip()
+                    newline = "\n"
+                else:
+                    text = raw.strip()
+                    newline = ""
+                if text:
+                    unit = self._pending_prefix + text
+                    if _LABEL_GROUP_RE.sub("", unit).strip():
+                        units.append(unit)
+                self._pending_prefix = newline
                 continue
             if len(self._buf) > self._max:
                 window = self._buf[: self._max]
@@ -50,14 +59,16 @@ class SentenceBuffer:
                 if cut >= self._max // 3:
                     unit = self._buf[: cut + 1].strip()
                     self._buf = self._buf[cut + 1 :]
-                    if unit:
-                        units.append(unit)
+                    if unit and _LABEL_GROUP_RE.sub("", unit).strip():
+                        units.append(self._pending_prefix + unit)
+                        self._pending_prefix = ""
                     continue
             if final:
                 unit = self._buf.strip()
                 self._buf = ""
-                if unit:
-                    units.append(unit)
+                if unit and _LABEL_GROUP_RE.sub("", unit).strip():
+                    units.append(self._pending_prefix + unit)
+                    self._pending_prefix = ""
             break
         return units
 

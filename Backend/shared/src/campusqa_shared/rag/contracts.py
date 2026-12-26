@@ -137,7 +137,9 @@ class EvidenceCandidate:
         )
 
     def excerpt(self, max_chars: int = 240) -> str:
-        text = " ".join(self.content.split())
+        text = "\n".join(
+            " ".join(line.split()) for line in self.content.splitlines() if line.strip()
+        )
         if not text:
             return self.doc_title[:max_chars] or "原文摘录"
         return text[:max_chars]

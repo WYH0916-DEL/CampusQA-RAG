@@ -13,6 +13,7 @@ import { PREVIEW_GAPS, type AdminGap } from '@/data/adminFixtures'
 import { TOPICS, topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
 import { notifyApiError } from '@/utils/feedback'
+import { createUuid } from '@/utils/uuid'
 
 type GapStatus = 'open' | 'working' | 'verified' | 'closed'
 type ChipTone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info' | 'gold'
@@ -451,7 +452,7 @@ async function createGap(): Promise<void> {
   const payload = { messageId, title, topicId }
   const signature = JSON.stringify(payload)
   if (createAttempt?.signature !== signature) {
-    createAttempt = { signature, key: crypto.randomUUID() }
+    createAttempt = { signature, key: createUuid() }
   }
   const idempotencyKey = createAttempt.key
   saving.value = true

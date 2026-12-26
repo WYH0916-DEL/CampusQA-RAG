@@ -23,7 +23,7 @@ from app.integrations.openai_chat import OpenAICompatibleChatClient
 
 # 固定自检文本：不含真实学生问题、个人隐私或学校未公开材料。
 SELF_CHECK_PROMPT = "请只回复两个字：正常，不要任何解释。"
-SELF_CHECK_MAX_TOKENS = 16
+SELF_CHECK_MAX_TOKENS = 256
 
 RouteSelector = Literal["primary", "backup", "all"]
 

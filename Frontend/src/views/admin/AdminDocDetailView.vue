@@ -15,6 +15,7 @@ import { useAuthStore } from '@/stores/auth'
 import type { KbDocument, ParseStatus, PublishStatus } from '@/types/domain'
 import { notifyApiError } from '@/utils/feedback'
 import { PARSE_LABELS, PARSE_TONES, PUBLISH_LABELS, PUBLISH_TONES } from '@/utils/labels'
+import { createUuid } from '@/utils/uuid'
 
 type DepartmentState = 'idle' | 'loading' | 'ready' | 'error'
 type ChipTone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info' | 'gold'
@@ -937,7 +938,7 @@ async function submitRollback(): Promise<void> {
   }
   const signature = JSON.stringify([current.id, target.versionNo, reason])
   if (pendingRollback?.signature !== signature) {
-    pendingRollback = { signature, key: crypto.randomUUID() }
+    pendingRollback = { signature, key: createUuid() }
   }
   const idempotencyKey = pendingRollback.key
   rollbackError.value = ''
@@ -1191,7 +1192,7 @@ async function publishDocument(): Promise<void> {
     await apiPost(`/admin/documents/${documentId.value}/publish`, { versionNo: current.versionNo }, {
       headers: {
         'If-Match': String(current.revision),
-        'Idempotency-Key': crypto.randomUUID(),
+        'Idempotency-Key': createUuid(),
       },
     })
     await documentResult.reload()
@@ -1236,7 +1237,7 @@ async function disableDocument(): Promise<void> {
     await apiPost(`/admin/documents/${documentId.value}/disable`, { reason }, {
       headers: {
         'If-Match': String(current.revision),
-        'Idempotency-Key': crypto.randomUUID(),
+        'Idempotency-Key': createUuid(),
       },
     })
     await documentResult.reload()
@@ -1273,7 +1274,7 @@ async function reprocessDocument(): Promise<void> {
     await apiPost(`/admin/documents/${documentId.value}/reprocess`, {}, {
       headers: {
         'If-Match': String(current.revision),
-        'Idempotency-Key': crypto.randomUUID(),
+        'Idempotency-Key': createUuid(),
       },
     })
     await documentResult.reload()

@@ -120,6 +120,22 @@ const chunkData = useApiData<Record<string, unknown> | null>(async () => {
 /** 判断当前片段返回是否为降级引用快照（API-030 snapshot=true）。 */
 const isChunkSnapshot = computed(() => chunkData.data.value?.snapshot === true)
 const chunkSnapshotVersion = computed(() => Number(chunkData.data.value?.versionNo ?? 0) || 0)
+const chunkContent = computed(() => {
+  const value = chunkData.data.value
+  if (!value) return ''
+  const content = value.content ?? value.text
+  return typeof content === 'string' ? content.trim() : ''
+})
+
+const docxUnavailable = computed(() => {
+  if (auth.isPreview) return false
+  const doc = currentDocument.value
+  if (!doc) return false
+  if (doc.previewAvailable === true) return false
+  if (doc.previewAvailable === false) return true
+  const fileType = (doc.fileType || '').toLowerCase()
+  return fileType === 'docx' || fileType === 'pptx'
+})
 
 const currentDocument = computed(() => documentData.data.value)
 /** 收藏回执与所属文档绑定，绝不把 A 或 B 的 favoriteId 挂到未匹配当前路由的旧详情上。 */
@@ -373,9 +389,12 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
             </header>
 
             <div v-if="chunkId" class="chunk-banner">
-              <AppIcon name="link" :size="16" />
-              <div>
-                <strong>来自回答引用的定位</strong>
+              <div class="chunk-banner__head">
+                <span class="chunk-banner__icon"><AppIcon name="link" :size="14" /></span>
+                <strong>回答引用片段</strong>
+                <span class="chunk-banner__meta">检索定位 · 片段 {{ chunkId }}</span>
+              </div>
+              <div class="chunk-banner__body">
                 <p v-if="auth.isPreview">已请求片段 <code>{{ chunkId }}</code> 的页码定位。当前为预览示例，正式片段高亮需接入片段接口。</p>
                 <template v-else>
                   <div v-if="chunkData.state.loading" class="chunk-banner__note">正在读取引用片段…</div>
@@ -386,11 +405,8 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
                         chunkSnapshotVersion > 0 ? `（第 ${chunkSnapshotVersion} 版）` : ''
                       }}，原文已清理、停用或已有新版本，仅供核对，不代表当前有效政策。
                     </p>
-                    <p>
-                      <code>{{ chunkId }}</code>：{{
-                        chunkData.data.value.content || chunkData.data.value.text || '片段正文未返回'
-                      }}
-                    </p>
+                    <p v-if="chunkContent">{{ chunkContent }}</p>
+                    <p v-else class="chunk-banner__note">片段正文未返回，可按页码核对原文。</p>
                   </template>
                 </template>
               </div>
@@ -427,6 +443,17 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
                 <p>当前仍可查看文档摘要和版本信息，真实模式将展示已发布的 PDF 预览。</p>
               </div>
             </template>
+            <div v-else-if="docxUnavailable" class="preview-fallback">
+              <span class="preview-fallback__icon"><AppIcon name="file" :size="18" /></span>
+              <div>
+                <h3>{{ chunkContent ? '已展示回答引用的原文片段' : '该文档暂不提供在线原样预览' }}</h3>
+                <p>
+                  当前文档为 {{ (currentDocument.fileType || 'docx').toUpperCase() }} 格式，系统已提取正文用于检索和回答引用。{{
+                    chunkContent ? '上方为本次引用定位到的原文片段。' : '可在智能咨询中提问该文档内容，查看引用片段。'
+                  }}
+                </p>
+              </div>
+            </div>
             <ApiState
               v-else
               :state="pdfData.state"
@@ -699,43 +726,95 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
 }
 
 .chunk-banner {
-  display: flex;
-  gap: 0.55rem;
-  margin: 0 2rem 0;
-  padding: 0.75rem 0.85rem;
-  border: 1px solid #e3d3b4;
-  border-left: 3px solid var(--gold);
-  border-radius: 0 8px 8px 0;
+  margin: 1.25rem 2rem 0;
+  padding: 0.85rem 1rem 0.95rem;
+  border: 1px solid #e2e8df;
+  border-radius: 12px;
   color: var(--ink-soft);
-  background: #fcf5e8;
-  font-size: 0.72rem;
-  transform: translateY(0.8rem);
+  background: #f7faf6;
+  font-size: 0.78rem;
 }
 
-.chunk-banner > :deep(svg) {
-  flex: none;
-  margin-top: 0.15rem;
-  color: var(--gold-deep);
+.chunk-banner__head {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: 0.35rem;
+  color: var(--forest);
+  font-size: 0.72rem;
+}
+
+.chunk-banner__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 50%;
+  background: #e7f1e9;
+}
+
+.chunk-banner__meta {
+  margin-left: auto;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
 }
 
 .chunk-banner strong {
-  display: block;
-  color: var(--gold-deep);
-  font-size: 0.72rem;
+  color: var(--forest);
+  font-size: 0.74rem;
 }
 
 .chunk-banner p {
-  margin: 0.2rem 0 0;
-  line-height: 1.7;
+  margin: 0.25rem 0 0;
+  line-height: 1.85;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .chunk-banner code {
-  padding: 0.05rem 0.25rem;
+  padding: 0.05rem 0.3rem;
   border-radius: 4px;
   color: var(--forest);
   background: rgb(255 255 255 / 70%);
   font-family: var(--font-mono);
   font-size: 0.66rem;
+}
+
+.preview-fallback {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  margin: 1.15rem 2rem 0.5rem;
+  padding: 1rem 1.05rem;
+  border: 1px solid #e2e8df;
+  border-radius: 12px;
+  background: #fbfdf9;
+}
+
+.preview-fallback__icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  color: var(--forest);
+  background: #e7f1e9;
+}
+
+.preview-fallback h3 {
+  margin: 0 0 0.25rem;
+  font-size: 0.92rem;
+}
+
+.preview-fallback p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.75;
 }
 
 .paper__pages {
@@ -880,6 +959,11 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
   }
 
   .chunk-banner {
+    margin-right: 1.05rem;
+    margin-left: 1.05rem;
+  }
+
+  .preview-fallback {
     margin-right: 1.05rem;
     margin-left: 1.05rem;
   }

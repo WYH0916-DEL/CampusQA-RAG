@@ -1,5 +1,6 @@
 import { apiDelete, apiGet, apiPost } from '@/api/http'
 import type { FavoriteItem } from '@/types/domain'
+import { createUuid } from '@/utils/uuid'
 
 export type FavoriteTargetType = 'message' | 'document'
 
@@ -100,12 +101,7 @@ export async function listFavorites(
 }
 
 export function createIdempotencyKey(): string {
-  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40
-  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+  return createUuid()
 }
 
 /** 新增收藏（首次 201、已收藏 200 原项），由调用方管理幂等键生命周期。 */

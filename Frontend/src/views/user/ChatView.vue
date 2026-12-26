@@ -21,6 +21,7 @@ import {
   type TurnPair,
 } from '@/api/chatRecovery'
 import { isAbortError, streamSse } from '@/api/sse'
+import { createUuid } from '@/utils/uuid'
 import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import ErrorNotice from '@/components/ErrorNotice.vue'
@@ -65,6 +66,11 @@ const generating = ref(false)
 const topics = ref<Topic[]>([])
 const hotQuestions = ref<HotQuestion[]>([])
 const recommendedQuestions = ref<HotQuestion[]>([])
+const hotVisible = computed(() => hotQuestions.value.slice(0, 3))
+const recommendedVisible = computed(() => {
+  const seen = new Set(hotVisible.value.map((item) => item.question.trim()))
+  return recommendedQuestions.value.filter((item) => !seen.has(item.question.trim())).slice(0, 3)
+})
 const focusedMessageId = ref<string | null>(null)
 const selectedCitation = ref<Citation | null>(null)
 const asideOpen = ref(false)
@@ -318,7 +324,7 @@ async function refreshTurnStatus(message: ChatMessage): Promise<void> {
 }
 
 function newRequestId(): string {
-  return crypto.randomUUID()
+  return createUuid()
 }
 
 function scrollToBottom(behavior: ScrollBehavior = 'smooth'): void {
@@ -932,6 +938,32 @@ function messageTime(value: string): string {
   return value ? value.slice(11, 16) || value : ''
 }
 
+const TOPIC_EXAMPLES: Record<string, string> = {
+  教务: '2024年三二分段专升本转段招生专业目录在哪里查看？',
+  学工: '东莞理工学院学生社区入住申请表在哪里下载？',
+  后勤: '东莞理工学院国有资产验收管理办法适用于哪些验收范围？',
+  图书: '图书馆有哪些可借阅的图书资源？',
+  就业: '毕业生就业协议书如何办理？',
+  其他: '请介绍校园服务相关办事流程。',
+}
+
+function normalizeTopic(raw: Record<string, unknown>, index: number): Topic {
+  const name = typeof raw.name === 'string' ? raw.name.trim() : ''
+  const rawExamples = Array.isArray(raw.examples)
+    ? raw.examples.filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    : []
+  const examples = rawExamples.length
+    ? rawExamples
+    : [TOPIC_EXAMPLES[name] ?? `请介绍${name || '校园服务'}相关的办事流程。`]
+  return {
+    id: String(raw.id ?? `topic-${index + 1}`),
+    name,
+    description: typeof raw.description === 'string' ? raw.description : '',
+    icon: typeof raw.icon === 'string' ? raw.icon : 'folder',
+    examples,
+  }
+}
+
 async function loadDiscovery(): Promise<void> {
   if (auth.isPreview) {
     topics.value = TOPICS
@@ -944,7 +976,8 @@ async function loadDiscovery(): Promise<void> {
     apiGet<unknown>('/questions/hot'),
     apiGet<unknown>('/questions/recommended'),
   ])
-  if (topicResult.status === 'fulfilled') topics.value = extractItems<Topic>(topicResult.value)
+  if (topicResult.status === 'fulfilled')
+    topics.value = extractItems<Record<string, unknown>>(topicResult.value).map(normalizeTopic)
   if (hotResult.status === 'fulfilled')
     hotQuestions.value = extractItems<HotQuestion>(hotResult.value)
   if (recommendedResult.status === 'fulfilled')
@@ -1039,11 +1072,11 @@ onBeforeUnmount(() => {
               </button>
             </div>
 
-            <div v-if="hotQuestions.length || recommendedQuestions.length" class="suggest-grid">
-              <div v-if="hotQuestions.length" class="suggest-column">
+            <div v-if="hotVisible.length || recommendedVisible.length" class="suggest-grid">
+              <div v-if="hotVisible.length" class="suggest-column">
                 <h2 class="suggest-title">常见问题</h2>
                 <button
-                  v-for="item in hotQuestions.slice(0, 3)"
+                  v-for="item in hotVisible"
                   :key="item.id"
                   type="button"
                   class="suggest-row"
@@ -1053,10 +1086,10 @@ onBeforeUnmount(() => {
                   <AppIcon name="arrow-up-right" :size="15" />
                 </button>
               </div>
-              <div v-if="recommendedQuestions.length" class="suggest-column">
+              <div v-if="recommendedVisible.length" class="suggest-column">
                 <h2 class="suggest-title">为你推荐</h2>
                 <button
-                  v-for="item in recommendedQuestions.slice(0, 3)"
+                  v-for="item in recommendedVisible"
                   :key="item.id"
                   type="button"
                   class="suggest-row"
@@ -2357,6 +2390,8 @@ onBeforeUnmount(() => {
   font-family: var(--font-display);
   font-size: 0.92rem;
   line-height: 1.9;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .evidence-facts {
