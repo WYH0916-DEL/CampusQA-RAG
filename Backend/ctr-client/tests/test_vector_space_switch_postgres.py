@@ -138,6 +138,8 @@ async def test_vector_space_cutover_mvcc_rollback_and_chunk_h7_pg(
 
     doc_ids: list[int] = []
     user_ids: list[int] = []
+    dept_ids: list[int] = []
+    topic_ids: list[int] = []
     baseline_audit_max = 0
     baseline_batch_max = 0
     initial_state: dict[str, Any] | None = None
@@ -172,8 +174,21 @@ async def test_vector_space_cutover_mvcc_rollback_and_chunk_h7_pg(
             )
         )
         user_ids.append(admin_id)
-        dept_id = int(await owner.fetchval("SELECT id FROM public.departments ORDER BY id LIMIT 1"))
-        topic_id = int(await owner.fetchval("SELECT id FROM public.topics ORDER BY id LIMIT 1"))
+        dict_suffix = uuid4().hex[:8]
+        dept_id = int(
+            await owner.fetchval(
+                "INSERT INTO public.departments (name, sort_order) VALUES ($1, 0) RETURNING id",
+                f"G3A切量自测部门{dict_suffix}",
+            )
+        )
+        dept_ids.append(dept_id)
+        topic_id = int(
+            await owner.fetchval(
+                "INSERT INTO public.topics (name, sort_order) VALUES ($1, 0) RETURNING id",
+                f"G3A切量自测主题{dict_suffix}",
+            )
+        )
+        topic_ids.append(topic_id)
 
         titles = ["松湖甲项奖学金实施细则", "松湖乙项学籍异动管理规定", "松湖丙项宿舍管理办法"]
         for i, title in enumerate(titles):
@@ -407,6 +422,14 @@ async def test_vector_space_cutover_mvcc_rollback_and_chunk_h7_pg(
                     row["id"],
                     row["emb"],
                     row["embedding_model"],
+                )
+            if topic_ids:
+                await owner.execute(
+                    "DELETE FROM public.topics WHERE id = ANY($1::bigint[])", topic_ids
+                )
+            if dept_ids:
+                await owner.execute(
+                    "DELETE FROM public.departments WHERE id = ANY($1::bigint[])", dept_ids
                 )
             if user_ids:
                 await owner.execute(
