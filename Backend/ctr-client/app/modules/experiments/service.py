@@ -6,8 +6,9 @@ import json
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from campusqa_shared.rag.embeddings import EMBEDDING_DIMENSION, LocalHashEmbedding
+from campusqa_shared.rag.embeddings import EMBEDDING_DIMENSION
 from campusqa_shared.rag.frame import classify_topic_name
+from campusqa_shared.rag.model_ports import configured_embedding_model_id
 
 from app.core.config import Settings
 from app.core.errors import AppError
@@ -85,7 +86,7 @@ class ExperimentService:
         self._repo = repository
         self._settings = settings
         self._cancel_notifier = cancel_notifier
-        self._embedder_model_id = embedder_model_id or LocalHashEmbedding().model_id
+        self._embedder_model_id = embedder_model_id or configured_embedding_model_id(self._settings)
 
     async def list_runs(
         self,

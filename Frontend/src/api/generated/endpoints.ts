@@ -144,7 +144,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "王祎豪",
     "status": "TODO",
-    "notes": "fetch POST SSE；仅连接失败/429/503有限重试；流中依据失效按5.6停止；重排无佐证故障记技术error（D-12）；分支 feat/chat-sse-ask 已挂载真实 SSE 实现（CSV 仍 TODO，待合并与复核签署）：两段短事务会话锁受理（先 404/查重/忙碌后模型准入预检再复查插两行）+ clientRequestId 部分唯一去重（同键同体 409 DUPLICATE_REQUEST 带 details.messageId、异体 409 IDEMPOTENCY_CONFLICT、新键 busy 409 SESSION_BUSY）；SSE 仅发已校验整句 token（方向/无据数字拦截与 rank 重编号），终态条件 UPDATE 与引用同事务提交 COMMIT 后再发 citation/done；取消/断流走 shield 清理置 cancelled 直接关流不发 done/error（D-15）；D-12 重排无独立佐证记技术 error UNAVAILABLE；A07 表未建前 to_regclass 回退默认七键，嵌入默认 local-hash-v1 如实入 trace（未接真实 BGE-M3/reranker）；实测：无库用户端 367 passed/44 skipped（新增纯单测 33 项），独立 PG16 容器迁移至 0006_feedbacks_quality 以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 411 passed/0 skipped（新增真实 PG 集成测试 16 项）"
+    "notes": "fetch POST SSE；仅连接失败/429/503有限重试；流中依据失效按5.6停止；重排无佐证故障记技术error（D-12）；分支 feat/chat-sse-ask 已挂载真实 SSE 实现（CSV 仍 TODO，待合并与复核签署）：两段短事务会话锁受理（先 404/查重/忙碌后模型准入预检再复查插两行）+ clientRequestId 部分唯一去重（同键同体 409 DUPLICATE_REQUEST 带 details.messageId、异体 409 IDEMPOTENCY_CONFLICT、新键 busy 409 SESSION_BUSY）；SSE 仅发已校验整句 token（方向/无据数字拦截与 rank 重编号），终态条件 UPDATE 与引用同事务提交 COMMIT 后再发 citation/done；取消/断流走 shield 清理置 cancelled 直接关流不发 done/error（D-15）；D-12 重排无独立佐证记技术 error UNAVAILABLE；A07 表未建前 to_regclass 回退默认七键，嵌入默认 local-hash-v1 如实入 trace（未接真实 BGE-M3/reranker）；实测：无库用户端 367 passed/44 skipped（新增纯单测 33 项），独立 PG16 容器迁移至 0006_feedbacks_quality 以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 411 passed/0 skipped（新增真实 PG 集成测试 16 项）；G3-A 真实检索主链切片 feat/g3a-real-rag-cutover 已挂载共享端口工厂与按 DB embedding_space_state.active_model_id 选编码器的查询协议（同事务 MVCC 复核指针、指针漂移按单路降级、HNSW ef_search 不足扩大重查、单路降级佐证过滤），重排原始 logit 与阈值通过布尔入 trace 并经 API-052 可选白名单输出，含迁移 0013 影子向量与切量批次；待独立全量测试、真实远端 ONNX 联调与复核签署，按基线 8.4 实现状态保持 TODO，设计见 docs/G3-A-真实检索主链切换与向量空间迁移详细设计.md"
   },
   {
     "id": "API-011",
@@ -495,7 +495,7 @@ export const API_ENDPOINTS = [
     "stage": "G2",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "受影响块向量在发布事务外重算齐备后才可发布；发布事务只复核完整性并原子切指针（见基线 B.3 发布事务）"
+    "notes": "受影响块向量在发布事务外重算齐备后才可发布；发布事务只复核完整性并原子切指针（见基线 B.3 发布事务）；本切片已将发布收敛为只复核向量完整性、非空正文与 DB 激活 embedding_model 一致并原子切指针（G3-A 切量切片，实测证据待独立测试模型回填）"
   },
   {
     "id": "API-038",
@@ -547,7 +547,7 @@ export const API_ENDPOINTS = [
     "stage": "G2",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "改动块在事务外重新向量化并核验一致后才可发布"
+    "notes": "改动块在事务外重新向量化并核验一致后才可发布；本切片已落实 CRUD 事务内零嵌入 HTTP、Worker 事务外按 md5 守卫回填且不递增块 revision（G3-A 切量切片，实测证据待独立测试模型回填）"
   },
   {
     "id": "API-042",
@@ -560,7 +560,7 @@ export const API_ENDPOINTS = [
     "stage": "G2",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "改动块在事务外重新向量化并核验一致后才可发布"
+    "notes": "改动块在事务外重新向量化并核验一致后才可发布；本切片已落实 CRUD 事务内零嵌入 HTTP、Worker 事务外按 md5 守卫回填且不递增块 revision（G3-A 切量切片，实测证据待独立测试模型回填）"
   },
   {
     "id": "API-043",
@@ -586,7 +586,7 @@ export const API_ENDPOINTS = [
     "stage": "G2",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "改动块在事务外重新向量化并核验一致后才可发布"
+    "notes": "改动块在事务外重新向量化并核验一致后才可发布；本切片已落实 CRUD 事务内零嵌入 HTTP、Worker 事务外按 md5 守卫回填且不递增块 revision（G3-A 切量切片，实测证据待独立测试模型回填）"
   },
   {
     "id": "API-045",
@@ -599,7 +599,7 @@ export const API_ENDPOINTS = [
     "stage": "G2",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "改动块在事务外重新向量化并核验一致后才可发布"
+    "notes": "改动块在事务外重新向量化并核验一致后才可发布；本切片已落实 CRUD 事务内零嵌入 HTTP、Worker 事务外按 md5 守卫回填且不递增块 revision（G3-A 切量切片，实测证据待独立测试模型回填）"
   },
   {
     "id": "API-046",

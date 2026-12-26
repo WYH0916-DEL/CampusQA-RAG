@@ -728,6 +728,12 @@ def _build_candidates_and_citations(
                     rrfRank=_safe_pos_int(entry.get("rrfRank")),
                     rerankScore=rerank_score,
                     rerankRank=_safe_pos_int(entry.get("rerankRank")),
+                    rerankLogit=_safe_float(entry.get("rerankLogit")),
+                    rerankPassed=(
+                        entry.get("rerankPassed")
+                        if isinstance(entry.get("rerankPassed"), bool)
+                        else None
+                    ),
                     kept=entry.get("kept") is True,
                     cited=bool(matched_ids),
                     citationIds=matched_ids,
@@ -889,6 +895,12 @@ def build_trace_response(
             rrfK=_RRF_K,
             fusionLimit=_FUSION_LIMIT,
             policyExcludedCount=_safe_nonneg_int(policy_filter.get("excludedCount")),
+            degraded=(
+                retrieval_raw.get("degraded") is True
+                or retrieval_raw.get("vectorDegraded") is True
+                or retrieval_raw.get("fulltextDegraded") is True
+            ),
+            vectorExpanded=retrieval_raw.get("vectorExpanded") is True,
         ),
         rerank=TraceRerankOut(
             rerankEnabled=rerank_enabled_raw if isinstance(rerank_enabled_raw, bool) else None,
@@ -901,6 +913,7 @@ def build_trace_response(
             topK=top_k,
             selectedCount=_safe_nonneg_int(rerank_raw.get("selectedCount")) if rerank_raw else None,
             reason=rerank_stage.reason,
+            rerankModelId=_safe_text(rerank_raw.get("rerankModelId"), 80) if rerank_raw else None,
         ),
         candidates=candidates,
         citations=citation_items,

@@ -64,3 +64,16 @@ def test_model_service_timeout_bounds(monkeypatch: pytest.MonkeyPatch, seconds: 
     monkeypatch.setenv("MODEL_SERVICE_TIMEOUT_SECONDS", seconds)
     with pytest.raises(ValidationError):
         _settings()
+
+
+def test_model_service_insecure_hosts_env_and_wildcard_reject(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MODEL_SERVICE_INSECURE_HOSTS", "129.204.148.252")
+    monkeypatch.setenv("EMBEDDING_BASE_URL", "http://129.204.148.252:8081")
+    s = _settings()
+    assert s.model_service_insecure_hosts == "129.204.148.252"
+    assert s.embedding_base_url == "http://129.204.148.252:8081"
+    monkeypatch.setenv("MODEL_SERVICE_INSECURE_HOSTS", "*")
+    with pytest.raises(ValidationError):
+        _settings()
