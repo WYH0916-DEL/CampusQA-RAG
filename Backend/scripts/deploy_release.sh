@@ -1,112 +1,73 @@
 #!/usr/bin/env bash
-# CampusQA-RAG 应用机原子发布脚本（在应用机以 root 执行，由 CI CD 通过受限 sudo 调用）。
-# 纪律：迁移失败不动软链接与运行中服务；切换后健康检查失败自动回滚到上一版本目录。
+# CampusQA-RAG 生产原子发布器（root 属主，管理员在服务器一次性安装维护；CI 只调用不覆盖）。
+# 调用方式：sudo -n /usr/local/sbin/campusqa-deploy /tmp/campusqa-release-<sha>-<run_id>.tar.gz <40位sha>
+# 边界：迁移必须先向后兼容（expand/contract 第一阶段），脚本绝不执行数据库 downgrade；
+# 健康检查或重启失败只回滚代码软链接与 DEPLOYED_SHA，回滚健康同样轮询验证。
 
 set -euo pipefail
 
-if [ "$(id -u)" -ne 0 ]; then
-  echo "ERROR: deploy_release.sh must run as root (via sudo)" >&2
-  exit 1
-fi
-if [ "$#" -ne 2 ]; then
-  echo "Usage: $0 <release.tar.gz> <commit_sha>" >&2
+readonly EXPECTED_SCRIPT="/usr/local/sbin/campusqa-deploy"
+readonly BASE="/var/www/campusqa"
+readonly RELEASES="$BASE/releases"
+readonly MIRROR="https://mirrors.aliyun.com/pypi/simple/"
+
+fail_early() {
+  echo "ERROR: $1" >&2
   exit 2
+}
+
+[ "$(id -u)" -eq 0 ] || fail_early "must run as root (via restricted sudo)"
+[ "$#" -eq 2 ] || fail_early "Usage: $0 <release.tar.gz> <commit_sha>"
+
+SELF_REAL="$(realpath "$0")"
+[ "$SELF_REAL" = "$EXPECTED_SCRIPT" ] || fail_early "must execute installed root script $EXPECTED_SCRIPT"
+[ "$(stat -c %u "$SELF_REAL")" = "0" ] || fail_early "root script must be owned by root"
+if find "$SELF_REAL" -perm /022 -print -quit | grep -q .; then
+  fail_early "root script must not be group/world writable"
 fi
 
-ARCHIVE="$1"
 SHA="$2"
-BASE="/var/www/campusqa"
-RELEASES="$BASE/releases"
-MIRROR="https://mirrors.aliyun.com/pypi/simple/"
+[[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || fail_early "invalid commit sha format"
 
-if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
-  echo "ERROR: invalid commit sha format" >&2
-  exit 2
+RAW_ARCHIVE="$1"
+[ ! -L "$RAW_ARCHIVE" ] || fail_early "archive must not be a symlink"
+REAL_ARCHIVE="$(realpath "$RAW_ARCHIVE")"
+[[ "$REAL_ARCHIVE" =~ ^/tmp/campusqa-release-[0-9a-f]{40}-[0-9]+\.tar\.gz$ ]] || fail_early "archive path not allowed"
+ARCHIVE_OWNER="$(stat -c %u "$REAL_ARCHIVE")"
+DEPLOY_UID="$(id -u deploy 2>/dev/null || echo -1)"
+if [ "$ARCHIVE_OWNER" != "0" ] && [ "$ARCHIVE_OWNER" != "$DEPLOY_UID" ]; then
+  fail_early "archive owner must be root or deploy"
 fi
-if [ ! -f "$ARCHIVE" ]; then
-  echo "ERROR: archive not found: $ARCHIVE" >&2
-  exit 2
-fi
-if [ ! -f /etc/campusqa/migrate.env ]; then
-  echo "ERROR: /etc/campusqa/migrate.env missing" >&2
-  exit 1
+
+SUM_FILE="${REAL_ARCHIVE}.sha256"
+[ -f "$SUM_FILE" ] && [ ! -L "$SUM_FILE" ] || fail_early "sha256 sidecar missing or symlink"
+(cd /tmp && sha256sum -c --strict "$(basename "$SUM_FILE")") || fail_early "archive sha256 mismatch"
+
+for required_env in /etc/campusqa/migrate.env /etc/campusqa/ctr.env /etc/campusqa/user.env; do
+  [ -f "$required_env" ] || fail_early "$required_env missing"
+done
+if find /etc/campusqa/migrate.env -perm /022 -print -quit | grep -q .; then
+  fail_early "migrate.env must not be group/world writable"
 fi
 
 mkdir -p "$RELEASES" /run/lock
 exec 9>/run/lock/campusqa-deploy.lock
-flock 9
+flock -w 60 9 || fail_early "deploy lock timeout"
 
-STAGE="$RELEASES/.staging.${SHA}.$$"
-BACKUP_DIR="$RELEASES/.replaced.${SHA}.$$"
 RELEASE_DIR="$RELEASES/$SHA"
-PREV_BACKEND="$(readlink /var/www/campusqa/Backend || true)"
-PREV_DIST="$(readlink /var/www/campusqa/Frontend/dist || true)"
-PREV_SHA="$(cat "$BASE/DEPLOYED_SHA" 2>/dev/null || echo unknown)"
-
-cleanup_stage() {
-  local rc=$?
-  if [ "$rc" -ne 0 ] && [ -d "$STAGE" ] && [[ "$STAGE" == "$RELEASES/.staging."* ]]; then
-    rm -rf -- "$STAGE"
-  fi
-  if [ -f "/tmp/campusqa-release-$SHA.tar.gz" ]; then
-    rm -f -- "/tmp/campusqa-release-$SHA.tar.gz"
-  fi
-  exit "$rc"
-}
-trap cleanup_stage EXIT
-
-if [ -e "$RELEASE_DIR" ]; then
-  mv -- "$RELEASE_DIR" "$BACKUP_DIR"
-fi
-mkdir -p "$STAGE"
-tar -xzf "$ARCHIVE" -C "$STAGE"
-if [ ! -d "$STAGE/Backend/ctr-client" ] || [ ! -f "$STAGE/Frontend/dist/index.html" ]; then
-  echo "ERROR: release archive missing Backend or Frontend/dist layout" >&2
-  exit 1
+PREV_BACKEND_LINK="$(readlink "$BASE/Backend" 2>/dev/null || true)"
+PREV_DIST_LINK="$(readlink "$BASE/Frontend/dist" 2>/dev/null || true)"
+[ -n "$PREV_BACKEND_LINK" ] && [ -n "$PREV_DIST_LINK" ] || fail_early "current symlinks missing"
+PREV_RELEASE_DIR="$(readlink -f "$BASE/Backend")"
+PREV_RELEASE_DIR="${PREV_RELEASE_DIR%/Backend}"
+[ -d "$PREV_RELEASE_DIR" ] || fail_early "previous release dir missing"
+PREV_SHA="$(cat "$BASE/DEPLOYED_SHA" 2>/dev/null || true)"
+if [[ ! "$PREV_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+  PREV_SHA="$(basename "$PREV_RELEASE_DIR")"
 fi
 
-export UV_PYTHON_INSTALL_DIR=/opt/uv-python
-export PATH="/usr/local/bin:$PATH"
-export UV_HTTP_TIMEOUT=60
-
-for svc in ctr-client user-client; do
-  SVC_DIR="$STAGE/Backend/$svc"
-  uv venv "$SVC_DIR/.venv" --python 3.13 --clear
-  if [ "$svc" = "ctr-client" ]; then
-    uv pip install --python "$SVC_DIR/.venv/bin/python" --index-url "$MIRROR" \
-      "$SVC_DIR" "$STAGE/Backend/shared" "$STAGE/Backend/platform" alembic uvicorn
-  else
-    uv pip install --python "$SVC_DIR/.venv/bin/python" --index-url "$MIRROR" \
-      "$SVC_DIR" "$STAGE/Backend/shared" "$STAGE/Backend/platform" uvicorn
-  fi
-done
-
-mkdir -p /var/www/campusqa/shared-storage "$STAGE/Backend/ctr-client/storage"
-# 首次从非持久目录迁移上传文件到持久目录（只补不存在的文件）
-if [ -d "$PREV_BACKEND/ctr-client/storage" ]; then
-  cp -rn "$PREV_BACKEND/ctr-client/storage/." /var/www/campusqa/shared-storage/ 2>/dev/null || true
-fi
-if ! grep -q '^FILE_ROOT=/var/www/campusqa/shared-storage$' /etc/campusqa/ctr.env; then
-  sed -i '/^FILE_ROOT=/d' /etc/campusqa/ctr.env
-  echo 'FILE_ROOT=/var/www/campusqa/shared-storage' >> /etc/campusqa/ctr.env
-fi
-
-# 数据库升级在切换软链接前完成；失败立即退出且不触碰运行中的旧服务。
-set -a
-source /etc/campusqa/migrate.env
-set +a
-MIG_LOG="/tmp/campusqa-migrate-${SHA}.$$.log"
-if ! (cd "$STAGE/Backend" && "$STAGE/Backend/ctr-client/.venv/bin/alembic" -c "$STAGE/Backend/alembic.ini" upgrade head) >"$MIG_LOG" 2>&1; then
-  echo "ERROR: alembic upgrade head failed; keeping previous release running" >&2
-  tail -20 "$MIG_LOG" >&2 || true
-  rm -f "$MIG_LOG"
-  exit 1
-fi
-rm -f "$MIG_LOG"
-
-chown -R campusqa:campusqa "$STAGE" /var/www/campusqa/shared-storage
-mv -- "$STAGE" "$RELEASE_DIR"
-trap - EXIT
+CREATED_RELEASE=0
+SWITCHED=0
 
 atomic_link() {
   local target="$1" link="$2" tmp="$2.lnk.$$"
@@ -114,66 +75,204 @@ atomic_link() {
   mv -Tf "$tmp" "$link"
 }
 
-switch_to() {
-  atomic_link "$1/Backend" "$BASE/Backend"
-  atomic_link "$1/Frontend/dist" "$BASE/Frontend/dist"
+write_deployed_sha() {
+  local value="$1"
+  printf '%s\n' "$value" > "$BASE/DEPLOYED_SHA.tmp.$$"
+  mv -f "$BASE/DEPLOYED_SHA.tmp.$$" "$BASE/DEPLOYED_SHA"
+  chmod 0644 "$BASE/DEPLOYED_SHA"
+}
+
+poll_health() {
+  local ok=0
+  for _ in $(seq 1 45); do
+    if curl -fsS -m 3 http://127.0.0.1:8101/livez >/dev/null 2>&1 \
+       && curl -fsS -m 3 http://127.0.0.1:8102/livez >/dev/null 2>&1 \
+       && curl -fsS -m 3 http://127.0.0.1/api/v1/health >/dev/null 2>&1 \
+       && curl -fsS -m 3 http://127.0.0.1/ >/dev/null 2>&1; then
+      ok=1
+      break
+    fi
+    sleep 1
+  done
+  [ "$ok" -eq 1 ]
 }
 
 rollback_and_exit() {
-  echo "ERROR: health check failed after switch; rolling back to $PREV_BACKEND" >&2
-  if [ -n "$PREV_BACKEND" ] && [ -n "$PREV_DIST" ]; then
-    atomic_link "$PREV_BACKEND" "$BASE/Backend"
-    atomic_link "$PREV_DIST" "$BASE/Frontend/dist"
-    systemctl restart campusqa-user.service campusqa-ctr.service
-    sleep 4
+  local reason="$1"
+  set +e
+  echo "ERROR: rolling back to previous release $PREV_SHA ($reason)" >&2
+  atomic_link "$PREV_BACKEND_LINK" "$BASE/Backend"
+  atomic_link "$PREV_DIST_LINK" "$BASE/Frontend/dist"
+  write_deployed_sha "$PREV_SHA"
+  systemctl restart campusqa-user.service campusqa-ctr.service
+  local restart_rc=$?
+  systemctl reload nginx
+  local health_ok=1
+  if [ "$restart_rc" -eq 0 ] && poll_health; then
+    health_ok=1
+  else
+    health_ok=0
   fi
-  if [ -d "$BACKUP_DIR" ]; then
-    rm -rf -- "$BACKUP_DIR"
+  SWITCHED=0
+  if [ "$CREATED_RELEASE" -eq 1 ] && [ "$(readlink -f "$BASE/Backend")" != "$RELEASE_DIR/Backend" ]; then
+    case "$RELEASE_DIR" in "$RELEASES"/*) rm -rf -- "$RELEASE_DIR" ;; esac
+  fi
+  if [ "$health_ok" -eq 1 ]; then
+    echo "ROLLBACK_RESULT=OK reason=$reason restored_sha=$PREV_SHA" >&2
+  else
+    echo "ROLLBACK_RESULT=FAILED reason=$reason restored_sha=$PREV_SHA (manual intervention required)" >&2
   fi
   exit 1
 }
 
-switch_to "$RELEASE_DIR"
-echo "$SHA" > "$BASE/DEPLOYED_SHA"
-chmod 644 "$BASE/DEPLOYED_SHA"
-systemctl restart campusqa-user.service campusqa-ctr.service
-systemctl reload nginx || true
-
-ok=0
-for _ in $(seq 1 30); do
-  if curl -fsS -m 3 http://127.0.0.1:8101/livez >/dev/null \
-     && curl -fsS -m 3 http://127.0.0.1:8102/livez >/dev/null \
-     && curl -fsS -m 3 http://127.0.0.1/api/v1/health >/dev/null \
-     && curl -fsS -m 3 http://127.0.0.1/ >/dev/null; then
-    ok=1
-    break
+cleanup_on_exit() {
+  local rc=$?
+  if [ "$rc" -ne 0 ] && [ "$CREATED_RELEASE" -eq 1 ] && [ "$SWITCHED" -eq 0 ]; then
+    if [ -d "$RELEASE_DIR" ] && [ "$(readlink -f "$BASE/Backend")" != "$RELEASE_DIR/Backend" ]; then
+      case "$RELEASE_DIR" in "$RELEASES"/*) rm -rf -- "$RELEASE_DIR" ;; esac
+    fi
   fi
-  sleep 1
-done
+  if [ -n "${REAL_ARCHIVE:-}" ] && [[ "$REAL_ARCHIVE" =~ ^/tmp/campusqa-release-[0-9a-f]{40}-[0-9]+\.tar\.gz$ ]]; then
+    rm -f -- "$REAL_ARCHIVE" "$REAL_ARCHIVE.sha256"
+  fi
+}
+trap cleanup_on_exit EXIT
 
-if [ "$ok" -ne 1 ]; then
-  rollback_and_exit
+# 不可变同 SHA 幂等重试：绝不 mv 正在运行或已存在的发布目录；直接复用并在健康失败时回滚软链。
+if [ -e "$RELEASE_DIR" ]; then
+  [ -d "$RELEASE_DIR/Backend" ] && [ -f "$RELEASE_DIR/Frontend/dist/index.html" ] \
+    || fail_early "existing release dir is corrupt: $RELEASE_DIR"
+  echo "REUSE_IMMUTABLE_RELEASE sha=$SHA"
+else
+  CREATED_RELEASE=1
+  mkdir -p "$RELEASE_DIR"
+  # tar 成员安全校验：拒绝绝对路径、.. 路径分量、软链与硬链接（防解包越界）
+  python3 - "$REAL_ARCHIVE" <<'PY'
+import sys, tarfile
+
+with tarfile.open(sys.argv[1], "r:gz") as tf:
+    for m in tf.getmembers():
+        name = m.name.replace("\\", "/")
+        parts = [p for p in name.split("/") if p]
+        if name.startswith("/") or ".." in parts or m.issym() or m.islnk():
+            raise SystemExit(f"unsafe tar member: {name}")
+PY
+  tar -xzf "$REAL_ARCHIVE" -C "$RELEASE_DIR" --no-same-owner
+  [ -d "$RELEASE_DIR/Backend/ctr-client" ] && [ -f "$RELEASE_DIR/Frontend/dist/index.html" ] \
+    || fail_early "archive layout invalid"
+
+  export UV_PYTHON_INSTALL_DIR=/opt/uv-python
+  export PATH="/usr/local/bin:$PATH"
+  export UV_HTTP_TIMEOUT=120
+  for svc in ctr-client user-client; do
+    SVC_DIR="$RELEASE_DIR/Backend/$svc"
+    uv venv "$SVC_DIR/.venv" --python 3.13 --clear >/dev/null
+    if [ "$svc" = "ctr-client" ]; then
+      uv pip install --python "$SVC_DIR/.venv/bin/python" --index-url "$MIRROR" \
+        "$SVC_DIR" "$RELEASE_DIR/Backend/shared" "$RELEASE_DIR/Backend/platform" alembic uvicorn >/dev/null
+    else
+      uv pip install --python "$SVC_DIR/.venv/bin/python" --index-url "$MIRROR" \
+        "$SVC_DIR" "$RELEASE_DIR/Backend/shared" "$RELEASE_DIR/Backend/platform" uvicorn >/dev/null
+    fi
+    # 在最终目录直接构建且原地验证控制台脚本 shebang，杜绝移动 venv 造成 ENOENT。
+    "$SVC_DIR/.venv/bin/uvicorn" --version >/dev/null
+  done
+
+  mkdir -p /var/www/campusqa/shared-storage
+  if [ -d "$PREV_RELEASE_DIR/ctr-client/storage" ]; then
+    cp -rn "$PREV_RELEASE_DIR/ctr-client/storage/." /var/www/campusqa/shared-storage/ 2>/dev/null || true
+  fi
+  if [ -f /etc/campusqa/ctr.env ]; then
+    sed -i '/^FILE_ROOT=/d' /etc/campusqa/ctr.env
+    printf 'FILE_ROOT=/var/www/campusqa/shared-storage\n' >> /etc/campusqa/ctr.env
+  fi
+
+  # 可选管理员预迁移备份钩子：仅允许 root 属主且非组/他人可写的 /etc/campusqa/deploy-policy.env 提供。
+  if [ -f /etc/campusqa/deploy-policy.env ] && [ "$(stat -c %u /etc/campusqa/deploy-policy.env)" = "0" ] \
+     && ! find /etc/campusqa/deploy-policy.env -perm /022 -print -quit | grep -q .; then
+    set -a
+    # shellcheck disable=SC1091
+    . /etc/campusqa/deploy-policy.env
+    set +a
+    if [ -n "${PRE_MIGRATION_BACKUP_CMD:-}" ]; then
+      echo "RUNNING_ADMIN_PRE_MIGRATION_BACKUP"
+      bash -c "$PRE_MIGRATION_BACKUP_CMD" || fail_early "admin pre-migration backup failed"
+    fi
+  fi
+
+  # 迁移失败绝不触碰软链接与运行中服务；绝不执行 downgrade。
+  export MIGRATE_ENV_FILE=/etc/campusqa/migrate.env
+  export REL_BACKEND="$RELEASE_DIR/Backend"
+  if ! "$RELEASE_DIR/Backend/ctr-client/.venv/bin/python" - <<'PY'
+import os, subprocess, sys
+from dotenv import dotenv_values
+
+env = {k: v for k, v in dotenv_values(os.environ["MIGRATE_ENV_FILE"]).items() if v is not None}
+merged = {**os.environ, **env}
+backend = os.environ["REL_BACKEND"]
+p = subprocess.run(
+    [sys.executable, "-m", "alembic", "-c", f"{backend}/alembic.ini", "upgrade", "head"],
+    cwd=backend, env=merged, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+)
+if p.returncode != 0:
+    print(p.stdout[-3000:], file=sys.stderr)
+sys.exit(p.returncode)
+PY
+  then
+    fail_early "alembic upgrade head failed; previous release still running"
+  fi
+
+  # 切换前用真实环境文件预检两端 Settings（提前暴露 URL 白名单/配置错误，不进切换）。
+  for pair in "ctr-client:ctr.env" "user-client:user.env"; do
+    svc="${pair%%:*}"; ef="${pair##*:}"
+    export SVC_DIR="$RELEASE_DIR/Backend/$svc" ENV_FILE_PATH="/etc/campusqa/$ef"
+    "$RELEASE_DIR/Backend/$svc/.venv/bin/python" - <<'PY'
+import os
+from dotenv import dotenv_values
+from app.core.config import Settings
+vals = {k: v for k, v in dotenv_values(os.environ["ENV_FILE_PATH"]).items() if v is not None}
+for k, v in vals.items():
+    os.environ[k] = v
+Settings(_env_file=None)
+PY
+  done
+
+  chown -R campusqa:campusqa "$RELEASE_DIR"
 fi
 
-if [ -d "$BACKUP_DIR" ]; then
-  rm -rf -- "$BACKUP_DIR"
-fi
-if [ -f "/tmp/campusqa-release-$SHA.tar.gz" ]; then
-  rm -f -- "/tmp/campusqa-release-$SHA.tar.gz"
-fi
+switch_to_and_restart() {
+  atomic_link "$RELEASE_DIR/Backend" "$BASE/Backend"
+  atomic_link "$RELEASE_DIR/Frontend/dist" "$BASE/Frontend/dist"
+  write_deployed_sha "$SHA"
+  SWITCHED=1
+  if ! systemctl restart campusqa-user.service campusqa-ctr.service; then
+    rollback_and_exit "systemd_restart_failed"
+  fi
+  systemctl reload nginx || true
+  if ! poll_health; then
+    rollback_and_exit "health_check_failed"
+  fi
+}
 
-# 仅清理旧的纯 SHA 发布目录，保留最近 3 个与当前运行目录；绝不跟随软链接删除目标。
-CURRENT_REL="$(dirname "$(readlink -f "$BASE/Backend")")"
-mapfile -t OLD_DIRS < <(ls -1dt "$RELEASES"/[0-9a-f]* 2>/dev/null | grep -E '/[0-9a-f]{40}$' || true)
+switch_to_and_restart
+
+# 清理旧发布目录：仅纯 40 位十六进制非软链目录，保留最近 3 个且绝不删当前运行目录。
+CURRENT_REL="$(readlink -f "$BASE/Backend")"
+mapfile -t OLD_DIRS < <(ls -1dt "$RELEASES"/* 2>/dev/null | grep -E '/[0-9a-f]{40}$' || true)
 count=0
 for d in "${OLD_DIRS[@]}"; do
+  base_name="$(basename "$d")"
+  [[ "$base_name" =~ ^[0-9a-f]{40}$ ]] || continue
+  [ ! -L "$d" ] || continue
+  case "$d" in "$RELEASES"/*) ;; *) continue ;; esac
   count=$((count + 1))
-  if [ "$count" -le 3 ] || [ "$d" = "$CURRENT_REL" ] || [ -L "$d" ]; then
+  if [ "$count" -le 3 ] || [ "$d" = "$CURRENT_REL" ]; then
     continue
   fi
-  case "$d" in
-    "$RELEASES"/[0-9a-f]*) rm -rf -- "$d" ;;
-  esac
+  rm -rf -- "$d"
 done
 
+trap - EXIT
+cleanup_on_exit
 echo "DEPLOY_OK sha=$SHA previous=$PREV_SHA release=$RELEASE_DIR"
+exit 0
