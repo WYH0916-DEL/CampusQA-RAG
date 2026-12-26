@@ -1,0 +1,7 @@
+.env
+.env.*
+!.env.example
+*.tar.gz
+*.zip
+backup*/
+__pycache__/

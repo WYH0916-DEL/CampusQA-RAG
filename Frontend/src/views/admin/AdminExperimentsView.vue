@@ -49,6 +49,7 @@ import { useApiData } from '@/composables/useApiData'
 import { PREVIEW_EXPERIMENTS } from '@/data/adminFixtures'
 import { useAuthStore } from '@/stores/auth'
 import { notifyApiError } from '@/utils/feedback'
+import { createUuid } from '@/utils/uuid'
 
 const DETAIL_POLL_INTERVAL_MS = 2000
 const DETAIL_MAX_POLL_MS = 10 * 60 * 1000
@@ -88,8 +89,8 @@ const pageNotice = ref('')
 const modalOpen = ref(false)
 const saving = ref(false)
 const createForm = reactive({ question: '', asOf: todayString(), snapshotId: '', groups: [] as string[] })
-const createAttempt = reactive({ key: crypto.randomUUID(), fingerprint: '' })
-const rerunAttempt = reactive({ key: crypto.randomUUID(), fingerprint: '' })
+const createAttempt = reactive({ key: createUuid(), fingerprint: '' })
+const rerunAttempt = reactive({ key: createUuid(), fingerprint: '' })
 const createErrors = ref<Record<string, string>>({})
 const createWarning = ref('')
 const lastSnapshotHint = ref<string | null>(null)
@@ -336,7 +337,7 @@ function openCreate(): void {
   createForm.asOf = todayString()
   createForm.snapshotId = latestSnapshot.value?.snapshotId ?? ''
   createForm.groups = []
-  createAttempt.key = crypto.randomUUID()
+  createAttempt.key = createUuid()
   createAttempt.fingerprint = ''
   createErrors.value = {}
   createWarning.value = ''
@@ -384,7 +385,7 @@ async function createExperiment(): Promise<void> {
   const fingerprint = JSON.stringify(payload)
   if (fingerprint !== createAttempt.fingerprint) {
     createAttempt.fingerprint = fingerprint
-    createAttempt.key = crypto.randomUUID()
+    createAttempt.key = createUuid()
   }
   createErrors.value = {}
   createWarning.value = ''
@@ -791,7 +792,7 @@ async function rerunSingleItem(item: ExperimentItem): Promise<void> {
   const fingerprint = JSON.stringify(body)
   if (fingerprint !== rerunAttempt.fingerprint) {
     rerunAttempt.fingerprint = fingerprint
-    rerunAttempt.key = crypto.randomUUID()
+    rerunAttempt.key = createUuid()
   }
   busyId.value = item.itemId
   try {

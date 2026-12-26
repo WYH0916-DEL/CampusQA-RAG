@@ -67,7 +67,10 @@ function detailPayload(id = '401', title = '本科生学籍管理办法') {
   }
 }
 
-async function mountReader(initialPath: string, options: { previewStatus?: number } = {}) {
+async function mountReader(
+  initialPath: string,
+  options: { previewStatus?: number; detail?: Record<string, unknown> } = {},
+) {
   setActiveToken('reader-jwt')
   const previewCalls: Array<{ url: string; headers: Headers }> = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -88,7 +91,8 @@ async function mountReader(initialPath: string, options: { previewStatus?: numbe
     if (url.startsWith('/api/v1/favorites')) {
       return Response.json({ items: [], page: 1, pageSize: 100, total: 0 })
     }
-    if (url.endsWith('/api/v1/kb/documents/401')) return Response.json(detailPayload())
+    if (url.endsWith('/api/v1/kb/documents/401'))
+      return Response.json({ ...detailPayload(), ...options.detail })
     if (url.endsWith('/api/v1/kb/documents/402')) return Response.json(detailPayload('402', '研究生奖助办法'))
     return Response.json({}, { status: 404 })
   })
@@ -171,6 +175,34 @@ test('API-029 预览不可用时保留详情与目录，展示可读错误且不
     expect(wrapper.text()).toContain('预览不可用')
     expect(wrapper.text()).toContain('PREVIEW_UNAVAILABLE')
     expect(wrapper.text()).not.toContain('undefined')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('带转换 PDF 的 DOCX 详情不误判为不可预览', async () => {
+  const { wrapper, previewCalls } = await mountReader('/kb/401', {
+    detail: { fileType: 'docx', previewAvailable: true },
+  })
+  try {
+    expect(previewCalls).toHaveLength(1)
+    expect(wrapper.find('.pdf-preview-stub').exists()).toBe(true)
+    expect(wrapper.find('.preview-fallback').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('无转换 PDF 的 DOCX 展示原文兜底说明', async () => {
+  const { wrapper, previewCalls } = await mountReader('/kb/401', {
+    previewStatus: 409,
+    detail: { fileType: 'docx', previewAvailable: false },
+  })
+  try {
+    expect(previewCalls).toHaveLength(1)
+    expect(wrapper.find('.preview-fallback').exists()).toBe(true)
+    expect(wrapper.text()).toContain('DOCX')
+    expect(wrapper.find('.pdf-preview-stub').exists()).toBe(false)
   } finally {
     wrapper.unmount()
   }

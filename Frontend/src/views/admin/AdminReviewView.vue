@@ -25,6 +25,7 @@ import {
 import { TOPICS, topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
 import { notifyApiError } from '@/utils/feedback'
+import { createUuid } from '@/utils/uuid'
 
 type MarkReason = 'inaccurate' | 'incomplete' | 'off_topic' | 'bad_citation'
 type ChipTone = 'ok' | 'warn' | 'danger' | 'info' | 'neutral'
@@ -523,7 +524,7 @@ async function submitMark(): Promise<void> {
   }
   const signature = JSON.stringify([record.id, payload.reason, payload.note ?? null])
   if (markAttempt?.signature !== signature) {
-    markAttempt = { signature, key: crypto.randomUUID() }
+    markAttempt = { signature, key: createUuid() }
   }
   const idempotencyKey = markAttempt.key
   marking.value = true

@@ -12,6 +12,7 @@ import { useApiData } from '@/composables/useApiData'
 import { PREVIEW_MODEL_ROUTES } from '@/data/adminFixtures'
 import { useAuthStore } from '@/stores/auth'
 import { notifyApiError } from '@/utils/feedback'
+import { createUuid } from '@/utils/uuid'
 
 type RouteHealthStatus = 'unknown' | 'healthy' | 'unhealthy'
 
@@ -238,7 +239,7 @@ async function save(): Promise<void> {
       })
     } else {
       const signature = JSON.stringify(payload)
-      if (createAttempt?.signature !== signature) createAttempt = { signature, key: crypto.randomUUID() }
+      if (createAttempt?.signature !== signature) createAttempt = { signature, key: createUuid() }
       await apiPost('/admin/model-routes', payload, {
         headers: { 'Idempotency-Key': createAttempt.key },
       })
@@ -285,7 +286,7 @@ async function testRoute(item: RouteRow): Promise<void> {
       ElMessage.success(item.enabled ? '本地预览：连通性测试通过' : '本地预览：停用路由不发起探测')
       return
     }
-    const key = probeKeys.get(item.id) ?? crypto.randomUUID()
+    const key = probeKeys.get(item.id) ?? createUuid()
     probeKeys.set(item.id, key)
     const probe = await apiPost<{ healthy: boolean; latencyMs: number; checkedAt: string; errorCode?: string | null }>(
       `/admin/model-routes/${encodeURIComponent(item.id)}/test`,

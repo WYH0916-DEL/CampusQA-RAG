@@ -254,7 +254,14 @@ async def test_first_stage_frame_precedes_slow_retrieval(monkeypatch) -> None:
 def test_sentence_buffer_newline_and_forced_comma_split() -> None:
     buf = SentenceBuffer(max_unpunctuated=60)
     out = buf.feed("第一行\n" + "第" * 40 + "，" + "长" * 80)
-    assert out[0] == "第一行" and out[1] == "第" * 40 + "，"
+    assert out[0] == "第一行" and out[1] == "\n" + "第" * 40 + "，"
+
+
+def test_sentence_buffer_preserves_line_breaks_and_drops_label_only_units() -> None:
+    buf = SentenceBuffer()
+    out = buf.feed("第一句。[1]\n- 第二句。[1]\n[1]")
+    out.extend(buf.flush())
+    assert out == ["第一句。[1]", "\n- 第二句。[1]"]
 
 
 def test_relabel_sentence_compacts_and_orders_ranks() -> None:

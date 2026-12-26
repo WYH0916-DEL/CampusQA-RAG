@@ -12,6 +12,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
 
@@ -38,6 +39,7 @@ _SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _VERSION_SUFFIX = re.compile(r"/v\d+(?:\.\d+)?(?:beta)?$", re.IGNORECASE)
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _MAX_RETRY_AFTER_SECONDS = 5.0
+_OPENCODE_GO_SESSION_ID = f"ses_{uuid4().hex[:24]}"
 
 # 建连/连接池阶段失败：请求确定未到达模型服务，可安全有限重试。
 _RETRYABLE_TRANSPORT = (httpx.ConnectTimeout, httpx.ConnectError, httpx.PoolTimeout)
@@ -197,6 +199,12 @@ class OpenAICompatibleChatClient:
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
         }
+        endpoint = urlsplit(url)
+        if (endpoint.hostname or "").lower() == "opencode.ai" and endpoint.path.startswith(
+            "/inference/go/"
+        ):
+            headers["User-Agent"] = "CampusQA-RAG/1.0"
+            headers["x-opencode-session"] = _OPENCODE_GO_SESSION_ID
         if request_id and _SAFE_REQUEST_ID.fullmatch(request_id):
             headers["X-Request-Id"] = request_id
         return url, headers

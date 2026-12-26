@@ -321,6 +321,29 @@ def test_full_preview_returns_pdf_stream_headers_without_leaking_path(tmp_path: 
         client.close()
 
 
+def test_preview_base64_transport_for_browser_fetch(tmp_path: Path) -> None:
+    root = tmp_path / "storage"
+    _write(root, "originals/401-v2.pdf", PDF_DATA)
+    client, repo = _client(root, _row())
+    response = client.get(
+        "/api/v1/kb/documents/401/preview",
+        headers={**_headers(), "X-CampusQA-Preview-Encoding": "base64"},
+    )
+    try:
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"].startswith("application/json")
+        assert "content-disposition" not in response.headers
+        payload = response.json()
+        assert payload["size"] == len(PDF_DATA)
+        import base64
+
+        assert base64.b64decode(payload["base64"]) == PDF_DATA
+        assert str(root) not in response.text
+        assert repo.detail_calls == 1
+    finally:
+        client.close()
+
+
 @pytest.mark.parametrize(
     ("row_overrides", "stored_relative", "ignored_relative"),
     [
