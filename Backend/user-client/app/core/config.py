@@ -50,6 +50,10 @@ class Settings(ModelRouteKeySettings):
     llm_self_check_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
     embedding_model: str = "BAAI/bge-m3"
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
+    embedding_base_url: str = ""
+    reranker_base_url: str = ""
+    model_service_api_key: SecretStr = SecretStr("")
+    model_service_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
 
     # 固定算法初值，不是 A07 的七项可编辑配置键。
     rag_vector_candidate_limit: int = 50

@@ -68,25 +68,48 @@ class BgeM3Embedding:
         model_id: str = "BAAI/bge-m3",
         base_url: str | None = None,
         client: httpx.AsyncClient | None = None,
+        api_key: str | None = None,
+        timeout_seconds: float = 20.0,
     ) -> None:
         self.model_id = model_id
         self._base_url = (base_url or "").strip().rstrip("/")
         self._client = client
+        self._api_key = (api_key or "").strip()
+        self._timeout = float(timeout_seconds)
 
     async def embed_query(self, text: str) -> list[float]:
+        vectors = await self.embed_texts([text])
+        return vectors[0]
+
+    async def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        """批量请求 TEI `/embed` 并逐条校验 1024 维有限浮点向量。"""
+        if not texts:
+            return []
         if not self._base_url:
             raise EmbeddingUnavailableError("未配置 BGE-M3 推理服务地址")
+        extra: dict[str, object] = {}
+        if self._api_key:
+            extra["headers"] = {"Authorization": f"Bearer {self._api_key}"}
         owns_client = self._client is None
-        client = self._client or httpx.AsyncClient(timeout=10.0, follow_redirects=False)
+        client = self._client or httpx.AsyncClient(timeout=self._timeout, follow_redirects=False)
         try:
-            response = await client.post(f"{self._base_url}/embed", json={"inputs": [text]})
+            response = await client.post(
+                f"{self._base_url}/embed", json={"inputs": list(texts)}, **extra
+            )
             response.raise_for_status()
             data = response.json()
-            vector = data[0] if isinstance(data, list) and data else None
-            if not isinstance(vector, list) or len(vector) != EMBEDDING_DIMENSION:
-                raise EmbeddingUnavailableError("BGE-M3 推理返回向量维度异常")
-            return [float(v) for v in vector]
-        except (httpx.HTTPError, ValueError) as exc:
+            if not isinstance(data, list) or len(data) != len(texts):
+                raise EmbeddingUnavailableError("BGE-M3 推理返回向量数量与请求不一致")
+            out: list[list[float]] = []
+            for row in data:
+                if not isinstance(row, list) or len(row) != EMBEDDING_DIMENSION:
+                    raise EmbeddingUnavailableError("BGE-M3 推理返回向量维度异常")
+                vec = [float(v) for v in row]
+                if not all(math.isfinite(v) for v in vec):
+                    raise EmbeddingUnavailableError("BGE-M3 推理返回非有限数值")
+                out.append(vec)
+            return out
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
             raise EmbeddingUnavailableError("BGE-M3 推理服务调用失败") from exc
         finally:
             if owns_client:

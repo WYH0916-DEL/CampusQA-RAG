@@ -20,10 +20,11 @@ from campusqa_platform.db import DatabaseUnavailable, normalize_database_url
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.modules.documents.parsing import (
-    EMBEDDING_MODEL,
     DocumentParseError,
     chunk_document,
-    embed_text,
+    embed_text_async,
+    embed_texts_async,
+    embedding_model_name,
     parse_document,
     search_index_fields,
     vector_literal,
@@ -703,7 +704,9 @@ async def _finalize_rollback_snapshot(
             if not _rollback_chunk_rows_valid(rows, int(current["chunk_count"])):
                 raise DocumentParseError("NOT_READY", "回滚快照块资产不完整，无法完成恢复")
             model_name = str(
-                current["embedding_model"] or rows[0]["embedding_model"] or EMBEDDING_MODEL
+                current["embedding_model"]
+                or rows[0]["embedding_model"]
+                or embedding_model_name(get_settings())
             )
             updated = await conn.fetchval(
                 "UPDATE public.document_versions SET status='ready', stage='ready', "
@@ -777,7 +780,8 @@ async def process_pending_document(document_id: int) -> bool:
         drafts = chunk_document(parsed)
         if not drafts:
             raise DocumentParseError("NO_TEXT", "未生成有效知识块")
-        embedded = [(item, embed_text(item.content)) for item in drafts]
+        vectors = await embed_texts_async([item.content for item in drafts], get_settings())
+        embedded = list(zip(drafts, vectors, strict=True))
         async with _db(timeout=60.0) as conn:
             async with conn.transaction():
                 current = await conn.fetchrow(
@@ -825,7 +829,7 @@ async def process_pending_document(document_id: int) -> bool:
                         search_text,
                         token_count,
                         vector_literal(vector),
-                        EMBEDDING_MODEL,
+                        embedding_model_name(get_settings()),
                     )
                 await conn.execute(
                     "UPDATE public.document_versions SET status = 'ready', stage = 'ready', "
@@ -835,7 +839,7 @@ async def process_pending_document(document_id: int) -> bool:
                     version_id,
                     len(embedded),
                     parsed.text,
-                    EMBEDDING_MODEL,
+                    embedding_model_name(get_settings()),
                     run_id,
                 )
                 await conn.execute(
@@ -1378,8 +1382,8 @@ async def _after_chunk_change(
                     "UPDATE public.chunks SET embedding = $2::text::vector, embedding_model = $3, "
                     "updated_at = now() WHERE id = $1",
                     row["id"],
-                    vector_literal(embed_text(str(row["content"]))),
-                    EMBEDDING_MODEL,
+                    vector_literal(await embed_text_async(str(row["content"]), get_settings())),
+                    embedding_model_name(get_settings()),
                 )
         await conn.execute(
             "UPDATE public.document_versions SET status = 'ready', stage = 'ready', "
@@ -1388,7 +1392,7 @@ async def _after_chunk_change(
             "revision = revision + 1, updated_at = now() WHERE id = $1",
             version["id"],
             count,
-            EMBEDDING_MODEL,
+            embedding_model_name(get_settings()),
         )
     else:
         await conn.execute(
@@ -1513,8 +1517,8 @@ async def add_chunk(
                 content,
                 search_text,
                 token_count,
-                vector_literal(embed_text(content)),
-                EMBEDDING_MODEL,
+                vector_literal(await embed_text_async(content, get_settings())),
+                embedding_model_name(get_settings()),
             )
             await _after_chunk_change(
                 conn,
@@ -1576,8 +1580,8 @@ async def edit_chunk(
                 search_text,
                 token_count,
                 body.reason.strip(),
-                vector_literal(embed_text(new_content)),
-                EMBEDDING_MODEL,
+                vector_literal(await embed_text_async(new_content, get_settings())),
+                embedding_model_name(get_settings()),
             )
             await _after_chunk_change(
                 conn,
@@ -1659,7 +1663,7 @@ async def merge_chunks(*, body: MergeChunksRequest, actor_id: int, request_id: s
                 merged = _merge_texts(merged, str(row["content"]))
             if not merged.strip():
                 raise AppError(422, "INVALID_BOUNDARY", "合并结果为空")
-            vector = vector_literal(embed_text(merged))
+            vector = vector_literal(await embed_text_async(merged, get_settings()))
             merged_search, merged_tokens = search_index_fields(merged)
             updated = await conn.fetchrow(
                 "UPDATE public.chunks SET content = $2, search_text = $3, token_count = $4, "
@@ -1676,7 +1680,7 @@ async def merge_chunks(*, body: MergeChunksRequest, actor_id: int, request_id: s
                 ordered[0]["char_start"],
                 ordered[-1]["char_end"],
                 vector,
-                EMBEDDING_MODEL,
+                embedding_model_name(get_settings()),
             )
             await conn.execute(
                 "UPDATE public.chunks SET is_deleted = true, revision = revision + 1, "
@@ -1731,8 +1735,8 @@ async def split_chunk(
                 left_tokens,
                 (body.reason or "拆分知识块").strip(),
                 boundary,
-                vector_literal(embed_text(left)),
-                EMBEDDING_MODEL,
+                vector_literal(await embed_text_async(left, get_settings())),
+                embedding_model_name(get_settings()),
             )
             max_index = int(
                 await conn.fetchval(
@@ -1774,8 +1778,8 @@ async def split_chunk(
                 right_search,
                 right_tokens,
                 (body.reason or "拆分知识块").strip(),
-                vector_literal(embed_text(right)),
-                EMBEDDING_MODEL,
+                vector_literal(await embed_text_async(right, get_settings())),
+                embedding_model_name(get_settings()),
             )
             await _reindex_chunks(conn, int(chunk["document_id"]), int(chunk["version_no"]))
             rows = await conn.fetch(
@@ -1887,7 +1891,7 @@ async def rollback_document(
                     "NOT_READY",
                     "历史版本块资产不完整（块数/正文/定位/向量缺失），禁止回滚",
                 )
-            model_name = str(source["embedding_model"] or EMBEDDING_MODEL)
+            model_name = str(source["embedding_model"] or embedding_model_name(get_settings()))
             version_id, new_version_no, _ = await _create_version_row(
                 conn,
                 document_id=doc_id,
@@ -1903,9 +1907,7 @@ async def rollback_document(
                 source=source,
                 reuse_storage=True,
                 task_key=(
-                    f"{idempotency_key}:rollback:{doc_id}:{version_no}"
-                    if idempotency_key
-                    else None
+                    f"{idempotency_key}:rollback:{doc_id}:{version_no}" if idempotency_key else None
                 ),
             )
             for row in source_chunks:

@@ -8,7 +8,13 @@ import math
 import re
 import zipfile
 from dataclasses import dataclass
+from typing import Any
 from xml.etree import ElementTree
+
+import httpx
+from campusqa_shared.rag.embeddings import (
+    EMBEDDING_DIMENSION as SHARED_EMBEDDING_DIMENSION,
+)
 
 EMBEDDING_DIMENSION = 1024
 EMBEDDING_MODEL = "local-hash-v1"
@@ -239,6 +245,64 @@ def embed_text(text: str) -> list[float]:
         vector[0] = 1.0
         return vector
     return [value / norm for value in vector]
+
+
+def embedding_model_name(settings: Any) -> str:
+    """配置了远程嵌入地址时返回真实模型标识，否则返回本地哈希替身标识。"""
+
+    base_url = str(getattr(settings, "embedding_base_url", "") or "").strip()
+    return str(settings.embedding_model) if base_url else EMBEDDING_MODEL
+
+
+async def embed_texts_async(
+    texts: list[str], settings: Any, *, client: httpx.AsyncClient | None = None
+) -> list[list[float]]:
+    """按配置批量生成知识块向量：配置远程 BGE-M3 时走 HTTP `/embed`，未配置时走确定性哈希。"""
+
+    if not texts:
+        return []
+    base_url = str(getattr(settings, "embedding_base_url", "") or "").strip().rstrip("/")
+    if not base_url:
+        return [embed_text(t) for t in texts]
+    api_key = settings.model_service_api_key.get_secret_value().strip()
+    extra: dict[str, Any] = {}
+    if api_key:
+        extra["headers"] = {"Authorization": f"Bearer {api_key}"}
+    timeout = float(getattr(settings, "model_service_timeout_seconds", 20.0))
+    owns_client = client is None
+    bound_client = client or httpx.AsyncClient(timeout=timeout, follow_redirects=False)
+    try:
+        response = await bound_client.post(
+            f"{base_url}/embed", json={"inputs": list(texts)}, **extra
+        )
+        response.raise_for_status()
+        data = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise DocumentParseError("EMBEDDING_FAILED", "嵌入推理服务调用失败或响应异常") from exc
+    finally:
+        if owns_client:
+            await bound_client.aclose()
+    if not isinstance(data, list) or len(data) != len(texts):
+        raise DocumentParseError("EMBEDDING_FAILED", "嵌入推理返回数量与请求不一致")
+    out: list[list[float]] = []
+    for row in data:
+        if not isinstance(row, list) or len(row) != SHARED_EMBEDDING_DIMENSION:
+            raise DocumentParseError("EMBEDDING_FAILED", "嵌入推理返回向量维度异常")
+        try:
+            vec = [float(v) for v in row]
+        except (TypeError, ValueError) as exc:
+            raise DocumentParseError("EMBEDDING_FAILED", "嵌入推理返回非数值向量") from exc
+        if not all(math.isfinite(v) for v in vec):
+            raise DocumentParseError("EMBEDDING_FAILED", "嵌入推理返回非有限数值")
+        out.append(vec)
+    return out
+
+
+async def embed_text_async(text: str, settings: Any) -> list[float]:
+    """单条知识块向量生成入口（语义同 `embed_texts_async`）。"""
+
+    vectors = await embed_texts_async([text], settings)
+    return vectors[0]
 
 
 def search_tokens(text: str) -> list[str]:
