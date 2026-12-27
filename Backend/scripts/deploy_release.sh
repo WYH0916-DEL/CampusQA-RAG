@@ -3,8 +3,9 @@
 # 安全边界设计：
 #   1) deploy 上传的归档与 sha256 只是完整性校验，不能当来源可信证明；
 #      因此 tar 解包、venv 创建、PEP 517 构建与 uv pip install 全部在 deploy 降权子进程（env -i）执行；
-#   2) 构建完成后 root 立即把发布目录收回 root:root 并规范化为不可写权限，root 才运行 alembic 与预检；
-#   3) root 脚本自身与 uv/python 解释器二进制必须 root 属主且非组/他人可写，防止可写二进制链提权；
+#   2) 构建完成后 root 只做纯文件元数据操作（收回 root:root、规范 0755/0644、校验零组/他人可写）；
+#      alembic 迁移与 Settings 预检同样放进 campusqa 降权子进程（env -i）执行，root 绝不执行归档内 Python；
+#   3) root 脚本自身与 uv/python 解释器二进制及其全部祖先目录必须 root 属主且非组/他人可写，防目录链提权；
 #   4) /etc/campusqa/deploy-policy.env 与其 PRE_MIGRATION_BACKUP_CMD 等价于 root 权限，只允许 root 维护。
 # 迁移边界：只执行向后兼容的 alembic upgrade head，绝不执行 downgrade；回滚只回代码与指针并复验健康。
 
@@ -21,6 +22,21 @@ fail_early() {
   exit 2
 }
 
+assert_root_owned_ancestors() {
+  local dir="$1" cur
+  [ -n "$dir" ] || fail_early "ancestor start dir empty"
+  cur="$(realpath "$dir")"
+  while :; do
+    [ -d "$cur" ] || fail_early "ancestor directory missing: $cur"
+    [ "$(stat -L -c %u "$cur")" = "0" ] || fail_early "ancestor directory must be root-owned: $cur"
+    if find "$cur" -maxdepth 0 -type d -perm /022 -print -quit | grep -q .; then
+      fail_early "ancestor directory must not be group/world writable: $cur"
+    fi
+    [ "$cur" = "/" ] && break
+    cur="$(dirname "$cur")"
+  done
+}
+
 [ "$(id -u)" -eq 0 ] || fail_early "must run as root (via restricted sudo)"
 [ "$#" -eq 2 ] || fail_early "Usage: $0 <release.tar.gz> <commit_sha>"
 
@@ -30,6 +46,7 @@ SELF_REAL="$(realpath "$0")"
 if find "$SELF_REAL" -type f -perm /022 -print -quit | grep -q .; then
   fail_early "root script must not be group/world writable"
 fi
+assert_root_owned_ancestors "$(dirname "$SELF_REAL")"
 
 SHA="$2"
 [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || fail_early "invalid commit sha format"
@@ -60,10 +77,7 @@ UV_BIN="$(realpath "$(command -v uv 2>/dev/null || true)" 2>/dev/null || true)"
 if find "$UV_BIN" -type f -perm /022 -print -quit | grep -q .; then
   fail_early "uv binary must not be group/world writable"
 fi
-UV_DIR="$(dirname "$UV_BIN")"
-if find "$UV_DIR" -maxdepth 0 -type d -perm /022 -print -quit | grep -q .; then
-  fail_early "uv binary directory must not be group/world writable"
-fi
+assert_root_owned_ancestors "$(dirname "$UV_BIN")"
 
 for required_env in /etc/campusqa/migrate.env /etc/campusqa/ctr.env /etc/campusqa/user.env; do
   [ -f "$required_env" ] || fail_early "$required_env missing"
@@ -101,6 +115,7 @@ BASE_PYTHON="$(readlink -f "$PREV_RELEASE_ROOT/Backend/user-client/.venv/bin/pyt
 if find "$BASE_PYTHON" -type f -perm /022 -print -quit | grep -q .; then
   fail_early "base python must not be group/world writable"
 fi
+assert_root_owned_ancestors "$(dirname "$BASE_PYTHON")"
 
 CREATED_RELEASE=0
 SWITCHED=0
@@ -268,7 +283,7 @@ BUILD_EOF
     chmod 0640 /etc/campusqa/ctr.env
   fi
 
-  # 此处以下只运行已锁定为 root 属主不可写的代码：预迁移备份（管理员策略，等价 root）与迁移。
+  # 预迁移备份是管理员显式配置的 root 策略钩子（与归档代码无关），执行后才进入降权迁移。
   if [ -f /etc/campusqa/deploy-policy.env ]; then
     set -a
     # shellcheck disable=SC1091
@@ -280,39 +295,55 @@ BUILD_EOF
     fi
   fi
 
-  export MIGRATE_ENV_FILE=/etc/campusqa/migrate.env
-  export REL_BACKEND="$RELEASE_DIR/Backend"
-  if ! "$RELEASE_DIR/Backend/ctr-client/.venv/bin/python" - <<'PY'
-import os, subprocess, sys
-from dotenv import dotenv_values
+  # 纯 sed 解析 root-only migrate.env（不 source、不用 Python），DSN 只经环境变量传给 campusqa 降权子进程。
+  MIG_DSN="$(sed -n 's/^CAMPUSQA_MIGRATION_DATABASE_URL=//p' /etc/campusqa/migrate.env | tail -n 1)"
+  MIG_DSN="${MIG_DSN%\"}"; MIG_DSN="${MIG_DSN#\"}"
+  MIG_DSN="${MIG_DSN%\'}"; MIG_DSN="${MIG_DSN#\'}"
+  [ -n "$MIG_DSN" ] || fail_early "CAMPUSQA_MIGRATION_DATABASE_URL missing in migrate.env"
 
-env = {k: v for k, v in dotenv_values(os.environ["MIGRATE_ENV_FILE"]).items() if v is not None}
-merged = {**os.environ, **env}
-backend = os.environ["REL_BACKEND"]
-p = subprocess.run(
-    [sys.executable, "-m", "alembic", "-c", f"{backend}/alembic.ini", "upgrade", "head"],
-    cwd=backend, env=merged, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-)
-if p.returncode != 0:
-    print(p.stdout[-3000:], file=sys.stderr)
-sys.exit(p.returncode)
-PY
+  # 降权迁移：OS 身份为非 root 的 campusqa（DB 角色由 DSN 指定为迁移角色）；root 绝不执行归档 Python。
+  if ! runuser -u campusqa -- env -i \
+    PATH="/usr/local/bin:/usr/bin:/bin" \
+    HOME=/tmp TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 \
+    CAMPUSQA_MIGRATION_DATABASE_URL="$MIG_DSN" \
+    REL_BACKEND="$RELEASE_DIR/Backend" \
+    bash --noprofile --norc -s <<'MIGRATE_EOF'
+set -euo pipefail
+cd "$REL_BACKEND"
+set +e
+MIG_OUT="$(./ctr-client/.venv/bin/python -m alembic -c "$REL_BACKEND/alembic.ini" upgrade head 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+  printf '%s\n' "$MIG_OUT" | tail -c 3000 >&2
+  exit "$rc"
+fi
+printf '%s\n' "$MIG_OUT" | tail -n 20
+MIGRATE_EOF
   then
-    fail_early "alembic upgrade head failed; previous release still running"
+    fail_early "alembic upgrade head failed (unprivileged); previous release still running"
   fi
+  unset MIG_DSN
 
+  # 降权 Settings 预检：campusqa 组可读 0640 root:campusqa 的 env 文件；导入归档包也只在非 root 权限下发生。
   for pair in "ctr-client:ctr.env" "user-client:user.env"; do
     svc="${pair%%:*}"; ef="${pair##*:}"
-    export SVC_DIR="$RELEASE_DIR/Backend/$svc" ENV_FILE_PATH="/etc/campusqa/$ef"
-    "$RELEASE_DIR/Backend/$svc/.venv/bin/python" - <<'PY'
+    runuser -u campusqa -- env -i \
+      PATH="/usr/local/bin:/usr/bin:/bin" \
+      HOME=/tmp TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 \
+      SVC_DIR="$RELEASE_DIR/Backend/$svc" ENV_FILE_PATH="/etc/campusqa/$ef" \
+      bash --noprofile --norc -s <<'PRECHECK_EOF' || fail_early "Settings precheck failed (unprivileged): $svc"
+set -euo pipefail
+cd "$SVC_DIR"
+"$SVC_DIR/.venv/bin/python" - <<'PY'
 import os
 from dotenv import dotenv_values
 from app.core.config import Settings
 vals = {k: v for k, v in dotenv_values(os.environ["ENV_FILE_PATH"]).items() if v is not None}
-for k, v in vals.items():
-    os.environ[k] = v
+os.environ.update(vals)
 Settings(_env_file=None)
 PY
+PRECHECK_EOF
   done
 fi
 

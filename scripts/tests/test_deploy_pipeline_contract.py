@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -22,11 +23,36 @@ def _load_gate_module():
     return module
 
 
-def _all_green_runs(sha: str) -> list[dict]:
+def _all_green_runs(sha: str, base_id: int = 1) -> list[dict]:
     return [
-        {"name": name, "status": "completed", "conclusion": "success", "head_sha": sha}
-        for name in ("docs-and-lint", "test-offline", "test-pg", "frontend", "scripts-unit-tests")
+        {
+            "id": base_id + idx,
+            "name": name,
+            "status": "completed",
+            "conclusion": "success",
+            "head_sha": sha,
+        }
+        for idx, name in enumerate(
+            ("docs-and-lint", "test-offline", "test-pg", "frontend", "scripts-unit-tests")
+        )
     ]
+
+
+def _strip_heredocs(text: str) -> str:
+    """去掉所有 heredoc 正文，只保留 root 主 shell 直接执行的代码行。"""
+    kept: list[str] = []
+    active_tag: str | None = None
+    for line in text.splitlines():
+        if active_tag is not None:
+            if line.strip() == active_tag:
+                active_tag = None
+            continue
+        m = re.search(r"<<'([A-Z_]+)'", line)
+        if m:
+            active_tag = m.group(1)
+        kept.append(line)
+    assert active_tag is None, f"unclosed heredoc in test parser: {active_tag}"
+    return "\n".join(kept)
 
 
 def test_deploy_workflow_manual_only_no_self_overwrite_and_inline_env_gate() -> None:
@@ -67,16 +93,46 @@ def test_deploy_script_unprivileged_build_and_root_lock_guards() -> None:
     assert "downgrade" not in "\n".join(code_lines).lower()
 
 
+def test_deploy_script_root_never_executes_archive_python_and_ancestor_guard() -> None:
+    text = SCRIPT.read_text(encoding="utf-8")
+    # readlink -f 只做路径元数据解析（取解释器真实路径字符串），不执行文件；排除该路径解析行后检查执行行。
+    root_direct = "\n".join(
+        line for line in _strip_heredocs(text).splitlines() if "readlink" not in line
+    )
+    assert ".venv/bin/python" not in root_direct
+    assert "alembic -c" not in root_direct and "-m alembic" not in root_direct
+    assert "import app" not in root_direct
+
+    # 归档代码执行只允许出现在三个明确 runuser 降权 heredoc 块内（build 为 deploy，迁移/预检为 campusqa）。
+    for tag, user_marker in (
+        ("BUILD_EOF", 'runuser -u "$BUILD_USER" -- env -i'),
+        ("MIGRATE_EOF", "runuser -u campusqa -- env -i"),
+        ("PRECHECK_EOF", "runuser -u campusqa -- env -i"),
+    ):
+        open_idx = next(i for i, line in enumerate(text.splitlines()) if f"<<'{tag}'" in line)
+        preceding = "\n".join(text.splitlines()[max(0, open_idx - 12) : open_idx])
+        assert user_marker in preceding, f"{tag} must be launched by {user_marker}"
+        assert tag in text[text.index(f"<<'{tag}'") :]
+
+    assert "assert_root_owned_ancestors()" in text
+    for target in (
+        'assert_root_owned_ancestors "$(dirname "$SELF_REAL")"',
+        'assert_root_owned_ancestors "$(dirname "$UV_BIN")"',
+        'assert_root_owned_ancestors "$(dirname "$BASE_PYTHON")"',
+    ):
+        assert target in text
+    assert '"$cur" = "/"' in text and "-perm /022" in text
+
+
 def test_deploy_script_heredocs_balanced_and_ci_bash_n_guard() -> None:
     text = SCRIPT.read_text(encoding="utf-8")
     stack: list[str] = []
     for line in text.splitlines():
         s = line.strip()
-        if "<<'PY'" in s:
-            stack.append("PY")
-        elif "<<'BUILD_EOF'" in s:
-            stack.append("BUILD_EOF")
-        elif s in ("PY", "BUILD_EOF"):
+        m = re.search(r"<<'([A-Z_]+)'", s)
+        if m:
+            stack.append(m.group(1))
+        elif s in ("PY", "BUILD_EOF", "MIGRATE_EOF", "PRECHECK_EOF"):
             assert stack and stack[-1] == s, f"unbalanced heredoc close: {s}"
             stack.pop()
     assert stack == []
@@ -103,6 +159,39 @@ def test_ci_gate_evaluate_check_runs_logic() -> None:
     assert gate.evaluate_check_runs({"check_runs": wrong_head}, sha)
 
     assert gate.evaluate_check_runs({"check_runs": _all_green_runs(sha)}, "not-a-sha")
+
+
+def test_ci_gate_uses_latest_check_run_per_job_not_any_historical_success() -> None:
+    gate = _load_gate_module()
+    sha = "a" * 40
+
+    # 旧 success（id 小）+ 最新 rerun failure（id 大）=> 必须拒绝。
+    old_ok_new_fail = _all_green_runs(sha, base_id=100)
+    old_ok_new_fail.append(
+        {"id": 999, "name": "test-pg", "status": "completed", "conclusion": "failure", "head_sha": sha}
+    )
+    assert gate.evaluate_check_runs({"check_runs": old_ok_new_fail}, sha)
+
+    # 旧 failure（id 更小）+ 最新 rerun success => 通过。
+    old_fail_new_ok = _all_green_runs(sha, base_id=200)
+    earlier_fail = dict(old_fail_new_ok[1])
+    earlier_fail["id"] = 5
+    earlier_fail["conclusion"] = "failure"
+    old_fail_new_ok.insert(0, earlier_fail)
+    assert gate.evaluate_check_runs({"check_runs": old_fail_new_ok}, sha) == []
+
+    # 旧 success + 最新 rerun 仍在 running/queued => 防抢跑，必须拒绝。
+    rerunning = _all_green_runs(sha, base_id=100)
+    pending = dict(rerunning[0])
+    pending["id"] = 1000
+    pending["status"] = "in_progress"
+    pending["conclusion"] = None
+    rerunning.append(pending)
+    assert gate.evaluate_check_runs({"check_runs": rerunning}, sha)
+
+    # 无 id 字段时按列表顺序取最后一条同名 run。
+    no_id = [{k: v for k, v in r.items() if k != "id"} for r in old_ok_new_fail]
+    assert gate.evaluate_check_runs({"check_runs": no_id}, sha)
 
 
 def test_ci_gate_main_missing_env_fails_without_network(monkeypatch: pytest.MonkeyPatch) -> None:

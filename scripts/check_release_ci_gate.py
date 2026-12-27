@@ -35,21 +35,28 @@ def evaluate_check_runs(
 
     for job in required:
         candidates = [r for r in runs if isinstance(r, dict) and r.get("name") == job]
-        success_runs = [
-            r
-            for r in candidates
-            if r.get("status") == "completed" and r.get("conclusion") == "success"
-        ]
-        if not success_runs:
-            states = [
-                (r.get("status"), r.get("conclusion"))
-                for r in candidates
-            ]
-            errors.append(f"缺少 job={job} 的 completed/success 结果（现有 {states}）")
+        if not candidates:
+            errors.append(f"缺少 job={job} 的任何 check-run 记录")
             continue
-        if not any(r.get("head_sha") == target_sha for r in success_runs):
-            head_shas = sorted({str(r.get("head_sha")) for r in success_runs})
-            errors.append(f"job={job} 的 success 结果 head_sha 与目标不一致：{head_shas}")
+        # 同一 job 可能有重跑产生的多条记录：只认最新一条（优先最大 id，缺 id 时取列表靠后项）。
+        latest = max(
+            enumerate(candidates),
+            key=lambda item: (
+                item[1].get("id") if isinstance(item[1].get("id"), int) else item[0],
+                item[0],
+            ),
+        )[1]
+        if latest.get("status") != "completed" or latest.get("conclusion") != "success":
+            errors.append(
+                f"job={job} 最新一次运行未通过"
+                f"（id={latest.get('id')}, status={latest.get('status')}, "
+                f"conclusion={latest.get('conclusion')}）"
+            )
+            continue
+        if latest.get("head_sha") != target_sha:
+            errors.append(
+                f"job={job} 最新 success 结果 head_sha={latest.get('head_sha')} 与目标不一致"
+            )
     return errors
 
 
