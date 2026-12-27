@@ -23,6 +23,15 @@ export function notifyApiError(error: unknown, action = '操作'): void {
   })
 }
 
+export function notifyWarning(message: string): void {
+  ElMessage({
+    type: 'warning',
+    message,
+    grouping: true,
+    duration: 4500,
+  })
+}
+
 /** 仅在用户确认时返回 true；取消或关闭时返回 false。 */
 export async function confirmAction(
   message: string,
