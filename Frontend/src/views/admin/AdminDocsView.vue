@@ -744,20 +744,20 @@ async function uploadFiles(event: Event): Promise<void> {
                     </div>
                   </div>
                 </td>
-                <td class="doc-department">{{ departmentLabel(document.deptId) }}</td>
-                <td class="doc-parse">
+                <td>{{ departmentLabel(document.deptId) }}</td>
+                <td>
                   <StatusChip
                     :label="parseLabel(document.status)"
                     :tone="parseTone(document.status)"
                   />
                 </td>
-                <td class="doc-publish">
+                <td>
                   <StatusChip
                     :label="publishLabel(document.publishStatus)"
                     :tone="publishTone(document.publishStatus)"
                   />
                 </td>
-                <td class="doc-version">
+                <td>
                   <span class="cell-strong">{{ candidateVersionLabel(document) }}</span>
                   <small class="cell-sub">{{ publishedVersionLabel(document) }}</small>
                 </td>
@@ -766,12 +766,7 @@ async function uploadFiles(event: Event): Promise<void> {
                   <small class="cell-sub">创建于 {{ document.createdAt || '—' }}</small>
                 </td>
                 <td>
-                  <RouterLink
-                    :to="`/admin/docs/${document.id}`"
-                    class="row-link"
-                    :aria-label="`查看${document.title}`"
-                    @click.stop
-                  >
+                  <RouterLink :to="`/admin/docs/${document.id}`" class="row-link" @click.stop>
                     查看
                     <AppIcon name="chevron-right" :size="14" />
                   </RouterLink>
@@ -830,7 +825,7 @@ async function uploadFiles(event: Event): Promise<void> {
 <style scoped>
 .admin-docs__summary {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(4, 1fr);
   gap: 0.8rem;
   margin-bottom: 1rem;
 }
@@ -881,7 +876,7 @@ async function uploadFiles(event: Event): Promise<void> {
 
 .summary-card strong {
   color: var(--ink);
-  font-family: var(--font-mono);
+  font-family: var(--font-display);
   font-size: 1.45rem;
   line-height: 1.25;
 }
@@ -1045,7 +1040,7 @@ async function uploadFiles(event: Event): Promise<void> {
 .cell-strong {
   display: block;
   color: var(--ink);
-  font-size: 0.875rem;
+  font-size: 0.76rem;
   font-weight: 600;
   line-height: 1.5;
 }
@@ -1055,7 +1050,7 @@ async function uploadFiles(event: Event): Promise<void> {
   display: block;
   margin-top: 0.12rem;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.64rem;
 }
 
 .cell-muted {
@@ -1140,76 +1135,12 @@ async function uploadFiles(event: Event): Promise<void> {
 
 @media (max-width: 900px) {
   .admin-docs__summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(2, 1fr);
   }
 
   .table-foot {
     align-items: flex-start;
     flex-direction: column;
-  }
-}
-
-@media (max-width: 760px) {
-  .docs-table,
-  .docs-table tbody {
-    display: block;
-    min-width: 0;
-  }
-
-  .docs-table thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-
-  .docs-table tbody tr {
-    display: grid;
-    grid-template-columns: auto 1fr auto;
-    align-items: center;
-    gap: 0.65rem;
-    padding: 1rem;
-    border-bottom: 1px solid var(--line);
-    overflow-wrap: anywhere;
-  }
-
-  #app .docs-table td {
-    padding: 0;
-    border: 0;
-  }
-
-  .doc-title-cell {
-    min-width: 0;
-  }
-
-  .docs-table td:first-child,
-  .doc-department {
-    grid-column: 1 / -1;
-  }
-
-  .doc-department,
-  .doc-parse,
-  .doc-publish {
-    font-size: 0.75rem;
-  }
-
-  .doc-version,
-  .cell-muted {
-    grid-column: 1 / 3;
-    white-space: normal;
-  }
-
-  .doc-version {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.4rem;
-  }
-
-  .row-link {
-    min-height: 2.5rem;
-    font-size: 0.85rem;
   }
 }
 </style>

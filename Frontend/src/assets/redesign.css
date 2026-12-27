@@ -35,6 +35,14 @@
   border-radius: 0;
 }
 
+#app .ap-note,
+#app .admin-docs__note,
+#app .st-range__hint,
+#app .cf-side,
+#app .privacy-note {
+  display: none;
+}
+
 /* Chat */
 #app .chat-page {
   animation: none;
@@ -46,7 +54,7 @@
   gap: 0;
 }
 
-#app .chat-card:not(.is-welcome) {
+#app .chat-card {
   min-height: calc(100vh - 9rem);
   border-radius: 14px;
   box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
@@ -71,9 +79,107 @@
   padding: 1.2rem;
 }
 
+#app .conversation-scroll.is-welcome {
+  justify-content: flex-start;
+  padding: clamp(2rem, 7vh, 4.5rem) 1rem 1.5rem;
+}
+
+#app .welcome {
+  max-width: 41rem;
+}
+
+#app .welcome h1 {
+  margin: 0 0 0.55rem;
+  font-size: clamp(1.65rem, 3vw, 2.2rem);
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
+}
+
+#app .welcome__lead {
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.65;
+}
+
+#app .topic-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.48rem;
+  margin-top: 1.25rem;
+}
+
+#app .topic-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: auto;
+  padding: 0.42rem 0.72rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: none;
+}
+
+#app .topic-card:hover {
+  border-color: #a7d8d1;
+  background: var(--forest-soft);
+  box-shadow: none;
+  transform: none;
+}
+
+#app .topic-card svg {
+  color: var(--forest);
+}
+
+#app .topic-card__name {
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+#app .suggest-grid {
+  max-width: 38rem;
+  gap: 1.5rem;
+  margin: 1.7rem auto 0;
+}
+
+#app .suggest-title {
+  margin-bottom: 0.35rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+#app .suggest-row {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+}
+
+#app .suggest-row svg {
+  color: #94a3b8;
+}
+
+#app .welcome__note {
+  margin-top: 1rem;
+  color: #94a3b8;
+  font-size: 0.7rem;
+}
+
 #app .message-list {
-  width: min(100%, 48rem);
+  width: min(100%, 44rem);
   gap: 1.25rem;
+}
+
+#app .user-bubble {
+  border-radius: 14px 14px 4px 14px;
+  background: var(--forest);
+  box-shadow: none;
+  font-size: 0.86rem;
 }
 
 #app .assistant-meta strong {
@@ -84,22 +190,21 @@
 
 #app .answer-content {
   color: var(--ink-soft);
-  font-size: 1rem;
-  line-height: 1.9;
+  font-size: 0.88rem;
+  line-height: 1.75;
 }
 
 #app .inline-citations {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  grid-template-columns: 1fr;
 }
 
 #app .citation-card {
   border-color: var(--line);
   background: var(--surface-soft);
-  font-variant-numeric: tabular-nums;
 }
 
 #app .citation-card:hover {
-  border-color: var(--line-strong);
+  border-color: #a7d8d1;
   background: var(--forest-soft);
 }
 
@@ -111,6 +216,31 @@
 
 #app .message-actions {
   border-top-color: var(--line);
+}
+
+#app .composer-wrap {
+  padding: 0.65rem 1rem 0.7rem;
+  background: var(--surface);
+}
+
+#app .composer {
+  border-color: #d8e0e9;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: none;
+}
+
+#app .composer:focus-within {
+  border-color: var(--forest);
+  box-shadow: 0 0 0 3px rgb(15 118 110 / 10%);
+}
+
+#app .composer__spark {
+  color: var(--forest);
+}
+
+#app .composer__input {
+  font-size: 0.86rem;
 }
 
 #app .chat-workspace .chat-aside {
@@ -246,7 +376,7 @@
 
 #app .kb-search__field:focus-within {
   border-color: var(--forest);
-  box-shadow: 0 0 0 3px rgb(36 87 229 / 10%);
+  box-shadow: 0 0 0 3px rgb(15 118 110 / 10%);
 }
 
 #app .kb-search__field > svg {
@@ -361,7 +491,7 @@
 }
 
 #app .topic-chip:hover {
-  border-color: var(--line-strong);
+  border-color: #a7d8d1;
   color: var(--forest-deep);
 }
 
@@ -411,10 +541,8 @@
   color: var(--forest-deep);
 }
 
-@media (min-width: 1280px) {
-  #app .kb-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+#app .kb-grid {
+  gap: 0.75rem;
 }
 
 #app .kb-card {
@@ -426,16 +554,27 @@
     background-color 0.15s ease;
 }
 
-#app .kb-card:hover,
-#app .kb-card:focus-within {
-  border-color: var(--accent);
-  background: var(--surface);
-  box-shadow: var(--shadow-md);
+#app .kb-card:hover {
+  border-color: #a7d8d1;
+  background: #fbfefd;
+  box-shadow: none;
   transform: none;
 }
 
+#app .kb-card__stripe {
+  width: 0.22rem;
+  background: var(--forest);
+}
+
+#app .kb-card__stripe--1,
+#app .kb-card__stripe--2,
+#app .kb-card__stripe--3 {
+  background: var(--forest);
+  opacity: 0.55;
+}
+
 #app .kb-card__body {
-  padding: calc(5 * var(--unit));
+  padding: 0.9rem;
 }
 
 #app .kb-card__chapter {
@@ -447,15 +586,15 @@
 
 #app .kb-card h3 {
   margin: 0.32rem 0;
-  font-family: var(--font-editorial);
-  font-size: 1.125rem;
-  font-weight: 700;
+  font-family: var(--font-body);
+  font-size: 0.96rem;
+  font-weight: 650;
   line-height: 1.5;
 }
 
 #app .kb-card__summary {
-  color: var(--ink-soft);
-  font-size: 0.85rem;
+  color: var(--muted);
+  font-size: 0.76rem;
   line-height: 1.65;
 }
 
@@ -501,7 +640,7 @@
 }
 
 #app .paper-page.is-current {
-  border-color: var(--line-strong);
+  border-color: #a7d8d1;
   box-shadow: none;
 }
 
@@ -580,8 +719,8 @@
 }
 
 #app .session-row:hover {
-  border-color: var(--line-strong);
-  background: var(--surface-soft);
+  border-color: #a7d8d1;
+  background: #fbfefd;
 }
 
 #app .favorite-grid {
@@ -595,7 +734,7 @@
 }
 
 #app .favorite-card:hover {
-  border-color: var(--line-strong);
+  border-color: #a7d8d1;
   box-shadow: none;
   transform: none;
 }
@@ -643,6 +782,10 @@
   gap: 0.4rem;
 }
 
+#app .avatar-hint {
+  display: none;
+}
+
 #app .profile-main,
 #app .records-grid {
   gap: 0.8rem;
@@ -680,6 +823,12 @@
 }
 
 /* Admin documents */
+#app .admin-docs__summary {
+  display: flex;
+  gap: 0.55rem;
+  margin-bottom: 0.85rem;
+}
+
 #app .summary-card {
   flex: 1;
   gap: 0.55rem;
@@ -989,6 +1138,10 @@
 }
 
 /* Admin operations */
+#app .cf-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 #app .cf-row {
   padding: 0.75rem 0.85rem;
   border-color: var(--line);
@@ -1044,6 +1197,11 @@
     grid-template-columns: 1fr;
   }
 
+  #app .admin-docs__summary {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
   #app .kb-grid {
     grid-template-columns: 1fr;
   }
@@ -1055,7 +1213,7 @@
 }
 
 @media (max-width: 560px) {
-  #app .chat-card:not(.is-welcome) {
+  #app .chat-card {
     min-height: calc(100vh - 7.5rem);
   }
 

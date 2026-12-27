@@ -1031,9 +1031,10 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-else class="chat-workspace">
-      <section class="chat-card panel" :class="{ 'is-welcome': welcomeVisible }" aria-label="问答区域">
+      <section class="chat-card panel" aria-label="问答区域">
         <div v-if="!welcomeVisible && session" class="conversation-head">
           <div>
+            <span class="eyebrow">Current conversation</span>
             <h1>{{ session.title }}</h1>
           </div>
           <div class="conversation-head__meta">
@@ -1053,15 +1054,63 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-if="welcomeVisible" class="welcome">
-          <div>
-            <h1>你好，<br /><span>今天想了解什么？</span></h1>
-            <p class="welcome__lead">问问校园里的事，我帮你找出处。</p>
+        <div ref="messagesEl" class="conversation-scroll" :class="{ 'is-welcome': welcomeVisible }">
+          <div v-if="welcomeVisible" class="welcome">
+            <h1>今天想了解什么？</h1>
+            <p class="welcome__lead">输入选课、奖助、学籍或校园服务问题，获取带原文依据的回答。</p>
+
+            <div v-if="topics.length" class="topic-grid">
+              <button
+                v-for="topic in topics.slice(0, 5)"
+                :key="topic.id"
+                type="button"
+                class="topic-card"
+                @click="fillDraft(topic.examples[0] ?? topic.name)"
+              >
+                <AppIcon :name="topic.icon || 'folder'" :size="16" />
+                <span class="topic-card__name">{{ topic.name }}</span>
+              </button>
+            </div>
+
+            <div v-if="hotVisible.length || recommendedVisible.length" class="suggest-grid">
+              <div v-if="hotVisible.length" class="suggest-column">
+                <h2 class="suggest-title">常见问题</h2>
+                <button
+                  v-for="item in hotVisible"
+                  :key="item.id"
+                  type="button"
+                  class="suggest-row"
+                  @click="quickAsk(item.question)"
+                >
+                  <span>{{ item.question }}</span>
+                  <AppIcon name="arrow-up-right" :size="15" />
+                </button>
+              </div>
+              <div v-if="recommendedVisible.length" class="suggest-column">
+                <h2 class="suggest-title">为你推荐</h2>
+                <button
+                  v-for="item in recommendedVisible"
+                  :key="item.id"
+                  type="button"
+                  class="suggest-row"
+                  @click="quickAsk(item.question)"
+                >
+                  <span>{{ item.question }}</span>
+                  <AppIcon name="arrow-up-right" :size="15" />
+                </button>
+              </div>
+            </div>
+            <p class="welcome__note">
+              <AppIcon name="shield" :size="15" />
+              {{
+                auth.isPreview
+                  ? '当前为开发预览：推荐与回答都是示意数据，不代表学校真实政策。'
+                  : '回答仅供咨询参考，以学校正式发布的最新文件为准。'
+              }}
+            </p>
           </div>
-          <img src="@/assets/campus.webp" alt="" width="1500" height="680" />
-        </div>
-        <div v-else ref="messagesEl" class="conversation-scroll">
-          <div class="message-list" aria-live="polite">
+
+          <div v-else class="message-list" aria-live="polite">
             <article
               v-for="message in session?.messages"
               :key="message.id"
@@ -1236,6 +1285,7 @@ onBeforeUnmount(() => {
 
         <div class="composer-wrap">
           <form class="composer" @submit.prevent="canSend && sendQuestion(draft)">
+            <AppIcon name="spark" :size="18" class="composer__spark" />
             <textarea
               ref="inputEl"
               v-model="draft"
@@ -1243,12 +1293,11 @@ onBeforeUnmount(() => {
               rows="2"
               maxlength="500"
               :disabled="generating"
-              placeholder="有什么想问的？比如，缓考需要准备哪些材料？"
+              placeholder="输入你的校园问题，例如：缓考怎么办理？"
               aria-label="输入校园问题"
               @keydown="onComposerKeydown"
             ></textarea>
             <div class="composer__actions">
-              <span class="composer__shortcut">Enter 发送 · Shift + Enter 换行</span>
               <span class="composer__count" :class="{ 'is-over': draftLength > 500 }"
                 >{{ draftLength }} / 500</span
               >
@@ -1273,57 +1322,8 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </form>
-          <p class="composer__hint">请勿输入身份证号、密码等隐私信息。</p>
-        </div>
-        <div v-if="welcomeVisible" class="examples">
-          <div v-if="topics.length" class="topic-grid">
-            <button
-              v-for="topic in topics"
-              :key="topic.id"
-              type="button"
-              class="topic-card"
-              @click="fillDraft(topic.examples[0] ?? topic.name)"
-            >
-              <AppIcon :name="topic.icon || 'folder'" :size="16" />
-              <span class="topic-card__name">{{ topic.name }}</span>
-            </button>
-          </div>
-
-          <div v-if="hotVisible.length || recommendedVisible.length" class="suggest-grid">
-            <div v-if="hotVisible.length" class="suggest-column">
-              <h2 class="suggest-title"><AppIcon name="activity" :size="18" /> 常见问题</h2>
-              <button
-                v-for="item in hotVisible"
-                :key="item.id"
-                type="button"
-                class="suggest-row"
-                @click="quickAsk(item.question)"
-              >
-                <span>{{ item.question }}</span>
-                <AppIcon name="arrow-up-right" :size="15" />
-              </button>
-            </div>
-            <div v-if="recommendedVisible.length" class="suggest-column">
-              <h2 class="suggest-title"><AppIcon name="spark" :size="18" /> 为你推荐</h2>
-              <button
-                v-for="item in recommendedVisible"
-                :key="item.id"
-                type="button"
-                class="suggest-row"
-                @click="quickAsk(item.question)"
-              >
-                <span>{{ item.question }}</span>
-                <AppIcon name="arrow-up-right" :size="15" />
-              </button>
-            </div>
-          </div>
-          <p class="welcome__note">
-            <AppIcon name="shield" :size="15" />
-            {{
-              auth.isPreview
-                ? '当前为开发预览：推荐与回答都是示意数据，不代表学校真实政策。'
-                : '回答仅供咨询参考，以学校正式发布的最新文件为准。'
-            }}
+          <p class="composer__hint">
+            Enter 发送，Shift + Enter 换行。请勿输入身份证号、密码等隐私信息。
           </p>
         </div>
       </section>
@@ -1593,9 +1593,13 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--line);
 }
 
+.conversation-head .eyebrow {
+  margin-bottom: 0.25rem;
+  font-size: 0.62rem;
+}
+
 .conversation-head h1 {
   margin: 0;
-  overflow-wrap: anywhere;
   font-size: 1.2rem;
   line-height: 1.4;
 }
@@ -1616,77 +1620,107 @@ onBeforeUnmount(() => {
   scroll-behavior: smooth;
 }
 
-/* The same form stays mounted as the welcome turns into a conversation. */
-.chat-card.is-welcome {
-  width: min(100%, 52rem);
-  margin: 0 auto;
-  padding: clamp(0.5rem, 6vh, 5rem) 0 1rem;
-  border: 0;
-  background: transparent;
+.conversation-scroll.is-welcome {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  max-height: none;
   overflow: visible;
 }
 
 .welcome {
-  display: grid;
-  grid-template-columns: 1fr 48%;
-  align-items: center;
-  margin-bottom: 1rem;
+  width: min(100%, 48rem);
+  margin: 0.2rem auto;
+  text-align: center;
 }
 
-.welcome img {
-  width: 100%;
-  height: auto;
+.welcome__mark {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 0.85rem;
+  transform: scale(1.15);
 }
 
 .welcome h1 {
-  font: 700 clamp(1.875rem, 3vw, 2.65rem) / 1.32 var(--font-editorial);
-}
-
-.welcome h1 span {
-  color: var(--accent);
+  margin: 0.45rem 0 0.65rem;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: clamp(1.65rem, 2.8vw, 2.35rem);
+  font-weight: 700;
+  line-height: 1.38;
+  letter-spacing: -0.025em;
 }
 
 .welcome__lead {
-  margin-top: 0.75rem;
+  max-width: 34rem;
+  margin: 0 auto;
   color: var(--ink-soft);
-  font-size: 0.96rem;
+  font-size: 0.91rem;
+  line-height: 1.8;
 }
 
 .topic-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.625rem;
-  margin-top: 1rem;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-top: 1.3rem;
+  text-align: left;
 }
 
 .topic-card {
-  display: flex;
+  display: grid;
+  grid-template-columns: 2rem 1fr;
+  column-gap: 0.45rem;
   align-items: center;
-  gap: 0.375rem;
-  padding: 0.5rem 0.75rem;
+  padding: 0.72rem 0.8rem;
   border: 1px solid var(--line);
-  border-radius: var(--r-sm);
+  border-radius: 13px;
   background: var(--surface);
-  font-size: 0.84rem;
-  color: var(--ink-soft);
-  transition: background 160ms, border-color 160ms;
+  text-align: left;
+  transition:
+    border-color 0.16s ease,
+    transform 0.16s ease,
+    box-shadow 0.16s ease;
 }
 
 .topic-card:hover {
-  border-color: var(--line-strong);
-  background: var(--accent-soft);
+  border-color: #b7c8b3;
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-2px);
 }
 
-.topic-card :deep(svg),
-.suggest-title :deep(svg) {
-  color: var(--accent);
+.topic-card__icon {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9px;
+  color: var(--forest);
+  background: var(--forest-soft, #e8f0e6);
+}
+
+.topic-card__name {
+  color: var(--ink);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.topic-card__desc {
+  grid-column: 2;
+  margin-top: 0.15rem;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.69rem;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .suggest-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
-  gap: 2rem;
-  margin-top: clamp(1.5rem, 5vh, 3rem);
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  margin-top: 1.2rem;
   text-align: left;
 }
 
@@ -1697,7 +1731,7 @@ onBeforeUnmount(() => {
   margin: 0 0 0.45rem;
   color: var(--ink-soft);
   font-family: var(--font-body);
-  font-size: 0.94rem;
+  font-size: 0.76rem;
   font-weight: 700;
 }
 
@@ -1707,8 +1741,8 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 0.5rem;
   width: 100%;
-  padding: 0.875rem 0;
-  border-bottom: 1px solid var(--line);
+  padding: 0.55rem 0.15rem;
+  border-bottom: 1px dashed #dfd5c1;
   color: var(--ink-soft);
   font-size: 0.8rem;
   line-height: 1.55;
@@ -1721,7 +1755,7 @@ onBeforeUnmount(() => {
 
 .suggest-row :deep(svg) {
   flex: none;
-  color: var(--muted);
+  color: var(--gold-deep);
 }
 
 .welcome__note {
@@ -1729,7 +1763,7 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   justify-content: center;
   gap: 0.35rem;
-  margin: 2rem 0 0;
+  margin: 1.1rem 0 0;
   color: var(--muted);
   font-size: 0.7rem;
   line-height: 1.6;
@@ -1737,7 +1771,6 @@ onBeforeUnmount(() => {
 
 .message-list {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
   gap: 1.4rem;
   width: min(100%, 49rem);
   margin: 0 auto;
@@ -1756,22 +1789,21 @@ onBeforeUnmount(() => {
 
 .user-bubble {
   position: relative;
-  min-width: 0;
-  overflow-wrap: anywhere;
   padding: 0.72rem 1rem 0.62rem;
-  border-radius: var(--r-md);
-  color: var(--ink);
-  background: var(--accent-soft);
-  font-size: 0.94rem;
+  border-radius: 15px 15px 4px 15px;
+  color: #fffdf7;
+  background: var(--forest);
+  font-size: 0.89rem;
   line-height: 1.65;
   white-space: pre-wrap;
+  box-shadow: 0 5px 14px rgb(23 79 62 / 14%);
 }
 
 .user-time {
   display: block;
   margin-top: 0.25rem;
-  color: var(--ink-soft);
-  font: 0.72rem var(--font-mono);
+  color: rgb(255 253 247 / 60%);
+  font-size: 0.64rem;
   text-align: right;
 }
 
@@ -1812,7 +1844,6 @@ onBeforeUnmount(() => {
 }
 
 .answer-content {
-  overflow-wrap: anywhere;
   color: var(--ink-soft);
   font-size: 0.9rem;
   line-height: 1.85;
@@ -2019,39 +2050,29 @@ onBeforeUnmount(() => {
   flex-direction: column;
   border: 1px solid var(--line-strong);
   border-radius: 15px;
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  background: #fffdf8;
+  box-shadow: 0 4px 16px rgb(45 53 36 / 6%);
   transition:
     border-color 0.16s ease,
     box-shadow 0.16s ease;
 }
 
-.is-welcome .composer-wrap {
-  padding: 0;
-  border: none;
-  background: transparent;
-}
-
-.is-welcome .composer {
-  border-color: #b6c9f6;
-  border-radius: var(--r-lg);
-  box-shadow: 0 10px 32px rgb(36 87 229 / 9%);
-}
-
 .composer:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: #9bb298;
+  box-shadow: 0 0 0 3px rgb(42 95 77 / 9%);
 }
 
-.composer__shortcut {
-  color: var(--muted);
-  font-size: 0.75rem;
+.composer__spark {
+  position: absolute;
+  top: 0.8rem;
+  left: 0.8rem;
+  color: var(--gold-deep);
 }
 
 .composer__input {
   width: 100%;
   min-height: 3.35rem;
-  padding: 1rem 1.25rem 0.5rem;
+  padding: 0.7rem 0.8rem 0.35rem 2.35rem;
   border: 0;
   outline: 0;
   color: var(--ink);
@@ -2063,7 +2084,7 @@ onBeforeUnmount(() => {
 }
 
 .composer__input::placeholder {
-  color: var(--muted);
+  color: #a79e8e;
 }
 
 .composer__actions {
@@ -2071,12 +2092,12 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: flex-end;
   gap: 0.65rem;
-  padding: 0.25rem 0.875rem 0.875rem 1.25rem;
+  padding: 0.15rem 0.55rem 0.55rem;
 }
 
 .composer__count {
-  margin-left: auto;
-  font-family: var(--font-mono);
+  margin-right: auto;
+  padding-left: 1.75rem;
   color: var(--muted);
   font-size: 0.64rem;
 }
@@ -2086,9 +2107,7 @@ onBeforeUnmount(() => {
 }
 
 .composer__send {
-  min-width: 5.5rem;
-  min-height: 2.375rem;
-  border-radius: var(--r-md);
+  min-width: 4.6rem;
 }
 
 .composer__hint {
@@ -2362,7 +2381,7 @@ onBeforeUnmount(() => {
 }
 
 .evidence-quote {
-  margin: 2rem 0 0;
+  margin: 1.1rem 0 0;
   padding: 1rem 1.05rem;
   border-left: 3px solid var(--gold);
   border-radius: 0 10px 10px 0;
@@ -2522,8 +2541,6 @@ onBeforeUnmount(() => {
   }
 
   .conversation-head {
-    flex-wrap: wrap;
-    gap: 0.5rem;
     padding: 0.8rem 0.9rem;
   }
 
@@ -2536,44 +2553,13 @@ onBeforeUnmount(() => {
     max-height: none;
   }
 
-  .welcome {
+  .topic-grid,
+  .suggest-grid {
     grid-template-columns: 1fr;
   }
 
-  .welcome img {
-    grid-row: 1;
-    width: min(80%, 32svh);
-    margin: 0 auto 0.75rem;
-  }
-
-  .welcome h1 br,
-  .composer__shortcut {
-    display: none;
-  }
-
-  .welcome h1 {
-    font-size: clamp(1.35rem, 5.8vw, 1.875rem);
-  }
-
-  .welcome__lead {
-    margin-top: 0.4rem;
-    font-size: 0.84rem;
-  }
-
-  .chat-card.is-welcome {
-    padding-top: 0;
-  }
-
   .topic-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.375rem;
-  }
-
-  .topic-card {
-    justify-content: center;
-    padding: 0.625rem 0.125rem;
-    font-size: 0.75rem;
+    grid-template-columns: 1fr 1fr;
   }
 
   .chat-aside {
