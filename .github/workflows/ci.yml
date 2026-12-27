@@ -32,6 +32,11 @@ jobs:
         run: python scripts/dev.py docs-check
       - name: 后端三处 ruff 检查
         run: python scripts/dev.py ruff
+      - name: 部署与脚本 Shell 语法检查（bash -n）
+        run: |
+          for f in Backend/scripts/*.sh; do
+            bash -n "$f"
+          done
 
   test-offline:
     name: test-offline
