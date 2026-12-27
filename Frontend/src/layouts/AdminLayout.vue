@@ -173,7 +173,6 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
             <span class="topbar-title">{{ route.meta.title || '文档工作台' }}</span>
           </div>
           <div class="topbar-right">
-            <span v-if="auth.isPreview" class="chip chip--gold">开发预览</span>
             <RouterLink :to="auth.consultationPath" class="btn btn-ghost btn-sm">
               <AppIcon name="chat" :size="15" />
               <span class="hide-narrow">用户端</span>

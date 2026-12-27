@@ -112,43 +112,19 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
 
     <header class="login-nav">
       <BrandMark />
-      <span class="login-nav__hint"><span class="login-nav__dot" /> 校园知识服务</span>
     </header>
 
     <main id="login-main" class="login-shell" tabindex="-1">
       <section class="login-intro" aria-label="CampusQA 简介">
-        <span class="login-pill">校园政策 · 有据可查</span>
-        <h1>校园问题，<br />一次问清楚。</h1>
-        <p class="login-lede">
-          从已发布的制度文档中检索、核对并组织回答，每一条结论都能回到原文与页码。
-        </p>
-
-        <div class="product-preview" aria-hidden="true">
-          <div class="preview-question">国家励志奖学金的申请时间是什么时候？</div>
-          <div class="preview-answer">
-            <div class="preview-answer__head">
-              <BrandMark compact />
-              <span>CampusQA</span>
-              <em>已核对引用</em>
-            </div>
-            <p>一般在新学年开学后两周内启动申请，具体截止日期以当年学院通知为准。</p>
-            <div class="preview-cite">
-              <span>1</span>
-              <div><strong>国家励志奖学金评审办法</strong><small>第二章 · 第 2 页</small></div>
-            </div>
-          </div>
-        </div>
-
-        <ul class="login-points">
-          <li><AppIcon name="shield" :size="15" /> 只基于有效文档作答，证据不足会明确说明</li>
-          <li><AppIcon name="link" :size="15" /> 回答附原文、章节与页码，可随时回查</li>
-        </ul>
+        <h1>校园里的事，<br />一起查个明白<span>。</span></h1>
+        <p class="login-lede">从选课到毕业，随时提问，也可以顺着引用读原文。</p>
+        <img class="campus-scene" src="@/assets/campus.webp" alt="" width="1500" height="680" />
       </section>
 
       <section class="login-card" aria-label="登录">
         <div class="login-card__head">
-          <h2>登录咨询空间</h2>
-          <p>使用项目发放的预置账号进入。</p>
+          <h2>欢迎回来</h2>
+          <p>用分配给你的账号登录 CampusQA。</p>
         </div>
 
         <div v-if="expiredNotice" class="notice notice--warn" role="status">
@@ -237,7 +213,7 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
         </form>
 
         <p class="login-help">
-          <AppIcon name="info" :size="14" /> 如需重置口令，请联系项目管理员。
+          <AppIcon name="info" :size="14" /> 忘记密码？请联系管理员重置。
         </p>
 
         <details v-if="auth.previewEnabled" class="preview-drawer">
@@ -271,8 +247,7 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
   flex-direction: column;
   min-height: 100vh;
   padding: 0 clamp(1.25rem, 4vw, 3.5rem);
-  background:
-    radial-gradient(circle at 12% 18%, rgb(15 118 110 / 7%), transparent 30rem), var(--paper);
+  background: linear-gradient(115deg, #edf3ff, #f9fbff 65%, #fff9ef);
 }
 
 .login-skip {
@@ -301,22 +276,6 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
   padding: 1.35rem 0;
 }
 
-.login-nav__hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  color: var(--muted);
-  font-size: 0.76rem;
-}
-
-.login-nav__dot {
-  width: 0.42rem;
-  height: 0.42rem;
-  border-radius: 50%;
-  background: #10b981;
-  box-shadow: 0 0 0 3px rgb(16 185 129 / 14%);
-}
-
 .login-shell {
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(22rem, 25rem);
@@ -332,157 +291,34 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
   min-width: 0;
 }
 
-.login-pill {
-  display: inline-flex;
-  padding: 0.28rem 0.68rem;
-  border: 1px solid #cde9e4;
-  border-radius: 999px;
-  color: var(--forest-deep);
-  background: var(--surface);
-  font-size: 0.72rem;
-  font-weight: 600;
+.login-intro h1 {
+  font: 700 clamp(2.5rem, 4vw, 3.75rem) / 1.25 var(--font-editorial);
+  color: var(--ink);
 }
 
-.login-intro h1 {
-  margin-top: 1rem;
-  font-size: clamp(2.25rem, 4.4vw, 3.6rem);
-  font-weight: 700;
-  letter-spacing: -0.045em;
-  line-height: 1.14;
+.login-intro h1 span {
+  color: var(--accent);
 }
 
 .login-lede {
-  max-width: 30rem;
-  margin-top: 1rem;
+  margin: 1.25rem 0 0;
   color: var(--ink-soft);
-  font-size: 0.94rem;
-  line-height: 1.75;
+  line-height: 1.8;
 }
 
-.product-preview {
-  max-width: 29rem;
-  margin-top: 1.8rem;
-  padding: 0.8rem;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: rgb(255 255 255 / 72%);
-  box-shadow: 0 14px 40px rgb(15 23 42 / 5%);
-}
-
-.preview-question {
-  width: fit-content;
-  max-width: 88%;
-  margin-left: auto;
-  padding: 0.55rem 0.8rem;
-  border-radius: 12px 12px 4px 12px;
-  color: #fff;
-  background: var(--forest);
-  font-size: 0.8rem;
-  line-height: 1.55;
-}
-
-.preview-answer {
-  margin-top: 0.65rem;
-  padding: 0.8rem 0.85rem;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-}
-
-.preview-answer__head {
-  display: flex;
-  align-items: center;
-  gap: 0.42rem;
-  color: var(--ink);
-  font-size: 0.77rem;
-  font-weight: 650;
-}
-
-.preview-answer__head :deep(.brand__mark) {
-  width: 1.45rem;
-  height: 1.45rem;
-}
-
-.preview-answer__head em {
-  margin-left: auto;
-  color: var(--ok);
-  font-size: 0.66rem;
-  font-style: normal;
-  font-weight: 500;
-}
-
-.preview-answer > p {
-  margin-top: 0.5rem;
-  color: var(--ink-soft);
-  font-size: 0.78rem;
-  line-height: 1.7;
-}
-
-.preview-cite {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  margin-top: 0.65rem;
-  padding: 0.5rem 0.55rem;
-  border-radius: 9px;
-  background: var(--surface-soft);
-}
-
-.preview-cite > span {
-  display: grid;
-  place-items: center;
-  width: 1.35rem;
-  height: 1.35rem;
-  border-radius: 6px;
-  color: var(--forest);
-  background: var(--forest-soft);
-  font-size: 0.68rem;
-  font-weight: 700;
-}
-
-.preview-cite strong,
-.preview-cite small {
-  display: block;
-}
-
-.preview-cite strong {
-  color: var(--ink);
-  font-size: 0.72rem;
-  font-weight: 600;
-}
-
-.preview-cite small {
-  margin-top: 0.08rem;
-  color: var(--muted);
-  font-size: 0.64rem;
-}
-
-.login-points {
-  display: grid;
-  gap: 0.45rem;
-  margin-top: 1.25rem;
-  color: var(--muted);
-  font-size: 0.78rem;
-}
-
-.login-points li {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-}
-
-.login-points :deep(svg) {
-  flex: none;
-  color: var(--forest);
+.campus-scene {
+  width: 116%;
+  height: auto;
+  margin: 1rem 0 0 -8%;
 }
 
 .login-card {
   width: 100%;
   padding: clamp(1.4rem, 3vw, 2rem);
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--r-lg);
   background: var(--surface);
-  box-shadow: 0 18px 50px rgb(15 23 42 / 7%);
+  box-shadow: 0 24px 64px rgb(27 66 161 / 9%);
 }
 
 .login-card__head h2 {
@@ -670,7 +506,7 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
 
 .login-foot {
   padding: 0.7rem 0 1.2rem;
-  color: #94a3b8;
+  color: var(--muted);
   font-size: 0.68rem;
   text-align: center;
 }
@@ -689,11 +525,20 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
   .login-shell {
     grid-template-columns: minmax(0, 25rem);
     justify-content: center;
-    padding-top: 1rem;
+    gap: 0;
+    padding-top: 0;
   }
 
-  .login-intro {
+  .login-intro h1,
+  .login-lede {
     display: none;
+  }
+
+  .campus-scene {
+    width: 100%;
+    max-height: 18svh;
+    object-fit: contain;
+    margin: 0 auto -0.4rem;
   }
 }
 
@@ -707,8 +552,6 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
     box-shadow: none;
   }
 
-  .login-nav__hint {
-    display: none;
-  }
+
 }
 </style>

@@ -12,7 +12,7 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const drawerOpen = ref(false)
-const moreOpen = ref(false)
+const moreOpen = ref(true)
 
 const primaryNav = [
   { to: '/chat', label: '智能咨询', icon: 'chat' },
@@ -108,7 +108,6 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
         >
           <AppIcon :name="item.icon" :size="18" />
           <span>{{ item.label }}</span>
-          <span v-if="item.to === '/chat' && auth.isPreview" class="nav-dot" aria-hidden="true" />
         </RouterLink>
       </nav>
 
@@ -187,7 +186,6 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
             <span class="topbar-context">{{ route.meta.title || '智能咨询' }}</span>
           </div>
           <div class="topbar-right">
-            <span v-if="auth.isPreview" class="chip chip--gold">开发预览</span>
             <RouterLink
               v-if="auth.isAdmin"
               to="/admin/docs"
@@ -304,14 +302,6 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   color: var(--forest-deep);
   background: var(--forest-soft);
   font-weight: 600;
-}
-
-.nav-dot {
-  width: 0.36rem;
-  height: 0.36rem;
-  margin-left: auto;
-  border-radius: 50%;
-  background: var(--forest);
 }
 
 .nav-more-toggle {

@@ -492,12 +492,10 @@ void loadTopics()
     >
       <div v-if="documents.length" class="kb-grid">
         <article
-          v-for="(document, index) in documents"
+          v-for="document in documents"
           :key="document.cardKey"
           class="kb-card"
-          @click="router.push(`/kb/${document.id}`)"
         >
-          <div class="kb-card__stripe" :class="`kb-card__stripe--${index % 4}`"></div>
           <div class="kb-card__body">
             <div class="kb-card__meta">
               <StatusChip
@@ -509,7 +507,11 @@ void loadTopics()
               <span v-if="document.deptName">{{ document.deptName }}</span>
             </div>
             <p v-if="document.chapterTitle" class="kb-card__chapter">{{ document.chapterTitle }}</p>
-            <h3>{{ document.title }}</h3>
+            <h3>
+              <RouterLink :to="`/kb/${document.id}`" class="kb-title-link">
+                {{ document.title }}
+              </RouterLink>
+            </h3>
             <p v-if="document.summary" class="kb-card__summary">{{ document.summary }}</p>
             <dl v-if="document.versionLabel" class="kb-card__facts">
               <div>
@@ -519,10 +521,10 @@ void loadTopics()
             </dl>
             <div class="kb-card__foot">
               <FavoriteButton target-type="document" :target-id="document.id" />
-              <RouterLink :to="`/kb/${document.id}`" class="kb-card__link" @click.stop>
+              <span class="kb-card__link">
                 阅读文档
                 <AppIcon name="arrow-up-right" :size="15" />
-              </RouterLink>
+              </span>
             </div>
           </div>
         </article>
@@ -963,6 +965,7 @@ void loadTopics()
 }
 
 .kb-card {
+  position: relative;
   display: flex;
   min-height: 15rem;
   overflow: hidden;
@@ -977,28 +980,15 @@ void loadTopics()
     border-color 0.18s ease;
 }
 
-.kb-card:hover {
-  border-color: #d2bf9a;
-  box-shadow: var(--shadow-md);
-  transform: translateY(-3px);
+.kb-title-link::after {
+  position: absolute;
+  inset: 0;
+  content: '';
 }
 
-.kb-card__stripe {
-  flex: none;
-  width: 0.36rem;
-  background: var(--forest);
-}
-
-.kb-card__stripe--1 {
-  background: #b18a4a;
-}
-
-.kb-card__stripe--2 {
-  background: #4c7080;
-}
-
-.kb-card__stripe--3 {
-  background: #7b684a;
+.kb-card__foot > :first-child {
+  position: relative;
+  z-index: 1;
 }
 
 .kb-card__body {
@@ -1015,7 +1005,7 @@ void loadTopics()
   justify-content: space-between;
   gap: 0.5rem;
   color: var(--muted);
-  font-size: 0.68rem;
+  font-size: 0.78rem;
 }
 
 .kb-card__chapter {
@@ -1040,28 +1030,29 @@ void loadTopics()
 
 .kb-card__facts {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.3rem;
+  font-family: var(--font-mono);
   margin: auto 0 0;
   padding: 0.75rem 0 0.65rem;
 }
 
 .kb-card__facts div {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
   min-width: 0;
 }
 
 .kb-card__facts dt {
   color: var(--muted);
-  font-size: 0.61rem;
+  flex: none;
+  font: 0.75rem var(--font-body);
 }
 
 .kb-card__facts dd {
-  margin: 0.1rem 0 0;
-  overflow: hidden;
+  margin: 0;
+  overflow-wrap: anywhere;
   color: var(--ink-soft);
-  font-size: 0.68rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 0.75rem;
 }
 
 .kb-card__foot {
@@ -1073,7 +1064,7 @@ void loadTopics()
   padding-top: 0.6rem;
   border-top: 1px solid #eee7da;
   color: var(--muted);
-  font-size: 0.65rem;
+  font-size: 0.78rem;
 }
 
 .kb-card__link {
@@ -1081,7 +1072,7 @@ void loadTopics()
   align-items: center;
   gap: 0.28rem;
   color: var(--forest);
-  font-size: 0.72rem;
+  font-size: 0.825rem;
   font-weight: 600;
 }
 
@@ -1250,8 +1241,5 @@ void loadTopics()
     gap: 0.2rem;
   }
 
-  .kb-card__facts {
-    grid-template-columns: 1fr 1fr;
-  }
 }
 </style>

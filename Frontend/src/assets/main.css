@@ -1,22 +1,38 @@
+@font-face {
+  font-family: Inter;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/inter.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/geist-mono.woff2') format('woff2');
+}
+
 :root {
-  --paper: #f5f7f9;
-  --paper-deep: #eef2f5;
-  --surface: #ffffff;
-  --surface-soft: #f8fafc;
-  --surface-sage: #eef8f6;
-  --ink: #0f172a;
-  --ink-soft: #475569;
-  --muted: #7b8798;
-  --line: #e5eaf0;
-  --line-strong: #cbd5e1;
-  --forest: #0f766e;
-  --forest-deep: #115e59;
-  --forest-soft: #e7f6f3;
-  --gold: #0f766e;
-  --gold-deep: #0f766e;
-  --gold-soft: #e7f6f3;
-  --accent: #0f766e;
-  --accent-soft: #e7f6f3;
+  --unit: 0.25rem;
+  --gutter: clamp(4 * var(--unit), 3vw, 10 * var(--unit));
+  --paper: #f6f8fd;
+  --paper-deep: #edf2fc;
+  --surface: #fff;
+  --surface-soft: #f7f9ff;
+  --surface-sage: var(--accent-soft);
+  --ink: #142344;
+  --ink-soft: #40506c;
+  --muted: #606f89;
+  --line: #dfe5f1;
+  --line-strong: #c0cce2;
+  --accent: #2457e5;
+  --accent-soft: #e9f0ff;
+  --forest: var(--accent);
+  --forest-deep: #163eb9;
+  --forest-soft: var(--accent-soft);
+  --gold: #ae560d;
+  --gold-deep: #934403;
+  --gold-soft: #fff1df;
   --danger: #dc2626;
   --danger-soft: #fef2f2;
   --warn: #b45309;
@@ -26,13 +42,14 @@
   --ok: #047857;
   --ok-soft: #ecfdf5;
   --r-sm: 8px;
-  --r-md: 12px;
-  --r-lg: 18px;
+  --r-md: calc(3 * var(--unit));
+  --r-lg: calc(5 * var(--unit));
   --shadow-sm: 0 1px 2px rgb(15 23 42 / 4%);
   --shadow-md: 0 8px 28px rgb(15 23 42 / 8%);
+  --font-editorial: 'STZhongsong', 'Songti SC', 'SimSun', Georgia, serif;
   --font-display: 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
   --font-body: 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+  --font-mono: 'Geist Mono', 'Cascadia Mono', Consolas, monospace;
 }
 
 *,
@@ -142,7 +159,7 @@ svg {
 }
 
 :focus-visible {
-  outline: 2px solid rgb(15 118 110 / 55%);
+  outline: 2px solid rgb(36 87 229 / 55%);
   outline-offset: 2px;
 }
 
@@ -465,7 +482,7 @@ svg {
 .select:focus {
   outline: none;
   border-color: var(--forest);
-  box-shadow: 0 0 0 3px rgb(15 118 110 / 11%);
+  box-shadow: 0 0 0 3px rgb(36 87 229 / 11%);
 }
 
 .textarea {

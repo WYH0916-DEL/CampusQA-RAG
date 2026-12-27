@@ -14,18 +14,13 @@ withDefaults(
       <svg viewBox="0 0 40 40" role="presentation">
         <rect width="40" height="40" rx="11" fill="currentColor" />
         <path
-          d="M12 13.5h16a3 3 0 0 1 3 3v6.8a3 3 0 0 1-3 3h-8.4L14 30v-3.7h-2a3 3 0 0 1-3-3v-6.8a3 3 0 0 1 3-3Z"
-          fill="#fff"
-          fill-opacity=".96"
-        />
-        <path
-          d="M15.6 20.2l3 3l6-6.3"
+          d="M7.5 12.5q6-2 12.5 2.5 6.5-4.5 12.5-2.5V28Q26 26 20 30.5 14 26 7.5 28zM20 15v15.5"
           fill="none"
-          stroke="currentColor"
-          stroke-width="2.4"
-          stroke-linecap="round"
+          stroke="white"
+          stroke-width="2.5"
           stroke-linejoin="round"
         />
+        <circle cx="27.5" cy="7" r="3" fill="#ffbb68" />
       </svg>
     </span>
     <span v-if="!compact" class="brand__text">
