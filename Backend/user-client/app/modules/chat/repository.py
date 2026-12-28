@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
 import asyncpg
-from campusqa_platform.db import normalize_database_url
+from campusqa_platform.db import get_shared_pool, normalize_database_url, pool_config_from_settings
 
 from app.core.config import Settings
 from app.core.errors import AppError
@@ -139,7 +139,7 @@ async def _chat_db(
     isolation: str = "read committed",
     readonly: bool = False,
 ) -> AsyncIterator[asyncpg.Connection]:
-    """chat 模块独立连接与事务上下文：业务 AppError 原样穿透，存储故障统一 503。"""
+    """chat 模块共享连接池与事务上下文：业务 AppError 原样穿透，存储故障统一 503。"""
 
     raw_dsn = settings.database_url.get_secret_value().strip()
     dsn = normalize_database_url(raw_dsn) if raw_dsn else ""
@@ -152,15 +152,17 @@ async def _chat_db(
     if parsed is None or not parsed.hostname or parsed.path in {"", "/"}:
         raise AppError(503, "UNAVAILABLE", "会话服务暂不可用")
 
+    cfg = pool_config_from_settings(settings)
     try:
-        conn = await asyncpg.connect(dsn, timeout=5.0, command_timeout=10.0)
-    except (*_DB_ERRORS, ValueError):
+        pool = await get_shared_pool(dsn, config=cfg)
+    except (*_DB_ERRORS, ValueError, TimeoutError):
         logger.warning("chat db connect failure")
         raise AppError(503, "UNAVAILABLE", "会话服务暂不可用") from None
 
     try:
-        async with conn.transaction(isolation=isolation.replace(" ", "_"), readonly=readonly):
-            yield conn
+        async with pool.acquire(timeout=cfg.acquire_timeout) as conn:
+            async with conn.transaction(isolation=isolation.replace(" ", "_"), readonly=readonly):
+                yield conn
     except AppError:
         raise
     except _DB_ERRORS as exc:
@@ -170,11 +172,6 @@ async def _chat_db(
             type(exc).__name__,
         )
         raise AppError(503, "UNAVAILABLE", "会话服务暂不可用") from None
-    finally:
-        try:
-            await conn.close(timeout=2.0)
-        except Exception:
-            conn.terminate()
 
 
 async def insert_session(
