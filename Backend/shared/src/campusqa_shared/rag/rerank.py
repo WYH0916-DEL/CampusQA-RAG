@@ -179,7 +179,8 @@ def has_independent_corroboration(query: str, candidate: EvidenceCandidate) -> b
 
     纯中文短问（如“借书期限”）经口语填充词清理后整个剩余串为 3～16 字时，要求
     该短语完整出现在候选正文；混合 ID/年级/日期（CET4、2026级等）只允许清理后
-    的完整串（忽略空白）精确对齐，避免丢弃限定对象后误命中其他候选。
+    的完整串（忽略空白）精确对齐，且含数字/英数限定的问句在完整串未对齐时不得
+    回退到忽略限定的中文词项匹配，避免多词空格问法穿透到其他年级/级别。
     """
 
     content = candidate.content
@@ -200,6 +201,10 @@ def has_independent_corroboration(query: str, candidate: EvidenceCandidate) -> b
         content_compact = re.sub(r"\s+", "", content_folded)
         if mixed_phrase in content_compact:
             return True
+    if re.search(r"[A-Za-z0-9]", _clean_query(query)):
+        # 含显式数字/英数限定（含超过 32 字或纯数字等未形成 mixed_phrase 的情形）：
+        # 精确条款号/引号短语/完整清理串均未对齐时，禁止退回忽略限定的中文词项集合。
+        return False
 
     terms = {t for t in _TERM_RE.findall(query) if t not in _STOP_TERMS and len(t) >= 2}
     if len(terms) < 2:

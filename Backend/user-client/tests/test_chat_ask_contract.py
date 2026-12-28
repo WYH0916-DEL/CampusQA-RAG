@@ -393,12 +393,43 @@ def test_has_independent_corroboration_rules() -> None:
         ("2026级报名时间", "2026 级报名时间为 3 月 1 日。", True),
         ("2026", "2025", False),
         ("借书期限 CET4", "借书期限为30天。", False),
+        ("2026 级 奖学金 申请", "2025 级奖学金申请办法与评选流程。", False),
+        ("2026 级 奖学金 申请", "2026 级奖学金申请办法与评选流程。", True),
+        ("CET4 报名时间 地点", "CET6 报名时间为 3 月 1 日，地点在行政楼。", False),
+        ("CET4 报名时间 地点", "CET4 报名时间 地点为 3 月 1 日行政楼。", True),
+        ("2026 级 培养方案 学分", "2025 级培养方案学分为 160 分。", False),
+        ("2026 级 培养方案 学分", "2026 级培养方案学分为 160 分。", True),
     ],
 )
 def test_short_continuous_query_corroboration_requires_exact_evidence_phrase(
     query: str, content: str, expected: bool
 ) -> None:
     assert has_independent_corroboration(query, _candidate(1, content)) is expected
+
+
+@pytest.mark.parametrize(
+    ("query", "content"),
+    [
+        ("2026 级 奖学金 申请", "2025 级奖学金申请办法与评选流程，奖金为 5000 元。"),
+        ("CET4 报名时间 地点", "CET6 报名时间为 3 月 1 日，地点在行政楼。"),
+        ("2026 级 培养方案 学分", "2025 级培养方案学分为 160 分。"),
+        ("2026 级 奖学金 申请 " + "补充说明" * 10, "2025 级奖学金申请办法与评选流程。"),
+    ],
+)
+def test_mixed_query_space_boundaries_never_fall_back_to_unqualified_terms(
+    query: str, content: str
+) -> None:
+    candidate = _candidate(1, content)
+    assert not has_independent_corroboration(query, candidate)
+
+    class TimeoutReranker:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            raise TimeoutError("rerank timeout")
+
+    with pytest.raises(RerankDegradedFailure):
+        asyncio.run(
+            apply_rerank(query, [candidate], config=RagConfig(), reranker=TimeoutReranker())
+        )
 
 
 def test_rerank_timeout_short_strong_evidence_keeps_degraded_candidates_without_score() -> None:

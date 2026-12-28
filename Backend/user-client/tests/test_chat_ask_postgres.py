@@ -1148,6 +1148,42 @@ async def test_pg14_model_failure_error_frame_and_attempts_trace(ask_env: AskPgE
     assert before_cnt == after_cnt
 
 
+async def test_pg21_mixed_limit_multiword_rerank_timeout_is_unavailable(ask_env: AskPgEnv) -> None:
+    await ask_env.add_policy_chunk(
+        title="2025 级奖学金申请办法与评选流程",
+        content="2025 级奖学金申请办法与评选流程，奖金为 5000 元。",
+    )
+    s = ask_env.create_session(title="混合限定重排超时")
+    sid = int(s["id"])
+    service = ask_env.make_service(
+        reranker=StaticReranker(fail=True), similarity_threshold=0.0
+    )
+    _override_ask(ask_env.app, service)
+    crid = str(uuid4())
+    resp = ask_env.ask(sid, "2026 级 奖学金 申请", client_request_id=crid)
+    assert resp.status_code == 200
+    events, _ = _parse_sse_bytes(resp.content)
+    names = [e for e, _ in events]
+    assert names[-1] == "error" and "done" not in names and "citation" not in names
+    assert events[-1][1]["code"] == "UNAVAILABLE"
+    assert ask_env.stream_call_count == 0
+
+    history = await ask_env.read_history_turn(sid, crid)
+    answer = history["items"][1]
+    assert answer["status"] == "error" and answer["errorCode"] == "UNAVAILABLE"
+    assert answer["outcome"] is None and answer["citations"] == []
+    trace = await ask_env.owner.fetchval(
+        "SELECT trace FROM public.chat_messages WHERE id = $1", int(answer["id"])
+    )
+    trace = json.loads(trace) if isinstance(trace, str) else trace
+    assert trace["rerank"]["degraded"] is True
+    assert trace["rerank"]["reason"] == "TimeoutError"
+    gap_count = await ask_env.owner.fetchval(
+        "SELECT count(*) FROM public.gap_occurrences WHERE message_id = $1", int(answer["id"])
+    )
+    assert int(gap_count) == 0
+
+
 async def test_pg15_seq_allocation_after_prior_done_turns_and_roles(ask_env: AskPgEnv) -> None:
     await ask_env.add_policy_chunk(title="蓝桥奖办法", content="蓝桥奖申请绩点不低于 3.0。")
     s = ask_env.create_session()
