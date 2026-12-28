@@ -1533,6 +1533,11 @@ onBeforeUnmount(() => {
                 <small
                   >{{ citation.section || '原文片段' }} · {{ citationPageLabel(citation) }}</small
                 >
+                <small v-if="citation.docKind === 'reference' || citation.issuer" class="aside-citation-source">
+                  <template v-if="citation.docKind === 'reference'">上级/外部参考</template>
+                  <template v-if="citation.docKind === 'reference' && citation.issuer"> · </template>
+                  <template v-if="citation.issuer">落款：{{ citation.issuer }}</template>
+                </small>
               </span>
             </button>
           </div>
@@ -1567,6 +1572,7 @@ onBeforeUnmount(() => {
         <div class="evidence-drawer__meta">
           <StatusChip :label="citationPageLabel(selectedCitation)" tone="gold" />
           <StatusChip :label="`版本 v${selectedCitation.versionNo}`" tone="neutral" />
+          <StatusChip v-if="selectedCitation.docKind === 'reference'" label="上级/外部参考" tone="warn" :dot="false" />
           <span v-if="selectedCitation.section">{{ selectedCitation.section }}</span>
         </div>
         <blockquote class="evidence-quote">
@@ -1587,6 +1593,10 @@ onBeforeUnmount(() => {
           <div>
             <dt>文档版本</dt>
             <dd>第 {{ selectedCitation.versionNo }} 版</dd>
+          </div>
+          <div v-if="selectedCitation.issuer">
+            <dt>落款机构</dt>
+            <dd>{{ selectedCitation.issuer }}</dd>
           </div>
         </dl>
         <div class="evidence-drawer__actions">
@@ -2807,4 +2817,11 @@ onBeforeUnmount(() => {
     padding: 0.6rem;
   }
 }
+.aside-citation-source {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
 </style>
