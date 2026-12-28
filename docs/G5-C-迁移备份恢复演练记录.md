@@ -166,3 +166,8 @@ test_exit=0
   - 恢复至空目录 → `verify_rc=0`；`storage_restore_ok files=4 bytes=323`，逐文件字节/空目录一致，`database_dump_verified` 哈希一致；
   - 非空恢复目标 `nonempty_rc=7` 且原文件未被覆盖；数据库 dump 哈希不符 `dump_mismatch_rc=3`；归档 payload 被篡改后恢复 `tampered_rc=3`（清单 SHA-256 拒绝）；**对抗归档注入 `D:/escape_marker.txt` 时 `drive_escape_rc=3` 且恢复目录内外均未写出逃逸文件**；备份目录位于 `FILE_ROOT` 内 `inside_backup_dir_rc=2`；`TemporaryDirectory(ignore_cleanup_errors=True)` 修复 Windows 功能断言通过后清理时 `WinError 145` 导致退出码非零的问题；最终 `file_volume_backup_test_ok`、进程退出码 0。
 - **未闭环边界**：未使用真实业务 `storage/` 与生产规模文件做数据库+文件卷同批次停机演练，未验证 PDF 预览、缺失对象清单核对、定时/异地加密/保留周期与 PITR/RTO/RPO 压测；`G5-C` 仍 `进行中`、接口 CSV 仍 `TODO`，待负责人/复核人按 8.4 正式签署。
+
+## 2026-12-28 现状刷新（main `a84011c`）
+> 仅刷新现状；G5-C 仍为**进行中**，接口 CSV 保持原状态。
+- PR #15（`622d037`）数据库备份/恢复演练与 PR #34（`d59926a`）文件卷备份/恢复脚本均已合入主干；后续模型端口/部署流水线（PR #62/#63/#64）不改变本任务验收边界。
+- 尚未闭环（不虚报）：真实业务 `storage/` 与生产规模文件的数据库+文件卷同批次维护窗口停机演练、人工抽样引用内容比对（完整 NF05）、生产定时/异地加密/保留周期/PITR/RTO/RPO 压测、盲测金标复核与正式签字；G5-C 保持进行中。
