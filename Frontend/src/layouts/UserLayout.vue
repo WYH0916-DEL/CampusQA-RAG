@@ -6,10 +6,11 @@ import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import { PREVIEW_BANNER } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
-import { recentSessionGroups, refreshRecentSessions } from '@/stores/recentSessions'
+import { useRecentSessionsStore } from '@/stores/recentSessions'
 import { notifyApiError, notifyWarning } from '@/utils/feedback'
 
 const auth = useAuthStore()
+const recents = useRecentSessionsStore()
 const route = useRoute()
 const router = useRouter()
 const drawerOpen = ref(false)
@@ -71,9 +72,14 @@ watch(
   },
   { immediate: true },
 )
+watch(
+  [() => auth.user?.id, () => auth.token, () => auth.isPreview],
+  () => { void recents.refreshRecentSessions() },
+  { immediate: true },
+)
+
 onMounted(() => {
   globalThis.addEventListener('keydown', handleKeydown)
-  void refreshRecentSessions()
 })
 onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
 </script>
@@ -125,8 +131,8 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
 
       <nav class="recent-nav" aria-label="最近会话">
         <p class="recent-nav__label">最近会话</p>
-        <div v-if="recentSessionGroups.length" class="recent-nav__list">
-          <section v-for="group in recentSessionGroups" :key="group.label" class="recent-group">
+        <div v-if="recents.recentSessionGroups.length" class="recent-nav__list">
+          <section v-for="group in recents.recentSessionGroups" :key="group.label" class="recent-group">
             <p class="recent-group__label">{{ group.label }}</p>
             <RouterLink
               v-for="item in group.items"

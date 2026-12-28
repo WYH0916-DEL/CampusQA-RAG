@@ -5,9 +5,11 @@ import { setActiveToken } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import ChatView from '@/views/user/ChatView.vue'
 
+const navigation = vi.hoisted(() => ({ sessionId: '101', replace: vi.fn() }))
+
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { sessionId: '101' }, query: {} }),
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRoute: () => ({ params: { sessionId: navigation.sessionId }, query: {} }),
+  useRouter: () => ({ push: vi.fn(), replace: navigation.replace }),
 }))
 
 vi.mock('element-plus', () => ({
@@ -213,6 +215,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  navigation.sessionId = '101'
+  navigation.replace.mockClear()
   if (hadScrollTo) {
     Object.defineProperty(Element.prototype, 'scrollTo', {
       configurable: true,
@@ -503,6 +507,12 @@ describe('ChatView 取消与断流恢复联调', () => {
       for (let index = 0; index < 5; index += 1) await flushPromises()
       expect(wrapper.find('.chat-aside.is-open').exists()).toBe(false)
 
+      const more = wrapper.get('button[aria-haspopup="menu"]')
+      expect(wrapper.find('[role="menu"]').exists()).toBe(false)
+      await more.trigger('click')
+      expect(wrapper.findAll('[role="menuitem"]')).toHaveLength(2)
+      await more.trigger('click')
+      expect(wrapper.find('[role="menu"]').exists()).toBe(false)
       await wrapper.get('button.assistant-mark').trigger('click')
       expect(wrapper.find('.chat-aside.is-open').exists()).toBe(true)
       expect(wrapper.find('.message-row.is-focused').exists()).toBe(true)
@@ -514,4 +524,16 @@ describe('ChatView 取消与断流恢复联调', () => {
       wrapper.unmount()
     }
   })
+})
+
+test('首次提问创建成功后将真实 ID 写进路由并开始一次生成', async () => {
+  navigation.sessionId = ''
+  const { wrapper, h } = mountChat({})
+  try {
+    await startQuestion(wrapper)
+    expect(navigation.replace).toHaveBeenCalledWith({ name: 'chat', params: { sessionId: '101' } })
+    expect(h.streams).toHaveLength(1)
+  } finally {
+    wrapper.unmount()
+  }
 })

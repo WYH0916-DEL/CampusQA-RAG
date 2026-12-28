@@ -3,6 +3,7 @@ import { ElMessageBox } from 'element-plus'
 import { createPinia } from 'pinia'
 import { afterEach, expect, test, vi } from 'vitest'
 
+import { useRecentSessionsStore } from '@/stores/recentSessions'
 import { useAuthStore } from '@/stores/auth'
 import { previewSessions, resetPreviewSessions } from '@/stores/previewChat'
 import HistoryView from '@/views/user/HistoryView.vue'
@@ -96,6 +97,8 @@ test('重命名、置顶和删除携带当前修订号，冲突只刷新并由�
     return Response.json(current)
   }))
   const wrapper = mountHistory()
+  const recents = useRecentSessionsStore()
+  const refresh = vi.spyOn(recents, 'refreshRecentSessions').mockResolvedValue(undefined)
   try {
     await flushPromises()
     await wrapper.get('[aria-label="重命名会话"]').trigger('click')
@@ -114,6 +117,7 @@ test('重命名、置顶和删除携带当前修订号，冲突只刷新并由�
     await wrapper.get('[aria-label="删除会话"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('.session-row').exists()).toBe(false)
+    expect(refresh).toHaveBeenCalledTimes(4)
     expect(mutations).toEqual([
       { method: 'PATCH', ifMatch: '"4"', body: { title: '新标题' } },
       { method: 'PATCH', ifMatch: '"5"', body: { isPinned: true } },
@@ -121,6 +125,7 @@ test('重命名、置顶和删除携带当前修订号，冲突只刷新并由�
       { method: 'DELETE', ifMatch: '"7"', body: undefined },
     ])
   } finally {
+    refresh.mockRestore()
     wrapper.unmount()
   }
 })

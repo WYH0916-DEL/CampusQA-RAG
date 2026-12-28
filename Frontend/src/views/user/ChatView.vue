@@ -32,7 +32,7 @@ import { useApiData } from '@/composables/useApiData'
 import { HOT_QUESTIONS, PREVIEW_SESSIONS, TOPICS, topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
 import { previewSessions } from '@/stores/previewChat'
-import { refreshRecentSessions } from '@/stores/recentSessions'
+import { useRecentSessionsStore } from '@/stores/recentSessions'
 import type {
   ChatMessage,
   ChatSession,
@@ -59,6 +59,7 @@ const STAGE_LABELS: Record<StageKey, string> = {
 const ALL_STAGES: StageKey[] = ['rewrite', 'retrieve', 'rerank', 'generate', 'verify']
 
 const auth = useAuthStore()
+const recents = useRecentSessionsStore()
 const route = useRoute()
 const router = useRouter()
 
@@ -110,14 +111,15 @@ const draft = computed({
 })
 
 async function loadSession(): Promise<ChatSession | null> {
-  if (!routeSessionId.value) return null
+  const requestedId = routeSessionId.value
+  if (!requestedId) return null
   if (auth.isPreview) {
-    const found = previewSessions.value.find((item) => item.id === routeSessionId.value)
+    const found = previewSessions.value.find((item) => item.id === requestedId)
     if (!found)
       throw new ApiError(404, 'SESSION_NOT_FOUND', '未找到该预览会话，可能已在本地被删除。')
     return found
   }
-  const payload = await apiGet<unknown>(`/chat/sessions/${routeSessionId.value}/messages`)
+  const payload = await apiGet<unknown>(`/chat/sessions/${requestedId}/messages`)
   const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
   const rawMessages = Array.isArray(record.messages)
     ? record.messages
@@ -132,7 +134,7 @@ async function loadSession(): Promise<ChatSession | null> {
     }
   })
   return {
-    id: routeSessionId.value,
+    id: requestedId,
     title: typeof record.title === 'string' ? record.title : '历史会话',
     isPinned: Boolean(record.isPinned),
     topicId: typeof record.topicId === 'string' ? record.topicId : null,
@@ -150,7 +152,7 @@ function handleRelogin(): void {
 }
 
 watch(data, (value) => {
-  if (routeSessionId.value) session.value = value
+  if (routeSessionId.value && value?.id === routeSessionId.value) session.value = value
 })
 
 watch(routeSessionId, (id) => {
@@ -167,10 +169,8 @@ watch(routeSessionId, (id) => {
   selectedCitation.value = null
   asideOpen.value = false
   resetCorrectionState()
-  if (!id) {
-    session.value = null
-    return
-  }
+  session.value = null
+  if (!id) return
   if (auth.isPreview) {
     const found = previewSessions.value.find((item) => item.id === id) ?? null
     session.value = found
@@ -458,10 +458,7 @@ async function createPreviewSession(question: string): Promise<ChatSession> {
     preview: question,
     messages: [],
   }
-  previewSessions.value.unshift(created)
-  session.value = created
-  // 返回响应式代理，后续消息增量才能触发列表与处理阶段更新。
-  return session.value ?? created
+  return created
 }
 
 async function runPreviewTurn(
@@ -549,9 +546,7 @@ async function createRealSession(question: string, signal: AbortSignal): Promise
     preview: question,
     messages: [],
   }
-  sessionRequestKey = null
-  session.value = created
-  return session.value ?? created
+  return created
 }
 
 async function sendQuestion(rawQuestion: string, existingUserMessage = false): Promise<void> {
@@ -563,6 +558,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
   }
   const draftKey = routeSessionId.value ?? ''
   const draftOwner = auth.user?.id
+  const draftToken = auth.token
   const clearSentDraft = () => {
     if (
       !existingUserMessage &&
@@ -584,8 +580,19 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
         ? await createPreviewSession(question)
         : await createRealSession(question, controller.signal)
       // URL 即状态：首条消息创建会话后立即同步路由，刷新/后退/新对话才有确定语义。
+      if (
+        localSequence !== streamSequence ||
+        controller.signal.aborted ||
+        auth.user?.id !== draftOwner ||
+        auth.token !== draftToken
+      ) return
+      sessionRequestKey = null
+      if (auth.isPreview) previewSessions.value.unshift(target)
+      // 后续增量写入响应式对象，路由回调才能识别正在生成的同一会话。
+      session.value = target
+      target = session.value
       void router.replace({ name: 'chat', params: { sessionId: target.id } })
-      void refreshRecentSessions()
+      void recents.refreshRecentSessions()
     }
     if (!existingUserMessage) {
       target.messages.push(buildMessage(`user-${Date.now()}`, 'user', question, formatNow()))
