@@ -177,6 +177,8 @@ class PolicyVerdict:
 class ConflictVerdict:
     has_verifiable_conflict: bool
     details: str | None = None
+    # 从 1 起算的证据编号及其对应原文，供受控回复按引用顺序展示。
+    sources: tuple[tuple[int, str], ...] = ()
 
 
 class PolicyJudgePort(Protocol):
