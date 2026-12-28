@@ -68,15 +68,24 @@ def test_deploy_workflow_auto_main_and_manual_guard_no_self_overwrite_inline_env
     assert 'TARGET_SHA="$(git rev-parse HEAD)"' in text
     assert "seq 1 45" in text
     assert "cancel-in-progress: false" in text
-    # 防过期 SHA 覆盖：latest-main 守卫必须在 CI 门禁通过之后、构建与 SSH 部署之前。
+    # 防过期 SHA 覆盖：latest-main 守卫必须在 CI 门禁通过之后、构建与 SSH 部署之前，
+    # 且通过 GITHUB_OUTPUT + 后续 step 的 if 条件真正跳过后续步骤（run 内 exit 0 不会跳过后续 step）。
     guard_idx = text.index("校验仍为最新 main")
     assert text.index("check_release_ci_gate.py") < guard_idx
     assert guard_idx < text.index("安装 Node 24")
     assert guard_idx < text.index("云端构建前端不可变 dist")
     assert guard_idx < text.index("sudo -n /usr/local/sbin/campusqa-deploy")
-    assert "git/ref/heads/main" in text
-    assert 'if [ "$MAIN_SHA" != "$RELEASE_SHA" ]; then' in text
-    assert "安全跳过" in text
+    assert "id: latest-main" in text
+    assert 'echo "proceed=false" >> "$GITHUB_OUTPUT"' in text
+    assert 'echo "proceed=true" >> "$GITHUB_OUTPUT"' in text
+    assert "exit 0" not in text.split("id: latest-main", 1)[1].split("安装 Node 24", 1)[0]
+    blocks = re.split(r"\n      - (?=name: )", "\n" + text.split("steps:\n", 1)[1])[1:]
+    guard_pos = next(i for i, b in enumerate(blocks) if b.startswith("name: 校验仍为最新 main"))
+    for block in blocks[guard_pos + 1 :]:
+        if block.startswith("name: 清理 runner"):
+            assert "if: always()" in block
+        else:
+            assert "if: steps.latest-main.outputs.proceed == 'true'" in block, block[:60]
     assert "sudo install" not in text
     assert "sudo -n /usr/local/sbin/campusqa-deploy" in text
     assert "StrictHostKeyChecking=yes" in text
