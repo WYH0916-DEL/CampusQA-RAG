@@ -423,7 +423,7 @@ def test_migration_offline_ddl_and_least_privilege_grants() -> None:
     assert module.down_revision == "0010_notifications"
 
     script = ScriptDirectory.from_config(Config(str(ALEMBIC_INI)))
-    assert script.get_heads() == ["0013_embedding_space_switch"]
+    assert script.get_heads() == ["0014_faqs"]
 
     up = _Recorder()
     module.op = up

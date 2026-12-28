@@ -505,7 +505,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '曾谞炫',
   'status': 'TODO',
-  'notes': ''},
+  'notes': '分支 feat/g4b-faqs 已挂载真实 PostgreSQL 实现（CSV 仍 TODO 待复核）：仅管理员；keyword 1～100 字匹配问题或答案（非法 422）、topicId '
+           '十进制正整数、status 限 draft/published/review/disabled、page/pageSize 1～100，未知/重复参数 422；按 updated_at '
+           'DESC、id DESC 分页返回来源文档/版本/有序 '
+           'chunkIds/citationCount/状态/revision/创建审核人，Cache-Control:no-store；未配置或连接失败 503；证据 '
+           'tests/test_faqs_api.py、tests/test_faqs_postgres.py（云端隔离 PG16 1 '
+           'passed）、tests/test_faqs_service.py'},
  {'id': 'API-066',
   'group': '管理端·标准问与 FAQ',
   'method': 'POST',
@@ -516,7 +521,11 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '曾谞炫',
   'status': 'TODO',
-  'notes': ''},
+  'notes': '分支 feat/g4b-faqs 已挂载真实 PostgreSQL 实现（CSV 仍 TODO 待复核）：仅管理员；Idempotency-Key 必填 UUID（缺失/非法/重复头 '
+           '400），24h 同键同体回放 201；创建 status=draft、enabled=false、revision=1；question 1～500 字并拦截个人信息、答案 1～10000 '
+           '字且 [n] 角标与有序 chunkIds（1～50 个无重复）一一对应，来源文档版本 ready 且全部 chunk 属于该修订，主题 enabled、可选 '
+           'standardQuestionId 存在；同事务写 faq.create 审计且不记录答案正文；未配置或连接失败 503；证据 '
+           'tests/test_faqs_api.py、tests/test_faqs_postgres.py'},
  {'id': 'API-067',
   'group': '管理端·标准问与 FAQ',
   'method': 'GET',
@@ -527,7 +536,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '曾谞炫',
   'status': 'TODO',
-  'notes': ''},
+  'notes': '分支 feat/g4b-faqs 已挂载真实 PostgreSQL 实现（CSV 仍 TODO 待复核）：仅管理员；路径 ID 必须为十进制正整数字符串（非法 422），不存在 '
+           '404，Cache-Control:no-store；返回完整问题/答案/来源文档 ID 与版本/有序 '
+           'chunkIds/citationCount/status/enabled/revision/hitCount/创建人与审核人/审核时间；证据 '
+           'tests/test_faqs_api.py、tests/test_faqs_postgres.py'},
  {'id': 'API-068',
   'group': '管理端·标准问与 FAQ',
   'method': 'PATCH',
@@ -538,7 +550,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '曾谞炫',
   'status': 'TODO',
-  'notes': ''},
+  'notes': '分支 feat/g4b-faqs 已挂载真实 PostgreSQL 实现（CSV 仍 TODO 待复核）：仅管理员；If-Match 必填正整数 revision（缺失/重复/非法 '
+           '400，失配 409 REVISION_CONFLICT），内容修改与状态流转分提交；已发布 FAQ 修改问题/答案/主题/来源/知识块自动转 '
+           'review、enabled=false、清审核人并写 faq.review；draft/review 可发布，发布前校验答案角标与 chunk 映射、来源为当前 '
+           'published+ready+有效期且 chunk 未删除，失败 409 SOURCE_STALE，成功记录 '
+           'reviewed_by=actor、reviewed_at、enabled=true；支持停用/转 review，revision+1 并写审计；证据 '
+           'tests/test_faqs_api.py、tests/test_faqs_service.py、tests/test_faqs_postgres.py'},
  {'id': 'API-069',
   'group': '管理端·标准问与 FAQ',
   'method': 'DELETE',
@@ -549,7 +566,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G4',
   'owner': '曾谞炫',
   'status': 'TODO',
-  'notes': ''},
+  'notes': '分支 feat/g4b-faqs 已挂载真实 PostgreSQL 实现（CSV 仍 TODO 待复核）：仅管理员；If-Match 必填正整数 revision（缺失/重复/非法 '
+           '400，失配 409 REVISION_CONFLICT）；已发布 FAQ 拒绝删除 409 INVALID_TRANSITION（须先停用），draft/review/disabled '
+           '删除成功 204 并写 faq.delete 审计；chat_messages.faq_id 外键 ON DELETE SET NULL '
+           '保留历史回答与引用快照；文档发布新版本/停用/删除由迁移 0014_faqs 触发器将关联已发布 FAQ 转 review、enabled=false 并写 faq.review 审计；证据 '
+           'tests/test_faqs_api.py、tests/test_faqs_postgres.py、tests/test_embedding_space_switch_migration.py（0014 '
+           '升降级）、tests/test_chat_core_migration.py'},
  {'id': 'API-070',
   'group': '管理端·配置、统计与模型',
   'method': 'GET',

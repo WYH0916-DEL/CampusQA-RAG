@@ -88,7 +88,7 @@ def test_regular_user_is_forbidden_on_admin_routes(authenticated_client) -> None
     assert response.json()["requestId"] == response.headers["X-Request-Id"]
 
 
-def test_admin_token_reaches_todo_handler(authenticated_client) -> None:
+def test_admin_token_reaches_faq_handler_instead_of_todo_stub(authenticated_client) -> None:
     test_client, store, secret = authenticated_client
     account = User(id=3, username="admin", role="admin", nickname="管理员")
     store.resolve.return_value = account
@@ -96,16 +96,11 @@ def test_admin_token_reaches_todo_handler(authenticated_client) -> None:
         "/api/v1/admin/faqs",
         headers={**_session_headers(account, secret), "X-Request-Id": "req-admin-001"},
     )
-    assert response.status_code == 501
+    assert response.status_code == 503
     assert response.headers["X-Request-Id"] != "req-admin-001"
     body = response.json()
-    assert body["code"] == "NOT_IMPLEMENTED"
+    assert body["code"] == "UNAVAILABLE"
     assert body["requestId"] == response.headers["X-Request-Id"]
-    assert body["details"] == {
-        "apiId": "API-065",
-        "status": "TODO",
-        "purpose": next(row["purpose"] for row in ENDPOINTS if row["id"] == "API-065"),
-    }
 
 
 def test_extant_token_requires_a_current_admin_login_session(authenticated_client) -> None:
