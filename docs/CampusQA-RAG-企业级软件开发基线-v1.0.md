@@ -976,11 +976,11 @@
 | API-062 | GET | `/admin/standard-questions` | 按主题/启用状态分页查看标准问题 | FR-U05 / FR-A06 | P0 | **已实现** |
 | API-063 | POST | `/admin/standard-questions` | 新建标准问题；人工审核后才可启用 | FR-U05 / FR-A06 | P0 | **已实现** |
 | API-064 | PATCH | `/admin/standard-questions/{id}` | 修改问题/主题/启用状态，禁止写入个人提问原话 | FR-U05 / FR-A06 | P0 | **已实现** |
-| API-065 | GET | `/admin/faqs` | 按关键词/主题/状态分页查看 FAQ 审核工作区 | FR-A06 | P1 | **TODO** |
-| API-066 | POST | `/admin/faqs` | 提交有来源版本、知识块与角标对应的 FAQ 草稿 | FR-A06 | P1 | **TODO** |
-| API-067 | GET | `/admin/faqs/{id}` | 读取 FAQ 完整问题、答案、来源、状态与版本 | FR-A06 | P1 | **TODO** |
-| API-068 | PATCH | `/admin/faqs/{id}` | 修改 FAQ；答案或来源变更后进入重新审核 | FR-A06 | P1 | **TODO** |
-| API-069 | DELETE | `/admin/faqs/{id}` | 停用/删除 FAQ，退出后续匹配，历史引用不变 | FR-A06 | P1 | **TODO** |
+| API-065 | GET | `/admin/faqs` | 按关键词/主题/状态分页查看 FAQ 审核工作区 | FR-A06 | P1 | **已实现** |
+| API-066 | POST | `/admin/faqs` | 提交有来源版本、知识块与角标对应的 FAQ 草稿 | FR-A06 | P1 | **已实现** |
+| API-067 | GET | `/admin/faqs/{id}` | 读取 FAQ 完整问题、答案、来源、状态与版本 | FR-A06 | P1 | **已实现** |
+| API-068 | PATCH | `/admin/faqs/{id}` | 修改 FAQ；答案或来源变更后进入重新审核 | FR-A06 | P1 | **已实现** |
+| API-069 | DELETE | `/admin/faqs/{id}` | 停用/删除 FAQ，退出后续匹配，历史引用不变 | FR-A06 | P1 | **已实现** |
 
 #### 管理端·配置、统计与模型
 
