@@ -190,6 +190,24 @@ function headersFor(item: RouteRow): Record<string, string> {
   return item.revision ? { 'If-Match': item.revision } : {}
 }
 
+function isRevisionConflict(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    ['REVISION_CONFLICT', 'CONFLICT'].includes(error.code)
+  )
+}
+
+function missingRevisionMessage(action: string): void {
+  ElMessage.warning(`该路由尚未返回有效修订号，无法安全执行${action}，请先点击“刷新”获取最新版本号。`)
+}
+
+async function syncEditingRevisionFromServer(): Promise<void> {
+  await result.reload()
+  const current = (result.data.value ?? []).find((item) => item.id === editingId.value)
+  if (current?.revision) editingRevision.value = current.revision
+}
+
 function operationMayHaveStarted(error: unknown): boolean {
   return error instanceof ApiError && (
     error.status === 0 || error.status >= 500 || error.code === 'IN_PROGRESS'
@@ -204,6 +222,10 @@ async function save(): Promise<void> {
     return
   }
   const payload = payloadFromForm()
+  if (editingId.value && !editingRevision.value && !auth.isPreview) {
+    missingRevisionMessage('修改')
+    return
+  }
   if (auth.isPreview) {
     if (editingId.value) {
       result.data.value = (result.data.value ?? []).map((item) =>
@@ -250,6 +272,14 @@ async function save(): Promise<void> {
     ElMessage.success(editingId.value ? '路由已更新' : '路由已登记')
   } catch (error) {
     if (!editingId.value && !operationMayHaveStarted(error)) createAttempt = undefined
+    if (editingId.value && isRevisionConflict(error)) {
+      // 冲突时保留当前弹窗与输入，只同步服务端最新 revision，不自动重发写请求。
+      const savedForm = { ...form }
+      await syncEditingRevisionFromServer()
+      Object.assign(form, savedForm)
+      ElMessage.warning('路由已被他人修改，已同步最新版本号但保留你的输入；请核对后再次点击保存。')
+      return
+    }
     notifyApiError(error, '保存模型路由')
   } finally {
     saving.value = false
@@ -258,6 +288,10 @@ async function save(): Promise<void> {
 
 async function toggleRoute(item: RouteRow): Promise<void> {
   if (busyId.value) return
+  if (!item.revision && !auth.isPreview) {
+    missingRevisionMessage('启停切换')
+    return
+  }
   const next = !item.enabled
   if (auth.isPreview) {
     item.enabled = next
@@ -271,6 +305,11 @@ async function toggleRoute(item: RouteRow): Promise<void> {
     await result.reload()
     ElMessage.success(next ? '路由已启用' : '路由已停用')
   } catch (error) {
+    if (isRevisionConflict(error)) {
+      await result.reload()
+      ElMessage.warning('路由状态已变化，列表已刷新为最新状态，请确认后重试。')
+      return
+    }
     notifyApiError(error, '切换路由状态')
   } finally {
     busyId.value = ''
@@ -374,11 +413,11 @@ async function testRoute(item: RouteRow): Promise<void> {
                       <AppIcon name="activity" :size="14" />
                       {{ testingId === item.id ? '探测中…' : '测试连通' }}
                     </button>
-                    <button type="button" class="btn btn-ghost btn-sm" @click="openEdit(item)">
+                    <button type="button" class="btn btn-ghost btn-sm" :disabled="!item.revision && !auth.isPreview" @click="openEdit(item)">
                       <AppIcon name="edit" :size="14" />
                       编辑
                     </button>
-                    <button type="button" class="btn btn-ghost btn-sm" :disabled="busyId === item.id" @click="toggleRoute(item)">
+                    <button type="button" class="btn btn-ghost btn-sm" :disabled="busyId === item.id || (!item.revision && !auth.isPreview)" @click="toggleRoute(item)">
                       {{ item.enabled ? '停用' : '启用' }}
                     </button>
                   </div>
