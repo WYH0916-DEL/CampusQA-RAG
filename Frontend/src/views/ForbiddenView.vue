@@ -4,14 +4,16 @@ import { useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import { useAuthStore } from '@/stores/auth'
-import { notifyApiError } from '@/utils/feedback'
+import { notifyApiError, notifyWarning } from '@/utils/feedback'
 
 const router = useRouter()
 const auth = useAuthStore()
 
 async function switchAccount(): Promise<void> {
   try {
-    if (await auth.logout()) await router.replace({ name: 'login' })
+    const revokedOnServer = await auth.logout()
+    await router.replace({ name: 'login' })
+    if (!revokedOnServer) notifyWarning('已清除本机登录状态，但服务端会话撤销结果未确认。')
   } catch (error) {
     notifyApiError(error, '切换账号')
   }

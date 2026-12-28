@@ -168,20 +168,20 @@ export const useAuthStore = defineStore('auth', () => {
     if (signingOut.value) return false
     const current = token.value
     signingOut.value = true
+    let serverRevoked = true
     try {
       if (current && !preview.value) {
         try {
           await apiPost('/auth/logout', undefined, { notifyUnauthorized: false })
         } catch (error) {
           if (!(error instanceof ApiError && error.status === 401 && error.code === 'AUTH_EXPIRED')) {
-            throw error
+            serverRevoked = false
           }
         }
       }
-      if (current !== token.value) return false
-      clearSession()
-      return true
+      return serverRevoked
     } finally {
+      if (token.value === current) clearSession()
       signingOut.value = false
     }
   }

@@ -36,8 +36,8 @@
 ### 离线测试（本机）
 
 - `uv run --locked --python 3.13 ruff check app tests`：通过。
-- `python scripts/dev.py test-offline`：管理端 **402 passed / 83 skipped**、用户端 **705 passed / 96 skipped**，均 0 failed；`tests/test_faqs_postgres.py` 在离线套件中按环境预期 skipped。
-- 前端全量 `vitest run`：**39 files / 234 passed**；`vue-tsc --build`、oxlint、eslint 与 `pnpm build-only` 全部通过；`AdminFaqsView.spec.ts` 覆盖真实 DTO、来源选择、`Idempotency-Key`、`If-Match` 与删除请求。
+- `python scripts/dev.py test-offline`（合并 `a84011c` 主干后）：管理端 **402 passed / 83 skipped**、用户端 **709 passed / 96 skipped**，均 0 failed；`tests/test_faqs_postgres.py` 在离线套件中按环境预期 skipped。
+- 前端全量 `vitest run`（合并主干后）：**39 files / 236 passed**；`vue-tsc --build`、oxlint、eslint 与 `pnpm build-only` 全部通过；`AdminFaqsView.spec.ts` 覆盖真实 DTO、来源选择、`Idempotency-Key`、`If-Match` 与删除请求。
 - `docs-check`（`generate_contracts.py --check` 与 `check_docs_consistency.py`）通过，84 接口、25 任务、29 FR / 133 AC / 62 TC 闭合。
 
 ### 云端隔离 PostgreSQL（方案二）
@@ -52,4 +52,4 @@
 
 - 本机无 Docker；真库验证通过云端隔离数据库完成，未部署或重启云端组件，未触碰 `campusqa` 演示库。
 - 用户端 FAQ 精确/向量近似直答与 `API-079 relatedFaqCount` 仍不在本切片范围；发布/停用/删除对关联 FAQ 的转复核联动已在 `0014_faqs` 数据库触发器落地。
-- 本切片不改 `api-todo.csv` 的 `实现状态` 计数（当前分支 CSV 为 36 项已实现 / 48 项 TODO，其中 API-065～069 已挂载真实实现但仍待复核签署）；G4-B 保持 `进行中`。
+- 本切片不改 `api-todo.csv` 的 `实现状态` 计数；合并已签署 API-010 的主干后，当前分支 CSV 为 **37 项已实现 / 47 项 TODO**（其中 API-065～069 已挂载真实实现但仍待复核签署）；G4-B 保持 `进行中`。

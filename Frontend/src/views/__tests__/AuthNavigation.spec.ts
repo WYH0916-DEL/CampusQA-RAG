@@ -88,19 +88,44 @@ test('旧会话的迟到错误不会注销新账号', async () => {
   }
 })
 
-test('服务器退出失败时保留会话供重试，确认撤销后清空草稿', async () => {
+test('服务端退出返回 503 时仍立即清除本机凭证与草稿，并返回 false 标识撤销未确认', async () => {
   const auth = useAuthStore(createPinia())
   auth.setSession(account('1'))
   auth.setChatDraft('', '合成草稿')
+  expect(globalThis.localStorage.getItem('campusqa.accessToken')).toBeTruthy()
   vi.stubGlobal('fetch', vi.fn()
-    .mockResolvedValueOnce(Response.json({ code: 'UNAVAILABLE' }, { status: 503 }))
-    .mockResolvedValueOnce(new Response(null, { status: 204 })))
+    .mockResolvedValueOnce(Response.json({ code: 'UNAVAILABLE' }, { status: 503 })))
 
-  await expect(auth.logout()).rejects.toMatchObject({ code: 'UNAVAILABLE' })
-  expect(auth.isAuthenticated).toBe(true)
-  expect(auth.getChatDraft('')).toBe('合成草稿')
-  await expect(auth.logout()).resolves.toBe(true)
+  await expect(auth.logout()).resolves.toBe(false)
   expect(auth.isAuthenticated).toBe(false)
-  auth.setSession(account('1'))
+  expect(auth.token).toBeNull()
+  expect(globalThis.localStorage.getItem('campusqa.accessToken')).toBeNull()
+  expect(globalThis.localStorage.getItem('campusqa.user')).toBeNull()
   expect(auth.getChatDraft('')).toBe('')
+})
+
+test('服务端退出遇到网络异常 reject 时仍清除本机凭证', async () => {
+  const auth = useAuthStore(createPinia())
+  auth.setSession(account('1'))
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new TypeError('network down')))
+
+  await expect(auth.logout()).resolves.toBe(false)
+  expect(auth.isAuthenticated).toBe(false)
+  expect(globalThis.localStorage.getItem('campusqa.accessToken')).toBeNull()
+})
+
+test('退出请求在途期间切换新账号时不清除新会话', async () => {
+  const auth = useAuthStore(createPinia())
+  auth.setSession(account('1'))
+  let finishLogout!: (response: Response) => void
+  const pendingResponse = new Promise<Response>((resolve) => { finishLogout = resolve })
+  vi.stubGlobal('fetch', vi.fn().mockReturnValue(pendingResponse))
+
+  const pending = auth.logout()
+  auth.setSession(account('2'))
+  finishLogout(new Response(null, { status: 204 }))
+  await expect(pending).resolves.toBe(true)
+  expect(auth.user?.id).toBe('2')
+  expect(auth.isAuthenticated).toBe(true)
+  expect(globalThis.localStorage.getItem('campusqa.accessToken')).toBe('fixture-session-2')
 })
