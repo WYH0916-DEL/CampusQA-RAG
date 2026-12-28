@@ -11,17 +11,21 @@ from collections.abc import Mapping, Sequence
 from datetime import date
 from typing import Any
 
-_MOBILE_RE = re.compile(r"(?<!\d)(?:\+?86[-\s]?)?1[3-9]\d{9}(?!\d)")
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_MOBILE_RE = re.compile(r"(?<!\d)(?:\+?86[-\s]?)?1[3-9]\d[-\s]?\d{4}[-\s]?\d{4}(?!\d)")
+_EMAIL_RE = re.compile(
+    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}"
+    r"@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,24}"
+)
 _ID_CARD_RE = re.compile(
     r"(?<![0-9A-Za-z])([1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx])"
     r"(?![0-9A-Za-z])"
 )
 _BANK_CARD_RE = re.compile(r"(?<!\d)(?:\d[ -]?){15,18}\d(?!\d)")
 _STUDENT_ID_RE = re.compile(
-    r"((?:学号|学生编号|student\s*id)\s*[：:]?\s*)([A-Za-z0-9]{6,20})", re.IGNORECASE
+    r"(?<![A-Za-z0-9_])((?:学生学号|学生编号|学号|student[_\s-]id)[\s:：=为是]*)"
+    r"([A-Za-z0-9][A-Za-z0-9-]*)",
+    re.IGNORECASE,
 )
-_EVIDENCE_BLOCK_RE = re.compile(r"<evidence\b[^>]*>.*?</evidence>", re.DOTALL)
 
 PHONE_REDACTED = "【手机号已脱敏】"
 STUDENT_ID_REDACTED = "【学号已脱敏】"
@@ -38,7 +42,8 @@ def _valid_id_card(value: str) -> bool:
         date(int(value[6:10]), int(value[10:12]), int(value[12:14]))
     except ValueError:
         return False
-    check = _ID_CARD_CHECK[sum(int(n) * w for n, w in zip(value[:17], _ID_CARD_WEIGHTS, strict=True)) % 11]
+    total = sum(int(n) * w for n, w in zip(value[:17], _ID_CARD_WEIGHTS, strict=True))
+    check = _ID_CARD_CHECK[total % 11]
     return value[-1].upper() == check
 
 
@@ -67,6 +72,34 @@ def _replace_bank_card(match: re.Match[str]) -> str:
     return raw
 
 
+def _replace_student_id(match: re.Match[str]) -> str:
+    token = match.group(2)
+    compact = token.replace("-", "")
+    if (
+        not 6 <= len(compact) <= 20
+        or token.endswith("-")
+        or "--" in token
+        or not any("0" <= ch <= "9" for ch in token)
+    ):
+        return match.group(0)
+    return f"{match.group(1)}{STUDENT_ID_REDACTED}"
+
+
+def _next_evidence_open(text: str, pos: int) -> tuple[int, int] | None:
+    while True:
+        start = text.find("<evidence", pos)
+        if start == -1:
+            return None
+        name_end = start + len("<evidence")
+        if name_end < len(text) and (text[name_end].isalnum() or text[name_end] == "_"):
+            pos = name_end
+            continue
+        tag_end = text.find(">", name_end)
+        if tag_end == -1:
+            return None
+        return start, tag_end + 1
+
+
 def redact_pii(text: str, *, preserve_public_phones: bool = False) -> str:
     """对单段文本做不可逆占位替换；evidence 中公开办公/咨询电话可保留。"""
 
@@ -77,22 +110,39 @@ def redact_pii(text: str, *, preserve_public_phones: bool = False) -> str:
     if not preserve_public_phones:
         result = _MOBILE_RE.sub(PHONE_REDACTED, result)
     result = _BANK_CARD_RE.sub(_replace_bank_card, result)
-    return _STUDENT_ID_RE.sub(
-        lambda match: f"{match.group(1)}{STUDENT_ID_REDACTED}", result
-    )
+    return _STUDENT_ID_RE.sub(_replace_student_id, result)
 
 
 def redact_outbound_text(text: str) -> str:
-    """出站文本统一入口：`<evidence>` 内保留公开政策办公电话，其余按规则脱敏。"""
+    """出站文本统一入口：成对 `<evidence>...</evidence>` 内保留公开政策电话，其余按规则脱敏。
+
+    线性游标切分：游标只向前推进，每个字符至多被查找扫描常数次。
+    未闭合规则：只有其后存在 `</evidence>` 的 `<evidence...>` 才算证据区间；未闭合起始标签
+    （或缺少 `>` 的残缺标签）不开启手机号豁免，其后到文末的剩余文本统一按普通文本脱敏。
+    """
 
     if not text:
         return text
     parts: list[str] = []
     cursor = 0
-    for match in _EVIDENCE_BLOCK_RE.finditer(text):
-        parts.append(redact_pii(text[cursor : match.start()]))
-        parts.append(redact_pii(match.group(0), preserve_public_phones=True))
-        cursor = match.end()
+    close_tag = "</evidence>"
+    while True:
+        opening = _next_evidence_open(text, cursor)
+        if opening is None:
+            break
+        open_start, content_start = opening
+        close_start = text.find(close_tag, content_start)
+        if close_start == -1:
+            break
+        close_end = close_start + len(close_tag)
+        parts.append(redact_pii(text[cursor:open_start]))
+        parts.append(
+            redact_pii(
+                text[open_start:close_end],
+                preserve_public_phones=True,
+            )
+        )
+        cursor = close_end
     parts.append(redact_pii(text[cursor:]))
     return "".join(parts)
 
