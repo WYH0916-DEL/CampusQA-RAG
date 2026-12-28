@@ -683,6 +683,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   border-radius: 100px;
 }
 .user-frame:has(.is-welcome) {
+  min-height: 100dvh;
   isolation: isolate;
   overflow-x: clip;
   background:
@@ -730,6 +731,8 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   --notice-height: 1.7rem;
 }
 .user-frame:has(.is-welcome) .user-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: center;
 }
 .user-frame:has(.is-welcome) .preview-ribbon {

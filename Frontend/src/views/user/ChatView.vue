@@ -1192,9 +1192,11 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="welcomeVisible" class="welcome">
-          <div class="flight" aria-hidden="true">
-            <span class="trail"></span>
-            <img src="@/assets/plane.webp" alt="" width="900" height="600" />
+          <div class="campus-scene" aria-hidden="true">
+            <div class="flight">
+              <span class="trail"></span>
+              <img src="@/assets/plane.webp" alt="" width="900" height="600" />
+            </div>
           </div>
           <h1>
             <span
@@ -1875,34 +1877,28 @@ onBeforeUnmount(() => {
 
 .chat-card.is-welcome {
   width: min(100%, 45rem);
-  min-height: calc(100svh - 3.55rem - var(--notice-height, 0px));
   margin: auto;
-  padding: 0.5rem 0 env(safe-area-inset-bottom);
+  padding: 0.5rem 0 max(1rem, env(safe-area-inset-bottom));
   border: 0;
   background: transparent;
   overflow: visible;
   box-shadow: none;
 }
-.chat-card.is-welcome::after {
-  content: '';
-  flex: none;
-  width: min(100%, 34rem, 48svh);
-  aspect-ratio: 1500 / 680;
-  margin: auto auto 0;
-  background: url('@/assets/campus.webp') center / contain no-repeat;
-  pointer-events: none;
-}
-.examples {
-  padding-bottom: 0.8rem;
-}
 .welcome {
-  margin-top: auto;
   text-align: center;
 }
-.flight {
+.campus-scene {
   position: relative;
-  width: min(15rem, 32vw, 26svh);
+  width: min(92%, 32rem, clamp(12rem, 85svh - 20rem, 56svh));
+  aspect-ratio: 2;
   margin: 0 auto;
+  background: url('@/assets/campus.webp') left bottom / 83% auto no-repeat;
+}
+.flight {
+  position: absolute;
+  top: -3%;
+  right: 0;
+  width: 37%;
 }
 .flight img {
   position: relative;
@@ -1917,7 +1913,7 @@ onBeforeUnmount(() => {
   position: absolute;
   right: 64%;
   bottom: 13%;
-  width: 118%;
+  width: 76%;
   height: 55%;
   border: 2px dashed #3976de99;
   border-top-color: transparent;
@@ -1941,10 +1937,10 @@ onBeforeUnmount(() => {
 }
 .welcome h1 {
   width: fit-content;
-  font: 700 clamp(2.1rem, 4.1vw, 3.65rem) / 1.25 var(--font-display);
+  font: 700 clamp(2.1rem, min(4.1vw, 6.8svh), 3.65rem) / 1.25 var(--font-display);
   letter-spacing: -0.055em;
   padding-left: 0.46em;
-  margin: 0.1em auto clamp(1.5rem, 3.6vh, 2.65rem);
+  margin: 0.23em auto clamp(1rem, 2.7svh, 2rem);
   color: #213963;
 }
 .welcome h1 span {
@@ -3124,9 +3120,6 @@ onBeforeUnmount(() => {
   .composer__shortcut {
     display: none;
   }
-  .flight {
-    width: min(12rem, 45vw);
-  }
   .welcome h1 {
     font-size: clamp(1.7rem, 7.9vw, 2.7rem);
   }
@@ -3222,10 +3215,7 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-height: 840px) {
-  .flight {
-    width: min(40vw, 22svh);
-  }
+@media (max-height: 920px) {
   .welcome h1 {
     margin-bottom: 1.1rem;
   }
@@ -3235,16 +3225,40 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-height: 790px) {
-  .chat-card.is-welcome::after {
-    width: min(100%, 43svh);
+@media (max-height: 760px) {
+  .inspiration {
+    margin-top: 0.2rem;
+  }
+  .topic-grid {
+    padding: 0.3rem;
+  }
+  .topic-card {
+    padding-inline: 0.45rem;
+  }
+}
+
+@media (max-height: 660px), (max-width: 760px) and (max-height: 740px) {
+  .campus-scene {
+    width: min(82%, 29svh);
+  }
+  .welcome h1 {
+    font-size: min(7.9vw, 5.5svh);
+    margin-bottom: 0.7rem;
+  }
+  .is-welcome .composer__input {
+    min-height: 3rem;
+    padding-block: 0.5rem;
+  }
+  .topic-grid {
+    gap: 0.15rem;
+  }
+  .topic-card {
+    min-height: 2.25rem;
+    padding-inline: 0.25rem;
   }
 }
 
 @media (max-height: 620px) {
-  .flight {
-    width: 7rem;
-  }
   .chat-card:not(.is-welcome) .composer__input {
     min-height: 2.875rem;
     max-height: 20dvh;
