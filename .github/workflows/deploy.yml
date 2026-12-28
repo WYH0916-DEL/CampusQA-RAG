@@ -79,6 +79,23 @@ jobs:
             echo "等待 CI 全绿超时（约 15 分钟），终止发布"; exit 1
           fi
 
+      - name: 校验仍为最新 main（防过期 SHA 覆盖生产）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          MAIN_SHA="$(curl -fsSL -m 20 -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/git/ref/heads/main" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')"
+          if [ "$MAIN_SHA" != "$RELEASE_SHA" ]; then
+            echo "已有更新的 main commit（$MAIN_SHA）在途或已部署，本次过期发布（$RELEASE_SHA）安全跳过，不覆盖生产"
+            exit 0
+          fi
+          echo "确认 $RELEASE_SHA 为当前最新 main，允许进入构建与发布"
+
       - name: 安装 Node 24 与 pnpm（版本固定）
         uses: actions/setup-node@v4
         with:
