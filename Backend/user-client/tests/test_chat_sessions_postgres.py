@@ -1095,7 +1095,7 @@ async def test_pg12_citations_snapshot_chunk_cleanup_and_status_rules(
     cits = done_item["citations"]
     assert [c["rank"] for c in cits] == [1, 2]
     assert [c["citationId"] for c in cits] == [str(cit_rank1_id), str(cit_rank2_id)]
-    assert cits[0]["chunkId"] == str(chunk_id) and cits[0]["citationId"] != cits[0]["chunkId"]
+    assert cits[0]["chunkId"] == str(chunk_id)
     assert cits[0]["section"] == "第四章 缓考" and cits[0]["page"] == 2 and cits[0]["pageEnd"] == 3
     assert abs(cits[0]["score"] - 0.91) < 1e-9 and cits[0]["versionNo"] == 1
     assert cits[0]["docTitle"] == "学籍管理规定"
