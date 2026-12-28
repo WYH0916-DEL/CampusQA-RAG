@@ -148,10 +148,10 @@ class RealPreflightTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.plan = cp.build_plan(ROOT)
 
-    def test_three_abolition_rules_exact_and_current_versions_kept(self) -> None:
+    def test_five_abolition_rules_exact_and_current_versions_kept(self) -> None:
         summary = self.plan.summary
         audit = summary["abolishedRules"]
-        self.assertEqual(len(audit), 3)
+        self.assertEqual(len(audit), 5)
         self.assertTrue(all(a["matched"] for a in audit))
         keys = {(a["sourceBatch"], int(a["seq"])) for a in audit}
         self.assertEqual(
@@ -159,6 +159,8 @@ class RealPreflightTests(unittest.TestCase):
             {
                 ("batch2-DGLZR", 33),
                 ("batch2-incc-11", 9),
+                ("batch2-incc-11", 7),
+                ("batch2-incc-11", 10),
                 ("dgut-official", 13),
             },
         )
@@ -170,6 +172,46 @@ class RealPreflightTests(unittest.TestCase):
         self.assertIn(("batch2-DGLZR", 29), priority_keys)
         self.assertIn(("batch2-DGLZR", 2), priority_keys)
         self.assertFalse(keys & priority_keys)
+
+        # incc 其它未废止条目不被误伤：batch2-incc-11 硬排除仅限 #7/#9/#10
+        incc_excluded = {
+            int(r["sourceSeq"]) for r in excluded_abolished if r["sourceBatch"] == "batch2-incc-11"
+        }
+        self.assertEqual(incc_excluded, {7, 9, 10})
+        for row in cp.read_catalog(ROOT / "docs/corpus/batch2-incc-11/catalog.csv"):
+            if int(row["序号"]) not in (7, 9, 10):
+                self.assertIsNone(cp.find_abolished_rule("batch2-incc-11", row))
+
+        # 两条新规则键唯一命中与防篡改：文号/标题不符不命中、序号变化显式报错
+        incc = cp.read_catalog(ROOT / "docs/corpus/batch2-incc-11/catalog.csv")
+        row7 = next(r for r in incc if int(r["序号"]) == 7)
+        row10 = next(r for r in incc if int(r["序号"]) == 10)
+        self.assertEqual(cp.find_abolished_rule("batch2-incc-11", row7)["ruleId"], "ABOLISH-INCC-7")
+        self.assertEqual(cp.find_abolished_rule("batch2-incc-11", row10)["ruleId"], "ABOLISH-INCC-10")
+        self.assertIsNone(cp.find_abolished_rule("batch2-incc-11", dict(row7, 标题="其他学士学位条例", 备注="莞工〔2020〕80号")))
+        self.assertIsNone(cp.find_abolished_rule("batch2-incc-11", dict(row10, 备注="文号：莞工〔2024〕22号")))
+        with self.assertRaises(ValueError):
+            cp.find_abolished_rule("batch2-incc-11", dict(row7, 序号="8"))
+        with self.assertRaises(ValueError):
+            cp.find_abolished_rule("batch2-incc-11", dict(row10, 序号="11"))
+
+        # 警告核对：dgut-official 序号 7/9/10 不是被废止学位/辅修文件，绝不误命中
+        base_rows = cp.read_catalog(ROOT / "docs/corpus/dgut-official/catalog.csv")
+        for seq in (7, 9, 10):
+            base_row = next(r for r in base_rows if int(r["序号"]) == seq)
+            self.assertIsNone(cp.find_abolished_rule("dgut-official", base_row))
+
+        # 替代新版在候选池且进入优先清单，未被判版本重叠延期
+        rep_map = {r["ruleId"]: r for r in summary["verifiedAbolitionReplacements"]}
+        self.assertEqual(set(rep_map), {
+            "ABOLISH-DGLZR-33", "ABOLISH-BASELINE-13", "ABOLISH-INCC-9", "ABOLISH-INCC-7", "ABOLISH-INCC-10",
+        })
+        for rule_id in ("ABOLISH-INCC-7", "ABOLISH-INCC-10"):
+            self.assertTrue(rep_map[rule_id]["inPriority"], f"{rule_id} 替代新版应在优先清单")
+        for p_row in self.plan.priority:
+            if p_row["manifestId"] == rep_map["ABOLISH-INCC-10"]["manifestId"]:
+                self.assertEqual(p_row["possibleVersionOverlap"], "false")
+        self.assertFalse(any(r["bucket"] == "deferred_version_overlap" for r in self.plan.deferred))
 
         # 规则键防误排：文件前缀相同但文号不符不命中；序号被篡改时显式报错
         dglzr = cp.read_catalog(ROOT / "docs/corpus/batch2-DGLZR/catalog.csv")
@@ -263,7 +305,7 @@ class RealPreflightTests(unittest.TestCase):
     def test_priority_manifest_real_files_sha_and_constraints(self) -> None:
         p = self.plan.priority
         self.assertGreaterEqual(len(p), 35)
-        self.assertTrue(38 <= len(p) <= 45)
+        self.assertTrue(42 <= len(p) <= 50)
         shas = set()
         abolished_keys = {(r["sourceBatch"], r["sourceSeq"]) for r in self.plan.deferred if r["bucket"] == "excluded_abolished"}
         for r in p:
@@ -334,6 +376,124 @@ class RealPreflightTests(unittest.TestCase):
         losers = cp._resolve_version_overlaps([older, newer])
         self.assertIn(("b1", 1), losers)
         self.assertNotIn(("b2", 2), losers)
+
+
+class Batch3CorpusTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.plan = cp.build_plan(ROOT)
+        cls.catalog_path = ROOT / "docs/corpus/batch3-agent/catalog.csv"
+        cls.rows = cp.read_catalog(cls.catalog_path)
+
+    def test_batch3_catalog_utf8_no_bom_header_and_repo_files_sha(self) -> None:
+        raw = self.catalog_path.read_bytes()
+        self.assertFalse(raw.startswith(bytes.fromhex("efbbbf")))
+        self.assertNotIn(b"\r\n", raw)
+        expected_header = [
+            "序号", "文件名", "标题", "建议doc_kind", "建议归口部门", "建议主题",
+            "发文机构issuer", "发布日期", "来源页面URL", "附件下载URL", "原始格式",
+            "文本层情况", "文件大小KB", "SHA256", "备注",
+        ]
+        with self.catalog_path.open(encoding="utf-8", newline="") as fh:
+            reader = csv.DictReader(fh)
+            self.assertEqual(reader.fieldnames, expected_header)
+        self.assertEqual(len(self.rows), 102)
+        self.assertEqual([int(r["序号"]) for r in self.rows], list(range(1, 103)))
+        self.assertEqual(self.rows[0].keys().__iter__().__next__(), "序号")
+        for row in self.rows:
+            self.assertIn(row["原始格式"], ("pdf", "docx"))
+            self.assertIn(row["建议归口部门"], cp.DEPARTMENTS)
+            self.assertIn(row["建议主题"], cp.TOPICS)
+            self.assertNotIn("【历史失效政策】", row["备注"])
+            rel = f"docs/corpus/batch3-agent/files/{row['文件名']}"
+            full = ROOT / rel
+            self.assertTrue(full.is_file(), rel)
+            self.assertEqual(hashlib.sha256(full.read_bytes()).hexdigest(), row["SHA256"])
+            self.assertAlmostEqual(float(row["文件大小KB"]), round(len(full.read_bytes()) / 1024, 1), places=1)
+            if row["原始格式"] == "pdf" and "source-html/" in row["备注"]:
+                self.assertIn("由官网HTML正文经Chromium转PDF，原件留存source-html/，原HTML SHA256=", row["备注"])
+
+        cm_path = ROOT / "docs/corpus/batch3-agent/conversion-manifest.json"
+        manifest = json.loads(cm_path.read_text(encoding="utf-8"))
+        self.assertFalse(cm_path.read_bytes().startswith(b"\xef\xbb\xbf"))
+        self.assertEqual(len(manifest), 102)
+        by_delivered = {m["deliveredFileName"]: m for m in manifest}
+        html_items = [m for m in manifest if m["converterNameAndVersion"] != "original-binary"]
+        native_items = [m for m in manifest if m["converterNameAndVersion"] == "original-binary"]
+        self.assertEqual(len(html_items), 85)
+        self.assertEqual(len(native_items), 17)
+        self.assertEqual(len(list((ROOT / "docs/corpus/batch3-agent/source-html").glob("*.html"))), 85)
+        for m in manifest:
+            self.assertTrue(m["textLayerCheckPassed"], m["deliveredFileName"])
+            self.assertGreaterEqual(m["pageCount"], 1)
+            self.assertEqual(set(by_delivered), {r["文件名"] for r in self.rows})
+            cat_row = next(r for r in self.rows if r["文件名"] == m["deliveredFileName"])
+            self.assertEqual(m["convertedSha256"], cat_row["SHA256"])
+            if m["converterNameAndVersion"] != "original-binary":
+                self.assertGreaterEqual(m["textRetentionRatio"], 0.80)
+                self.assertTrue(m["originalFileName"].startswith("source-html/"))
+                orig_html = ROOT / "docs/corpus/batch3-agent" / m["originalFileName"]
+                self.assertTrue(orig_html.is_file())
+                self.assertEqual(hashlib.sha256(orig_html.read_bytes()).hexdigest(), m["originalSha256"])
+            else:
+                self.assertTrue(m["converterNameAndVersion"], "native converter label")
+
+    def test_priority_has_no_abolished_and_covers_library_and_employment(self) -> None:
+        p = self.plan.priority
+        self.assertTrue(42 <= len(p) <= 50)
+        priority_keys = {(r["sourceBatch"], int(r["sourceSeq"])) for r in p}
+        for batch, seq in (("batch2-incc-11", 7), ("batch2-incc-11", 9), ("batch2-incc-11", 10), ("batch2-DGLZR", 33), ("dgut-official", 13)):
+            self.assertNotIn((batch, seq), priority_keys)
+        self.assertFalse(any("【历史失效政策】" in r["notes"] for r in p))
+        s1_expired_titles = (
+            "东莞市人力资源和社会保障局毕业年度困难高校毕业生求职创业补贴办法",
+            "东莞市人力资源和社会保障局应届高校毕业生基层就业补贴办法",
+            "东莞市人力资源局高校毕业生灵活就业社会保险补贴办法",
+            "东莞市人力资源和社会保障局小微企业招用应届高校毕业生社会保险补贴办法",
+        )
+        for r in p:
+            self.assertNotIn(r["title"], s1_expired_titles)
+            self.assertNotIn("【历史失效政策】", r["title"])
+            self.assertNotEqual(r["title"], "关于新增2020年三支一扶计划招募人员的通知")
+            self.assertIn(r["bucket"], ("priority",))
+            self.assertEqual(r["fileFormat"] in cp.DIRECT_FORMATS, True)
+        lib = [r for r in p if r["topicName"] == "图书"]
+        emp = [r for r in p if r["topicName"] == "就业"]
+        self.assertGreaterEqual(len(lib), 1)
+        self.assertGreaterEqual(len(emp), 1)
+        for r in lib + emp:
+            self.assertRegex(r["issuedOn"], r"^\d{4}-\d{2}-\d{2}$")
+            self.assertNotIn("deferred", r["bucket"])
+
+        # batch3 加载进输入源：优先清单 repoFilePath 全部指向存在文件
+        self.assertIn("batch3-agent", dict(cp.BATCH_SPECS))
+        b3_in_priority = [r for r in p if r["sourceBatch"] == "batch3-agent"]
+        self.assertGreaterEqual(len(b3_in_priority), 5)
+        for r in b3_in_priority:
+            self.assertTrue(r["repoFilePath"].startswith("docs/corpus/batch3-agent/files/"))
+
+    def test_vendor_manual_downweighted_and_scan_negation(self) -> None:
+        base = {
+            "title": "东莞理工学院图书借阅管理办法",
+            "docKind": "policy",
+            "policyNo": "莞工〔2024〕1号",
+            "dateBasis": "catalog_publish_date",
+            "recencyDate": "2024-05-01",
+            "issuedOn": "2024-05-01",
+            "sourceUrlWarning": "",
+            "textLayer": "可检索",
+            "row": {"序号": "1"},
+            "batch": "b1",
+            "seq": 1,
+            "sha": "a" * 64,
+            "issuer": "东莞理工学院",
+            "vendorManual": False,
+        }
+        vendor = dict(base, vendorManual=True)
+        self.assertLess(cp._priority_score(base), cp._priority_score(vendor))
+        self.assertFalse(cp._text_layer_is_scan("PDF文本层完整（pypdf抽取中文字符3728字/共2页，非无文本层扫描件）"))
+        self.assertFalse(cp._text_layer_is_scan("可检索（非扫描件）"))
+        self.assertTrue(cp._text_layer_is_scan("疑似无文本层扫描件"))
 
 
 class BatchIngestCliTests(unittest.TestCase):

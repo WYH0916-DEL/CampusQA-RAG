@@ -1,0 +1,511 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge, chrome=1" />
+    <meta name="renderer" content="webkit" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no" />
+    <meta name="format-detection" content="telephone=no" />
+    <title>东莞理工学院本科毕业设计（论文）撰写规范-教务部（招生办公室）网站</title><meta name="pageType" content="3">
+<meta name="pageTitle" content="东莞理工学院本科毕业设计（论文）撰写规范">
+<META Name="keywords" Content="教务部（招生办公室）网站,实践教学与实验室管理,东莞理工学院本科毕业设计（论文）撰写规范" />
+
+    <meta name="description" content="" />
+    
+    <link rel="stylesheet" href="../../css/style.css" />
+<!--Announced by Visual SiteBuilder 9-->
+<link rel="stylesheet" type="text/css" href="../../_sitegray/_sitegray_d.css" />
+<script language="javascript" src="../../_sitegray/_sitegray.js"></script>
+<!-- CustomerNO:77656262657232307c78475350555742000200004156 -->
+<link rel="stylesheet" type="text/css" href="../../content.vsb.css" />
+<script type="text/javascript" src="/system/resource/js/vsbscreen.min.js" id="_vsbscreen" devices="pc|mobile|pad"></script>
+<script type="text/javascript" src="/system/resource/js/counter.js"></script>
+<script type="text/javascript">_jsq_(1221,'/content.jsp',19351,1996385175)</script>
+</head>
+
+<body>
+    <div class="header">
+        <span class="menuBtn"></span>
+        <div class="hd-top">
+            <div class="wp">
+                <div class="info">
+                    <div class="logo">
+<!-- 网站logo图片地址请在本组件"内容配置-网站logo"处填写 -->
+<a href="../../index.htm"><img src="../../images/logo.png"></a></div>
+                    <div class="hd-sobox"><!-- 3.1.3版本 -->
+
+
+
+<script language="javascript" src="/system/resource/js/base64.js"></script><script language="javascript" src="/system/resource/js/jquery/jquery-latest.min.js"></script><script language="javascript" src="/system/resource/vue/vue.js"></script><script language="javascript" src="/system/resource/vue/bluebird.min.js"></script><script language="javascript" src="/system/resource/vue/axios.js"></script><script language="javascript" src="/system/resource/vue/polyfill.js"></script><script language="javascript" src="/system/resource/vue/token.js"></script><LINK href="/system/resource/vue/static/element/index.css" type="text/css" rel="stylesheet"><script language="javascript" src="/system/resource/vue/static/element/index.js"></script><script language="javascript" src="/system/resource/vue/static/public.js"></script><script language="javascript" src="/system/resource/openapp/search/js/containsHtmlTags.js"></script><script language="javascript" src="/system/resource/openapp/search/layui/layui.js"></script><style>
+    #appu1 .qwss{
+        height: 33px;
+        font-size: 12px;
+        min-width: 190px;
+        max-width: 600px;
+        width: 60%;
+        outline: none;
+        padding-left: 10px;
+        border-radius: 2px;
+        border: 1px solid #e4e7ed;}
+    #appu1 .tj{
+        letter-spacing: 5px;
+        color: white;
+        min-width: 53px;
+        max-width: 150px;
+        height: 32px;
+        border: 0;
+        border-radius: 2px;
+        background-color: #066033;
+        position: relative;
+        width: 20%;}
+</style>
+<div id="divu1"></div>
+<script type="text/html" id="htmlu1">
+    <div id="appu1">
+        <div v-if="!isError">
+            <input type="text" class="qwss" placeholder="全文搜索" autocomplete=off v-model=query.keyWord @keyup.enter="onSubmit">
+            <input class="tj" name="submit_button" type="button" value="提交" v-on:click="onSubmit()"/>
+        </div>
+        <div v-if="isError" style="color: #b30216; font-size:18px;text-align: center;padding:20px;">
+            应用维护中！
+        </div>
+    </div>
+</script>
+<script>
+    $("#divu1").html($("#htmlu1").text());
+</script>
+<script>
+    var appOwner = "1996385175";
+    var token = 'tourist';
+    var urlPrefix = "/aop_component/";
+
+    jQuery.support.cors = true;
+    $.ajaxSetup({
+        beforeSend: function (request, settings) {
+            request.setRequestHeader("Authorization", token);
+            request.setRequestHeader("owner", appOwner);
+        }
+    });
+
+    new Vue({
+        el: "#appu1",
+        data: function () {
+            return {
+                query: {
+                    keyWord: "",//搜索关键词
+                    owner: appOwner,
+                    token: token,
+                    urlPrefix: urlPrefix,
+                    lang:"i18n_zh_CN"
+                },
+                isError: false
+            }
+        },
+        mounted: function () {
+            var _this = this;
+            // _this.init();
+        },
+        methods: {
+            init: function(){
+                $.ajax({
+                    url: "/aop_component//webber/search/test",
+                    type: "get",
+                    success: function (response) {
+                        if (response.code == "0000") {
+                        } else if (response.code == "220") {
+                            _this.isError = true;
+                            console.log(response);
+                        } else if (!response.code) {
+                            _this.isError = true;
+                            console.log(response);
+                        }
+                    },
+                    error: function (response) {
+                        _this.isError = true;
+                    }
+                });
+            },
+            onSubmit: function (e) {
+                var url = "/aop_views/search/modules/resultpc/soso.html";
+                if ("10" == "1" || "10" == "2") {
+                    url = "" + url;
+                }
+                var _this = this;
+                var query = _this.query;
+                if (url.indexOf("?") > -1) {
+                    url = url.split("?")[0];
+                }
+                if (query.keyWord) {
+                    var query = new Base64().encode(JSON.stringify(query));
+                    window.open(url + "?query=" + query);
+                } else {
+                    alert("请填写搜索内容")
+                }
+            },
+        }
+    })
+</script>
+
+<script>
+   var appElementu1 = document.querySelector("#appu1");
+   if (appElementu1 && appElementu1.__vue__) {
+
+   } else {
+      $("#divu1").html($("#htmlu1").text());
+      var appOwner = "1996385175";   
+      var urlPrefix = "/aop_component/";
+      var ifLogin="";
+      var token = ifLogin=='true'?gettoken(10, true).trim():'tourist';
+      if (containsHtmlTags(token) || !token) { 
+         token = 'tourist';
+      }
+      jQuery.support.cors = true;
+      $.ajaxSetup({
+        beforeSend: function (request, settings) {
+            request.setRequestHeader("Authorization", token);
+            request.setRequestHeader("owner", appOwner);
+        }
+      });
+      var queryInfou1 = {
+        query: {
+            keyWord: "",//搜索关键词
+            owner: appOwner,
+            token: token,
+            urlPrefix: urlPrefix,
+            lang:"i18n_zh_CN"
+        },
+        isError: false
+      };
+      function keyUpFunu1(e){
+        var theEvent = e || window.event;
+        var keyCode = theEvent.keyCode || theEvent.which || theEvent.charCode;
+        if(keyCode == 13){
+          onSubmitu1();
+        }
+      };
+
+      function onSubmitu1(e) {
+        queryInfou1.query.keyWord= $("#appu1  .qwss").val();
+        
+        var url = "/aop_views/search/modules/resultpc/soso.html";      
+        if ("10" == "1" || "10" == "2") {
+           url = "" + url;
+        }
+        var query = queryInfou1.query;
+        if (url.indexOf("?") > -1) {
+            url = url.split("?")[0];
+        }
+        if (query.keyWord) {
+            var query = new Base64().encode(JSON.stringify(query));
+            window.open(url + "?query=" + query);
+        } else {
+            alert("请填写搜索内容")
+        }
+      };
+   }
+</script></div>
+                </div>
+            </div>
+        </div>
+        <div class="hd-nav">
+            <div class="info">
+                <div class="wp">
+                    <div class="hd-sobox hd-sobox-m">
+                        <form action="#" autocomplete="off">
+                            <div class="inp"><input type="text"></div>
+                            <button type="submit" class="btn"><img src="../../images/icn01.png" alt=""></button>
+                        </form>
+                    </div>
+                    <ul class="ul-nav">                      
+<li>
+                            <a href="../../index.htm" class="v1" title="首页">首页</a>
+                        </li>
+                        
+<li>
+                            <a href="../../tzgg.htm" class="v1" title="通知公告">通知公告</a>
+                             <div class="sub">
+                                <a href="../../tzgg/jxdt.htm" class="v2">教学动态</a>
+                                <a href="../../tzgg/jwtz.htm" class="v2">教务通知</a>
+                                <a href="../../tzgg/jytz.htm" class="v2">教研通知</a>
+                                <a href="../../tzgg/sjtz.htm" class="v2">实践通知</a>
+                                <a href="../../tzgg/cyxy.htm" class="v2">产业学院</a>
+                                <a href="../../tzgg/tsjy.htm" class="v2">通识教育</a>
+                                <a href="../../tzgg/yznb.htm" class="v2">“杨振宁”班</a>
+                                <a href="../../tzgg/zsxx.htm" class="v2">招生信息</a>
+                                <a href="../../tzgg/cggg.htm" class="v2">采购公告</a>
+                            </div>                           
+                        </li>
+                        
+<li>
+                            <a href="../../bszn/jwk.htm" class="v1" title="办事指南">办事指南</a>
+                             <div class="sub">
+                                <a href="../../bszn/jwk.htm" class="v2">教务科</a>
+                                <a href="../../bszn/jyk.htm" class="v2">教研科</a>
+                                <a href="../../bszn/sjk.htm" class="v2">实践科</a>
+                                <a href="../../bszn/zsk.htm" class="v2">招生科</a>
+                            </div>                           
+                        </li>
+                        
+<li>
+                            <a href="../../gzzd/gjzc.htm" class="v1" title="规章制度">规章制度</a>
+                             <div class="sub">
+                                <a href="../../gzzd/gjzc.htm" class="v2">国家政策</a>
+                                <a href="../../gzzd/jwyxjgl.htm" class="v2">教务与学籍管理</a>
+                                <a href="../../gzzd/sjjxysysgl.htm" class="v2">实践教学与实验室管理</a>
+                                <a href="../../gzzd/jxjsygg.htm" class="v2">教学建设与改革</a>
+                                <a href="../../gzzd/jxpjyjc.htm" class="v2">教学评价与奖惩</a>
+                                <a href="../../gzzd/jxgzgf.htm" class="v2">教学工作规范</a>
+                            </div>                           
+                        </li>
+                        
+<li>
+                            <a href="../../xzzq/jwk.htm" class="v1" title="下载专区">下载专区</a>
+                             <div class="sub">
+                                <a href="../../xzzq/jwk.htm" class="v2">教务科</a>
+                                <a href="../../xzzq/jyk.htm" class="v2">教研科</a>
+                                <a href="../../xzzq/sjk.htm" class="v2">实践科</a>
+                                <a href="../../xzzq/zsk.htm" class="v2">招生科</a>
+                            </div>                           
+                        </li>
+                        
+<li>
+                            <a href="javascript:void(0);" class="v1" title="业务系统">业务系统</a>
+                             <div class="sub">
+                                <a href="https://jwx.dgut.edu.cn/" class="v2">教务系统（师生端）</a>
+                                <a href="https://jwxm.dgut.edu.cn" class="v2">教务系统（管理端）</a>
+                                <a href="https://application.dgut.edu.cn/" class="v2">融合式智慧教学平台（优学院）</a>
+                                <a href="https://classroom.dgut.edu.cn" class="v2">课表综合查询系统</a>
+                                <a href="http://co.gocheck.cn/11819" class="v2">毕业设计论文系统</a>
+                                <a href="https://dcd.dgut.edu.cn/" class="v2">达成度分析系统</a>
+                                <a href="https://kwxf.dgut.edu.cn/" class="v2">课外实践学分系统</a>
+                                <a href="https://www.xybsyw.com/" class="v2">校友邦</a>
+                                <a href="http://180.108.46.32:81/dglgxy_cx/" class="v2">创新创业系统</a>
+                                <a href="http://px1073.webtrn.cn/np/#/home" class="v2">非学历教育管理服务平台</a>
+                                <a href="https://jwb.dgut.edu.cn/info/1301/33641.htm" class="v2">已停用系统入口</a>
+                            </div>                           
+                        </li>
+                        
+</ul>
+                    <div class="hd-links">
+                        <div class="con">
+                            <a href="javascript:void(0);" class="v1">学生服务</a>
+                            <div class="sub"><script language="javascript" src="/system/resource/js/dynclicks.js"></script><script language="javascript" src="/system/resource/js/openlink.js"></script><a href="classroom.dgut.edu.cn" class="v2" title="可以查询本科生、研究生课表" onclick="_addDynClicks(&#34;wburl&#34;, 1996385175, 91686)" target="_blank">课表查询</a>
+                                
+</div>
+                        </div>
+                        <div class="con">
+                            <a href="javascript:void(0);" class="v1">教师服务</a>
+                            <div class="sub"><a href="https://kdocs.cn/l/crF2KDf78IXt" class="v2" title="建设中，仅限教务员使用" onclick="_addDynClicks(&#34;wburl&#34;, 1996385175, 91453)" target="_blank">教务工作台</a>
+                                
+<a href="classroom.dgut.edu.cn" class="v2" title="可以查询本科生、研究生课表" onclick="_addDynClicks(&#34;wburl&#34;, 1996385175, 91685)" target="_blank">课表综合查询</a>
+                                
+</div>                            
+                        </div>
+                    </div>
+                    <div class="c"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="ban" style="background-image: url(../../images/ban01.jpg);"></div>
+    <div class="jl-row2">
+        <div class="wp">
+            <div class="g-cur">
+                <div class="cur">
+                    <h1>
+实践教学与实验室管理</h1>
+                    <span><i style="background-image: url(../../images/icn09.png);"></i>
+                <a href="../../index.htm">首页</a>
+                <a>&gt;</a>
+                <a href="../../gzzd/gjzc.htm">规章制度</a>
+                <a>&gt;</a>
+                <a href="../../gzzd/sjjxysysgl.htm">实践教学与实验室管理</a>
+                <a>&gt;</a>
+                正文
+</span>
+                </div>
+            </div>   
+            <div class="main">
+                <div class="m-about5">
+
+<script language="javascript" src="../../_dwr/interface/NewsvoteDWR.js"></script><script language="javascript" src="../../_dwr/engine.js"></script><script language="javascript" src="/system/resource/js/news/newscontent.js"></script><script language="javascript" src="/system/resource/js/ajax.js"></script><form name="_newscontent_fromname">
+
+
+                <div class="bigtit">东莞理工学院本科毕业设计（论文）撰写规范</div>
+                <div class="bigtit" style="    font-size: 24px;    font-weight: unset;"></div>
+                <div class="titsub">作者：&nbsp;&nbsp;点击数：<script>_showDynClicks("wbnews", 1996385175, 19351)</script>&nbsp;&nbsp;日期：2017-12-05 </div>
+                <div class="info">
+                   <div id="vsb_content"><div class="v_news_content">
+<p class="vsbcontent_start">为规范各类形式毕业设计（论文）的撰写，提高质量，特制定本规范。</p>
+<p>设计类（设计说明书）规范</p>
+<p>一、毕业设计说明书内容组成</p>
+<p>毕业设计应包括以下方面内容：</p>
+<p>1．题目（中英文）；2．摘要（中英文）；3．关键词（中英文）；4．正文；</p>
+<p>5．参考文献；6．附录（主要包括设计图纸、实验数据、程序源代码等；此外还应包括开题报告、设计任务书、实习报告等）。</p>
+<p>二、毕业设计说明书撰写内容要求</p>
+<p>1．题目</p>
+<p>题目应该简短、明确、有概括性；字数要适当，一般不宜超过 20 个汉字。如有特殊要求，可加注副标题</p>
+<p>2．摘要</p>
+<p>内容包括本毕业设计的研究目的、方法、结果、结论等四部分。开门见山地讲本设计的主要工作，不写套话。中文摘要一般不超过 500 字，英文摘要另起一页，内容应与中文摘要对应。</p>
+<p>3．关键词</p>
+<p>关键词是表述主题内容信息的单词或术语，关键词数量一般不超过 6 个。每一个关键词之间用分号隔开，最后一个关键词后不用标点符号。</p>
+<p>4．正文</p>
+<p>不同学科专业和不同的选题可以有不同的写作方式。正文一般包括以下三大部分：前言；主体；结论与展望。</p>
+<p>（1）前言。应以简短的篇幅，说明毕业设计选题的目的和意义、国内外有关本课题的研究文献综述、研究的内容及预期目标。</p>
+<p>（2）主体。作为毕业设计的核心，应围绕题目阐明本设计的构想、设计方案、设计流程、具体设计方法与实验手段，取得的设计结果或进展等。必要时可在适当位置插入图表。</p>
+<p>（3）结论与展望。</p>
+<p>主要阐述以下内容：所得主要结果或进展所揭示的工程应用原理或规律；有无发现例外或本设计尚难以解释和解决的问题；与同类研究工作的异同；需要进一步研究与解决的问题。</p>
+<p>136</p>
+<p>5．参考文献</p>
+<p>意指设计过程中引用的主要参考文献，并应按正文中引用出现的先后顺序在此处按自然编号列出。</p>
+<p>6．附录</p>
+<p>意指那些不宜放在正文中，但有参考价值的内容。主要包括设计图纸、实验数据、程序源代码等；此外还应包括开题报告、设计任务书、实习报告等。</p>
+<p>三、其他要求</p>
+<p>1．字数要求：毕业设计说明书的字数（含图表）一般不超过 1.5 万。</p>
+<p>2．外文专业文献翻译、文献综述等方面要求由各专业自定。</p>
+<p>3．一般至少要有 2 篇外文参考文献。</p>
+<p>4．注释：正文中引用他人的观点及原话、主要数据等必须注明出处，有需要解释的内容，可以加注说明。</p>
+<p>5．致谢：一般放在末尾，表达作者对完成本毕业设计提供帮助的老师、校内外人士的感激之情。</p>
+<p>作品（作品制作说明书）类规范</p>
+<p>一、作品制作说明书内容组成</p>
+<p>作品制作说明书应包括以下方面内容：</p>
+<p>1．题目（中英文）；2．摘要（中英文）；3．关键词（中英文）；4．正文；</p>
+<p>5．参考文献；6．附录（需包括作品制作的原始数据，如光盘数据、作品图片集或作品样品等）。</p>
+<p>二、作品制作说明书撰写内容要求</p>
+<p>1．题目</p>
+<p>题目应该简短、明确、有概括性；字数要适当，一般不宜超过 20 个汉字。</p>
+<p>如有特殊要求，可加注副标题。</p>
+<p>2．摘要</p>
+<p>内容包括本作品制作的目的、方法、结果、结论等四部分。开门见山地讲主要工作，不写套话。中文摘要一般不超过 500 字。</p>
+<p>3．关键词</p>
+<p>关键词是表述主题内容信息的单词或术语，关键词数量一般不超过 6 个。每一个关键词之间用分号隔开，最后一个关键词后不用标点符号。</p>
+<p>4．正文</p>
+<p>不同学科专业和不同的选题可以有不同的写作方式。正文一般包括以下三大部分：前言；主体；结论与展望。</p>
+<p>（1）前言。应以简短的篇幅，说明作品制作选题的目的和意义、国内外有关本课题的研究文献综述、研究的内容及预期目标。</p>
+<p>（2）主体。作为作品制作的核心，应围绕题目阐明作品制作的构想、实施方案、实施流程、具体实施方法与实践手段，取得的结果或进展。必要时可在适当位置插入图表。</p>
+<p>（3）结论与展望。</p>
+<p>主要阐述以下内容：所得主要结果或进展所揭示的应用原理或规律；有无发现例外或本作品制作尚难以解释和解决的问题；与同类研究工作的异同；需要进一步研究与解决的问题。</p>
+<p>5．参考文献</p>
+<p>意指作品制作过程中引用的主要参考文献，并应按正文中引用出现的先后顺序在此处按自然编号列出。</p>
+<p>6．附录</p>
+<p>意指那些不宜放在正文中，但有参考价值的内容。主要包括作品制作的原始数据，如光盘数据、作品图片集或作品样品等。此外还应包括开题报告、设计任务书、实习报告等。</p>
+<p>三、其他要求</p>
+<p>1．字数要求：作品制作说明书的字数控制在 5000 字左右（含图表）。</p>
+<p>2．外文专业文献翻译、文献综述等方面要求由各专业自定。</p>
+<p>3．致谢：表达作者对完成作品制作提供帮助的老师、校内外人士的感激之</p>
+<p>情。</p>
+<p>实证调查（调查报告）和论文类规范</p>
+<p>一、实证调查报告和毕业论文内容组成</p>
+<p>实证调查报告（以下简称报告）和毕业论文（以下简称论文）应包括以下方面内容：</p>
+<p>1．题目（中英文）；2、 摘要（中英文）；3、关键词（中英文）；4、正文；5、 参考文献；6、 附录（属实证调查报告类的，必须附上本人现场调查的原始数据材料）</p>
+<p>二、报告和论文撰写内容要求</p>
+<p>1．题目</p>
+<p>题目应该简短、明确、有概括性；字数要适当，一般不宜超过 20 个汉字。</p>
+<p>如有特殊要求，可加注副标题。</p>
+<p>2．摘要</p>
+<p>内容包括研究目的、方法、结果、结论等四部分。开门见山地讲主要工作，不写客套话。中文摘要一般不超过 500 字，外文摘要另起一页，内容应与中文摘要对应。</p>
+<p>3．关键词</p>
+<p>关键词是表述主题内容信息的单词或术语，关键词数量一般不超过 6 个。每一个关键词之间用分号隔开，最后一个关键词后不用标点符号。</p>
+<p>4．正文</p>
+<p>不同学科专业和不同的选题可以有不同的写作方式。正文一般包括以下三大部分：前言；主体；结论与展望。</p>
+<p>（1）前言。应以简短的篇幅，说明报告或论文选题的目的和意义、国内外有关本课题的研究文献综述、研究的内容及预期目标。</p>
+<p>（2）主体。作为报告或论文的核心，应围绕题目阐明本报告或论文的构想、撰写方案、具体研究分析方法、实地调查方法或者手段，取得的研究结果或进展。必要时可在适当位置插入图表。</p>
+<p>（3）结论与展望。</p>
+<p>主要阐述以下内容：所得主要结果或进展所揭示的应用原理或规律；有无发现例外或本工作尚难以解释和解决的问题；与同类研究工作的异同；需要进一步研究与解决的问题。</p>
+<p>5．参考文献</p>
+<p>意指报告或论文撰写过程中引用的主要参考文献，并应按正文中引用出现的先后顺序在此处按自然编号列出。</p>
+<p>6．附录</p>
+<p>意指那些不宜放在正文中，但有参考价值的内容。作为实证调查报告，要求学生附上本人的主要现场调查原始数据。此外还应包括开题报告、设计任务书、实习报告等。</p>
+<p>三、其他要求</p>
+<p>1．字数要求：实证调查报告或论文的字数不少于 5000 字。</p>
+<p>2．外文专业文献翻译、文献综述等方面要求由各专业自定。</p>
+<p>3．注释：正文中引用他人的观点及原话、主要数据等必须注明出处，有需要解释的内容，可以加注说明。</p>
+<p>4．致谢：表达作者对完成实证调查报告或毕业论文提供帮助的老师、校内外人士的感激之情。</p>
+<p>编辑打印格式规范</p>
+<p>一、参考文献著录规范</p>
+<p>1．期刊著录规范</p>
+<p>（1）格式</p>
+<p>< 文献序号>< 作者名，多个作者间用逗号分隔>< 句点.> < 题名>< 句点.> < 期刊名称>< 逗号，>< 出版年>< 逗号，>< 卷号(期号)>< 逗号，>< 起始页码>< 句点.></p>
+<p>（2）举例</p>
+<p>[1]李伟，张群. 加工过程不确定性研究.工具技术，2008，第 2 卷第 3 期，</p>
+<p>第35-40 页.</p>
+<p>2．书籍著录规范</p>
+<p>（1）格式</p>
+<p>< 文献序号>< 编著者名，多个编著者间用逗号分隔>< 句点.> < 《书名》（版次）>< 句点.> < 出版社名称>< 逗号，>< 出版年月>< 句点.></p>
+<p>（2）举例</p>
+<p>[2]王群，张伟等编著. 《灰色理论及其应用》（第 2 版）.机械工业出版社，2008 年 3 月.</p>
+<p>二、页面的一般设置</p>
+<p>采用 word 文档默认的页边距。正文采用 1.5 倍行距，标准字符间距。页码从正文开始编写，用 5 号字居中标明。使用 A4 规格打印。封面采用学校统一样式。</p>
+<p>三、字体与标题的一般设置</p>
+<p>1．字体设置</p>
+<p>题目一般用三号宋体加粗；正文中的一级标题用四号黑体，二级、三级、四级标题均用宋体小四号加粗；正文内容使用小四号宋体且 1.5 倍行距，英文用小四号新罗马体（Times New Roman），正文中表格的表题、插图的图注用 5 号字黑体，表格、插图内容用宋体 5 号字；中文摘要用宋体四号字（其中“摘要”加粗），英文摘要用四号新罗马体,其中摘要一词即 Abstract 加粗；关键词用宋体四号字（其中“关键词”加粗），关键词之间用分号隔开，末尾不用标点符号。关键词置于“摘要”之后下一行。</p>
+<p>2．标题设置</p>
+<p>正文中一级标题用“一、二…”,二级标题用“（一）、（二）…”，三级标题用“1、2…”，四级标题用“(1)、(2)...”一般不再使用五级以下标题。</p>
+<p>四、其他设置</p>
+<p>1．图表标注</p>
+<p>正文部分需插入图表时，一般按“章”和“图表”的先后排序进行标注。例如，第三章的第 5 张表和第 7 张图，可分别标注为：“表 3.5 切削力实验数据”，“图 3.7 应力-应变曲线”。</p>
+<p>2．文本每页居中必须有页码，目录中必须标明页码。</p>
+<p>3．封面、摘要、目录、正文参照样本见附件。</p>
+<p>附则</p>
+<p>1．所有写作格式、文献著录、图表描述、数学、物理和化学式的表达以及关键词的选用可自行参照下列国家标准：</p>
+<p>GB 7713-87 科学技术报告、学位论文和学术论文的编写格式；</p>
+<p>GB7714-87 文后参考文献著录规则；</p>
+<p>GB6447-86 文摘编写规则。</p>
+<p>2．本规范仅作为一般性指导。在此基础上，不同专业可根据自身特点进行修改与细化。</p>
+<p class="vsbcontent_end">3．本规范由教务处负责解释。</p>
+</div></div><p></p>
+                </div>
+                <div class="links">
+                    <div class="lbox">
+                        <a href="19331.htm"><span>上一篇</span>：东莞理工学院本科生毕业设计（论文）重复率检测实施办法(试行)</a>
+                        <a href="19371.htm"><span>下一篇</span>：东莞理工学院(文科)毕业设计（论文）指导教师、评阅教师用评分参考标准</a>
+                    </div>
+                    <div class="rbox">
+                        <a href="../../gzzd/sjjxysysgl.htm" class="return">
+                            <div class="i"><img src="../../images/icn10.png" alt=""></div>
+                            <div class="p">返回列表</div>
+                        </a>
+                    </div>
+                </div>
+</form>
+</div>
+            </div>
+        </div>
+    </div>
+    <div class="footer">
+        <div class="fd-top" style="background-image: url(../../images/fd-bg.jpg);">
+            <div class="wp">
+                <div class="info">
+                  <ul class="fd-tel">
+                    <li>
+                            <div class="icn"><img src="../../images/icn02.png" alt=""></div>
+                            <div class="txt">地址：广东省东莞市松山湖大学路1号</div>
+                        </li>
+                        <li>
+                            <div class="icn"><img src="../../images/icn03.png" alt=""></div>
+                            <div class="txt">电话：0769-22861099</div>
+                        </li>
+                        <li>
+                            <div class="icn"><img src="../../images/icn04.png" alt=""></div>
+                            <div class="txt">E-mail：jwc@dgut.edu.cn</div>
+                        </li>
+                    </ul>
+                    <div class="fd-logo"><img src="../../images/fd-logo.png" alt=""></div>
+                    <div class="fd-qr">    
+<img src="../../images/qr01.jpg" alt="">
+
+</div>
+                </div>
+            </div>
+        </div>
+        <div class="fd-copy">
+            <div class="copy"><!-- 版权内容请在本组件"内容配置-版权"处填写 -->
+<p>Copyright 东莞理工学院教务部（招生办公室） All Rights Reserved. &nbsp;<a href="https://beian.miit.gov.cn/" target="_blank" style="color:#fff;">粤ICP备05008829号</a>&nbsp;&nbsp;<img src="../../images/icn05.png" alt="" /></p></div>
+        </div>
+    </div>
+    <script src="../../js/jquery.min.js"></script>
+    <script src="../../js/lib.js"></script>
+</body>
+
+</html>
