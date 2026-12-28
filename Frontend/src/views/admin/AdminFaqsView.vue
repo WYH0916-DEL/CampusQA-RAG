@@ -17,7 +17,19 @@ import { createUuid } from '@/utils/uuid'
 
 const auth = useAuthStore()
 const activeTab = ref<'standard' | 'faq'>('standard')
-const standardQuestion = reactive({ question: '', topicId: 'academic', note: '' })
+const standardQuestion = reactive({ question: '', topicId: '' })
+const standardAttemptKey = ref('')
+interface TopicOption {
+  id: string
+  name: string
+}
+const topicOptions = ref<TopicOption[]>([])
+const topicOptionNames = computed(
+  () => new Map(topicOptions.value.map((item) => [item.id, item.name])),
+)
+function displayTopicName(topicId: string): string {
+  return topicOptionNames.value.get(topicId) ?? topicName(topicId)
+}
 const standardOpen = ref(false)
 const standardSaving = ref(false)
 const faqOpen = ref(false)
@@ -70,6 +82,7 @@ function normalizeStandard(item: Record<string, unknown>, index: number): Standa
     question: String(item.question ?? ''),
     topicId: String(item.topicId ?? 'other'),
     enabled: Boolean(item.enabled),
+    revision: item.revision === null || item.revision === undefined ? '' : String(item.revision),
     updatedAt: String(item.updatedAt ?? ''),
     owner: String(item.owner ?? '待指派'),
     note: String(item.note ?? ''),
@@ -111,6 +124,24 @@ const faqResult = useApiData<FaqDraft[]>(async () => {
 })
 
 const standardQuestions = computed(() => standardResult.data.value ?? [])
+async function loadTopicOptions(): Promise<void> {
+  if (auth.isPreview) {
+    topicOptions.value = TOPICS.map((t) => ({ id: t.id, name: t.name }))
+    return
+  }
+  try {
+    const payload = await apiGet<unknown>('/kb/topics')
+    const items = extractItems<Record<string, unknown>>(payload).map((raw, index) => ({
+      id: String(raw.id ?? ''),
+      name: typeof raw.name === 'string' && raw.name.trim() ? raw.name : `主题 ${index + 1}`,
+    })).filter((item) => /^[1-9]\d*$/.test(item.id))
+    topicOptions.value = items
+  } catch {
+    // 主题字典拉取失败时保留空选项并允许重试/刷新，绝不回退非数字硬编码 ID 提交后端。
+  }
+}
+void loadTopicOptions()
+
 const faqs = computed(() => faqResult.data.value ?? [])
 const orderedChunkIds = computed(() =>
   faqChunks.value
@@ -240,8 +271,7 @@ function insertCitation(chunkId: string): void {
 
 function openStandardCreate(): void {
   standardQuestion.question = ''
-  standardQuestion.topicId = 'academic'
-  standardQuestion.note = ''
+  standardQuestion.topicId = topicOptions.value[0]?.id ?? ''
   standardOpen.value = true
 }
 
@@ -251,12 +281,17 @@ async function createStandard(): Promise<void> {
     ElMessage.warning('请填写标准问题')
     return
   }
-  const payload = { question: standardQuestion.question.trim(), topicId: standardQuestion.topicId, note: standardQuestion.note.trim() }
+  if (!standardQuestion.topicId) {
+    ElMessage.warning('请选择有效的咨询主题')
+    return
+  }
   if (auth.isPreview) {
     const created: StandardQuestion = {
       id: `sq-preview-${Date.now()}`,
-      ...payload,
+      question: standardQuestion.question.trim(),
+      topicId: standardQuestion.topicId,
       enabled: false,
+      note: '',
       updatedAt: '2026-12-22',
       owner: auth.user?.nickname || '预览管理员',
     }
@@ -266,12 +301,22 @@ async function createStandard(): Promise<void> {
     return
   }
   standardSaving.value = true
+  standardAttemptKey.value = standardAttemptKey.value || createUuid()
   try {
-    await apiPost('/admin/standard-questions', payload)
+    await apiPost(
+      '/admin/standard-questions',
+      { question: standardQuestion.question.trim(), topicId: standardQuestion.topicId, enabled: false },
+      { headers: { 'Idempotency-Key': standardAttemptKey.value } },
+    )
+    standardAttemptKey.value = ''
     standardOpen.value = false
     await standardResult.reload()
     ElMessage.success('标准问题已创建')
   } catch (error) {
+    if (error instanceof Error && 'status' in error) {
+      const status = Number((error as { status?: unknown }).status)
+      if (status >= 400 && status < 500) standardAttemptKey.value = ''
+    }
     notifyApiError(error, '新增标准问题')
   } finally {
     standardSaving.value = false
@@ -280,6 +325,11 @@ async function createStandard(): Promise<void> {
 
 async function toggleStandard(item: StandardQuestion): Promise<void> {
   if (busyId.value) return
+  if (!item.revision) {
+    ElMessage.warning('该标准问缺少版本号，请刷新列表后再操作')
+    await standardResult.reload()
+    return
+  }
   const next = !item.enabled
   if (auth.isPreview) {
     standardResult.data.value = (standardResult.data.value ?? []).map((row) => (row.id === item.id ? { ...row, enabled: next } : row))
@@ -288,10 +338,17 @@ async function toggleStandard(item: StandardQuestion): Promise<void> {
   }
   busyId.value = item.id
   try {
-    await apiPatch(`/admin/standard-questions/${encodeURIComponent(item.id)}`, { enabled: next })
+    await apiPatch(
+      `/admin/standard-questions/${encodeURIComponent(item.id)}`,
+      { enabled: next },
+      { headers: { 'If-Match': item.revision } },
+    )
     await standardResult.reload()
     ElMessage.success(next ? '标准问已启用' : '标准问已停用')
   } catch (error) {
+    if (error instanceof Error && 'status' in error && Number((error as { status?: unknown }).status) === 409) {
+      await standardResult.reload()
+    }
     notifyApiError(error, '更新标准问题')
   } finally {
     busyId.value = ''
@@ -305,7 +362,7 @@ function openFaqCreate(): void {
   faqAttemptKey.value = ''
   faqForm.question = ''
   faqForm.answer = ''
-  faqForm.topicId = 'academic'
+  faqForm.topicId = topicOptions.value[0]?.id ?? ''
   faqForm.documentId = ''
   faqForm.versionNo = 1
   faqForm.chunkIds = []
@@ -521,15 +578,13 @@ async function removeFaq(item: FaqDraft): Promise<void> {
         <div v-if="standardQuestions.length" class="table-scroll">
           <table class="data-table faq-table">
             <thead>
-              <tr><th>标准问题</th><th>主题</th><th>负责人</th><th>说明</th><th>更新时间</th><th>状态</th><th><span class="sr-only">操作</span></th></tr>
+              <tr><th>标准问题</th><th>主题</th><th>修订号</th><th>状态</th><th><span class="sr-only">操作</span></th></tr>
             </thead>
             <tbody>
               <tr v-for="item in standardQuestions" :key="item.id">
                 <td><strong>{{ item.question }}</strong><small class="cell-sub ap-mono">{{ item.id }}</small></td>
-                <td><span class="chip">{{ topicName(item.topicId) }}</span></td>
-                <td>{{ item.owner }}</td>
-                <td class="note-cell">{{ item.note || '—' }}</td>
-                <td class="ap-muted">{{ item.updatedAt || '—' }}</td>
+                <td><span class="chip">{{ displayTopicName(item.topicId) }}</span></td>
+                <td class="ap-mono">{{ item.revision || '—' }}</td>
                 <td><StatusChip :label="item.enabled ? '已启用' : '未启用'" :tone="item.enabled ? 'ok' : 'neutral'" /></td>
                 <td>
                   <button type="button" class="btn btn-ghost btn-sm" :disabled="busyId === item.id" @click="toggleStandard(item)">
@@ -562,7 +617,7 @@ async function removeFaq(item: FaqDraft): Promise<void> {
             <header>
               <div class="faq-card__chips">
                 <StatusChip :label="FAQ_STATUS_LABELS[item.status] || item.status" :tone="FAQ_STATUS_TONES[item.status] || 'neutral'" />
-                <span class="chip">{{ topicName(item.topicId) }}</span>
+                <span class="chip">{{ displayTopicName(item.topicId) }}</span>
                 <span class="ap-mono">{{ item.id }}</span>
               </div>
               <span class="ap-muted">{{ item.updatedAt }} · {{ item.owner }}</span>
@@ -622,12 +677,9 @@ async function removeFaq(item: FaqDraft): Promise<void> {
         <label class="field">
           <span>咨询主题</span>
           <select v-model="standardQuestion.topicId" class="select">
-            <option v-for="topic in TOPICS" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
+            <option v-if="!topicOptions.length" value="">请先刷新加载主题</option>
+            <option v-for="topic in topicOptions" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
           </select>
-        </label>
-        <label class="field">
-          <span>备注</span>
-          <textarea v-model="standardQuestion.note" class="textarea" rows="3" placeholder="记录来源、适用范围或审核依据。"></textarea>
         </label>
         <footer>
           <button type="button" class="btn btn-ghost btn-sm" @click="standardOpen = false">取消</button>
@@ -651,7 +703,8 @@ async function removeFaq(item: FaqDraft): Promise<void> {
         <label class="field">
           <span>主题</span>
           <select v-model="faqForm.topicId" class="select">
-            <option v-for="topic in TOPICS" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
+            <option v-if="!topicOptions.length" value="">请先刷新加载主题</option>
+            <option v-for="topic in topicOptions" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
           </select>
         </label>
         <label class="field">

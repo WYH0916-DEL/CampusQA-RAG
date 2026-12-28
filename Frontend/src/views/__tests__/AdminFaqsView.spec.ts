@@ -221,3 +221,62 @@ test('FAQ 状态流转携带 If-Match，删除未发布记录携带 If-Match', a
     wrapper.unmount()
   }
 })
+
+test('G4-B 标准问创建携带 UUID Idempotency-Key 与真实数字 topicId（不提交 note），启停携带 If-Match', async () => {
+  let items = [
+    { id: '11', question: '缓考怎么办理？', topicId: '3', enabled: false, revision: 4 },
+  ]
+  const calls: Array<{ url: string; method: string; headers: Headers; body: Record<string, unknown> | undefined }> = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input)
+      const method = init?.method ?? 'GET'
+      const body = typeof init?.body === 'string' && init.body
+        ? (JSON.parse(init.body) as Record<string, unknown>)
+        : undefined
+      calls.push({ url: `${url.pathname}${url.search}`, method, headers: new Headers(init?.headers), body })
+      if (url.pathname === '/api/v1/kb/topics') {
+        return Response.json([{ id: '3', name: '教务', sortOrder: 1 }, { id: '4', name: '后勤', sortOrder: 2 }])
+      }
+      if (url.pathname === '/api/v1/admin/standard-questions' && method === 'GET') {
+        return Response.json({ items, page: 1, pageSize: 100, total: items.length })
+      }
+      if (url.pathname === '/api/v1/admin/standard-questions' && method === 'POST') {
+        items = [{ id: '12', question: String(body?.question), topicId: String(body?.topicId), enabled: false, revision: 1 }, ...items]
+        return Response.json(items[0], { status: 201 })
+      }
+      if (url.pathname === '/api/v1/admin/standard-questions/11' && method === 'PATCH') {
+        items = [{ ...items[0]!, enabled: true, revision: 5 }]
+        return Response.json(items[0])
+      }
+      return Response.json({ items: [], page: 1, pageSize: 100, total: 0 })
+    }),
+  )
+  const wrapper = mount(AdminFaqsView, { global: { plugins: [adminPinia()] } })
+  try {
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('新增标准问'))?.trigger('click')
+    await flushPromises()
+    const dialog = wrapper.get('[role="dialog"]')
+    await dialog.get('input.input').setValue('学分认定怎么申请？')
+    await dialog.findAll('button').find((b) => b.text().trim() === '新增')?.trigger('click')
+    await flushPromises()
+
+    const createCall = calls.find((c) => c.method === 'POST' && c.url === '/api/v1/admin/standard-questions')
+    expect(createCall).toBeTruthy()
+    expect(createCall!.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/)
+    expect(createCall!.body).toEqual({ question: '学分认定怎么申请？', topicId: '3', enabled: false })
+    expect(createCall!.body).not.toHaveProperty('note')
+    expect(wrapper.text()).toContain('学分认定怎么申请？')
+
+    const targetRow = wrapper.findAll('tbody tr').find((row) => row.text().includes('缓考怎么办理？'))!
+    const enableBtn = targetRow.findAll('button').find((b) => b.text().includes('启用'))
+    await enableBtn?.trigger('click')
+    await flushPromises()
+    const patchCall = calls.find((c) => c.method === 'PATCH' && c.url.endsWith('/11'))
+    expect(patchCall?.headers.get('If-Match')).toBe('4')
+  } finally {
+    wrapper.unmount()
+  }
+})
