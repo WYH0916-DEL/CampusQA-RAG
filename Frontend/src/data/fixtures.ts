@@ -304,6 +304,8 @@ export const PREVIEW_DOCUMENTS: KbDocument[] = [
     parseStatus: 'ready',
     publishStatus: 'published',
     fileType: 'PDF',
+    docKind: 'policy',
+    issuer: '教务处',
     chapters: [
       { title: '第一章 总则', page: 1 },
       { title: '第二章 缓考申请条件', page: 2 },
@@ -329,6 +331,8 @@ export const PREVIEW_DOCUMENTS: KbDocument[] = [
     parseStatus: 'ready',
     publishStatus: 'published',
     fileType: 'DOCX',
+    docKind: 'policy',
+    issuer: '学生工作部',
     chapters: [
       { title: '第一章 总则', page: 1 },
       { title: '第二章 申请与评审', page: 2 },
@@ -354,6 +358,8 @@ export const PREVIEW_DOCUMENTS: KbDocument[] = [
     parseStatus: 'ready',
     publishStatus: 'published',
     fileType: 'PDF',
+    docKind: 'policy',
+    issuer: '教务处',
     chapters: [
       { title: '第一章 申请条件', page: 1 },
       { title: '第二章 工作流程', page: 4 },
@@ -378,6 +384,8 @@ export const PREVIEW_DOCUMENTS: KbDocument[] = [
     parseStatus: 'ready',
     publishStatus: 'published',
     fileType: 'PDF',
+    docKind: 'guide',
+    issuer: '信息化办公室',
     chapters: [
       { title: '一、挂失渠道', page: 1 },
       { title: '二、补办流程', page: 2 },
@@ -402,6 +410,8 @@ export const PREVIEW_DOCUMENTS: KbDocument[] = [
     parseStatus: 'ready',
     publishStatus: 'draft',
     fileType: 'DOCX',
+    docKind: 'guide',
+    issuer: '教务处',
     chapters: [
       { title: '一、离校总览', page: 1 },
       { title: '二、分项办理', page: 3 },
@@ -426,6 +436,8 @@ export const PREVIEW_DOCUMENTS: KbDocument[] = [
     parseStatus: 'ready',
     publishStatus: 'published',
     fileType: 'PDF',
+    docKind: 'reference',
+    issuer: '财务处',
     chapters: [
       { title: '一、缴费安排', page: 1 },
       { title: '二、支付渠道', page: 2 },
@@ -450,6 +462,8 @@ export const PREVIEW_DOCUMENTS: KbDocument[] = [
     parseStatus: 'ready',
     publishStatus: 'published',
     fileType: 'PDF',
+    docKind: 'policy',
+    issuer: '图书馆',
     chapters: [
       { title: '第一章 预约方式', page: 1 },
       { title: '第二章 预约流程', page: 2 },
@@ -476,6 +490,8 @@ export const PREVIEW_DOCUMENTS: KbDocument[] = [
     processingProgress: 68,
     parseMessage: '正在切分文本',
     fileType: 'PDF',
+    docKind: 'reference',
+    issuer: '教育部',
     chapters: [],
   },
   {
@@ -497,6 +513,8 @@ export const PREVIEW_DOCUMENTS: KbDocument[] = [
     publishStatus: 'draft',
     parseMessage: '未提取到可用文本：系统不执行 OCR，请上传含文本层的 PDF、DOCX 或 PPTX。',
     fileType: 'PDF',
+    docKind: 'form',
+    issuer: '教务处',
     chapters: [],
   },
 ]

@@ -15,6 +15,7 @@ import { useApiData } from '@/composables/useApiData'
 import { findDocument, findTopic, getPreviewPages } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
 import type { DocumentChapter, KbDocument, PreviewPage } from '@/types/domain'
+import { DOC_KIND_LABELS, DOC_KIND_TONES, parseDocKind } from '@/utils/labels'
 
 const route = useRoute()
 const router = useRouter()
@@ -93,6 +94,8 @@ function mapReaderDocument(payload: unknown): ReaderDocument {
     chapters,
     fileType: asOptionalString(record.fileType),
     previewAvailable: typeof record.previewAvailable === 'boolean' ? record.previewAvailable : undefined,
+    docKind: parseDocKind(record.docKind),
+    issuer: typeof record.issuer === 'string' && record.issuer ? record.issuer : null,
   }
 }
 
@@ -416,6 +419,12 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
               <div class="paper__labels">
                 <StatusChip :label="topic?.name || currentDocument.topicName || '综合咨询'" tone="gold" :dot="false" />
             <StatusChip :label="currentDocument.issuedOn ? `发布 ${currentDocument.issuedOn}` : '发布日期待确认'" tone="neutral" :dot="false" />
+            <StatusChip
+              v-if="currentDocument.docKind && currentDocument.docKind !== 'policy'"
+              :label="DOC_KIND_LABELS[currentDocument.docKind]"
+              :tone="DOC_KIND_TONES[currentDocument.docKind]"
+              :dot="false"
+            />
               </div>
             <h1>{{ currentDocument.title }}</h1>
             <p class="paper__summary">{{ currentDocument.summary || '该文档暂无摘要。' }}</p>
@@ -423,11 +432,16 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
               <div><dt>责任部门</dt><dd>{{ currentDocument.department }}</dd></div>
               <div><dt>版本</dt><dd>{{ currentDocument.versionLabel || '—' }}</dd></div>
                 <div><dt>有效期</dt><dd>{{ validity }}</dd></div>
+              <div v-if="currentDocument.issuer"><dt>发文机构</dt><dd>{{ currentDocument.issuer }}</dd></div>
               <div><dt>最新更新</dt><dd>{{ currentDocument.updatedAt || '—' }}</dd></div>
               <div><dt>来源</dt><dd>{{ currentDocument.source || '—' }}</dd></div>
               <div><dt>规模</dt><dd>{{ currentDocument.pages > 0 ? `${currentDocument.pages} 页 · ` : '' }}{{ currentDocument.chunkCount }} 个检索片段</dd></div>
               </dl>
             </header>
+
+            <p v-if="currentDocument.docKind === 'form'" class="form-kind-banner" role="note">
+              空白表单模板，仅供填写参考，不作为政策依据
+            </p>
 
             <template v-if="auth.isPreview">
               <div v-if="previewPages.length" class="paper__pages">
@@ -1016,4 +1030,15 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
     align-items: flex-start;
   }
 }
+.form-kind-banner {
+  margin: 0.85rem 0;
+  padding: 0.65rem 0.9rem;
+  border: 1px solid #d5dae2;
+  border-radius: 10px;
+  color: #475569;
+  background: #f8fafc;
+  font-size: 0.82rem;
+  line-height: 1.6;
+}
+
 </style>

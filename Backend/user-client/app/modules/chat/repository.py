@@ -99,7 +99,7 @@ MESSAGE_ORDER = "ORDER BY m.seq_no ASC, m.id ASC"
 
 CITATIONS_SQL = """
     SELECT id, message_id, chunk_id, document_id, version_no, doc_title,
-           section_title, page_no, page_end, excerpt, rank, score
+           section_title, page_no, page_end, excerpt, rank, score, doc_kind, issuer
     FROM public.message_citations
     WHERE message_id = ANY($1::bigint[])
     ORDER BY rank ASC, id ASC
@@ -349,6 +349,8 @@ def citation_from_row(row: asyncpg.Record) -> CitationOut:
         page_end=int(row["page_end"]) if row["page_end"] is not None else None,
         score=float(row["score"]) if row["score"] is not None else None,
         excerpt=str(row["excerpt"]),
+        doc_kind=(row.get("doc_kind") or "policy"),
+        issuer=(str(row["issuer"]) if row.get("issuer") is not None else None),
     )
 
 

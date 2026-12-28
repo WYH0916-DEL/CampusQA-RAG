@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 
@@ -12,9 +12,19 @@ import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
 import { PREVIEW_DOCUMENTS, findDocument } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
-import type { KbDocument, ParseStatus, PublishStatus } from '@/types/domain'
+import type { DocKind, KbDocument, ParseStatus, PublishStatus } from '@/types/domain'
+import { normalizeApiError } from '@/utils/errors'
 import { notifyApiError } from '@/utils/feedback'
-import { PARSE_LABELS, PARSE_TONES, PUBLISH_LABELS, PUBLISH_TONES } from '@/utils/labels'
+import {
+  DOC_KIND_LABELS,
+  DOC_KIND_OPTIONS,
+  DOC_KIND_TONES,
+  PARSE_LABELS,
+  PARSE_TONES,
+  PUBLISH_LABELS,
+  PUBLISH_TONES,
+  parseDocKind,
+} from '@/utils/labels'
 import { createUuid } from '@/utils/uuid'
 
 type DepartmentState = 'idle' | 'loading' | 'ready' | 'error'
@@ -58,6 +68,8 @@ interface AdminDocumentDetail {
   policyNo: string | null
   sourceUrl: string | null
   issuedOn: string | null
+  issuer: string | null
+  docKind: DocKind
   chunkCount: number | null
 }
 
@@ -212,6 +224,8 @@ function mapRealDocument(record: Record<string, unknown>): AdminDocumentDetail {
     policyNo: typeof record.policyNo === 'string' ? record.policyNo : null,
     sourceUrl: typeof record.sourceUrl === 'string' ? record.sourceUrl : null,
     issuedOn: typeof record.issuedOn === 'string' ? record.issuedOn : null,
+    issuer: typeof record.issuer === 'string' ? record.issuer : null,
+    docKind: parseDocKind(record.docKind),
     chunkCount: nullableInt(record.chunkCount),
   }
 }
@@ -250,6 +264,8 @@ function mapPreviewDocument(record: KbDocument): AdminDocumentDetail {
     policyNo: null,
     sourceUrl: record.source || null,
     issuedOn: record.issuedOn || null,
+    issuer: record.issuer ?? null,
+    docKind: parseDocKind(record.docKind),
     chunkCount: record.chunkCount,
   }
 }
@@ -301,6 +317,8 @@ const POLICY_FIELD_LABELS: Record<string, string> = {
   grades: '适用年级',
   campuses: '适用校区',
   supersedesId: '替代版本 ID',
+  issuer: '发文机构',
+  docKind: '内容类型',
 }
 
 const CHANGE_TYPE_LABELS: Record<string, string> = {
@@ -608,7 +626,10 @@ const form = reactive({
   campuses: '',
   audiences: [] as string[],
   sourceUrl: '',
+  issuer: '',
+  docKind: 'policy' as DocKind,
 })
+const metadataFieldErrors = ref<Record<string, string>>({})
 const policyValues = reactive<AdminPolicy>({
   validFrom: null,
   validTo: null,
@@ -1032,6 +1053,9 @@ watch(
     form.issuedOn = value.issuedOn ?? ''
     syncPolicyForm(value.policy)
     form.sourceUrl = value.sourceUrl ?? ''
+    form.issuer = value.issuer ?? ''
+    form.docKind = parseDocKind(value.docKind)
+    metadataFieldErrors.value = {}
     parseProgress.value =
       value.progress == null ? null : Math.max(0, Math.min(100, value.progress))
   },
@@ -1076,6 +1100,7 @@ function checkRequired(): string | null {
     if (!form.issuedOn) return '请填写发布日期'
     if (!form.sourceUrl.trim()) return '请填写原文来源地址'
   }
+  if (form.issuer.trim().length > 200) return '发文机构去空白后长度不能超过 200 字'
   if (form.validFrom && form.validTo && form.validTo < form.validFrom) return '有效期结束日不能早于开始日'
   if (!auth.isPreview && !/^https?:\/\//i.test(form.sourceUrl.trim())) return '原文来源须为 http(s) 地址'
   const gradesResult = parseGrades(form.grades)
@@ -1119,6 +1144,8 @@ async function saveMetadata(): Promise<void> {
     topicId: form.topicId.trim(),
     issuedOn: form.issuedOn || null,
     sourceUrl: form.sourceUrl.trim() || null,
+    issuer: form.issuer.trim() || null,
+    docKind: form.docKind,
     policy,
   }
   if (auth.isPreview) {
@@ -1129,6 +1156,8 @@ async function saveMetadata(): Promise<void> {
       topicId: payload.topicId,
       issuedOn: payload.issuedOn,
       sourceUrl: payload.sourceUrl,
+      issuer: payload.issuer,
+      docKind: payload.docKind,
       policy,
     }
     ElMessage.success('已保存到本地预览（不会修改真实文档）')
@@ -1139,6 +1168,7 @@ async function saveMetadata(): Promise<void> {
     return
   }
   actionBusy.value = 'save'
+  metadataFieldErrors.value = {}
   try {
     await apiPatch(`/admin/documents/${documentId.value}`, payload, {
       headers: { 'If-Match': String(current.revision) },
@@ -1146,59 +1176,185 @@ async function saveMetadata(): Promise<void> {
     await documentResult.reload()
     ElMessage.success('文档元数据已保存')
   } catch (error) {
+    const fieldErrors: Record<string, string> = {}
+    for (const issue of normalizeApiError(error, '保存文档元数据').fieldIssues) {
+      if (['issuer', 'docKind'].includes(issue.field) && issue.message) {
+        fieldErrors[issue.field] = issue.message
+      }
+    }
+    metadataFieldErrors.value = fieldErrors
     notifyApiError(error, '保存文档元数据')
   } finally {
     actionBusy.value = null
   }
 }
 
-async function publishDocument(): Promise<void> {
+const publishDialogOpen = ref(false)
+const longTermValidConfirmed = ref(false)
+const scopeVerified = ref(false)
+const publishFieldErrors = ref<Record<string, string>>({})
+const publishErrorSummary = ref('')
+let publishAttempt: { signature: string; key: string } | undefined
+
+const publishDocKind = computed<DocKind>(() =>
+  document.value ? parseDocKind(document.value.docKind) : 'policy',
+)
+const publishIsForm = computed(() => publishDocKind.value === 'form')
+
+function isHttpUrl(value: string): boolean {
+  if (!value || !/^https?:\/\//i.test(value)) return false
+  try {
+    return Boolean(new URL(value).host)
+  } catch {
+    return false
+  }
+}
+
+const publishHasValidSourceUrl = computed(() =>
+  isHttpUrl((document.value?.sourceUrl ?? '').trim()),
+)
+const publishHasIssuedOn = computed(() => Boolean((document.value?.issuedOn ?? '').trim()))
+const publishHasValidTo = computed(() => Boolean(document.value?.policy.validTo))
+
+const publishHardBlockers = computed<string[]>(() => {
+  const reasons: string[] = []
+  if (!publishHasValidSourceUrl.value) reasons.push('原文来源 URL 缺失或不是合法的 http(s) 地址')
+  if (!publishIsForm.value && !publishHasIssuedOn.value) reasons.push('未填写发布/印发日期')
+  return reasons
+})
+
+const publishMissingChecklist = computed<string[]>(() => {
+  const reasons: string[] = []
+  if (!publishIsForm.value && !publishHasValidTo.value && !longTermValidConfirmed.value) {
+    reasons.push('未设置失效日期，须勾选“确认本文件长期有效”')
+  }
+  if (!scopeVerified.value) {
+    reasons.push(
+      publishIsForm.value
+        ? '请勾选确认本表非个人名单且来源已核对'
+        : '请勾选确认已核对适用人群、年级、校区',
+    )
+  }
+  return reasons
+})
+
+const publishConfirmDisabled = computed(
+  () =>
+    publishHardBlockers.value.length > 0 ||
+    publishMissingChecklist.value.length > 0 ||
+    actionBusy.value === 'publish',
+)
+
+const publishScopeSummary = computed(() => {
+  const policy = document.value?.policy
+  const audienceLabels = (policy?.audiences ?? [])
+    .map((item) => AUDIENCE_OPTIONS.find((option) => option.value === item)?.label ?? item)
+    .join('、')
+  return [
+    `人群：${audienceLabels || '不限人群'}`,
+    `年级：${policy?.grades?.length ? policy.grades.join('、') : '不限年级'}`,
+    `校区：${policy?.campuses?.length ? policy.campuses.join('、') : '不限校区'}`,
+  ].join(' · ')
+})
+
+function closePublishDialog(): void {
+  if (actionBusy.value === 'publish') return
+  publishDialogOpen.value = false
+}
+
+function goEditMetadataFromPublish(): void {
+  publishDialogOpen.value = false
+  activeTab.value = 'overview'
+  void nextTick(() => {
+    const formEl = globalThis.document.getElementById('doc-metadata-form')
+    formEl?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    formEl?.querySelector('input')?.focus?.()
+  })
+}
+
+function publishDocument(): void {
   const current = document.value
   if (!current || actionBusy.value) return
   if (current.status !== 'ready') {
     ElMessage.warning('解析未完成或失败，不能发布当前候选稿')
     return
   }
-  if (auth.isPreview) {
-    if (current.publishStatus === 'published') {
-      ElMessage.info('当前版本已经是发布状态')
-      return
-    }
-    if (current.status === 'ready') {
-      documentResult.data.value = { ...current, publishStatus: 'published', updatedAt: '2026-12-22' }
-      ElMessage.success('本地预览：已模拟发布当前候选稿')
-    }
-    return
-  }
   if (current.publishedVersionNo != null && current.publishedVersionNo === current.versionNo) {
     ElMessage.info('当前候选版本已是线上版本，无需重复发布')
     return
   }
-  try {
-    await ElMessageBox.confirm('发布后将立即进入用户知识库与检索范围，确认发布？', '发布文档', { type: 'warning' })
-  } catch {
+  if (auth.isPreview && current.publishStatus === 'published') {
+    ElMessage.info('当前版本已经是发布状态')
     return
   }
+  longTermValidConfirmed.value = false
+  scopeVerified.value = false
+  publishFieldErrors.value = {}
+  publishErrorSummary.value = ''
+  publishDialogOpen.value = true
+}
+
+async function confirmPublish(): Promise<void> {
+  const current = document.value
+  if (!current || actionBusy.value === 'publish' || publishConfirmDisabled.value) return
+  if (current.versionNo == null) {
+    ElMessage.warning('当前文档没有可发布的候选版本号')
+    return
+  }
+  const body = {
+    versionNo: current.versionNo,
+    longTermValidConfirmed: publishIsForm.value ? false : longTermValidConfirmed.value,
+    scopeVerified: scopeVerified.value,
+  }
+  if (auth.isPreview) {
+    documentResult.data.value = { ...current, publishStatus: 'published', updatedAt: '2026-12-28' }
+    publishDialogOpen.value = false
+    ElMessage.success('本地预览：已模拟发布当前候选稿')
+    return
+  }
+  if (current.revision == null) {
+    ElMessage.warning('文档修订号未返回，请刷新后重试')
+    return
+  }
+  const signature = JSON.stringify([
+    current.versionNo,
+    current.revision,
+    body.longTermValidConfirmed,
+    body.scopeVerified,
+  ])
+  if (publishAttempt?.signature !== signature) {
+    publishAttempt = { signature, key: createUuid() }
+  }
+  const idempotencyKey = publishAttempt.key
   actionBusy.value = 'publish'
+  publishFieldErrors.value = {}
+  publishErrorSummary.value = ''
   try {
-    if (current.versionNo == null) {
-      ElMessage.warning('当前文档没有可发布的候选版本号')
-      return
-    }
-    if (current.revision == null) {
-      ElMessage.warning('文档修订号未返回，请刷新后重试')
-      return
-    }
-    await apiPost(`/admin/documents/${documentId.value}/publish`, { versionNo: current.versionNo }, {
+    await apiPost(`/admin/documents/${documentId.value}/publish`, body, {
       headers: {
         'If-Match': String(current.revision),
-        'Idempotency-Key': createUuid(),
+        'Idempotency-Key': idempotencyKey,
       },
     })
+    publishAttempt = undefined
     await documentResult.reload()
+    publishDialogOpen.value = false
     ElMessage.success('发布成功')
   } catch (error) {
-    notifyApiError(error, '发布文档')
+    const info = normalizeApiError(error, '发布文档')
+    const fieldErrors: Record<string, string> = {}
+    for (const issue of info.fieldIssues) {
+      if (['sourceUrl', 'issuedOn', 'validTo', 'scopeVerified'].includes(issue.field) && issue.message) {
+        fieldErrors[issue.field] = issue.message
+      }
+    }
+    publishFieldErrors.value = fieldErrors
+    if (Object.keys(fieldErrors).length) {
+      publishErrorSummary.value = `发布门禁未通过（后端校验 422）：${Object.values(fieldErrors).join('；')}`
+    } else {
+      publishErrorSummary.value = `${info.title}：${info.message}`
+      notifyApiError(error, '发布文档')
+    }
   } finally {
     actionBusy.value = null
   }
@@ -1387,6 +1543,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
           <div class="doc-status-strip__main">
             <StatusChip :label="parseLabel(document.status)" :tone="parseTone(document.status)" />
             <StatusChip :label="publishLabel(document.publishStatus)" :tone="publishTone(document.publishStatus)" />
+            <StatusChip :label="DOC_KIND_LABELS[document.docKind]" :tone="DOC_KIND_TONES[document.docKind]" :dot="false" />
             <span class="doc-status-strip__meta">
               {{ document.fileName || '文件名未返回' }} · {{ document.fileType || '文件类型未返回' }} ·
               {{ document.chunkCount ?? '—' }} 个分块
@@ -1417,7 +1574,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
 
         <template v-if="activeTab === 'overview'">
           <div class="overview-grid">
-            <form class="panel panel-pad" @submit.prevent="saveMetadata">
+            <form id="doc-metadata-form" class="panel panel-pad" @submit.prevent="saveMetadata">
               <div class="panel-heading">
                 <div>
                   <span class="eyebrow">Metadata & policy</span>
@@ -1482,6 +1639,27 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                     placeholder="https://www.dgut.edu.cn/…"
                     :required="!auth.isPreview"
                   />
+                </label>
+                <label class="field">
+                  <span>内容类型（docKind）</span>
+                  <select v-model="form.docKind" class="select" aria-label="编辑内容类型">
+                    <option v-for="option in DOC_KIND_OPTIONS" :key="option.value" :value="option.value">
+                      {{ option.label }}
+                    </option>
+                  </select>
+                  <small v-if="metadataFieldErrors.docKind" class="field-error" role="alert" data-testid="metadata-error-docKind">{{ metadataFieldErrors.docKind }}</small>
+                </label>
+                <label class="field">
+                  <span>发文机构（issuer）</span>
+                  <input
+                    v-model="form.issuer"
+                    class="input"
+                    type="text"
+                    aria-label="发文机构"
+                    placeholder="研究生院（可留空，联合发文用顿号分隔）"
+                  />
+                  <small>留空保存时会清空发文机构（传 null）；改完需重新发布生效线上快照。</small>
+                  <small v-if="metadataFieldErrors.issuer" class="field-error" role="alert" data-testid="metadata-error-issuer">{{ metadataFieldErrors.issuer }}</small>
                 </label>
                 <label class="field">
                   <span>生效开始日</span>
@@ -1572,6 +1750,8 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                 <span class="eyebrow">Source & ownership</span>
                 <dl class="source-list">
                   <div><dt>来源</dt><dd>{{ document.sourceUrl || '待确认' }}</dd></div>
+                  <div><dt>内容类型</dt><dd>{{ DOC_KIND_LABELS[document.docKind] }}</dd></div>
+                  <div><dt>发文机构</dt><dd>{{ document.issuer || '—' }}</dd></div>
                   <div><dt>政策文号</dt><dd>{{ document.policyNo || '—' }}</dd></div>
                   <div><dt>上传人</dt><dd>{{ document.uploadedBy ? `#${document.uploadedBy}` : '—' }}</dd></div>
                   <div><dt>最近更新</dt><dd>{{ document.updatedAt || '—' }}</dd></div>
@@ -1894,6 +2074,193 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
         <button type="button" class="btn btn-primary btn-sm" :disabled="savingChunk" @click="saveChunkEdit">{{ savingChunk ? '保存中…' : '保存候选分块' }}</button>
       </template>
     </ElDialog>
+
+    <div
+      v-if="publishDialogOpen && document"
+      class="rollback-modal-backdrop"
+      data-testid="publish-backdrop"
+      @click.self="closePublishDialog"
+      @keydown.esc.stop="closePublishDialog"
+    >
+      <section
+        class="rollback-modal publish-modal panel panel-pad"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="publish-dialog-title"
+        tabindex="-1"
+        data-testid="publish-dialog"
+      >
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">Publish confirmation</span>
+            <h2 id="publish-dialog-title">确认发布当前候选稿</h2>
+            <p>候选版本 v{{ document.versionNo }} · {{ DOC_KIND_LABELS[publishDocKind] }}</p>
+          </div>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            aria-label="关闭发布确认"
+            :disabled="actionBusy === 'publish'"
+            @click="closePublishDialog"
+          >
+            关闭
+          </button>
+        </div>
+
+        <p
+          v-if="publishErrorSummary"
+          class="publish-error-banner"
+          role="alert"
+          data-testid="publish-error-summary"
+        >
+          {{ publishErrorSummary }}
+        </p>
+
+        <div v-if="publishIsForm" class="publish-form-notice" data-testid="publish-form-notice">
+          <strong>空白表单模板说明</strong>
+          <p>仅作空白模板供学生下载，不作为政策依据，不会进入 AI 问答检索。</p>
+        </div>
+
+        <dl class="publish-meta-summary" data-testid="publish-meta-summary">
+          <div>
+            <dt>内容类型</dt>
+            <dd>{{ DOC_KIND_LABELS[publishDocKind] }}</dd>
+          </div>
+          <div>
+            <dt>发文机构</dt>
+            <dd>{{ document.issuer || '—' }}</dd>
+          </div>
+          <div class="publish-meta-wide">
+            <dt>原文来源 URL</dt>
+            <dd
+              :class="{ 'publish-invalid-text': !publishHasValidSourceUrl }"
+              data-testid="publish-summary-sourceUrl"
+            >
+              {{ document.sourceUrl || '未填写' }}
+            </dd>
+            <small
+              v-if="publishFieldErrors.sourceUrl"
+              class="field-error"
+              role="alert"
+              data-testid="publish-field-error-sourceUrl"
+            >{{ publishFieldErrors.sourceUrl }}</small>
+          </div>
+          <div v-if="!publishIsForm">
+            <dt>发布/印发日期</dt>
+            <dd :class="{ 'publish-invalid-text': !publishHasIssuedOn }" data-testid="publish-summary-issuedOn">
+              {{ document.issuedOn || '未填写' }}
+            </dd>
+            <small
+              v-if="publishFieldErrors.issuedOn"
+              class="field-error"
+              role="alert"
+              data-testid="publish-field-error-issuedOn"
+            >{{ publishFieldErrors.issuedOn }}</small>
+          </div>
+          <div v-if="!publishIsForm">
+            <dt>有效期</dt>
+            <dd data-testid="publish-summary-validTo">
+              {{
+                document.policy.validTo
+                  ? `已设置失效日期：${document.policy.validTo}`
+                  : '未设置失效日期'
+              }}
+            </dd>
+          </div>
+          <div class="publish-meta-wide">
+            <dt>适用范围</dt>
+            <dd data-testid="publish-summary-scope">{{ publishScopeSummary }}</dd>
+          </div>
+        </dl>
+
+        <div
+          v-if="publishHardBlockers.length"
+          class="publish-hard-blocker"
+          data-testid="publish-hard-blockers"
+        >
+          <ul>
+            <li v-for="reason in publishHardBlockers" :key="reason">{{ reason }}</li>
+          </ul>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            data-testid="publish-go-edit-metadata"
+            @click="goEditMetadataFromPublish"
+          >
+            去编辑元数据补全
+          </button>
+        </div>
+
+        <div class="publish-confirm-checks">
+          <template v-if="!publishIsForm">
+            <label class="publish-check-item" :class="{ 'is-invalid': publishFieldErrors.validTo }">
+              <input
+                v-model="longTermValidConfirmed"
+                type="checkbox"
+                data-testid="publish-long-term-check"
+                :disabled="actionBusy === 'publish'"
+              />
+              <span>确认本文件长期有效（未设置失效日期时必选）</span>
+            </label>
+            <small
+              v-if="publishFieldErrors.validTo"
+              class="field-error publish-inline-error"
+              role="alert"
+              data-testid="publish-field-error-validTo"
+            >{{ publishFieldErrors.validTo }}</small>
+          </template>
+          <label class="publish-check-item" :class="{ 'is-invalid': publishFieldErrors.scopeVerified }">
+            <input
+              v-model="scopeVerified"
+              type="checkbox"
+              data-testid="publish-scope-check"
+              :disabled="actionBusy === 'publish'"
+            />
+            <span>
+              {{
+                publishIsForm
+                  ? '确认本表非个人名单、不含敏感个人信息，且来源已核对'
+                  : '已核对适用人群、年级、校区（未勾选的范围代表不限定）'
+              }}
+            </span>
+          </label>
+          <small
+            v-if="publishFieldErrors.scopeVerified"
+            class="field-error publish-inline-error"
+            role="alert"
+            data-testid="publish-field-error-scopeVerified"
+          >{{ publishFieldErrors.scopeVerified }}</small>
+        </div>
+
+        <ul
+          v-if="publishMissingChecklist.length"
+          class="publish-missing-list"
+          data-testid="publish-missing-hints"
+        >
+          <li v-for="reason in publishMissingChecklist" :key="reason">{{ reason }}</li>
+        </ul>
+
+        <div class="form-actions publish-modal-actions">
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            :disabled="actionBusy === 'publish'"
+            @click="closePublishDialog"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            data-testid="publish-confirm"
+            :disabled="publishConfirmDisabled"
+            @click="confirmPublish"
+          >
+            {{ actionBusy === 'publish' ? '发布中…' : '确认发布' }}
+          </button>
+        </div>
+      </section>
+    </div>
 
     <div
       v-if="rollbackDialogOpen && rollbackTargetVersion"
@@ -2469,6 +2836,152 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
   background: var(--surface-soft);
   font-size: 0.72rem;
   line-height: 1.65;
+}
+
+.publish-modal {
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.publish-error-banner {
+  margin: 0 0 0.8rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  color: #991b1b;
+  background: #fef2f2;
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+
+.publish-form-notice {
+  margin-bottom: 0.8rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  color: #1e40af;
+  background: #eff6ff;
+  font-size: 0.8rem;
+}
+
+.publish-form-notice p {
+  margin: 0.25rem 0 0;
+  line-height: 1.6;
+}
+
+.publish-meta-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin: 0 0 0.8rem;
+}
+
+.publish-meta-summary > div {
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f8f4ea;
+  min-width: 0;
+}
+
+.publish-meta-wide {
+  grid-column: 1 / -1;
+}
+
+.publish-meta-summary dt {
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.publish-meta-summary dd {
+  margin: 0.2rem 0 0;
+  color: var(--ink);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.publish-invalid-text {
+  color: var(--danger) !important;
+  font-weight: 600;
+}
+
+.publish-hard-blocker {
+  margin-bottom: 0.8rem;
+  padding: 0.6rem 0.8rem;
+  border-left: 3px solid var(--danger);
+  background: #fff7f7;
+  font-size: 0.76rem;
+}
+
+.publish-hard-blocker ul {
+  margin: 0 0 0.5rem;
+  padding-left: 1.1rem;
+  color: #991b1b;
+  line-height: 1.6;
+}
+
+.publish-confirm-checks {
+  display: grid;
+  gap: 0.55rem;
+  margin-bottom: 0.7rem;
+}
+
+.publish-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fffdf8;
+  cursor: pointer;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.publish-check-item.is-invalid {
+  border-color: #fca5a5;
+  background: #fff5f5;
+}
+
+.publish-check-item input {
+  margin-top: 0.2rem;
+  flex: none;
+}
+
+.field-error,
+.publish-inline-error,
+.publish-modal .field-error,
+.metadata-form-error {
+  color: var(--danger);
+  font-weight: 600;
+  font-size: 0.7rem;
+  line-height: 1.5;
+}
+
+.publish-missing-list {
+  margin: 0 0 0.8rem;
+  padding: 0.55rem 0.7rem 0.55rem 1.5rem;
+  border-radius: 10px;
+  color: #92400e;
+  background: #fffbeb;
+  font-size: 0.74rem;
+  line-height: 1.6;
+}
+
+.publish-modal-actions {
+  justify-content: flex-end;
+}
+
+@media (max-width: 640px) {
+  .publish-meta-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .publish-meta-wide {
+    grid-column: auto;
+  }
 }
 
 .rollback-modal-backdrop {

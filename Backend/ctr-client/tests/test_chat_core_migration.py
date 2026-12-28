@@ -119,8 +119,9 @@ async def test_schema_indexes_triggers_and_orm_alignment(chat_db) -> None:
     version = await owner.fetchval("SELECT version_num FROM public.alembic_version")
     # 单链依次为 0005_documents、0006_feedbacks_quality、0007_favorites、
     # 0008_knowledge_gaps、0009_standard_questions、0010_notifications、
-    # 0011_rag_configs、0012_experiment_tables、0013_embedding_space_switch、0014_faqs。
-    assert version == "0014_faqs"
+    # 0011_rag_configs、0012_experiment_tables、0013_embedding_space_switch、0014_faqs、
+    # 0015_kb_domain_admission。
+    assert version == "0015_kb_domain_admission"
 
     for model in _MODELS:
         table = model.__table__

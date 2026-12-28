@@ -1284,6 +1284,8 @@ class ChatAskService:
                         excerpt=chunk.excerpt(),
                         rank=rank,
                         score=chunk.rerank_score,
+                        doc_kind=getattr(chunk, "doc_kind", None) or "policy",
+                        issuer=getattr(chunk, "issuer", None),
                     )
                     citation_rows.append(row)
 

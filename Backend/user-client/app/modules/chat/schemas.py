@@ -91,6 +91,8 @@ class CitationOut(Schema):
     page_end: int | None = Field(default=None, alias="pageEnd")
     score: float | None = None
     excerpt: str
+    doc_kind: Literal["policy", "guide", "reference"] = Field(default="policy", alias="docKind")
+    issuer: str | None = None
 
 
 class ChatMessageOut(Schema):

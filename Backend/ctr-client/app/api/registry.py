@@ -32,7 +32,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G2',
   'owner': '梁展榕',
   'status': 'TODO',
-  'notes': 'multipart; 仅文本 PDF/DOCX/PPTX，不 OCR'},
+  'notes': 'multipart; 仅文本 PDF/DOCX/PPTX，不 OCR；D-28 契约备注（D3 后端已落地，前端表单归 PR-D4）：Form 新增可选 issuer（trim 非空 '
+           '1～200 字）与 docKind（默认 policy，取值 policy/guide/reference/form），deptId/topicId 仍必填且 deptId 校验 '
+           'departments 启用行（含新增 4 个字典部门）；非法 docKind 或超长/纯空白 issuer 返回 422（field 分别为 docKind/issuer）；幂等 '
+           'fingerprint 按规范化后 docKind=policy 默认值与 issuer（null 或 trim 后值）计算；响应 DTO 同步返回 issuer/docKind'},
  {'id': 'API-033',
   'group': '管理端·文档与知识块',
   'method': 'GET',
@@ -43,7 +46,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G2',
   'owner': '梁展榕',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'D-28 契约备注（D3 后端已落地，前端筛选归 PR-D4）：管理筛选新增可选 docKind 查询参数（默认不过滤，非法值 422 且 '
+           'details[].field=docKind）；列表项新增 issuer 与 docKind'},
  {'id': 'API-034',
   'group': '管理端·文档与知识块',
   'method': 'GET',
@@ -54,7 +58,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G2',
   'owner': '梁展榕',
   'status': 'TODO',
-  'notes': 'versionNo 为当前处理/候选稿版本号，publishedVersionNo 为线上发布版本号（未发布为 null），publishStatus 为主表发布状态（D-10）'},
+  'notes': 'versionNo 为当前处理/候选稿版本号，publishedVersionNo 为线上发布版本号（未发布为 null），publishStatus 为主表发布状态（D-10）；D-28 '
+           '契约备注（D3 后端已落地，前端展示归 PR-D4）：详情及版本对象返回 issuer 与 docKind'},
  {'id': 'API-035',
   'group': '管理端·文档与知识块',
   'method': 'PATCH',
@@ -65,7 +70,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G2',
   'owner': '梁展榕',
   'status': 'TODO',
-  'notes': ''},
+  'notes': 'D-28 契约备注（D3 后端已落地，前端表单归 PR-D4）：草稿/候选版本元数据可改 issuer 与 docKind（沿用 If-Match 乐观锁，冲突 409 '
+           'REVISION_CONFLICT，非法值 422）；已发布定稿版本不可原地改 docKind（返回 409），变更须走新版本流程；审计 detail 记录 issuer/docKind '
+           '变更前后值'},
  {'id': 'API-036',
   'group': '管理端·文档与知识块',
   'method': 'DELETE',
@@ -88,7 +95,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'owner': '梁展榕',
   'status': 'TODO',
   'notes': '受影响块向量在发布事务外重算齐备后才可发布；发布事务只复核完整性并原子切指针（见基线 B.3 发布事务）；本切片已将发布收敛为只复核向量完整性、非空正文与 DB 激活 '
-           'embedding_model 一致并原子切指针（G3-A 切量切片，实测证据待独立测试模型回填）'},
+           'embedding_model 一致并原子切指针（G3-A 切量切片，实测证据待独立测试模型回填）；D-28 契约备注（发布门禁 D3 后端已实现，前端确认弹窗归 PR-D4）：Body '
+           '新增可选布尔 longTermValidConfirmed 与 scopeVerified（默认均 false）；严格档 policy/guide/reference 发布门禁要求合法 '
+           'http(s) sourceUrl、非空 issuedOn、validTo 与 longTermValidConfirmed=true 二选一、scopeVerified=true，缺失返回 '
+           '422 VALIDATION_ERROR（details[].field 为 sourceUrl/issuedOn/validTo/scopeVerified）且事务回滚不动指针；form '
+           '档必填合法 sourceUrl 与 scopeVerified=true、豁免 issuedOn/validTo；无跳过门禁参数，发布事务同步 documents 的 '
+           'issuer/docKind'},
  {'id': 'API-038',
   'group': '管理端·文档与知识块',
   'method': 'POST',
@@ -231,10 +243,17 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P0',
   'stage': 'G3',
   'owner': '梁展榕',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': '已随 PR #12 合入主干（23f5946）GET '
            '/admin/qa-records：from/to/userId/topicId/keyword/satisfaction/outcome/status/page/pageSize '
-           '交集、北京日界、软删标识与 qa_record.list 访问审计；真实库测试通过，仍 TODO 待复核签字'},
+           '交集、北京日界、软删标识与 qa_record.list 访问审计；真实库测试通过，仍 TODO 待复核签字。覆盖：时间/用户/主题/关键词/满意度/终态交集筛选、北京日界、软删标识、分页与 '
+           'qa_record.list 访问审计及鉴权负例；前端 AdminReviewView 已真实接线。解除 TODO 复核签署（基线 8.4，2026-12-28）：① '
+           '负责人梁展榕代码已合入主干（PR #12 merge 23f5946，PR #33 点踩自动归集缺口增量 merge 35130c6）；② 复核人王祎豪在最新主干基点 5989195 '
+           '用一次性隔离 PG16 沙箱（PostgreSQL 16.14、迁移至当前单 head、运行角色 campusqa_app、CAMPUSQA_REQUIRE_DB_TESTS=1）实跑：管理端 '
+           'tests/test_qa_records_api.py 7 passed/0 skipped、用户端 tests/test_feedback_api.py + '
+           'test_run_idempotent_postgres.py 8 passed/0 skipped；③ 历史签署：王祎豪在 PR #12 head 1b2e8a95 曾 Review '
+           'Approve（后因主干推进被 GitHub 标 DISMISSED），PR #33 head 44f774e0 已 Review Approve。本次复核人王祎豪于 2026-12-28 '
+           '补签同意解除 TODO（负责人交付见上述合并 PR，本收口 PR 同步请负责人核对确认）。'},
  {'id': 'API-050',
   'group': '管理端·审计与治理',
   'method': 'GET',
@@ -244,10 +263,17 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P0',
   'stage': 'G3',
   'owner': '梁展榕',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': '已随 PR #12 合入主干（23f5946）GET '
            '/admin/qa-records/{messageId}：仅助手消息，返回完整问答、citations、qualityMarks、corrections 并写 qa_record.read '
-           '审计；真实库测试通过，仍 TODO 待复核签字'},
+           '审计；真实库测试通过，仍 TODO 待复核签字。覆盖：仅助手消息详情、引用快照/标记/纠错聚合返回、非本人或不存在 404 与 qa_record.read 读审计；前端 '
+           'AdminReviewView 已真实接线。解除 TODO 复核签署（基线 8.4，2026-12-28）：① 负责人梁展榕代码已合入主干（PR #12 merge 23f5946，PR '
+           '#33 点踩自动归集缺口增量 merge 35130c6）；② 复核人王祎豪在最新主干基点 5989195 用一次性隔离 PG16 沙箱（PostgreSQL 16.14、迁移至当前单 '
+           'head、运行角色 campusqa_app、CAMPUSQA_REQUIRE_DB_TESTS=1）实跑：管理端 tests/test_qa_records_api.py 7 '
+           'passed/0 skipped、用户端 tests/test_feedback_api.py + test_run_idempotent_postgres.py 8 passed/0 '
+           'skipped；③ 历史签署：王祎豪在 PR #12 head 1b2e8a95 曾 Review Approve（后因主干推进被 GitHub 标 DISMISSED），PR #33 '
+           'head 44f774e0 已 Review Approve。本次复核人王祎豪于 2026-12-28 补签同意解除 TODO（负责人交付见上述合并 PR，本收口 PR '
+           '同步请负责人核对确认）。'},
  {'id': 'API-051',
   'group': '管理端·审计与治理',
   'method': 'POST',

@@ -21,8 +21,9 @@ import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
 import { DEPARTMENTS, PREVIEW_DOCUMENTS, TOPICS, topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
-import type { KbDocument, KbDocumentItem, KbOption, KbSearchItem } from '@/types/domain'
+import type { DocKind, KbDocument, KbDocumentItem, KbOption, KbSearchItem } from '@/types/domain'
 import { highlightSegments } from '@/utils/highlight'
+import { DOC_KIND_LABELS, DOC_KIND_TONES, parseDocKind } from '@/utils/labels'
 
 interface KbCard {
   cardKey: string
@@ -33,6 +34,7 @@ interface KbCard {
   versionLabel: string
   summary?: string
   chapterTitle?: string
+  docKind: DocKind
 }
 
 interface DocumentPage {
@@ -158,6 +160,7 @@ function listCard(item: KbDocumentItem): KbCard {
     deptName: item.deptName,
     topicName: item.topicName,
     versionLabel: `第 ${item.versionNo} 版`,
+    docKind: parseDocKind(item.docKind),
   }
 }
 
@@ -171,6 +174,7 @@ function previewCard(document: KbDocument): KbCard {
     versionLabel: document.versionLabel,
     summary: document.summary,
     chapterTitle: document.chapters?.[0]?.title ?? '',
+    docKind: parseDocKind(document.docKind),
   }
 }
 
@@ -505,8 +509,15 @@ void loadTopics()
                 tone="neutral"
                 :dot="false"
               />
+              <StatusChip
+                v-if="document.docKind !== 'policy'"
+                :label="DOC_KIND_LABELS[document.docKind]"
+                :tone="DOC_KIND_TONES[document.docKind]"
+                :dot="false"
+              />
               <span v-if="document.deptName">{{ document.deptName }}</span>
             </div>
+            <p v-if="document.docKind === 'form'" class="kb-kind-note">仅供下载参考，非政策依据</p>
             <p v-if="document.chapterTitle" class="kb-card__chapter">{{ document.chapterTitle }}</p>
             <h3>
               <RouterLink :to="`/kb/${document.id}`" class="kb-title-link">
@@ -582,6 +593,13 @@ void loadTopics()
         >
           <div class="kb-result__meta">
             <StatusChip :label="item.section" tone="neutral" :dot="false" />
+            <StatusChip
+              v-if="item.docKind && item.docKind !== 'policy'"
+              :label="DOC_KIND_LABELS[item.docKind]"
+              :tone="DOC_KIND_TONES[item.docKind]"
+              :dot="false"
+            />
+            <span v-if="item.docKind === 'form'" class="kb-kind-note">仅供下载参考，非政策依据</span>
             <span v-if="item.pageStart !== null" class="kb-result__page">
               第 {{ item.pageStart
               }}<template v-if="item.pageEnd !== null && item.pageEnd !== item.pageStart"
@@ -1244,4 +1262,10 @@ void loadTopics()
   }
 
 }
+.kb-kind-note {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
 </style>

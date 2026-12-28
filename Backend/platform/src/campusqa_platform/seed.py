@@ -18,7 +18,16 @@ ACCOUNTS = (
     ("admin", "admin", "unset", "演示管理员", "CAMPUSQA_SEED_ADMIN_PASSWORD"),
 )
 DEMO_ACCOUNTS = tuple(account for account in ACCOUNTS if account[0] != "demo02")
-DEPARTMENTS = ("教务部（招生办公室）", "学生工作部", "总务后勤部", "图书馆")
+DEPARTMENTS = (
+    "教务部（招生办公室）",
+    "学生工作部",
+    "总务后勤部",
+    "图书馆",
+    "研究生院",
+    "国际交流处",
+    "财务处",
+    "学校办公室",
+)
 TOPICS = ("教务", "学工", "后勤", "图书", "就业", "其他")
 STANDARD_QUESTIONS = (
     ("教务", "东莞理工学院2024-2025学年本科教学质量报告在哪里查看？"),

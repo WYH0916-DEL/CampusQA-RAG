@@ -12,9 +12,19 @@ import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
 import { PREVIEW_DOCUMENTS } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
-import type { ParseStatus, PublishStatus } from '@/types/domain'
+import type { DocKind, ParseStatus, PublishStatus } from '@/types/domain'
+import { normalizeApiError } from '@/utils/errors'
 import { notifyApiError } from '@/utils/feedback'
-import { PARSE_LABELS, PARSE_TONES, PUBLISH_LABELS, PUBLISH_TONES } from '@/utils/labels'
+import {
+  DOC_KIND_LABELS,
+  DOC_KIND_OPTIONS,
+  DOC_KIND_TONES,
+  PARSE_LABELS,
+  PARSE_TONES,
+  PUBLISH_LABELS,
+  PUBLISH_TONES,
+  parseDocKind,
+} from '@/utils/labels'
 import { createUuid } from '@/utils/uuid'
 
 type DepartmentState = 'idle' | 'loading' | 'ready' | 'error'
@@ -32,6 +42,8 @@ interface DocumentListItem {
   topicId: string
   status: ParseStatus | ''
   publishStatus: PublishStatus | ''
+  issuer: string | null
+  docKind: DocKind
   versionNo: number | null
   publishedVersionNo: number | null
   revision: number | null
@@ -102,6 +114,8 @@ function mapRealDocument(item: Record<string, unknown>): DocumentListItem {
     topicId: String(item.topicId ?? ''),
     status: parseStatusOf(item.status),
     publishStatus: publishStatusOf(item.publishStatus),
+    issuer: typeof item.issuer === 'string' ? item.issuer : null,
+    docKind: parseDocKind(item.docKind),
     versionNo: nullableInt(item.versionNo),
     publishedVersionNo: nullableInt(item.publishedVersionNo),
     revision: nullableInt(item.revision),
@@ -123,6 +137,8 @@ function mapPreviewDocument(
     topicId: item.topicId,
     status: item.parseStatus,
     publishStatus: item.publishStatus,
+    issuer: item.issuer ?? null,
+    docKind: parseDocKind(item.docKind),
     versionNo,
     publishedVersionNo: item.publishStatus === 'published' ? versionNo : null,
     revision: index + 1,
@@ -138,6 +154,9 @@ const uploading = ref(false)
 const uploadOpen = ref(false)
 const uploadDeptId = ref('')
 const uploadTopicId = ref('')
+const uploadDocKind = ref<DocKind>('policy')
+const uploadIssuer = ref('')
+const uploadFieldErrors = ref<Record<string, string>>({})
 const uploadResults = ref<UploadOutcome[]>([])
 const departments = ref<DepartmentOption[]>([])
 const departmentState = ref<DepartmentState>('idle')
@@ -147,6 +166,7 @@ const keyword = ref('')
 const appliedKeyword = ref('')
 const parseStatus = ref('')
 const publishStatus = ref('')
+const docKindFilter = ref<'' | DocKind>('')
 const departmentId = ref('')
 const page = ref(1)
 const pageSize = 8
@@ -239,7 +259,8 @@ const { state, data, reload } = useApiData<DocumentPage>(async () => {
           document.id.toLowerCase().includes(query)) &&
         (!parseStatus.value || document.parseStatus === parseStatus.value) &&
         (!publishStatus.value || document.publishStatus === publishStatus.value) &&
-        (!departmentId.value || document.department === departmentId.value),
+        (!departmentId.value || document.department === departmentId.value) &&
+        (!docKindFilter.value || parseDocKind(document.docKind) === docKindFilter.value),
     ).map(mapPreviewDocument)
     const start = (page.value - 1) * pageSize
     return { items: rows.slice(start, start + pageSize), total: rows.length }
@@ -248,6 +269,7 @@ const { state, data, reload } = useApiData<DocumentPage>(async () => {
   if (appliedKeyword.value) params.set('keyword', appliedKeyword.value)
   if (parseStatus.value) params.set('status', parseStatus.value)
   if (publishStatus.value) params.set('publishStatus', publishStatus.value)
+  if (docKindFilter.value) params.set('docKind', docKindFilter.value)
   if (departmentId.value) params.set('deptId', departmentId.value)
   params.set('page', String(page.value))
   params.set('pageSize', String(pageSize))
@@ -281,6 +303,7 @@ function reset(): void {
   appliedKeyword.value = ''
   parseStatus.value = ''
   publishStatus.value = ''
+  docKindFilter.value = ''
   departmentId.value = ''
   page.value = 1
   reload()
@@ -298,7 +321,14 @@ function chooseFiles(): void {
   uploadInput.value?.click()
 }
 
-function uploadTarget(): { deptId: string; topicId: string } | null {
+interface UploadMetaTarget {
+  deptId: string
+  topicId: string
+  docKind: DocKind
+  issuer: string | null
+}
+
+function uploadTarget(): UploadMetaTarget | null {
   const deptId = uploadDeptId.value.trim()
   const topicId = uploadTopicId.value.trim()
   if (
@@ -317,7 +347,23 @@ function uploadTarget(): { deptId: string; topicId: string } | null {
     ElMessage.warning('主题 ID 必须为正整数，请填写数据库中已启用的真实主题 ID')
     return null
   }
-  return { deptId, topicId }
+  const normalizedKind = parseDocKind(uploadDocKind.value)
+  const trimmedIssuer = uploadIssuer.value.trim()
+  if (trimmedIssuer.length > 200) {
+    const message = '发文机构去空白后长度不能超过 200 字'
+    uploadFieldErrors.value = { ...uploadFieldErrors.value, issuer: message }
+    ElMessage.warning(message)
+    return null
+  }
+  if (!DOC_KIND_OPTIONS.some((option) => option.value === uploadDocKind.value)) {
+    ElMessage.warning('请选择有效的内容类型')
+    return null
+  }
+  const nextErrors = { ...uploadFieldErrors.value }
+  delete nextErrors.issuer
+  delete nextErrors.docKind
+  uploadFieldErrors.value = nextErrors
+  return { deptId, topicId, docKind: normalizedKind, issuer: trimmedIssuer || null }
 }
 
 function uploadFailureLabel(code: string): string {
@@ -396,10 +442,12 @@ function reportUploadOutcomes(outcomes: UploadOutcome[]): void {
   }
 }
 
-function uploadSignature(target: { deptId: string; topicId: string }, files: File[]): string {
+function uploadSignature(target: UploadMetaTarget, files: File[]): string {
   return JSON.stringify([
     target.deptId,
     target.topicId,
+    target.docKind,
+    target.issuer,
     ...files.map((file) => [file.name, file.size, file.lastModified, file.type]),
   ])
 }
@@ -437,6 +485,7 @@ async function uploadFiles(event: Event): Promise<void> {
   }
   uploading.value = true
   uploadResults.value = []
+  uploadFieldErrors.value = {}
   const signature = uploadSignature(target, files)
   if (uploadAttempt?.signature !== signature) {
     uploadAttempt = { signature, key: createUuid() }
@@ -446,6 +495,8 @@ async function uploadFiles(event: Event): Promise<void> {
     const body = new FormData()
     body.append('deptId', target.deptId)
     body.append('topicId', target.topicId)
+    body.append('docKind', target.docKind)
+    if (target.issuer) body.append('issuer', target.issuer)
     for (const file of files) body.append('files', file)
     const payload = await apiPost<unknown>('/admin/documents/upload', body, {
       headers: { 'Idempotency-Key': idempotencyKey },
@@ -471,6 +522,15 @@ async function uploadFiles(event: Event): Promise<void> {
         reportUploadOutcomes(outcomes)
         return
       }
+    }
+    if (error instanceof ApiError && error.status === 422) {
+      const fieldErrors: Record<string, string> = {}
+      for (const issue of normalizeApiError(error, '上传文档').fieldIssues) {
+        if (['docKind', 'issuer', 'deptId'].includes(issue.field) && issue.message) {
+          fieldErrors[issue.field] = issue.message
+        }
+      }
+      if (Object.keys(fieldErrors).length) uploadFieldErrors.value = fieldErrors
     }
     if (!uploadMayHaveStarted(error)) uploadAttempt = undefined
     notifyApiError(error, '上传文档')
@@ -574,6 +634,12 @@ async function uploadFiles(event: Event): Promise<void> {
               {{ item.name }}
             </option>
           </select>
+          <small
+            v-if="uploadFieldErrors.deptId"
+            class="field-error"
+            role="alert"
+            data-testid="upload-error-deptId"
+          >{{ uploadFieldErrors.deptId }}</small>
         </label>
         <label class="field docs-upload-topic">
           <span>上传主题 ID（正整数）</span>
@@ -591,6 +657,44 @@ async function uploadFiles(event: Event): Promise<void> {
             >主题字典接口暂未提供，请填写数据库中已启用的真实主题
             ID（正整数），不会使用示例主题编号。</small
           >
+        </label>
+        <label class="field docs-upload-kind">
+          <span>内容类型（docKind）</span>
+          <select
+            v-model="uploadDocKind"
+            class="select"
+            aria-label="上传内容类型"
+            :disabled="uploading"
+          >
+            <option v-for="option in DOC_KIND_OPTIONS" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
+          </select>
+          <small>默认本校制度；选空白表单模板时不会被 AI 问答引用。</small>
+          <small
+            v-if="uploadFieldErrors.docKind"
+            class="field-error"
+            role="alert"
+            data-testid="upload-error-docKind"
+          >{{ uploadFieldErrors.docKind }}</small>
+        </label>
+        <label class="field docs-upload-issuer">
+          <span>发文机构（issuer，可选）</span>
+          <input
+            v-model="uploadIssuer"
+            class="input"
+            type="text"
+            aria-label="上传发文机构"
+            placeholder="研究生院（可留空，联合发文用顿号分隔）"
+            :disabled="uploading"
+          />
+          <small>去首尾空白后不超过 200 字；留空则不传该字段。</small>
+          <small
+            v-if="uploadFieldErrors.issuer"
+            class="field-error"
+            role="alert"
+            data-testid="upload-error-issuer"
+          >{{ uploadFieldErrors.issuer }}</small>
         </label>
         <div class="docs-upload-actions">
           <button
@@ -677,6 +781,12 @@ async function uploadFiles(event: Event): Promise<void> {
           <option value="disabled">已停用</option>
           <option value="deleted">已删除</option>
         </select>
+        <select v-model="docKindFilter" class="select" aria-label="内容类型" @change="search">
+          <option value="">全部内容类型</option>
+          <option v-for="option in DOC_KIND_OPTIONS" :key="option.value" :value="option.value">
+            {{ option.label }}
+          </option>
+        </select>
         <select
           v-model="departmentId"
           class="select"
@@ -736,6 +846,14 @@ async function uploadFiles(event: Event): Promise<void> {
                     <span class="doc-icon"><AppIcon name="file" :size="17" /></span>
                     <div>
                       <strong>{{ document.title }}</strong>
+                      <span class="doc-kind-badges">
+                        <StatusChip
+                          :label="DOC_KIND_LABELS[document.docKind]"
+                          :tone="DOC_KIND_TONES[document.docKind]"
+                          :dot="false"
+                        />
+                        <small v-if="document.issuer" class="doc-issuer">落款：{{ document.issuer }}</small>
+                      </span>
                       <small>
                         文档编号 {{ document.id || '—' }} · 主题 #{{ document.topicId || '—' }} ·
                         修订号
@@ -911,6 +1029,32 @@ async function uploadFiles(event: Event): Promise<void> {
 
 .docs-upload-topic {
   flex: 1 1 18rem;
+}
+
+.docs-upload-kind {
+  min-width: 12rem;
+}
+
+.docs-upload-issuer {
+  flex: 1 1 20rem;
+}
+
+.docs-upload-panel .field .field-error {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.doc-kind-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.3rem;
+}
+
+.doc-issuer {
+  color: var(--muted);
+  font-size: 0.7rem;
 }
 
 .docs-upload-panel .field small {
