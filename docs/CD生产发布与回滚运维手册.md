@@ -1,11 +1,11 @@
-# CD 生产发布与回滚运维手册（不可变制品 + 手动审批 + 去提权链）
+# CD 生产发布与回滚运维手册（不可变制品 + main 自动同步 / 手动确认兜底 + 去提权链）
 
 > - 适用范围：生产应用机（如 `8.138.168.223`）的 CampusQA 双端 FastAPI + Nginx 部署；本手册是 `.github/workflows/deploy.yml` 与 `Backend/scripts/deploy_release.sh` 的配套运维契约。
 > - 关联基线：[企业级软件开发基线 v1.1](CampusQA-RAG-企业级软件开发基线-v1.0.md)（D-22/D-24/发布纪律）与 [根 README](../README.md)。
 
 ## 1. 核心原则
 
-1. **代码合入绝不等于自动上线**：`deploy.yml` 只有 `workflow_dispatch` 手动触发（确认串 `deploy-main`），强制 `github.ref == 'refs/heads/main'`，且只能部署当前 `origin/main` HEAD（不接受任意 SHA 输入）；部署 job 绑定 GitHub `environment: production` 以启用人工审批保护。job 内先查 GitHub check-runs API 断言 `docs-and-lint / test-offline / test-pg / frontend / scripts-unit-tests` 五项在目标 `head_sha` 上**每个 job 最新一次 check-run（按最大 `id` 判定）**均为 `completed/success` 才允许构建（同 SHA 旧 success + 新 rerun failure/in_progress 一律拒绝，防止重跑失败或抢跑误判通过）。
+1. **main 更新经 CI 全绿自动同步生产（保留手动确认兜底）**：自 2026-12-28 起，`deploy.yml` 在 `push` 到 `main` 时自动触发，同时保留 `workflow_dispatch` 手动触发（确认串 `deploy-main`）作为兜底；强制 `github.ref == 'refs/heads/main'` 且事件为 `push` 或带正确确认串的 `workflow_dispatch`。工作流精确检出并锁定触发事件的 `github.sha`（`TARGET_SHA` 等于归档实际代码 commit，不接受任意 SHA 输入）；job 内轮询（最多 45 次、间隔 20 秒，约 15 分钟超时，超时即失败退出绝不带病发布）查 GitHub check-runs API，断言 `docs-and-lint / test-offline / test-pg / frontend / scripts-unit-tests` 五项在目标 `head_sha` 上**每个 job 最新一次 check-run（按最大 `id` 判定）**均为 `completed/success` 才允许构建（同 SHA 旧 success + 新 rerun failure/in_progress 一律拒绝，防止重跑失败或抢跑误判通过）。并发队列 `campusqa-app-production`（`cancel-in-progress: false`）保证串行发布互不覆盖；CI 门禁通过后、构建/SSH 前再次查询 `refs/heads/main` 最新 SHA，若 `$RELEASE_SHA` 已被更新提交超越则输出 `proceed=false` 到 `$GITHUB_OUTPUT`，由后续步骤的 `if: steps.latest-main.outputs.proceed == 'true'` 统一跳过构建与 SSH 部署（不覆盖线上，清理步骤仍保留 `if: always()`）。部署 job 仍绑定 GitHub `environment: production`；默认自动放行，如需人工审批可由管理员在 Environment 开启 **Required reviewers**。
 2. **不可变制品与产物校验**：前端在 runner 用 Node 24 构建 `dist`（小内存生产机不跑前端构建），打包归档显式排除 `.env`、`.venv`、`storage` 与缓存，并用 `sha256sum` 生成 `.sha256` 伴随文件；服务器 root 发布器先校验路径模式（只允许 `/tmp/campusqa-release-<40位sha>-<run_id>.tar.gz`，非软链、属主为 root/deploy）与 SHA256 后才解包。
 3. **去提权链（self-modifying sudoer 禁令 + 降权构建边界）**：仓库工作流**绝不包含** `sudo install` 或任何把仓库脚本覆盖为 root 属主脚本的步骤。`/usr/local/sbin/campusqa-deploy` 由管理员在服务器一次性安装并人工维护；脚本启动时自检：必须是 `/usr/local/sbin/campusqa-deploy` 真实路径、`root` 属主、组/他人不可写（`-type f -perm /022`）。
    - **为什么 sha256 不是防提权边界**：`deploy` 是 CI SSH 低权限主体，能自造归档并自算 sha256；若 root 直接解包并跑 `uv pip install`（PEP 517 构建后端代码），`deploy` 就能借自造包提权到 root。因此本脚本只把 sha256 当完整性校验，**tar 解包、`uv venv`、`uv pip install` 全部通过 `runuser -u deploy -- env -i ... bash --noprofile --norc -s` 在降权子进程与干净环境中执行**；root 不直接解包或运行归档代码。
@@ -22,7 +22,7 @@
    - `deploy ALL=(root) NOPASSWD: /usr/local/sbin/campusqa-deploy *`
    - **严禁**给 `deploy` 授予 `/usr/bin/install` 或 `tee`/`cp` 覆盖 `/usr/local/sbin/` 的免密 sudo 权限；更新部署器只能由管理员重新走人工审核安装。
 3. 配置 `deploy` 用户的受限 SSH 密钥（专用 CD 密钥对，公钥放 `deploy:~/.ssh/authorized_keys`），在 GitHub 仓库 Secrets 配置 `CD_SSH_PRIVATE_KEY` 与 `CD_SSH_KNOWN_HOSTS`（用 `ssh-keyscan` 核对后固定公钥，工作流强制 `StrictHostKeyChecking=yes`）。注意：本机 SSH config 中给管理员的 `root` 免密登录用于管理员人工运维，不应把 root 私钥交给 CI；CI 只用 `deploy` 密钥。
-4. 配置 GitHub `Settings → Environments → production`：开启 **Required reviewers**（人工审批人）、**Deployment branches** 限制为 `main`。未配置人工审批人时不得在生产环境启用自动放行。
+4. 配置 GitHub `Settings → Environments → production`：**Deployment branches** 限制为 `main`。按 owner 2026-12-28 决策，生产采用 `main` push 经 CI 五项全绿门禁后自动同步（不强制人工审批），并保留手动 `workflow_dispatch`（确认串 `deploy-main`）兜底；如后续需要恢复人工审批，在此开启 **Required reviewers**（人工审批人）即可让自动与手动部署都先经审批再执行。
 5. 可选预迁移备份策略文件 `/etc/campusqa/deploy-policy.env`（`root:root`、权限 `0600` 或 `0640` 不可组写）：
    - 示例（已在生产机实测通过：`postgres` 只写 stdout、root shell 建 `0600` 文件，避免 `postgres` 对 `/var/backups` 目录无写权限）：`PRE_MIGRATION_BACKUP_CMD='umask 077 && runuser -u postgres -- /usr/bin/pg_dump -Fc campusqa > /var/backups/campusqa-predeploy-$(date +%Y%m%d%H%M%S).dump'`（反引号内为字面命令文本，由发布器在 root 子 shell 执行时求值；对应部署器为 `/usr/sbin/runuser` 或系统 PATH 可找到，配置后可先用同款命令手动试跑一次并 `pg_restore -l` 校验归档可读）。
    - 发布器只在确认该文件为 root 属主且无组/他人写权限时才读取执行；备份命令失败即中止迁移与切换。生产切换前建议显式配置该钩子。
@@ -46,6 +46,8 @@
 - **归档与临时私钥清理**：服务器发布结束清理 `/tmp` 中本次上传的归档与 `.sha256`（严格模式匹配）；runner 私钥与临时归档用 `if: always()` 步骤清理；旧发布目录只清理基名为纯 40 位十六进制、非软链、非当前运行目录且非最近 3 个的目录。
 
 ## 4. 真实发布与回滚演练记录（2026-12-26 实测，非虚构 staging）
+
+> 注：本节为 2026-12-26 当时受控手动部署流程的真实历史记录，原文保留；自 2026-12-28 起发布策略已改为 `main` push 自动同步（CI 全绿门禁）+ `workflow_dispatch` 手动确认兜底。
 
 以下为在应用机 `8.138.168.223` 执行 PR #64 合并代码（`main` `26e2d7bfc828ed72a249816b7a14e56c1a34107f`）受控手工部署时真实发生的记录（用于验证回滚路径在真实生产服务上有效，且全程有备份兜底）：
 
