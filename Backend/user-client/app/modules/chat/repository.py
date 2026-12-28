@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator
@@ -153,14 +154,26 @@ async def _chat_db(
         raise AppError(503, "UNAVAILABLE", "会话服务暂不可用")
 
     cfg = pool_config_from_settings(settings)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + cfg.connect_timeout + cfg.acquire_timeout
+    remaining = deadline - loop.time()
+    if remaining <= 0:
+        raise AppError(503, "UNAVAILABLE", "会话服务暂不可用")
     try:
-        pool = await get_shared_pool(dsn, config=cfg)
+        pool = await get_shared_pool(
+            dsn,
+            config=cfg,
+            wait_timeout=min(cfg.connect_timeout, remaining),
+        )
     except (*_DB_ERRORS, ValueError, TimeoutError):
         logger.warning("chat db connect failure")
         raise AppError(503, "UNAVAILABLE", "会话服务暂不可用") from None
 
+    remaining = deadline - loop.time()
+    if remaining <= 0:
+        raise AppError(503, "UNAVAILABLE", "会话服务暂不可用")
     try:
-        async with pool.acquire(timeout=cfg.acquire_timeout) as conn:
+        async with pool.acquire(timeout=min(cfg.acquire_timeout, remaining)) as conn:
             async with conn.transaction(isolation=isolation.replace(" ", "_"), readonly=readonly):
                 yield conn
     except AppError:

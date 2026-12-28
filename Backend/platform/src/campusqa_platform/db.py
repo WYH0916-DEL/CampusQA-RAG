@@ -474,6 +474,7 @@ class _LoopPoolRegistry:
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         self.loop_ref: weakref.ReferenceType[asyncio.AbstractEventLoop] = weakref.ref(loop)
         self.pools: dict[tuple[str, DatabasePoolConfig], asyncpg.Pool] = {}
+        self.initializing: dict[tuple[str, DatabasePoolConfig], asyncio.Task[asyncpg.Pool]] = {}
         self.lock = asyncio.Lock()
 
 
@@ -490,6 +491,12 @@ def _prune_closed_pool_registries() -> None:
                 pool.terminate()
             except Exception:
                 pass
+        for task in registry.initializing.values():
+            try:
+                task.cancel()
+            except Exception:
+                pass
+        registry.initializing.clear()
         registry.pools.clear()
         _POOL_REGISTRIES.pop(key, None)
 
@@ -505,28 +512,27 @@ def _registry_for_current_loop() -> _LoopPoolRegistry:
     return registry
 
 
-async def get_shared_pool(
-    dsn: str,
-    *,
-    config: DatabasePoolConfig | None = None,
-) -> asyncpg.Pool:
-    """获取当前事件循环内按 DSN+配置共享的池；池创建失败由调用方映射业务错误。"""
+def _consume_init_task_result(task: asyncio.Task[asyncpg.Pool]) -> None:
+    """任务可能已无等待者（调用方超时/取消），消费结果避免未检索异常告警。"""
 
-    cfg = config or _configured_pool_config
-    registry = _registry_for_current_loop()
-    key = (dsn, cfg)
-    existing = registry.pools.get(key)
-    if existing is not None and not existing.is_closing():
-        return existing
-    async with registry.lock:
-        existing = registry.pools.get(key)
-        if existing is not None and not existing.is_closing():
-            return existing
-        if existing is not None:
-            try:
-                existing.terminate()
-            except Exception:
-                pass
+    if task.cancelled():
+        return
+    try:
+        task.exception()
+    except BaseException:
+        pass
+
+
+async def _create_shared_pool(
+    registry: _LoopPoolRegistry,
+    key: tuple[str, DatabasePoolConfig],
+    dsn: str,
+    cfg: DatabasePoolConfig,
+) -> asyncpg.Pool:
+    current = asyncio.current_task()
+    pool: asyncpg.Pool | None = None
+    registered = False
+    try:
         pool = await asyncpg.create_pool(
             dsn,
             min_size=cfg.min_size,
@@ -535,8 +541,78 @@ async def get_shared_pool(
             timeout=cfg.connect_timeout,
             command_timeout=cfg.command_timeout,
         )
-        registry.pools[key] = pool
+        async with registry.lock:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            keep = (
+                loop is not None
+                and _POOL_REGISTRIES.get(id(loop)) is registry
+                and not loop.is_closed()
+            )
+            if keep:
+                previous = registry.pools.get(key)
+                if previous is not None and previous is not pool:
+                    try:
+                        previous.terminate()
+                    except Exception:
+                        pass
+                registry.pools[key] = pool
+                registered = True
         return pool
+    finally:
+        if current is not None and registry.initializing.get(key) is current:
+            registry.initializing.pop(key, None)
+        if pool is not None and not registered:
+            try:
+                pool.terminate()
+            except Exception:
+                pass
+
+
+async def get_shared_pool(
+    dsn: str,
+    *,
+    config: DatabasePoolConfig | None = None,
+    wait_timeout: float | None = None,
+) -> asyncpg.Pool:
+    """获取当前事件循环内按 DSN+配置共享的池。
+
+    同一 key 的并发冷启动共享一个创建任务；调用方只在注册/查找时持锁，等待
+    创建任务在 ``wait_timeout``（默认 connect_timeout）内完成，超时或取消只
+    结束调用方等待而不取消共享任务；失败记录在任务结束时清除以便下一次恢复。
+    """
+
+    cfg = config or _configured_pool_config
+    registry = _registry_for_current_loop()
+    key = (dsn, cfg)
+    existing = registry.pools.get(key)
+    if existing is not None and not existing.is_closing():
+        return existing
+    task: asyncio.Task[asyncpg.Pool] | None = None
+    async with registry.lock:
+        existing = registry.pools.get(key)
+        if existing is not None and not existing.is_closing():
+            return existing
+        if existing is not None and existing.is_closing():
+            registry.pools.pop(key, None)
+            try:
+                existing.terminate()
+            except Exception:
+                pass
+        task = registry.initializing.get(key)
+        if task is not None and task.done():
+            registry.initializing.pop(key, None)
+            task = None
+        if task is None:
+            task = asyncio.create_task(_create_shared_pool(registry, key, dsn, cfg))
+            registry.initializing[key] = task
+            task.add_done_callback(_consume_init_task_result)
+    timeout = cfg.connect_timeout if wait_timeout is None else wait_timeout
+    if timeout <= 0:
+        raise TimeoutError("database pool initialization timed out")
+    return await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
 
 
 async def close_database_pools() -> None:
@@ -545,6 +621,13 @@ async def close_database_pools() -> None:
     registry = _POOL_REGISTRIES.pop(id(asyncio.get_running_loop()), None)
     if registry is None:
         return
+    init_tasks = list(registry.initializing.values())
+    registry.initializing.clear()
+    for task in init_tasks:
+        if not task.done():
+            task.cancel()
+    if init_tasks:
+        await asyncio.gather(*init_tasks, return_exceptions=True)
     for pool in list(registry.pools.values()):
         try:
             async with asyncio.timeout(5.0):
@@ -573,12 +656,24 @@ class Database:
         ):
             raise DatabaseUnavailable("Database unavailable")
         cfg = self._pool_config or get_database_pool_config()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + cfg.connect_timeout + cfg.acquire_timeout
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise DatabaseUnavailable("Database unavailable")
         try:
-            pool = await get_shared_pool(self._dsn, config=cfg)
+            pool = await get_shared_pool(
+                self._dsn,
+                config=cfg,
+                wait_timeout=min(cfg.connect_timeout, remaining),
+            )
         except (*_CONNECT_ERRORS, TimeoutError):
             raise DatabaseUnavailable("Database unavailable") from None
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise DatabaseUnavailable("Database connection limit reached")
         try:
-            async with pool.acquire(timeout=cfg.acquire_timeout) as connection:
+            async with pool.acquire(timeout=min(cfg.acquire_timeout, remaining)) as connection:
                 try:
                     yield connection
                 except _DATABASE_ERRORS:
