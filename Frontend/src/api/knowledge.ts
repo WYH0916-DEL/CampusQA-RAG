@@ -1,5 +1,6 @@
 import { apiGet } from '@/api/http'
 import type { KbDocumentItem, KbOption, KbSearchItem } from '@/types/domain'
+import { parseDocKind } from '@/utils/labels'
 
 const MAX_INT64_ID = '9223372036854775807'
 
@@ -105,6 +106,8 @@ function mapDocumentItem(raw: unknown): KbDocumentItem | null {
     topicId: typeof raw.topicId === 'string' ? raw.topicId : '',
     topicName: typeof raw.topicName === 'string' ? raw.topicName : '',
     versionNo: typeof raw.versionNo === 'number' && raw.versionNo >= 1 ? raw.versionNo : 1,
+    issuer: typeof raw.issuer === 'string' ? raw.issuer : null,
+    docKind: parseDocKind(raw.docKind),
   }
 }
 
@@ -177,6 +180,7 @@ function mapSearchItem(raw: unknown): KbSearchItem | null {
     pageEnd: positivePage(raw.pageEnd),
     snippet: raw.snippet,
     highlights: parseHighlights(raw.highlights),
+    docKind: parseDocKind(raw.docKind),
   }
 }
 

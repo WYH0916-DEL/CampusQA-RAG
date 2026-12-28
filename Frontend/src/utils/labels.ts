@@ -1,6 +1,33 @@
-import type { Outcome, ParseStatus, PublishStatus } from '@/types/domain'
+import type { DocKind, Outcome, ParseStatus, PublishStatus } from '@/types/domain'
 
 type Tone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info' | 'gold'
+
+export const DOC_KIND_OPTIONS: Array<{ value: DocKind; label: string }> = [
+  { value: 'policy', label: '本校制度' },
+  { value: 'guide', label: '办事指南' },
+  { value: 'reference', label: '上级/外部参考' },
+  { value: 'form', label: '空白表单模板' },
+]
+
+export const DOC_KIND_LABELS: Record<DocKind, string> = {
+  policy: '本校制度',
+  guide: '办事指南',
+  reference: '上级/外部参考',
+  form: '空白表单模板',
+}
+
+export const DOC_KIND_TONES: Record<DocKind, Tone> = {
+  policy: 'ok',
+  guide: 'info',
+  reference: 'warn',
+  form: 'neutral',
+}
+
+export function parseDocKind(value: unknown): DocKind {
+  return value === 'policy' || value === 'guide' || value === 'reference' || value === 'form'
+    ? value
+    : 'policy'
+}
 
 export const OUTCOME_LABELS: Record<Outcome, string> = {
   answered: '有据回答',

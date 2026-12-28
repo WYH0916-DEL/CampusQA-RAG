@@ -4,6 +4,9 @@ export type FeedbackValue = 'up' | 'down' | null
 export type ParseStatus = 'pending' | 'processing' | 'ready' | 'failed'
 export type PublishStatus = 'draft' | 'published' | 'disabled' | 'deleted'
 
+export type DocKind = 'policy' | 'guide' | 'reference' | 'form'
+export type CitationDocKind = 'policy' | 'guide' | 'reference'
+
 export interface Citation {
   rank: number
   citationId: string
@@ -16,6 +19,8 @@ export interface Citation {
   pageEnd?: number | null
   score?: number | null
   excerpt?: string | null
+  docKind?: CitationDocKind
+  issuer?: string | null
 }
 
 /**
@@ -127,6 +132,8 @@ export interface KbDocumentItem {
   topicId: string
   topicName: string
   versionNo: number
+  issuer?: string | null
+  docKind?: DocKind
 }
 
 /** API-031 `GET /kb/search` 搜索项（04 契约字段；pageStart/pageEnd 可空，05 chunks.page_no 无法映射页码时可空）。 */
@@ -139,6 +146,7 @@ export interface KbSearchItem {
   pageEnd: number | null
   snippet: string
   highlights?: number[][]
+  docKind?: DocKind
 }
 
 export interface KbDocument {
@@ -162,6 +170,8 @@ export interface KbDocument {
   parseMessage?: string
   processingProgress?: number
   fileType?: string
+  docKind?: DocKind
+  issuer?: string | null
 }
 
 export interface PreviewPage {
