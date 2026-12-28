@@ -8,7 +8,12 @@ from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 from campusqa_platform.auth import AuthStore
-from campusqa_platform.db import DatabaseUnavailable
+from campusqa_platform.db import (
+    DatabaseUnavailable,
+    close_database_pools,
+    configure_database_pool,
+    pool_config_from_settings,
+)
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -111,10 +116,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = getattr(app.state, "model_route_engine", None)
         if engine is not None:
             await engine.dispose()
+        await close_database_pools()
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    configure_database_pool(pool_config_from_settings(settings))
     app = FastAPI(
         title=settings.app_name,
         version="0.1.0",
