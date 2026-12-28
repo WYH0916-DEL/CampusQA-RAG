@@ -148,7 +148,7 @@ return f"event: {event_name}\ndata: {payload}\n\n".encode("utf-8")
 ```
 
   - `json.dumps` 会把字符串内的换行转义为字面 `\n` 两字符，保证每帧只有一行 `event:` 和一行 `data:`，末尾空行 `\n\n`；不使用 `id:` 字段（契约未定义 Last-Event-ID 重放语义，断流恢复一律走 API-009 `?clientRequestId=` 查历史，避免客户端误以为 SSE 断点续传可用）。
-- 心跳保活帧（`encode_sse_comment`）：格式 `: ping <unix_ts>\n\n`（冒号开头注释行）。默认间隔 `SSE_HEARTBEAT_INTERVAL_SECONDS = 15`（Q3 附带说明常量），用 `asyncio.wait_for(..., timeout=15)` 驱动事件迭代超时触发；前端 `sse.ts` 已忽略 `:` 行。**心跳不得发给 `onEvent` 回调、不计入 `tokenCount`、不触碰 `stage` 状态**。同时每次心跳触发一次轻量 DB `latency_ms` touch（见 6.4）刷新 `updated_at` 作存活信号（带最小间隔节流，如 ≥20 秒才写一次，避免高频写库）。
+- 心跳保活帧（`encode_sse_comment`）：格式 `: ping <unix_ts>\n\n`（冒号开头注释行）。默认间隔 `SSE_HEARTBEAT_INTERVAL_SECONDS = 15`（Q3 附带说明常量），用 `asyncio.wait_for(..., timeout=15)` 驱动事件迭代超时触发；前端 `sse.ts` 已忽略 `:` 行。**心跳不得发给 `onEvent` 回调、不计入 `tokenCount`、不触碰 `stage` 状态**。同时每次心跳触发一次轻量 DB `latency_ms` touch（见 6.4）刷新 `updated_at` 作存活信号（带最小间隔节流，如 ≥20 秒才写一次，避免高频写库）。**连续 delta 到达间隔小于心跳间隔时同样按单调时钟 ≥20 秒节流检查并 touch（不能只依赖静默 ping 分支）；事件再密也不逐 token 写库，touch 写库失败仅告警、不中断原流。**
 
 ### 4.3 五种 SSE 事件 payload 与严格时序
 
@@ -219,7 +219,7 @@ data: {"messageId":"93","outcome":"answered","latencyMs":1600,"tokenCount":24}
 5. `stage("retrieve")`：执行双路召回（向量路与全文路并行 `asyncio.gather` 或顺序短查询，设置各自超时）。两路技术结果按 5.5/5.5.3 降级表处理（两路均技术故障 → 流内技术 `error` `code="UNAVAILABLE"`）。
 6. 无证据/澄清短路：两路正常但硬过滤后无可信候选（非故障）→ 按 `policy`/`frame` 判定 `clarify`（有非空候选且存在未确认、未列入 `unresolved` 且值域有分歧的决定性条件）或 `refused`（无候选或无法核实冲突）→ 走受控文案 `token` + `done`（0 引用），不调生成模型（基线 5.5“不调模型凭常识编造”）。
 7. `stage("rerank")`（仅 `rerankEnabled=true` 且实际执行重排尝试时）：按 7.4 D-12 规则处理重排结果/故障；若 D-12 无独立佐证故障 → 流内技术 `error` `code="UNAVAILABLE"`（`trace.rerank.degradedReason` 记录降级详情，**不落 `refused`、不写缺口表**）。
-8. `stage("generate")` + `stage("verify")`：构建受控 prompt（5.6 模板 + `<evidence>` + 裁剪后上下文 + 用户当前问题与生效条件）→ 调 `LlmRouter.stream_events` 读流 → `SentenceBuffer` 切句 → `GroundingVerifier` 逐句校验与重编号 → 每通过一句立即 `yield token`（记录首句通过时间 `first_token_ms`）。生成中按心跳间隔发 `: ping` 注释并节流 touch 助手行 `latency_ms`（更新 `updated_at`）。
+8. `stage("generate")` + `stage("verify")`：构建受控 prompt（5.6 模板 + `<evidence>` + 裁剪后上下文 + 用户当前问题与生效条件）→ 调 `LlmRouter.stream_events` 读流 → `SentenceBuffer` 切句 → `GroundingVerifier` 逐句校验与重编号 → 每通过一句立即 `yield token`（记录首句通过时间 `first_token_ms`）。生成中按心跳间隔发 `: ping` 注释并节流 touch 助手行 `latency_ms`（更新 `updated_at`）；**连续事件期间同样按单调时钟节流 touch，不依赖 `: ping` 超时分支**，也不在无事件/未到期时额外写库。
    - 模型 `LlmError`（含 `LlmStreamInterruptedError`）→ 按 9.3 走技术 `error`（`error_code="LLM_UNAVAILABLE"`；若部分已发句保留进 `content` 并标 `trace.partialContent=true`；若尚未发任何句可重新路由已由 `LlmRouter` 内部处理完，外层不再自行拼接）。
    - 校验器自身抛出非预期异常 → **立即停止发送未校验内容**，走技术 `error` `code="UNAVAILABLE"`（02：“校验器自身异常属于技术失败，停止发送未经校验内容”）。
 9. 模型 `FINISHED` 后，尾句送校验（可发可弃），综合已发送句子与引用确定最终 `outcome` 与 `choices`（`answered/partial/clarify/refused/unsupported` 收敛表见 7.5）。
@@ -560,7 +560,7 @@ topicExplicit: bool          # 本轮或继承中主题是否由用户显式指�
 2. `rerankEnabled=true` 调用 `RerankPort.rerank(query, candidates_top20, top_k)`：
    - 正常返回：对 logit 只执行一次 sigmoid 映射到 `0～1`（若端口约定返回已 sigmoid 分则在协议注释写死 `RerankPort` 返回 raw logit，统一由本层做一次 sigmoid 防止重复映射 —— 推荐 `RerankPort` 返回**原始 logit 浮点**，本层统一 `sigmoid` 并记录 `scoreMapping: "sigmoid"`，落实 5.5“原始 logit 只做一次 sigmoid”），过滤 `< rerankThreshold` 的候选，按分降序（同分按融合名次与 chunk_id 稳定）取 ≤`topK`；`score` 写映射后的真实相关分，`scoreSource="rerank_sigmoid"`。
    - 抛出超时/异常/`UnavailableReranker` → **严禁拿 RRF 分冒充重排分**，进入 D-12 判定：
-     - **存在独立可靠相关性佐证**（`has_independent_corroboration(query, candidate)` 为真：候选块 `content` 命中问题中规范化后的**精确条款号**（如 `第X条`）或**显式引号短语**，或问题中非停用词的关键实体/专业词（长度 ≥2 的词元集合）有 ≥2 个在块正文出现且政策条件无冲突）：允许降级使用融合前 `topK` 候选，标 `degraded=true, rerankSkippedDueToError=true`，**`score` 写 `None`**（因为未产生重排分，04 允许 `score=null`，不拿 RRF 小数冒充）并在 trace 标 `scoreSource="degraded_fusion_no_rerank_score"`，继续政策/实体/句级校验。
+     - **存在独立可靠相关性佐证**（`has_independent_corroboration(query, candidate)` 为真：候选块 `content` 命中问题中规范化后的**精确条款号**（如 `第X条`）或**显式引号短语**，或问题中非停用词的关键实体/专业词（长度 ≥2 的词元集合）有 ≥2 个在块正文出现且政策条件无冲突；**纯中文短问**经“多久/怎么算/请问”等口语填充清理后整个剩余串为 3～16 字时，该短语须**完整出现**在候选正文，仅命中其中一个词或对象不同如“还书期限”不构成佐证；**含英文 ID/数字年级/日期等限定的混合问句**（如 `CET4 报名时间`、`2026 级报名时间`）只允许清理后整个剩余串（忽略空白）**精确对齐**候选正文，限定对象不一致即不构成佐证，退回原多词/条款/引号规则并在无法确认时保持受控失败）：允许降级使用融合前 `topK` 候选，标 `degraded=true, rerankSkippedDueToError=true`，**`score` 写 `None`**（因为未产生重排分，04 允许 `score=null`，不拿 RRF 小数冒充）并在 trace 标 `scoreSource="degraded_fusion_no_rerank_score"`，继续政策/实体/句级校验。
      - **无独立佐证**（或降级链政策/句级校验无法执行）→ 返回技术失败：`status='error'`、`error_code='UNAVAILABLE'`、SSE `error.code='UNAVAILABLE'`，写降级 trace（异常分类 `category`、耗时、候选数），**绝不记 `refused`、不自动生成知识缺口**。
 
 > 如果库内当前是 `local-hash-v1` 向量 + 未接入真实 reranker（默认 `UnavailableReranker`），在没有独立词面佐证时按规则会走 D-12 技术 `error` —— 这是**正确的诚实行为**，比编造重排分或拿关键词冒充重排好得多。测试与联调时通过注入确定性 `RerankPort` 测试替身（固定输出可预期 logit）验证完整 `answered` 链，通过 `rerankEnabled=false` 注入配置快照验证配置关闭路径。真实 `bge-reranker-v2-m3` 适配器接入后同一接口替换。

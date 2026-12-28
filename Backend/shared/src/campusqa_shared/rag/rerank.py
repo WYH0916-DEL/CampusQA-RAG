@@ -133,10 +133,54 @@ _CLAUSE_NO_RE = re.compile(r"第[一二三四五六七八九十百零\d]+条")
 _QUOTED_PHRASE_RE = re.compile(r"[“\"]([^”\"]{2,30})[”\"]")
 _TERM_RE = re.compile(r"[\u4e00-\u9fff]{2,8}")
 _STOP_TERMS = frozenset({"什么", "怎么", "如何", "哪些", "可以", "需要", "请问", "一下", "哪里"})
+_QUERY_FILLER_RE = re.compile(
+    r"什么时候|多长时间|多少天|多久|几天|有哪些|有什么|怎么样|怎么办|怎样算|怎么算|"
+    r"怎么计算|如何计算|为什么|什么|怎么|如何|怎样|哪些|哪里|哪个|多少|几点|几号|"
+    r"请问|问一下|想问|我想问|想知道|一下|可以|需要|能不能|是否|吗|呢|吧|啊|呀"
+)
+_TRAILING_PARTICLE_RE = re.compile(r"[是为的了吗呢吧啊呀有在要]+$")
+_CJK_ONLY_RE = re.compile(r"^[\u4e00-\u9fff]+$")
+
+
+def _clean_query(query: str) -> str:
+    normalized = re.sub(r"[^\u4e00-\u9fffA-Za-z0-9_]+", " ", query.lower()).strip()
+    cleaned = _QUERY_FILLER_RE.sub(" ", normalized)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return _TRAILING_PARTICLE_RE.sub("", cleaned.strip()).strip()
+
+
+def _short_query_phrase(query: str) -> str | None:
+    """仅纯中文、去口语填充后整个剩余串为 3～16 字的短问，才走放宽路径。"""
+
+    cleaned = _clean_query(query)
+    if not _CJK_ONLY_RE.fullmatch(cleaned):
+        return None
+    if not 3 <= len(cleaned) <= 16 or cleaned in _STOP_TERMS:
+        return None
+    return cleaned
+
+
+def _mixed_query_phrase(query: str) -> str | None:
+    """含英文/数字对象限定（CET4、2026级等）时只允许完整串精确对齐。"""
+
+    cleaned = _clean_query(query)
+    if not cleaned or not re.search(r"[A-Za-z0-9]", cleaned):
+        return None
+    if not re.search(r"[A-Za-z\u4e00-\u9fff]", cleaned):
+        return None
+    compact = re.sub(r"\s+", "", cleaned)
+    if not 3 <= len(compact) <= 32:
+        return None
+    return compact
 
 
 def has_independent_corroboration(query: str, candidate: EvidenceCandidate) -> bool:
-    """D-12 独立相关性佐证：精确条款号、引号短语命中，或 ≥2 个关键实体词命中。"""
+    """D-12 独立相关性佐证：精确条款号、引号短语，或短问/多词的关键词面命中。
+
+    纯中文短问（如“借书期限”）经口语填充词清理后整个剩余串为 3～16 字时，要求
+    该短语完整出现在候选正文；混合 ID/年级/日期（CET4、2026级等）只允许清理后
+    的完整串（忽略空白）精确对齐，避免丢弃限定对象后误命中其他候选。
+    """
 
     content = candidate.content
     clauses = _CLAUSE_NO_RE.findall(query)
@@ -147,10 +191,20 @@ def has_independent_corroboration(query: str, candidate: EvidenceCandidate) -> b
     if phrases and any(p in content for p in phrases):
         return True
 
+    content_folded = content.lower()
+    short_phrase = _short_query_phrase(query)
+    if short_phrase is not None and short_phrase in content_folded:
+        return True
+    mixed_phrase = _mixed_query_phrase(query)
+    if mixed_phrase is not None:
+        content_compact = re.sub(r"\s+", "", content_folded)
+        if mixed_phrase in content_compact:
+            return True
+
     terms = {t for t in _TERM_RE.findall(query) if t not in _STOP_TERMS and len(t) >= 2}
     if len(terms) < 2:
         return False
-    matched = sum(1 for t in terms if t in content)
+    matched = sum(1 for t in terms if t in content_folded)
     return matched >= 2 and matched >= len(terms) // 2
 
 
