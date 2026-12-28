@@ -40,6 +40,14 @@ function readStoredUser(): AuthUser | null {
   }
 }
 
+function readStoredToken(): string | null {
+  try {
+    return globalThis.localStorage?.getItem(AUTH_STORAGE_KEYS.token) ?? null
+  } catch {
+    return null
+  }
+}
+
 function previewUser(role: UserRole): AuthUser {
   return {
     id: `preview-${role}`,
@@ -74,6 +82,7 @@ export const useAuthStore = defineStore('auth', () => {
   let draftOwner = user.value?.id ?? null
   let verifiedToken: string | null = null
   let recovery: Promise<void> | null = null
+  let recoveryToken: string | null = null
 
   if (restoredPreview) {
     clearStoredAuth()
@@ -147,9 +156,9 @@ export const useAuthStore = defineStore('auth', () => {
   function restoreSession(): Promise<void> {
     const current = token.value
     if (!current || current === verifiedToken || preview.value) return Promise.resolve()
-    if (recovery) return recovery
+    if (recovery && recoveryToken === current) return recovery
 
-    recovery = apiGet<AuthUser>('/auth/me', { notifyUnauthorized: false })
+    const request = apiGet<AuthUser>('/auth/me', { notifyUnauthorized: false })
       .then((account) => {
         if (token.value !== current) return
         if (!isAuthUser(account)) throw new Error('账号信息格式不符合契约。')
@@ -157,11 +166,21 @@ export const useAuthStore = defineStore('auth', () => {
       })
       .catch((error: unknown) => {
         if (token.value !== current) return
-        if (error instanceof ApiError && error.code === 'AUTH_EXPIRED') expireSession()
-        else clearSession()
+        if (error instanceof ApiError && error.status === 401 && error.code === 'AUTH_EXPIRED') {
+          expireSession()
+        } else {
+          user.value = null
+        }
       })
-      .finally(() => { recovery = null })
-    return recovery
+      .finally(() => {
+        if (recovery === request) {
+          recovery = null
+          recoveryToken = null
+        }
+      })
+    recovery = request
+    recoveryToken = current
+    return request
   }
 
   async function logout(): Promise<boolean> {
@@ -209,6 +228,30 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  function syncStorageSession(storageKey: string | null): Promise<void> {
+    if (preview.value) return Promise.resolve()
+    if (storageKey !== null && storageKey !== AUTH_STORAGE_KEYS.token) return Promise.resolve()
+
+    const storedToken = readStoredToken()
+    if (!storedToken) {
+      if (token.value) clearSession()
+      return Promise.resolve()
+    }
+    if (storedToken === token.value) {
+      return user.value ? Promise.resolve() : restoreSession()
+    }
+
+    const nextUser = readStoredUser()
+    if (nextUser && draftOwner !== nextUser.id) drafts.clear()
+    if (nextUser) draftOwner = nextUser.id
+    expiredUserId.value = null
+    setActiveToken(storedToken)
+    token.value = storedToken
+    user.value = nextUser
+    verifiedToken = nextUser ? storedToken : null
+    return nextUser ? Promise.resolve() : restoreSession()
+  }
+
   return {
     token,
     user,
@@ -230,5 +273,6 @@ export const useAuthStore = defineStore('auth', () => {
     getChatDraft,
     setChatDraft,
     enterPreview,
+    syncStorageSession,
   }
 })
