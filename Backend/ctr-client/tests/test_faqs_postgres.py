@@ -180,6 +180,7 @@ async def test_faq_lifecycle_source_stale_and_document_linkage(
 ) -> None:
     ctx = faq_pg
     owner: asyncpg.Connection = ctx["owner"]
+    runtime: asyncpg.Connection = ctx["runtime"]
     admin_id = int(ctx["admin_id"])
     topic_id = int(ctx["topic_id"])
     doc_id = int(ctx["doc_id"])
@@ -269,12 +270,15 @@ async def test_faq_lifecycle_source_stale_and_document_linkage(
     )
     assert republished.status == "published" and republished.revision == 4
 
-    await owner.execute(
+    before_faq = await owner.fetchrow(
+        "SELECT updated_at, revision FROM public.faqs WHERE id=$1", int(faq_id)
+    )
+    await runtime.execute(
         "UPDATE public.documents SET publish_status='disabled', revision=revision+1 WHERE id=$1",
         doc_id,
     )
     after_disable = await owner.fetchrow(
-        "SELECT status, enabled, revision, reviewed_by, reviewed_at "
+        "SELECT status, enabled, revision, reviewed_by, reviewed_at, updated_at "
         "FROM public.faqs WHERE id=$1",
         int(faq_id),
     )
@@ -283,6 +287,7 @@ async def test_faq_lifecycle_source_stale_and_document_linkage(
     assert after_disable["revision"] == 5
     assert after_disable["reviewed_by"] is None
     assert after_disable["reviewed_at"] is None
+    assert after_disable["updated_at"] > before_faq["updated_at"]
     review_audit = await owner.fetchrow(
         "SELECT actor_id, detail FROM public.audit_logs "
         "WHERE action='faq.review' AND target_type='faq' AND target_id=$1",
@@ -434,7 +439,7 @@ async def test_archived_faq_keeps_terminal_message_and_citation(
         )
 
     # 非 FAQ 的文档停用/发布更新触发 review_faqs_on_document_change 时，
-    # 运行角色仅需触发器显式 SET 的列权限，不得因缺权限导致文档发布失败。
+    # 运行角色仅需触发器显式 SET 的列权限（updated_at 由 BEFORE UPDATE 触发器维护，无需列授权）。
     async with runtime.transaction():
         await runtime.execute(
             "UPDATE public.documents SET status = 'ready', revision = revision + 1 WHERE id=$1",

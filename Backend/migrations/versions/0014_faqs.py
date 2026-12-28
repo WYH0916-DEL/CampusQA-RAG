@@ -185,8 +185,7 @@ _UPGRADE_STATEMENTS = (
                     enabled = false,
                     reviewed_by = NULL,
                     reviewed_at = NULL,
-                    revision = revision + 1,
-                    updated_at = now()
+                    revision = revision + 1
                 WHERE document_id = NEW.id
                   AND status = 'published'
                   AND (
@@ -240,7 +239,7 @@ _UPGRADE_STATEMENTS = (
     GRANT UPDATE (
         question, answer, topic_id, standard_question_id,
         document_id, version_no, chunk_ids, normalized_key, embedding,
-        enabled, reviewed_by, status, reviewed_at, revision, deleted_at, updated_at
+        enabled, reviewed_by, status, reviewed_at, revision, deleted_at
     ) ON public.faqs TO campusqa_app
     """,
     r"""
