@@ -93,7 +93,10 @@ def _hard_filter_sql(
     if campus is not None:
         p_campus = params.add(campus)
         clauses.append(
-            f"(cardinality(v.campuses) = 0 OR CAST({p_campus} AS text) = ANY(v.campuses))"
+            f"(cardinality(v.campuses) = 0 OR EXISTS ("
+            f"SELECT 1 FROM unnest(v.campuses) AS campus_name "
+            f"WHERE regexp_replace(campus_name, '校区$', '') = "
+            f"regexp_replace(CAST({p_campus} AS text), '校区$', '')))"
         )
     return " AND ".join(clauses)
 

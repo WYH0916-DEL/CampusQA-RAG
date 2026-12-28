@@ -1275,6 +1275,179 @@ async def _insert_manual_streaming(
     return u, a
 
 
+async def test_pg18_campus_scope_clarification_then_supplement_filters_retrieval(
+    ask_env: AskPgEnv,
+) -> None:
+    await ask_env.add_policy_chunk(
+        title="南校区借阅办法",
+        content="南校区借书期限为30天。",
+        campuses=("南校区",),
+    )
+    await ask_env.add_policy_chunk(
+        title="北校区借阅办法",
+        content="北校区借书期限为10天。",
+        campuses=("北校区",),
+    )
+    s = ask_env.create_session(who="jia")
+    sid = s["id"]
+
+    service1 = ask_env.make_service()
+    before_calls = ask_env.stream_call_count
+    _override_ask(ask_env.app, service1)
+    crid1 = str(uuid4())
+    r1 = ask_env.ask(sid, "借书期限是多少", who="jia", client_request_id=crid1)
+    assert r1.status_code == 200, r1.text
+    events1, _ = _parse_sse_bytes(r1.content)
+    done1 = [d for e, d in events1 if e == "done"][-1]
+    assert done1["outcome"] == "clarify"
+    assert set(done1["choices"]) == {"南校区", "北校区"}
+    assert not [e for e, _ in events1 if e == "citation"]
+    assert ask_env.stream_call_count == before_calls
+
+    service2 = ask_env.make_service(
+        script=_default_steps("北校区借书期限为10天。[1]")
+    )
+    _override_ask(ask_env.app, service2)
+    crid2 = str(uuid4())
+    r2 = ask_env.ask(
+        sid,
+        "北校区",
+        who="jia",
+        client_request_id=crid2,
+        extra_body={"clarifiesMessageId": done1["messageId"]},
+    )
+    assert r2.status_code == 200, r2.text
+    events2, _ = _parse_sse_bytes(r2.content)
+    done2 = [d for e, d in events2 if e == "done"][-1]
+    assert done2["outcome"] in ("answered", "partial")
+    text2 = "".join(d["delta"] for e, d in events2 if e == "token")
+    assert "10" in text2
+    rows = await ask_env.owner.fetch(
+        "SELECT doc_title FROM public.message_citations WHERE message_id = $1",
+        int(done2["messageId"]),
+    )
+    assert [row["doc_title"] for row in rows] == ["北校区借阅办法"]
+    fe = await ask_env.owner.fetchval(
+        "SELECT frame_effective FROM public.chat_messages WHERE id = $1",
+        int(done2["messageId"]),
+    )
+    fe = json.loads(fe) if isinstance(fe, str) else fe
+    assert fe["campus"] == "北校区" and fe["pending"] == []
+    assert fe["confirmed"]["campus"] == "北校区"
+
+
+async def test_pg19_grade_scope_clarification_then_supplement(ask_env: AskPgEnv) -> None:
+    await ask_env.add_policy_chunk(
+        title="2024级借阅办法",
+        content="2024级借书期限为30天。",
+        grades=(2024,),
+    )
+    await ask_env.add_policy_chunk(
+        title="2025级借阅办法",
+        content="2025级借书期限为10天。",
+        grades=(2025,),
+    )
+    s = ask_env.create_session(who="jia")
+    sid = s["id"]
+
+    service1 = ask_env.make_service()
+    _override_ask(ask_env.app, service1)
+    crid1 = str(uuid4())
+    r1 = ask_env.ask(sid, "借书期限是多少", who="jia", client_request_id=crid1)
+    assert r1.status_code == 200, r1.text
+    events1, _ = _parse_sse_bytes(r1.content)
+    done1 = [d for e, d in events1 if e == "done"][-1]
+    assert done1["outcome"] == "clarify"
+    assert set(done1["choices"]) == {"2024级", "2025级"}
+    assert not [e for e, _ in events1 if e == "citation"]
+
+    service2 = ask_env.make_service(
+        script=_default_steps("2025级借书期限为10天。[1]")
+    )
+    _override_ask(ask_env.app, service2)
+    crid2 = str(uuid4())
+    r2 = ask_env.ask(
+        sid,
+        "2025级",
+        who="jia",
+        client_request_id=crid2,
+        extra_body={"clarifiesMessageId": done1["messageId"]},
+    )
+    assert r2.status_code == 200, r2.text
+    events2, _ = _parse_sse_bytes(r2.content)
+    done2 = [d for e, d in events2 if e == "done"][-1]
+    assert done2["outcome"] in ("answered", "partial")
+    text2 = "".join(d["delta"] for e, d in events2 if e == "token")
+    assert "10" in text2
+    rows = await ask_env.owner.fetch(
+        "SELECT doc_title FROM public.message_citations WHERE message_id = $1",
+        int(done2["messageId"]),
+    )
+    assert [row["doc_title"] for row in rows] == ["2025级借阅办法"]
+    fe = await ask_env.owner.fetchval(
+        "SELECT frame_effective FROM public.chat_messages WHERE id = $1",
+        int(done2["messageId"]),
+    )
+    fe = json.loads(fe) if isinstance(fe, str) else fe
+    assert fe["grade"] == 2025 and fe["pending"] == []
+    assert str(fe["confirmed"]["grade"]) == "2025"
+
+
+async def test_pg20_unsuffixed_campus_choice_roundtrip(ask_env: AskPgEnv) -> None:
+    await ask_env.add_policy_chunk(
+        title="松山湖借阅办法",
+        content="松山湖校区借书期限为30天。",
+        campuses=("松山湖",),
+    )
+    await ask_env.add_policy_chunk(
+        title="莞城借阅办法",
+        content="莞城校区借书期限为10天。",
+        campuses=("莞城",),
+    )
+    s = ask_env.create_session(who="jia")
+    sid = s["id"]
+    service1 = ask_env.make_service()
+    _override_ask(ask_env.app, service1)
+    crid1 = str(uuid4())
+    r1 = ask_env.ask(sid, "借书期限是多少", who="jia", client_request_id=crid1)
+    assert r1.status_code == 200, r1.text
+    events1, _ = _parse_sse_bytes(r1.content)
+    done1 = [d for e, d in events1 if e == "done"][-1]
+    assert done1["outcome"] == "clarify"
+    assert set(done1["choices"]) == {"松山湖", "莞城"}
+    assert not [e for e, _ in events1 if e == "citation"]
+
+    # 原样发送不带“校区”后缀的规范 choice，必须回填 canonical value 并进入回答。
+    service2 = ask_env.make_service(
+        script=_default_steps("松山湖校区借书期限为30天。[1]")
+    )
+    _override_ask(ask_env.app, service2)
+    crid2 = str(uuid4())
+    r2 = ask_env.ask(
+        sid,
+        "松山湖",
+        who="jia",
+        client_request_id=crid2,
+        extra_body={"clarifiesMessageId": done1["messageId"]},
+    )
+    assert r2.status_code == 200, r2.text
+    events2, _ = _parse_sse_bytes(r2.content)
+    done2 = [d for e, d in events2 if e == "done"][-1]
+    assert done2["outcome"] in ("answered", "partial")
+    assert not [e for e, _ in events2 if e == "clarify"]
+    rows = await ask_env.owner.fetch(
+        "SELECT doc_title FROM public.message_citations WHERE message_id = $1",
+        int(done2["messageId"]),
+    )
+    assert [row["doc_title"] for row in rows] == ["松山湖借阅办法"]
+    fe = await ask_env.owner.fetchval(
+        "SELECT frame_effective FROM public.chat_messages WHERE id = $1",
+        int(done2["messageId"]),
+    )
+    fe = json.loads(fe) if isinstance(fe, str) else fe
+    assert fe["campus"] == "松山湖" and fe["pending"] == []
+    assert fe["confirmed"]["campus"] == "松山湖"
+    assert "campus" not in (fe.get("pendingChoices") or {})
 async def test_pg17_continuous_stream_renews_updated_at_and_keeps_busy(
     ask_env: AskPgEnv, monkeypatch: pytest.MonkeyPatch
 ) -> None:

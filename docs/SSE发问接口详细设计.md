@@ -531,15 +531,17 @@ topicExplicit: bool          # 本轮或继承中主题是否由用户显式指�
 1. **鉴权身份兜底**：若 `users.identity_type ∈ {undergraduate, graduate, staff}`，作为用户对象身份的默认可信值（用户本轮显式说“我是研究生”则显式值覆盖）；若 `identity_type='unset'` 则身份未知为 `None`（**绝不默认套本科生**，04:L235“身份缺失且影响结论时发起澄清，不能自动套用本科生规定”）。
 2. **基准帧选择**：显式 `clarifiesMessageId` 指向的助手行 `frame_effective`（校验同会话且 `done+clarify`）> 最近一条 `done` 且 `outcome ∈ answered/partial/clarify` 的助手行 `frame_effective` > 空帧。跨会话查询条件恒带 `session_id`（AC-U01-03/AC-U14-04）。
 3. **本轮新解析**：纯规则解析本轮文本中的条件槽位（`本科生/本科`→`undergraduate`、`研究生/硕士/博士`→`graduate`、`教职工/老师`→`staff`；年级四位年份如 `2024级`；校区关键词；显式日期/`今天`/`今年`按代码规则映射；事项关键词如 `奖学金/借书/缓考/请假`）。自然语言补充（如回答 `"本科生"` 或 `"我是本科生"`）天然被同一槽位解析器识别为 `audience='undergraduate'`，与澄清 `choices` 文案映射表一一对应。
-4. **澄清续问回填**：若基准帧 `pending` 非空且本轮是对该澄清的回答（显式 `clarifiesMessageId` 或语义上短补充且基准帧就是最近 clarify），只把解析到的新值回填进基准帧的 `pending` 键与已确认槽位，其余基准帧字段保持不变；若本轮用户明确给出全新事项关键词且与基准帧 `matter` 不同（显式切换事项），**清空事项与全部业务条件（`audience` 若非用户本轮显式提及则恢复为鉴权默认身份或空、`grade/campus/matter/pending` 清空），仅保留鉴权身份与 `unresolved` 清空重置**（02：“用户显式切换事项时清空事项与全部条件，仅保留鉴权身份”）。注意 `unresolved` 在同一事项内保留、切换事项时重置。
+4. **澄清续问回填**：若基准帧 `pending` 非空且本轮是对该澄清的回答（显式 `clarifiesMessageId` 或语义上短补充且基准帧就是最近 clarify），只把解析到的新值回填进基准帧的 `pending` 键与已确认槽位，其余基准帧字段保持不变；若本轮用户明确给出全新事项关键词且与基准帧 `matter` 不同（显式切换事项），**清空事项与全部业务条件（`audience` 若非用户本轮显式提及则恢复为鉴权默认身份或空、`grade/campus/matter/pending` 清空），仅保留鉴权身份与 `unresolved` 清空重置**（02：“用户显式切换事项时清空事项与全部条件，仅保留鉴权身份”）。注意 `unresolved` 在同一事项内保留、切换事项时重置。澄清时把本轮候选的 choices 写入 `frame.pendingChoices[key]`（仅随 `frame_effective` JSON 持久化，不下发/不改变 DTO）；下轮优先用 pending 维度的规范 choices 对输入做确定性匹配回填（支持 `松山湖`↔`松山湖校区`、`我选南校区`、年级 `2025`/`25级`/`2025级` 等；数据库校区值不带“校区”后缀也回填规范原值，检索/政策判定按去后缀等价比较）。
 5. **`unresolved` 防重复追问（AC-U01-06）**：若本轮对某 `pending` 条件回复了“不知道/不清楚/没法提供/没有”等显式无法提供表达（确定性词表匹配），把该键从 `pending` 移入 `unresolved`，后续计算 `pending` 时过滤掉 `unresolved` 中的键，**永不重复追问同一键**（即使后续因此无法精确判定而输出 `refused` 或 `partial` 说明缺少该条件）。
 6. `clarifyRuleVersion = "clarify-rules-v1"` 常量写入助手行 `frame_effective["clarifyRuleVersion"]` 与 `trace["clarifyRuleVersion"]`（D-14），**不放进 A07 七键 `configSnapshot`**。
 
-**服务端澄清判定（不由模型决定，02 口径）**：候选证据经硬过滤后非空，且存在决定性条件 `k ∈ {audience, asOf/日期, matter}`（规则包 `{对象身份, 咨询时点, 政策类型/事项}`）满足：
+**服务端澄清判定（不由模型决定，02 口径）**：候选证据经硬过滤后非空，且存在决定性条件 `k ∈ {audience, campus, grade, asOf/日期, matter}`（规则包 `{对象身份, 校区, 入学年级, 咨询时点, 政策类型/事项}`）满足：
 - 当前生效帧中 `k` 未确认（值为 `None` 或 `audience` 来自未知态）且 `k` 不在 `unresolved`；且
-- 候选集合在 `k` 上存在**不同且会改变结论的取值分布**（例如候选的 `audiences` 不同子集导致门槛不同；对 `audience` 直接统计候选中 `audiences` 非空的不同身份代码集合，若集合大小 ≥2 或集合为某单一受限值与“其他身份无规则”分歧且政策门槛未知 → 判定需澄清 `k`）；
+- 候选集合在 `k` 上存在**不同且会改变结论的取值分布**（例如候选的 `audiences` 不同子集导致门槛不同；`campuses` 出现不同校区或 `grades` 出现不同入学年份且正文结论不同；同维度值域集合大小 ≥2 才构成分歧）；
 
-满足则走 `clarify`：`choices` 从候选实际存在的维度值反推映射为中文标签列表（`audience`：`undergraduate→本科生`、`graduate→研究生`、`staff→教职工`，排序固定 `undergraduate, graduate, staff`；`choices` 非空字符串数组，最多 6 项去重）。受控澄清文案由固定模板生成（如 `f"请问您咨询的对象是{'、'.join(choices)}中的哪一类？"`），发单个 `token` → `done(outcome='clarify', choices=...)`，`frame_effective` 写入已确认条件与新的 `pending` 列表。0 引用（DB 触发器允许且 04 要求后三类无引用）。
+满足则走 `clarify`：`choices` 从候选实际存在的维度值反推映射为中文标签列表（`audience`：`undergraduate→本科生`、`graduate→研究生`、`staff→教职工`，排序固定 `undergraduate, graduate, staff`；`campus` 用候选规范校区名；`grade` 用 `2024级`/`2025级` 等标签并按年份升序；`choices` 非空字符串数组，最多 6 项去重）。受控澄清文案由固定模板生成（如 `f"请问您咨询的对象是{'、'.join(choices)}中的哪一类？"`），发单个 `token` → `done(outcome='clarify', choices=...)`，`frame_effective` 写入已确认条件与新的 `pending` 列表。0 引用（DB 触发器允许且 04 要求后三类无引用）。
+
+**减少多余追问（Issue #78 第 5 项）**：维度优先级固定 `audience → campus → grade`，一次只问一个；当前帧已明确 `campus`/`grade` 的维度不再问。若候选仅在条件标签上不同、去掉标签后正文/结论一致（规范化空白和标点后相同；年级只去 `YYYY级`/`YYYY年入学` 条件标签，不去正文中的裸年份），不发起澄清。用户本轮明确表达区别/对比（如“南校区和北校区有什么区别”“不同年级的规定有什么不同”）时，只抑制对应 `campus`/`grade` 维度的反问并按检索证据并列回答；选址疑问（如“我在哪个校区借书”“哪个校区可以借书”）不视为比较，仍按歧义澄清；`audience` 不受 campus/grade 比较意图抑制。`choices` 从候选取值域反推并去重，最多 6 项（campus 超 6 按候选顺序取前 6；grade 升序）。用户对 `pending` 条件回答“不知道/不清楚”等时进入 `unresolved` 并清除 `pending`，后续不再重复问同一键，按可用证据生成 `answered`/`partial` 或说明缺少条件。
 
 ### 7.3 上下文组装与预算留痕（AC-U01-05、TC17）
 
