@@ -565,3 +565,60 @@ async def test_corrections_page_reply_timestamps_and_pagination(pg_env: PgContex
     ).json()
     assert page2["total"] == 2 and len(page2["items"]) == 1
     assert page2["items"][0]["id"] == str(ids.pending_corr_id)
+
+
+@pytest.mark.asyncio
+async def test_ac_u07_01_u07_02_invalid_length_and_pending_not_searchable_on_real_pg(
+    pg_env,
+) -> None:
+    """AC-U07-01 501 字等非法长度真库 422 零落库；AC-U07-02 待审纠错不被检索搜索命中。"""
+    token = pg_env.login("jia")
+    headers = {"Authorization": f"Bearer {token}"}
+    url = f"{API}/messages/{pg_env.ids.a_jia}/correction"
+
+    before = int(
+        await pg_env.admin_conn.fetchval(
+            "SELECT count(*) FROM public.corrections WHERE user_id=$1", pg_env.ids.jia_id
+        )
+    )
+    for bad in ("", "   \n", "字" * 501):
+        resp = pg_env.client.post(
+            url,
+            json={"kind": "correction", "content": bad},
+            headers={**headers, "Idempotency-Key": str(uuid4())},
+        )
+        assert resp.status_code == 422 and resp.json()["code"] == "VALIDATION_ERROR"
+    after_bad = int(
+        await pg_env.admin_conn.fetchval(
+            "SELECT count(*) FROM public.corrections WHERE user_id=$1", pg_env.ids.jia_id
+        )
+    )
+    assert after_bad == before
+
+    marker = f"待审专属暗号{uuid4().hex[:10]}"
+    created = pg_env.client.post(
+        url,
+        json={"kind": "supplement", "content": marker + " 补充依据说明"},
+        headers={**headers, "Idempotency-Key": str(uuid4())},
+    )
+    assert created.status_code == 201 and created.json()["status"] == "pending", created.text
+
+    in_chunks = int(
+        await pg_env.admin_conn.fetchval(
+            "SELECT count(*) FROM public.chunks WHERE content ILIKE $1", f"%{marker}%"
+        )
+    )
+    assert in_chunks == 0
+    orig_msg = await pg_env.admin_conn.fetchval(
+        "SELECT content FROM public.chat_messages WHERE id=$1", pg_env.ids.a_jia
+    )
+    assert orig_msg == "甲的原始回答正文"
+    status = await pg_env.admin_conn.fetchval(
+        "SELECT status FROM public.corrections WHERE id=$1", int(created.json()["id"])
+    )
+    assert status == "pending"
+
+    search = pg_env.client.get("/api/v1/kb/search", params={"q": marker}, headers=headers)
+    assert search.status_code == 200, search.text
+    body = search.json()
+    assert body.get("total", len(body.get("items", []))) == 0
