@@ -125,3 +125,49 @@ python scripts/pg_sandbox.py run --keep -- uv run --locked --python 3.13 pytest
 cd Backend/platform
 env -u UV_DEFAULT_INDEX uv run --locked --python 3.13 pytest ../../scripts/tests
 ```
+
+## 5. `corpus_preflight.py`：候选语料预检分桶清单生成器
+
+纯标准库离线脚本（系统 Python 3.12 直接可跑），读取 `dgut-official`、`batch2-DGLZR`（#123）与 `batch2-incc-11`（#126）三份 `catalog.csv`（统一 `utf-8-sig`，兼容 BOM），生成到 `docs/corpus/ingest-plan/`：
+
+- `priority-manifest.csv`：优先直传候选（默认 42 份，≥35 目标）；含 `repoFilePath`、实际校验后的 `sha256`、`deptName`/`deptMappedFrom`、`topicName`、`docKind`、`policyNo`、`issuedOn`、`sourceUrl`、`sourceUrlWarning`、确认列与 `publishGateBlocker`。
+- `form-manifest.csv`：明确空白表单模板（`docKind=form`），仅供下载与全文搜索，不计 ≥30 主指标。
+- `deferred-or-excluded.csv`：其余全部候选及 `bucket`/具体 `reason`（废止旧版、扫描件、隐私/人事名单、待 D5 格式转换、过旧、手机号备选、年度时效、2021 年前成文、扩容备选等）。
+- `summary.json` 与 `README.md`：由脚本一键重算统计与口径说明，CSV 均为 UTF-8 无 BOM、LF。
+
+```bash
+python scripts/corpus_preflight.py            # 默认仓库根目录 docs/corpus/ingest-plan
+python scripts/corpus_preflight.py --help     # 不依赖任何第三方包
+```
+
+脚本默认绝不伪造 `validTo`、绝不替人勾 `longTermValidConfirmed=true`；人工确认结果请另存 CSV 副本再交给批量 CLI。
+
+## 6. `batch_ingest_corpus.py`：批量上传/元数据补全/发布 CLI
+
+纯标准库 `urllib.request` 实现 JSON 与 multipart/form-data。不加 `--execute` 一律 **dry-run（零 HTTP 请求、零写请求）**；`--base-url` 指向生产 IP `106.55.155.93` 时默认拒绝（包括 dry-run），必须显式 `--allow-production` 才放行。
+
+路由前缀与真实后端一致（读 `main.py` 核实）：
+- 管理端文档路由挂载在 `{api_v1_prefix}/admin`：API-032 `POST /api/v1/admin/documents/upload`（202，multipart `files`/`deptId`/`topicId`/`docKind`、非空才发 `issuer`，UUID `Idempotency-Key`）；API-034 `GET /api/v1/admin/documents/{id}`（顶层 `status` 判断 `ready`，`step` 为版本 `stage`）；API-035 `PATCH .../{id}`（`If-Match` 修订号，`validTo`/`validFrom` 放 `policy` 嵌套内，仅在 ready 后调用）；API-037 `POST .../{id}/publish`（`If-Match` + `Idempotency-Key`，body 含必填 `versionNo`、`longTermValidConfirmed`、`scopeVerified`）。
+- 登录 `/api/v1/login` 与字典 `/api/v1/kb/departments`、`/api/v1/kb/topics`（API-025/026）挂在**用户端** `user-client`（本机默认 `:8001`）。管理端 `ctr-client`（`:8002`）不挂这两组路由：本机 `--base-url http://127.0.0.1:8002` 会自动把登录/字典请求发到同机 `:8001`；反向代理同源或跨机部署用 `--user-base-url`（或环境变量 `CAMPUSQA_USER_BASE_URL`）显式指定。
+
+常用命令（先在 CSV 副本填好 `longTermValidConfirmed=true` 或 `validTo`）：
+
+```bash
+python scripts/batch_ingest_corpus.py \
+  --manifest docs/corpus/ingest-plan/priority-manifest.csv \
+  --base-url http://127.0.0.1:8002
+
+python scripts/batch_ingest_corpus.py \
+  --manifest path/to/priority-manifest.confirmed.csv \
+  --base-url http://127.0.0.1:8002 \
+  --token "$CAMPUSQA_ADMIN_TOKEN" \
+  --scope-verified \
+  --concurrency 2 \
+  --timeout-seconds 600 \
+  --resume-file .qa/corpus-ingest-resume.json \
+  --execute
+```
+
+- 凭据：支持 `--token`/`CAMPUSQA_ADMIN_TOKEN` 或 `--username` 配 `--password`/`CAMPUSQA_ADMIN_PASSWORD`，绝不打印密码或 Authorization 头；HTTP 错误解析 `code`/`message`/`details` 并脱敏。
+- 默认跳过 `longTermValidConfirmed` 与 `validTo` 均未确认的非 form 行（`--only-ready` 为显式同义开关；`--include-unconfirmed` 才会尝试上传并交由服务端发布门禁校验）。`scopeVerified=true` 仅在人工传 `--scope-verified`（或在 CSV 显式填 `scopeVerified=true`）时发送。
+- `--resume-file` 记录 `documentId/versionNo/revision/stage/fileSha256`：已上传未 ready 的条目重跑只轮询不再上传；已 `published` 的同 SHA 条目直接跳过；resume 绑定 `baseUrl` 防跨环境串用。单行 409/422 记录字段级错误后继续后续行，最终有失败行时退出码为 1。

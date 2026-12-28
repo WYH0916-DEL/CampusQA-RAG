@@ -1,0 +1,145 @@
+{
+  "totalCandidates": 148,
+  "priorityCount": 42,
+  "formCount": 18,
+  "deferredOrExcludedCount": 88,
+  "buckets": {
+    "priority": 42,
+    "form": 18,
+    "excluded_abolished": 3,
+    "excluded_scan": 5,
+    "excluded_privacy": 11,
+    "needs_format_conversion": 16,
+    "excluded_outdated": 1,
+    "deferred_phone_review": 3,
+    "deferred_time_limited": 3,
+    "deferred_pre2021": 29,
+    "deferred_backup": 17
+  },
+  "bucketLabels": {
+    "priority": "优先直传候选清单",
+    "form": "空白表单模板（仅下载用，不进 RAG 主检索、不计 ≥30 主指标）",
+    "excluded_abolished": "硬排除：已废止旧版",
+    "excluded_scan": "硬排除：无文本层扫描件（不 OCR）",
+    "excluded_privacy": "硬排除：个人名单/人事任免等隐私或人事信息风险",
+    "needs_format_conversion": "待 D5 格式转换（非 pdf/docx/pptx，不能直接走 API-032）",
+    "excluded_outdated": "硬排除：过旧年度报告等非现行依据",
+    "deferred_phone_review": "待定备选：含公开手机号，需人工复核后决定是否作 guide 备选",
+    "deferred_time_limited": "待定延期：仅特定招生年度适用且未核 validTo",
+    "deferred_version_overlap": "待定延期：跨批同名/近名版本重叠，二选一保留较新版",
+    "deferred_duplicate": "待定延期：SHA256 完全重复",
+    "deferred_pre2021": "待定延期：2021 年前发布/成文且现行有效性待复核",
+    "deferred_source_url": "待定延期：来源页面 URL 非法或缺失",
+    "deferred_missing_date": "待定延期：缺少可核验 ISO 发布/成文日期",
+    "deferred_missing_file": "待定延期：仓库内文件缺失",
+    "deferred_backup": "扩容备选：符合准入但超出本轮优先清单规模（供人工核有效期后替补）"
+  },
+  "priorityPublishReadiness": {
+    "directMetadataReady": 0,
+    "needValidityOrLongTermConfirm": 42,
+    "suggestedLongTermCandidateCount": 39,
+    "scopeVerifiedNote": "所有条目发布均需人工传 --scope-verified（或在确认后由人工显式确认 scopeVerified）才通过范围门禁"
+  },
+  "abolishedRules": [
+    {
+      "ruleId": "ABOLISH-DGLZR-33",
+      "sourceBatch": "batch2-DGLZR",
+      "seq": "33",
+      "title": "东莞理工学院教职工周转住房管理办法",
+      "sha256": "fb070648e36cd61a25c15cf81c2e18e2e61cf12ac416ba6e9eef555ed6df4fc2",
+      "matched": true,
+      "reason": "已废止旧版：《东莞理工学院教职工周转住房管理办法》（莞工〔2015〕10号）被同批序号 29 《东莞理工学院公有住房管理办法》（莞工〔2022〕60号）第四十条明文同时废止，正式入库永不登记。",
+      "replacement": "batch2-DGLZR#29（莞工〔2022〕60号《东莞理工学院公有住房管理办法》）"
+    },
+    {
+      "ruleId": "ABOLISH-INCC-9",
+      "sourceBatch": "batch2-incc-11",
+      "seq": "9",
+      "title": "东莞理工学院本科学生辅修制管理办法",
+      "sha256": "e34154bf2cd5970e1328ca3e3a7bc216c16644ff9c26bf1ec7beb316147cbfad",
+      "matched": true,
+      "reason": "已废止旧版：2021 年学院转载归档《东莞理工学院本科学生辅修制管理办法》旧版已被 2024-07-02 发布的《普通全日制本科生辅修制管理办法》取代废止，正式入库不登记旧版。",
+      "replacement": "2024 版辅修办法（https://jgy.dgut.edu.cn/info/1451/41613.htm，现行 HTML/PDF 版待另行补采）"
+    },
+    {
+      "ruleId": "ABOLISH-BASELINE-13",
+      "sourceBatch": "dgut-official",
+      "seq": "13",
+      "title": "（莞工研〔2020〕12 号）东莞理工学院硕士学位授予工作细则（试行）",
+      "sha256": "34be9dfc333d90f3559c0a840a5fbae627b843ac8c1386b286a65369741ac698",
+      "matched": true,
+      "reason": "已废止旧版：《硕士学位授予工作细则（试行）》（莞工研〔2020〕12号）被 batch2-DGLZR 序号 2 《东莞理工学院硕士学位授予工作规范》（莞工研〔2024〕12号，自 2025-01-01 施行）第四十四条明文废止。",
+      "replacement": "batch2-DGLZR#2（莞工研〔2024〕12号《东莞理工学院硕士学位授予工作规范》）"
+    }
+  ],
+  "dateCorrections": [
+    {
+      "sourceBatch": "batch2-DGLZR",
+      "seq": "21",
+      "webPublishDate": "2021-07-12",
+      "resolvedIssuedOn": "2025-01-09",
+      "basis": "备注中 PDF 成文日期覆盖【日期存疑】网页旧日期"
+    },
+    {
+      "sourceBatch": "batch2-DGLZR",
+      "seq": "24",
+      "webPublishDate": "2019-11-25",
+      "resolvedIssuedOn": "2023-03-20",
+      "basis": "备注中 PDF 成文日期覆盖【日期存疑】网页旧日期"
+    },
+    {
+      "sourceBatch": "batch2-DGLZR",
+      "seq": "25",
+      "webPublishDate": "2019-09-16",
+      "resolvedIssuedOn": "2023-03-20",
+      "basis": "备注中 PDF 成文日期覆盖【日期存疑】网页旧日期"
+    },
+    {
+      "sourceBatch": "batch2-DGLZR",
+      "seq": "26",
+      "webPublishDate": "2019-09-12",
+      "resolvedIssuedOn": "2023-05-16",
+      "basis": "备注中 PDF 成文日期覆盖【日期存疑】网页旧日期"
+    },
+    {
+      "sourceBatch": "batch2-DGLZR",
+      "seq": "56",
+      "webPublishDate": "2019-03-20",
+      "resolvedIssuedOn": "2019-03-20",
+      "basis": "核查确认发布/成文日期为 2019-03-20（网页日期，PDF 无单独落款成文日期）"
+    }
+  ],
+  "overlaps": {
+    "possibleVersionOverlapGroupCount": 0,
+    "possibleVersionOverlapGroups": [],
+    "duplicateSha256ExtraExcluded": 0,
+    "versionOverlapExtraExcluded": 0,
+    "baseline13Note": "dgut-official #13 与 batch2-DGLZR #2 的新旧版重叠已由废止规则 ABOLISH-BASELINE-13 硬排除 #13，保留 #2；#2 的 possibleVersionOverlap=false 因为废止旧版不参与重叠分组。"
+  },
+  "sourceUrlWarningTotal": 1,
+  "sourceUrlWarningInPriority": 0,
+  "containsPublicPhoneTotal": 3,
+  "deptMappedCount": 44,
+  "bySourceBatch": {
+    "dgut-official": {
+      "priority": 8,
+      "form": 18,
+      "deferredOrExcluded": 51
+    },
+    "batch2-DGLZR": {
+      "priority": 29,
+      "form": 0,
+      "deferredOrExcluded": 28
+    },
+    "batch2-incc-11": {
+      "priority": 5,
+      "form": 0,
+      "deferredOrExcluded": 9
+    }
+  },
+  "d18": {
+    "target": 30,
+    "syntheticSubstituteAllowed": false,
+    "note": "优先清单是候选池规模证明，不等于已完成 API-037 登记入库；正式 D-18 达标须以管理端实际发布成功且经复核签字的份数为准。"
+  }
+}
