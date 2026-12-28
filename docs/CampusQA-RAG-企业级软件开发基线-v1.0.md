@@ -897,22 +897,22 @@
 |---|---|---|---|---|---|---|
 | API-019 | GET | `/profile` | 读取本人昵称、头像、咨询身份、通知偏好 | FR-U10 | P1 | **已实现** |
 | API-020 | PATCH | `/profile` | 修改昵称/咨询身份/通知开关；不能改账号或角色 | FR-U10 | P1 | **已实现** |
-| API-021 | POST | `/profile/avatar` | multipart 上传 JPG/PNG/WebP 头像，≤2 MB | FR-U10 | P1 | **TODO** |
+| API-021 | POST | `/profile/avatar` | multipart 上传 JPG/PNG/WebP 头像，≤2 MB | FR-U10 | P1 | **已实现** |
 | API-022 | GET | `/profile/corrections` | 分页查看本人纠错/补充及处理结果 | FR-U07 / FR-U10 | P1 | **已实现** |
-| API-023 | GET | `/notifications` | 站内纠错处理通知；支持未读筛选 | FR-U10 | P1 | **TODO** |
-| API-024 | PATCH | `/notifications/{id}` | 标记本人通知已读并保留首次已读时间 | FR-U10 | P1 | **TODO** |
+| API-023 | GET | `/notifications` | 站内纠错处理通知；支持未读筛选 | FR-U10 | P1 | **已实现** |
+| API-024 | PATCH | `/notifications/{id}` | 标记本人通知已读并保留首次已读时间 | FR-U10 | P1 | **已实现** |
 
 #### 知识库只读
 
 | 编号 | 方法 | 路径（相对 `/api/v1`） | 用途与关键约束 | 关联需求 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| API-025 | GET | `/kb/departments` | 部门选项（id、name、sortOrder） | FR-U11 | P1 | **TODO** |
-| API-026 | GET | `/kb/topics` | 主题选项；首页读取，不硬编码编号 | FR-U04 | P0 | **TODO** |
-| API-027 | GET | `/kb/documents` | 按部门/主题分页浏览当前可见文档（按发布指针 current_version） | FR-U11 | P1 | **TODO** |
-| API-028 | GET | `/kb/documents/{id}` | 文档摘要、policy、版本、可预览性与章节 | FR-U11 / FR-U13 | P1 | **TODO** |
-| API-029 | GET | `/kb/documents/{id}/preview` | 鉴权流式返回 application/pdf；支持单段 Range | FR-U13 | P1 | **TODO** |
+| API-025 | GET | `/kb/departments` | 部门选项（id、name、sortOrder） | FR-U11 | P1 | **已实现** |
+| API-026 | GET | `/kb/topics` | 主题选项；首页读取，不硬编码编号 | FR-U04 | P0 | **已实现** |
+| API-027 | GET | `/kb/documents` | 按部门/主题分页浏览当前可见文档（按发布指针 current_version） | FR-U11 | P1 | **已实现** |
+| API-028 | GET | `/kb/documents/{id}` | 文档摘要、policy、版本、可预览性与章节 | FR-U11 / FR-U13 | P1 | **已实现** |
+| API-029 | GET | `/kb/documents/{id}/preview` | 鉴权流式返回 application/pdf；支持单段 Range | FR-U13 | P1 | **已实现** |
 | API-030 | GET | `/kb/chunks/{id}` | 取可用原文；带 citationId 时校验归属并降级快照 | FR-U03 | P0 | **已实现** |
-| API-031 | GET | `/kb/search` | 全文检索；q≥2 字，可叠加部门/主题，返回高亮片段 | FR-U12 | P1 | **TODO** |
+| API-031 | GET | `/kb/search` | 全文检索；q≥2 字，可叠加部门/主题，返回高亮片段 | FR-U12 | P1 | **已实现** |
 
 ### 8.2 管理端接口
 
@@ -960,9 +960,9 @@
 | API-051 | POST | `/admin/qa-records/{messageId}/mark` | 提交低质量标记（原因白名单+备注） | FR-A05 | P1 | **已实现** |
 | API-052 | GET | `/admin/qa-records/{messageId}/trace` | 只读检索过程：阶段耗时、双路名次、RRF、重排、引用 | FR-A12 | P1 | **已实现** |
 | API-053 | GET | `/admin/quality-marks` | 按状态/原因分页处理低质量标记 | FR-A05 | P1 | **已实现** |
-| API-054 | PATCH | `/admin/quality-marks/{id}` | 解决或重开质量标记，备注需写明依据 | FR-A05 | P1 | **TODO** |
-| API-055 | GET | `/admin/corrections` | 分页查看用户纠错/补充记录 | FR-A05 / FR-U07 | P1 | **TODO** |
-| API-056 | PATCH | `/admin/corrections/{id}` | 接受或驳回纠错并填写回复、触发本人通知 | FR-A05 / FR-U07 | P1 | **TODO** |
+| API-054 | PATCH | `/admin/quality-marks/{id}` | 解决或重开质量标记，备注需写明依据 | FR-A05 | P1 | **已实现** |
+| API-055 | GET | `/admin/corrections` | 分页查看用户纠错/补充记录 | FR-A05 / FR-U07 | P1 | **已实现** |
+| API-056 | PATCH | `/admin/corrections/{id}` | 接受或驳回纠错并填写回复、触发本人通知 | FR-A05 / FR-U07 | P1 | **已实现** |
 | API-057 | GET | `/admin/audit-logs` | 按操作者/动作/时间分页查看脱敏审计日志 | FR-A04（审计扩展） | P1 | **已实现** |
 | API-058 | GET | `/admin/gaps` | 按状态/主题/时间分页查看脱敏知识缺口，频次降序 | FR-A11 | P1 | **已实现** |
 | API-059 | POST | `/admin/gaps` | 从消息建立或合并知识缺口 | FR-A11 | P1 | **已实现** |
