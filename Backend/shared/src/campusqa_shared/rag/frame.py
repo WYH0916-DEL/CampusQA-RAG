@@ -38,7 +38,7 @@ _MATTER_RE = re.compile(
 _GRADE_RE = re.compile(r"(20\d{2})\s*(?:级|年入学)")
 _CAMPUS_RE = re.compile(r"([\u4e00-\u9fff]+)校区")
 _CAMPUS_PREFIX = re.compile(
-    r"请问|想问|问一下|一下|现在|目前|我们|我|本科生|研究生|教职工|同学|所在|位于|搬到|转到|来自|住在|在|去|到|是|这边"
+    r"请问|想问|问一下|一下|我选|我们选|选择|选|现在|目前|我们|我|本科生|研究生|教职工|同学|所在|位于|搬到|转到|来自|住在|在|去|到|是|这边"
 )
 _CAMPUS_LIST = re.compile(
     r"[\u4e00-\u9fff]\s*[、/／]\s*[\u4e00-\u9fff]+校区|[东西南北]\s*[，,]\s*[东西南北]校区"
@@ -59,11 +59,71 @@ _GENERIC_CAMPUS = {
     "那个",
 }
 _UNRESOLVED_RE = re.compile(r"不知道|不清楚|没法提供|无法提供|提供不了|不确定")
-_COMPARE_INTENT_RE = re.compile(
-    r"(?:区别|对比|比较|差别|差异|分别|哪个|哪些|哪几个|哪一个|各|不同|两|多).{0,6}(?:校区|年级)"
-    r"|(?:校区|年级).{0,6}(?:区别|对比|比较|差别|差异|分别|不同)"
+_CAMPUS_COMPARE_RE = re.compile(
+    r"(?:区别|对比|比较|差别|差异|分别|不同).{0,8}校区"
+    r"|校区.{0,8}(?:区别|对比|比较|差别|差异|分别|不同)"
     r"|(?:东西|南北|南东|北东|南西|北西)校区"
 )
+_GRADE_COMPARE_RE = re.compile(
+    r"(?:区别|对比|比较|差别|差异|分别|不同).{0,8}年级"
+    r"|年级.{0,8}(?:区别|对比|比较|差别|差异|分别|不同)"
+    r"|(?:20\d{2}|[0-9]{2})级.{0,6}(?:和|与|及|、|/|／|,|，).{0,6}(?:20\d{2}|[0-9]{2})级"
+)
+_CHOICE_PREFIXES = (
+    "那就选",
+    "就选",
+    "我选择",
+    "我们选",
+    "我选",
+    "选择",
+    "确定",
+    "请问",
+    "麻烦",
+    "那就",
+    "这个",
+    "那个",
+    "我要",
+    "我想",
+    "查询",
+    "我们",
+    "选",
+    "那",
+    "就",
+    "要",
+    "是",
+    "在",
+    "去",
+    "到",
+    "用",
+    "按",
+    "报",
+    "查",
+    "的",
+    "我",
+    "嗯",
+    "好",
+)
+_CHOICE_SUFFIXES = (
+    "就可以了",
+    "就可以",
+    "就行了",
+    "就行",
+    "谢谢",
+    "吧",
+    "呢",
+    "啊",
+    "呀",
+    "了",
+    "的",
+    "嘛",
+    "哦",
+    "哈",
+)
+_AUDIENCE_ALIASES: dict[str, tuple[str, ...]] = {
+    "本科生": ("本科生", "本科"),
+    "研究生": ("研究生", "硕士", "博士", "硕士生", "博士生"),
+    "教职工": ("教职工", "教师", "老师"),
+}
 
 _KEY_ATTR_MAP = {
     "audience": "audience",
@@ -81,6 +141,84 @@ def classify_topic_name(text: str) -> str:
         if any(kw in text for kw in keywords):
             return topic_name
     return DEFAULT_TOPIC_NAME
+
+
+def _compact_choice(text: str) -> str:
+    return re.sub(r"[\s，。；;,.!?！？、（）()：:]+", "", text).lower()
+
+
+def _strip_choice_affixes(text: str) -> str:
+    stripped = text
+    changed = True
+    while changed and stripped:
+        changed = False
+        for prefix in _CHOICE_PREFIXES:
+            if stripped.startswith(prefix):
+                stripped = stripped[len(prefix) :]
+                changed = True
+                break
+        for suffix in _CHOICE_SUFFIXES:
+            if stripped.endswith(suffix):
+                stripped = stripped[: -len(suffix)]
+                changed = True
+                break
+    return stripped
+
+
+def _choice_aliases(key: str, choice: str) -> set[str]:
+    text = str(choice).strip()
+    aliases = {text}
+    if key == "campus":
+        base = re.sub(r"校区$", "", text)
+        if base:
+            aliases.update({base, base + "校区"})
+    elif key == "grade":
+        year_match = re.search(r"20\d{2}", text)
+        if year_match:
+            year = int(year_match.group(0))
+            short = str(year)[2:]
+            aliases.update(
+                {
+                    str(year),
+                    f"{year}级",
+                    f"{year}年",
+                    f"{year}年入学",
+                    f"{short}级",
+                }
+            )
+    elif key == "audience":
+        for words in _AUDIENCE_ALIASES.values():
+            if text in words:
+                aliases.update(words)
+                break
+    return {alias.lower() for alias in aliases if alias}
+
+
+def _match_pending_choice(
+    base: SemanticFrame, key: str, content: str
+) -> Any | None:
+    choices = base.pending_choices.get(key)
+    if key not in base.pending or key in base.unresolved or not choices:
+        return None
+    normalized = _strip_choice_affixes(_compact_choice(content))
+    if not normalized:
+        return None
+    for choice in choices:
+        if normalized not in _choice_aliases(key, choice):
+            continue
+        if key == "audience":
+            for label, words in _AUDIENCE_ALIASES.items():
+                if normalized in {word.lower() for word in words}:
+                    return next(
+                        (code for code, mapped in AUDIENCE_LABELS.items() if mapped == label),
+                        None,
+                    )
+            return None
+        if key == "grade":
+            year_match = re.search(r"20\d{2}", str(choice))
+            return int(year_match.group(0)) if year_match else None
+        return str(choice)
+    return None
 
 
 def _extract_campus(text: str) -> str | None:
@@ -167,6 +305,13 @@ class FrameResolver:
             else SemanticFrame()
         )
         slots = extract_slots(content)
+        if not _UNRESOLVED_RE.search(content):
+            # 澄清选项可能是数据库原始规范值（如“松山湖”不以“校区”结尾）；
+            # 优先按上一轮候选 choices 的规范值/等价口语形式确定性回填，而不是只靠正则。
+            for pending_key in ("audience", "grade", "campus"):
+                matched = _match_pending_choice(base, pending_key, content)
+                if matched is not None:
+                    slots[pending_key] = matched
         new_matter = slots["matter"]
 
         # 即使新问题没有可提取的事项名，明确换主题也要重置旧条件。
@@ -211,6 +356,11 @@ class FrameResolver:
                 if confirmed_val is None and key not in base.unresolved:
                     still_pending.append(key)
             base.pending = still_pending
+        base.pending_choices = {
+            key: list(choices)
+            for key, choices in base.pending_choices.items()
+            if key in base.pending and key not in base.unresolved
+        }
 
         normalized = " ".join(content.split()).strip()
         rewritten = (
@@ -231,9 +381,8 @@ def decide_clarification(
 
     if not candidates:
         return None
-    if query and _COMPARE_INTENT_RE.search(query):
-        # 用户主动比较多个校区/年级时按证据并列呈现，不再反问其指定哪一个。
-        return None
+    campus_compare = bool(query and _CAMPUS_COMPARE_RE.search(query))
+    grade_compare = bool(query and _GRADE_COMPARE_RE.search(query))
     if frame.audience is None and "audience" not in frame.unresolved:
         present = {a for c in candidates for a in c.audiences if a in AUDIENCE_LABELS}
         ordered = [a for a in AUDIENCE_ORDER if a in present]
@@ -245,8 +394,9 @@ def decide_clarification(
                 + "中的哪一类？"
             )
             return ("audience", choices, text)
-    if frame.campus is None and "campus" not in frame.unresolved:
-        campus_values = _condition_values(candidates, "campus")
+    if frame.campus is None and "campus" not in frame.unresolved and not campus_compare:
+        # 文档约定 choices 最多 6 项去重；按候选顺序截断。
+        campus_values = _condition_values(candidates, "campus")[:6]
         if len(campus_values) >= 2 and not _same_conclusion(
             candidates, "campus", campus_values
         ):
@@ -256,7 +406,7 @@ def decide_clarification(
                 + "中的哪个校区？"
             )
             return ("campus", campus_values, text)
-    if frame.grade is None and "grade" not in frame.unresolved:
+    if frame.grade is None and "grade" not in frame.unresolved and not grade_compare:
         grade_values = sorted(_condition_values(candidates, "grade"))
         if len(grade_values) >= 2 and not _same_conclusion(
             candidates, "grade", [str(value) for value in grade_values]
@@ -315,7 +465,6 @@ def _same_conclusion(
             for value in values:
                 text = text.replace(f"{value}级", "")
                 text = text.replace(f"{value}年入学", "")
-                text = text.replace(str(value), "")
             text = text.replace("年级", "")
         normalized.append(re.sub(r"[\s，。；;,.!?！？、（）()：:]+", "", text))
     return len(set(normalized)) == 1

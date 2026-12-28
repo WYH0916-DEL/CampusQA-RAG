@@ -25,6 +25,11 @@ _UNSUPPORTED_PATTERNS = (
 )
 
 
+def _campus_key(value: Any) -> str:
+    # 数据库规范校区值可能不带“校区”后缀（如“松山湖”），检索/判定按去后缀等价比较。
+    return str(value).strip().removesuffix("校区")
+
+
 def classify_scope_question(question: str) -> str | None:
     """返回非 None 表示政策前置短路结论（当前仅 unsupported）。"""
 
@@ -50,8 +55,9 @@ class BasicPolicyJudge(PolicyJudgePort):
         if frame.grade is not None and grades and frame.grade not in grades:
             return PolicyVerdict(False, "grade_mismatch")
         campuses = meta.get("campuses") or ()
-        if frame.campus and campuses and frame.campus not in campuses:
-            return PolicyVerdict(False, "campus_mismatch")
+        if frame.campus and campuses:
+            if _campus_key(frame.campus) not in {_campus_key(value) for value in campuses}:
+                return PolicyVerdict(False, "campus_mismatch")
         valid_from = meta.get("valid_from")
         valid_to = meta.get("valid_to")
         if valid_from is not None and on_date < valid_from:

@@ -35,6 +35,7 @@ class SemanticFrame:
     confirmed: dict[str, str] = field(default_factory=dict)
     pending: list[str] = field(default_factory=list)
     unresolved: list[str] = field(default_factory=list)
+    pending_choices: dict[str, list[str]] = field(default_factory=dict)
     topic_explicit: bool = False
 
     def to_dict(self, *, with_rule_version: bool = False) -> dict[str, Any]:
@@ -50,6 +51,11 @@ class SemanticFrame:
             "unresolved": list(self.unresolved),
             "topicExplicit": self.topic_explicit,
         }
+        if self.pending_choices:
+            data["pendingChoices"] = {
+                key: [str(choice) for choice in choices]
+                for key, choices in self.pending_choices.items()
+            }
         if with_rule_version:
             data["clarifyRuleVersion"] = CLARIFY_RULE_VERSION
         return data
@@ -67,6 +73,7 @@ class SemanticFrame:
         confirmed_raw = raw.get("confirmed")
         pending_raw = raw.get("pending")
         unresolved_raw = raw.get("unresolved")
+        pending_choices_raw = raw.get("pendingChoices")
         return cls(
             topic_id=int(topic_raw) if topic_raw is not None else None,
             matter=str(raw["matter"]) if raw.get("matter") is not None else None,
@@ -82,6 +89,15 @@ class SemanticFrame:
             pending=[str(x) for x in pending_raw] if isinstance(pending_raw, list) else [],
             unresolved=(
                 [str(x) for x in unresolved_raw] if isinstance(unresolved_raw, list) else []
+            ),
+            pending_choices=(
+                {
+                    str(key): [str(choice) for choice in choices]
+                    for key, choices in pending_choices_raw.items()
+                    if isinstance(choices, list)
+                }
+                if isinstance(pending_choices_raw, Mapping)
+                else {}
             ),
             topic_explicit=bool(raw.get("topicExplicit", False)),
         )

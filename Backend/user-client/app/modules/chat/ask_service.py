@@ -849,6 +849,7 @@ class ChatAskService:
             key, choices, text = clarify_info
             if key not in effective_frame.pending:
                 effective_frame.pending.append(key)
+            effective_frame.pending_choices[key] = list(choices)
             state.candidate_snapshots = build_candidate_snapshots(
                 route_snapshot,
                 fused_raw=fused_raw,

@@ -799,6 +799,111 @@ def test_decide_clarification_campus_and_grade_only_when_conclusion_differs() ->
     assert second is not None and second[0] == "grade"
 
 
+def test_pending_choices_roundtrip_for_unsuffixed_campus_grade_and_conversational_forms() -> None:
+    r = FrameResolver()
+    campus_base = SemanticFrame(
+        matter="借书",
+        topic_id=2,
+        pending=["campus"],
+        pending_choices={"campus": ["松山湖", "莞城"]},
+    )
+    for reply, expected in [
+        ("松山湖", "松山湖"),
+        ("松山湖校区", "松山湖"),
+        ("我选松山湖", "松山湖"),
+        ("选莞城", "莞城"),
+        ("莞城校区", "莞城"),
+    ]:
+        frame, _ = r.resolve_turn(
+            content=reply,
+            explicit_topic_id=None,
+            effective_topic_id=2,
+            explicit_as_of=None,
+            user_identity=None,
+            base_frame=campus_base,
+        )
+        assert frame.campus == expected and frame.confirmed["campus"] == expected
+        assert frame.pending == [] and frame.pending_choices == {}
+
+    prefixed = SemanticFrame(
+        matter="借书",
+        topic_id=2,
+        pending=["campus"],
+        pending_choices={"campus": ["南校区", "北校区"]},
+    )
+    chosen, _ = r.resolve_turn(
+        content="我选南校区",
+        explicit_topic_id=None,
+        effective_topic_id=2,
+        explicit_as_of=None,
+        user_identity=None,
+        base_frame=prefixed,
+    )
+    assert chosen.campus == "南校区" and chosen.pending == []
+
+    grade_base = SemanticFrame(
+        matter="借书",
+        topic_id=2,
+        pending=["grade"],
+        pending_choices={"grade": ["2024级", "2025级"]},
+    )
+    for reply in ["2025", "25级", "2025级", "我是25级", "选2025"]:
+        frame, _ = r.resolve_turn(
+            content=reply,
+            explicit_topic_id=None,
+            effective_topic_id=2,
+            explicit_as_of=None,
+            user_identity=None,
+            base_frame=grade_base,
+        )
+        assert frame.grade == 2025 and frame.confirmed["grade"] == "2025"
+        assert frame.pending == [] and frame.pending_choices == {}
+
+
+def test_compare_intent_limits_only_campus_or_grade_dimension() -> None:
+    south = _candidate(1, "南校区借书期限为30天。", campuses=("南校区",))
+    north = _candidate(2, "北校区借书期限为10天。", campuses=("北校区",))
+    # “哪个校区可以借书/我在哪个校区借书”是选址疑问，不是主动比较，仍需澄清。
+    for query in ["我在哪个校区借书？", "哪个校区可以借书"]:
+        info = decide_clarification(SemanticFrame(), [south, north], query=query)
+        assert info is not None and info[0] == "campus"
+    assert (
+        decide_clarification(
+            SemanticFrame(), [south, north], query="南校区和北校区有什么区别？"
+        )
+        is None
+    )
+    # 比较查询里同时存在 audience 分歧时，仍只抑制 campus/grade，不跳过 audience。
+    audiences = [
+        _candidate(1, "本科生门槛 3.0", audiences=("undergraduate",)),
+        _candidate(2, "研究生门槛 3.5", audiences=("graduate",)),
+    ]
+    info = decide_clarification(
+        SemanticFrame(), audiences, query="本科生和南校区学生有什么区别"
+    )
+    assert info is not None and info[0] == "audience"
+
+
+def test_same_conclusion_does_not_strip_bare_year_in_grade_rule() -> None:
+    c2024 = _candidate(1, "自2024年起奖学金标准为5000元。", grades=(2024,))
+    c2025 = _candidate(2, "自2025年起奖学金标准为5000元。", grades=(2025,))
+    info = decide_clarification(SemanticFrame(), [c2024, c2025])
+    assert info is not None and info[0] == "grade"
+
+
+def test_campus_choices_are_capped_at_six() -> None:
+    candidates = [
+        _candidate(
+            index,
+            f"校区{index}借书期限为{index + 10}天。",
+            campuses=(f"校区{index}",),
+        )
+        for index in range(1, 9)
+    ]
+    info = decide_clarification(SemanticFrame(), candidates)
+    assert info is not None and info[0] == "campus" and len(info[1]) == 6
+
+
 def test_build_context_window_limits_turns_and_tracks_dropped() -> None:
     rows = [
         {
@@ -2035,3 +2140,91 @@ async def test_service_compare_query_skips_clarification_and_answers_both(monkey
     assert "choices" not in events[-1][1]
     assert router.calls == 1
     assert [call.kwargs["chunk_id"] for call in mocks["ins_cit"].await_args_list] == [1, 2]
+
+
+async def test_service_unsuffixed_campus_choice_and_conversational_selection_roundtrip(
+    monkeypatch,
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    candidates = [
+        _candidate(1, "松山湖校区借书期限为30天。", campuses=("松山湖",), topic_id=2),
+        _candidate(2, "莞城校区借书期限为10天。", campuses=("莞城",), topic_id=2),
+    ]
+    fulltext = AsyncMock(return_value=candidates)
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=candidates)
+    )
+    monkeypatch.setattr("app.modules.chat.ask_service.fulltext_search", fulltext)
+    service = ChatAskService(
+        Settings(), model_provider=FakeModelProvider(FakeRouter([])), rerank_port=_ScopeRerank()
+    )
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="借书期限是多少")
+    )
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="unsuffixed-1")]
+    )
+    assert events[-1][0] == "done" and events[-1][1]["outcome"] == "clarify"
+    assert events[-1][1]["choices"] == ["松山湖", "莞城"]
+    clarify_frame = mocks["done"].await_args.kwargs["frame_effective"]
+    assert clarify_frame["pending"] == ["campus"]
+    assert clarify_frame["pendingChoices"]["campus"] == ["松山湖", "莞城"]
+
+    mocks["base_frame"].return_value = {"id": 9, "frame_effective": clarify_frame}
+    router2 = FakeRouter(
+        [
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA,
+                delta="松山湖校区借书期限为30天。[1]",
+            ),
+            ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED),
+        ]
+    )
+    service2 = ChatAskService(
+        Settings(), model_provider=FakeModelProvider(router2), rerank_port=_ScopeRerank()
+    )
+    reg2 = await service2.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="松山湖")
+    )
+    events2, _ = _parse_sse(
+        [chunk async for chunk in service2.stream_turn(reg2, request_id="unsuffixed-2")]
+    )
+    assert events2[-1][0] == "done" and events2[-1][1]["outcome"] == "answered"
+    assert fulltext.await_args.kwargs["campus"] == "松山湖"
+    assert [call.kwargs["chunk_id"] for call in mocks["ins_cit"].await_args_list] == [1]
+    done_frame = mocks["done"].await_args.kwargs["frame_effective"]
+    assert done_frame["campus"] == "松山湖" and done_frame["pending"] == []
+    assert "campus" not in done_frame.get("pendingChoices", {})
+
+    # 带口语前缀“我选…”也应回填为候选规范值（而非脏值“选莞城”）。
+    mocks2 = _patch_service_db(monkeypatch)
+    router3 = FakeRouter(
+        [
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA,
+                delta="莞城校区借书期限为10天。[1]",
+            ),
+            ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED),
+        ]
+    )
+    service3 = ChatAskService(
+        Settings(), model_provider=FakeModelProvider(router3), rerank_port=_ScopeRerank()
+    )
+    mocks2["base_frame"].return_value = {
+        "id": 10,
+        "frame_effective": SemanticFrame(
+            matter="借书",
+            topic_id=2,
+            pending=["campus"],
+            pending_choices={"campus": ["松山湖", "莞城"]},
+        ).to_dict(),
+    }
+    reg3 = await service3.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="我选莞城")
+    )
+    events3, _ = _parse_sse(
+        [chunk async for chunk in service3.stream_turn(reg3, request_id="unsuffixed-3")]
+    )
+    assert events3[-1][0] == "done" and events3[-1][1]["outcome"] == "answered"
+    assert fulltext.await_args.kwargs["campus"] == "莞城"
+    assert [call.kwargs["chunk_id"] for call in mocks2["ins_cit"].await_args_list] == [2]
