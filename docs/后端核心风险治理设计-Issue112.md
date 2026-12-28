@@ -67,7 +67,7 @@
   4. **复用既有落库/输出契约**：命中走 `chat_messages.faq_id` + `trace.path='faq_direct'`；对外 API-052 复用既有 `path='faq_direct'`、`faqId`、`reason='faq_direct_answer'`，**不新增平行 `faqMatch{}` 白名单字段、不扩已签署的 API-052 白名单**；排障所需命中明细（score/sourceVersion/skip reason 等）写内部 `trace` JSONB。
   5. **写入时机写死**：在 `FINALIZE_DONE_SQL` 的 `streaming→done` 同事务写入 `faq_id + trace`（推荐、改动最小）；如实现选择在 `INSERT_ASSISTANT_SQL` 预写，则必须先把 FAQ 阶段前移到建行前。二者二选一后在实现 PR 写死；`status='done'` 后绝不再改 `faq_id`/trace。
   6. **引用与护栏闭环**：命中后用 FAQ `chunk_ids` 读取有效块生成标准引用快照，写入 `message_citations` 链路并与 `path='faq_direct'` 的 trace 页一致；FAQ 答案先过数值语义核验（A）与敏感词/安全护栏，若被拦截 → 内部 trace 记录并**回退正常 RAG 生成**，不输出未过校验文本。
-  7. **热度 AC-A06-03**：复用单会话 `SESSION_BUSY` 互斥 + finalize 事务内查询同 `session_id` 是否已有 `status='done' AND faq_id=该值` 的消息再决定 `hit_count+1`；同会话同 FAQ 只加一次，无需新建去重表。
+  7. **热度 AC-A06-03（含权限与自计数前置条件）**：复用单会话 `SESSION_BUSY` 互斥 + finalize 事务内查询同 `session_id` 是否已有 `status='done' AND faq_id=该值` 的**其他消息**（必须显式 `id <> 当前助手消息id`，或先排除当前消息；否则首命中会把自己判作已计数）再决定 `hit_count+1`；同会话同 FAQ 只加一次，无需新建去重表。**权限前置**：`0014_faqs.py` 中 `campusqa_app` 对 `faqs` 的 UPDATE 是列级清单且**不含 `hit_count`**，直接更新热度会因缺列权限导致整个 finalize 事务回滚；C 切片必须新增一份**可回滚的最小列权限迁移**（仅 `GRANT UPDATE (hit_count) ON public.faqs TO campusqa_app`，不改历史迁移 0014、不授整表 UPDATE；downgrade 仅 `REVOKE UPDATE (hit_count)`），或经评审的等效受控计数入口；仅**条件更新成功**（`UPDATE ... WHERE id=$faq_id AND status='published' ... RETURNING hit_count`，返回行非空）才计入/累加；取消、失败、被回退的 finalize 不增加热度。
   8. 文档换版/停用使旧 FAQ 失效的既有规则继续生效，读取时二次校验当前版本，禁止缓存旧版本答案；接口/配置变更先同步 OpenAPI/CSV 备注/前端生成物（不改 84 接口总数与实现状态）。
 - 配置：`faqHitThreshold` 真正消费；若需灰度开关，使用 `RagConfig` 新增可选字段并默认向后兼容，任何新字段先文档/生成物同步与独立评审。
 
@@ -75,7 +75,7 @@
 
 - 真 PG：已发布 FAQ 精确命中 / 近似阈值（等于、低于）命中→SSE 直接返回审核答案、`path=faq_direct`、`faqId` 与 `message_citations` 一致；换版/停用/软删后旧 FAQ 立即 miss 并回退正常 RAG；未审核/draft/不存在当前版本不命中；内部 trace 记录 hit/miss/stale/skipped（embedding 不可用不 503）。
 - 多轮/澄清保护：`usedTurnSeqs` 非空或 clarify 续答时跳过 FAQ 直答；`clarifiesMessageId` 场景验证。
-- 热度：同会话命中一次 `hit_count+1`；重复/并发不重复加；新会话命中可加；取消/断流不虚增。
+- 热度（`campusqa_app` 隔离库）：验证最小列权限迁移对 `hit_count` 的列级 UPDATE 可用、其他系统列/整表 UPDATE 仍被拒（不授整表）；首次命中 +1、同会话再次命中仍为 1、新会话命中为 2；查询排除当前助手消息（首命中不自判已计数）；取消、断流、异常/回滚不增加；核对 `faq_id` 与 `trace.path='faq_direct'`；迁移 upgrade/downgrade 的列级权限回滚测试。
 - 安全交叉：FAQ 答案含错误数值被 A 拦截后回退正常 RAG；含用户 PII 的内容受 D 守卫；不输出未过校验文本。
 - 与 Issue #115 的 AC-A06-01/02/03 验收归同一实现切片；先失败测试后实现，隔离 PG16 0 skipped。
 
