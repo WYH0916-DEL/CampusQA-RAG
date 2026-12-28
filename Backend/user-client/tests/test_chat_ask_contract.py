@@ -460,9 +460,27 @@ def test_frame_resolver_inherit_switch_and_unresolved() -> None:
     assert classify_topic_name("图书馆借书") == "图书" and classify_topic_name("今天天气") == "其他"
 
 
+_CAMPUS_FOLLOWUPS = [
+    ("请问一下北校区食堂几点开门？", "北校区"),
+    ("我想问一下南校区借书", "南校区"),
+    ("南、北校区有什么区别？", None),
+    ("南，北校区有什么区别？", None),
+    ("南/北校区有什么区别？", None),
+    ("南北校区有什么区别？", None),
+]
+
+
 @pytest.mark.parametrize(
     ("question", "campus"),
     [
+        *_CAMPUS_FOLLOWUPS,
+        ("问一下南校区", "南校区"),
+        ("在东莞理工学院松山湖校区", "松山湖校区"),
+        ("松山湖、莞城校区", None),
+        ("南, 北校区", None),
+        ("东西校区", None),
+        ("东北校区", "东北校区"),
+        ("我是本科生，北校区呢？", "北校区"),
         ("我在南校区", "南校区"),
         ("请问北校区食堂几点开门？", "北校区"),
         ("我是2025级本科生，在大学城校区借书", "大学城校区"),
@@ -481,6 +499,21 @@ def test_frame_resolver_inherit_switch_and_unresolved() -> None:
 def test_campus_slot_is_a_name(question, campus) -> None:
     raw = parse_raw_frame(content=question, topic_id=None, explicit_topic_id=None, as_of=None)
     assert raw.campus == raw.confirmed.get("campus") == campus
+
+
+@pytest.mark.parametrize(("question", "campus"), _CAMPUS_FOLLOWUPS)
+def test_campus_followup_replaces_previous_filter(question, campus) -> None:
+    previous = SemanticFrame(campus="南校区", confirmed={"campus": "南校区"})
+    frame, _ = FrameResolver().resolve_turn(
+        content=question,
+        explicit_topic_id=None,
+        effective_topic_id=None,
+        explicit_as_of=None,
+        user_identity=None,
+        base_frame=previous,
+    )
+    assert frame.campus == frame.confirmed.get("campus") == campus
+    assert previous.confirmed["campus"] == "南校区"
 
 
 @pytest.mark.parametrize("explicit", [True, False])
@@ -1038,6 +1071,26 @@ async def test_topic_boundary_in_both_retrieval_routes(
         assert filters["grade"] == (2023 if same_topic else None)
         assert (filters["effective_date"] == date(2024, 3, 1)) is same_topic
         assert filters["explicit_topic_id"] == (int(topic_id) if topic_id else None)
+
+
+@pytest.mark.parametrize(("question", "campus"), _CAMPUS_FOLLOWUPS)
+async def test_campus_followup_in_both_retrieval_routes(monkeypatch, question, campus) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    mocks["base_frame"].return_value = {
+        "id": 9,
+        "frame_effective": SemanticFrame(campus="南校区", confirmed={"campus": "南校区"}).to_dict(),
+    }
+    vector, fulltext = AsyncMock(return_value=[]), AsyncMock(return_value=[])
+    monkeypatch.setattr(ask_mod, "vector_search", vector)
+    monkeypatch.setattr(ask_mod, "fulltext_search", fulltext)
+    service = ChatAskService(Settings(), model_provider=FakeModelProvider(FakeRouter([])))
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content=question)
+    )
+    events, _ = _parse_sse([part async for part in service.stream_turn(reg, request_id="campus")])
+    assert events[-1][0] == "done"
+    for route in (vector, fulltext):
+        assert route.await_args.kwargs["campus"] == campus
 
 
 async def test_service_stream_d12_failure_emits_error_after_db(monkeypatch) -> None:

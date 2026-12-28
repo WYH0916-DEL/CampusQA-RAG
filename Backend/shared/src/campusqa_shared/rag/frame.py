@@ -38,8 +38,12 @@ _MATTER_RE = re.compile(
 _GRADE_RE = re.compile(r"(20\d{2})\s*(?:级|年入学)")
 _CAMPUS_RE = re.compile(r"([\u4e00-\u9fff]+)校区")
 _CAMPUS_PREFIX = re.compile(
-    r"请问|想问|现在|目前|我们|我|本科生|研究生|教职工|同学|所在|位于|搬到|转到|来自|住在|在|去|到|是|这边"
+    r"请问|想问|问一下|一下|现在|目前|我们|我|本科生|研究生|教职工|同学|所在|位于|搬到|转到|来自|住在|在|去|到|是|这边"
 )
+_CAMPUS_LIST = re.compile(
+    r"[\u4e00-\u9fff]\s*[、/／]\s*[\u4e00-\u9fff]+校区|[东西南北]\s*[，,]\s*[东西南北]校区"
+)
+_PAIRED_DIRECTIONS = {"南北", "北南", "东西", "西东", "南东", "北东", "南西", "北西"}
 _GENERIC_CAMPUS = {
     "哪个",
     "哪",
@@ -76,18 +80,21 @@ def classify_topic_name(text: str) -> str:
 
 def _extract_campus(text: str) -> str | None:
     # 单值检索条件不能代表多校区比较。只剥离名称前的口语引导词，保留多字校名。
-    if text.count("校区") != 1:
+    if text.count("校区") != 1 or _CAMPUS_LIST.search(text):
         return None
     match = _CAMPUS_RE.search(text)
     if not match:
         return None
     name = _CAMPUS_PREFIX.split(match.group(1))[-1]
+    # 检索按校区短名精确匹配，去掉前置院校全称后再检查长度。
+    name = re.sub(r"^.+?(?:大学|学院)(?=.)", "", name)
     if name in {"那东", "那南", "那西", "那北"}:
         name = name[1:]
     if (
         not name
         or len(name) > 6
         or name in _GENERIC_CAMPUS
+        or name in _PAIRED_DIRECTIONS
         or re.search(r".[和与或及]|[两多]个$", name)
     ):
         return None
