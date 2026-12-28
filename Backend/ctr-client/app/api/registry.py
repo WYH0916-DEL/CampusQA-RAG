@@ -231,10 +231,17 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P0',
   'stage': 'G3',
   'owner': '梁展榕',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': '已随 PR #12 合入主干（23f5946）GET '
            '/admin/qa-records：from/to/userId/topicId/keyword/satisfaction/outcome/status/page/pageSize '
-           '交集、北京日界、软删标识与 qa_record.list 访问审计；真实库测试通过，仍 TODO 待复核签字'},
+           '交集、北京日界、软删标识与 qa_record.list 访问审计；真实库测试通过，仍 TODO 待复核签字。覆盖：时间/用户/主题/关键词/满意度/终态交集筛选、北京日界、软删标识、分页与 '
+           'qa_record.list 访问审计及鉴权负例；前端 AdminReviewView 已真实接线。解除 TODO 复核签署（基线 8.4，2026-12-28）：① '
+           '负责人梁展榕代码已合入主干（PR #12 merge 23f5946，PR #33 点踩自动归集缺口增量 merge 35130c6）；② 复核人王祎豪在最新主干基点 5989195 '
+           '用一次性隔离 PG16 沙箱（PostgreSQL 16.14、迁移至当前单 head、运行角色 campusqa_app、CAMPUSQA_REQUIRE_DB_TESTS=1）实跑：管理端 '
+           'tests/test_qa_records_api.py 7 passed/0 skipped、用户端 tests/test_feedback_api.py + '
+           'test_run_idempotent_postgres.py 8 passed/0 skipped；③ 历史签署：王祎豪在 PR #12 head 1b2e8a95 曾 Review '
+           'Approve（后因主干推进被 GitHub 标 DISMISSED），PR #33 head 44f774e0 已 Review Approve。本次复核人王祎豪于 2026-12-28 '
+           '补签同意解除 TODO（负责人交付见上述合并 PR，本收口 PR 同步请负责人核对确认）。'},
  {'id': 'API-050',
   'group': '管理端·审计与治理',
   'method': 'GET',
@@ -244,10 +251,17 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P0',
   'stage': 'G3',
   'owner': '梁展榕',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': '已随 PR #12 合入主干（23f5946）GET '
            '/admin/qa-records/{messageId}：仅助手消息，返回完整问答、citations、qualityMarks、corrections 并写 qa_record.read '
-           '审计；真实库测试通过，仍 TODO 待复核签字'},
+           '审计；真实库测试通过，仍 TODO 待复核签字。覆盖：仅助手消息详情、引用快照/标记/纠错聚合返回、非本人或不存在 404 与 qa_record.read 读审计；前端 '
+           'AdminReviewView 已真实接线。解除 TODO 复核签署（基线 8.4，2026-12-28）：① 负责人梁展榕代码已合入主干（PR #12 merge 23f5946，PR '
+           '#33 点踩自动归集缺口增量 merge 35130c6）；② 复核人王祎豪在最新主干基点 5989195 用一次性隔离 PG16 沙箱（PostgreSQL 16.14、迁移至当前单 '
+           'head、运行角色 campusqa_app、CAMPUSQA_REQUIRE_DB_TESTS=1）实跑：管理端 tests/test_qa_records_api.py 7 '
+           'passed/0 skipped、用户端 tests/test_feedback_api.py + test_run_idempotent_postgres.py 8 passed/0 '
+           'skipped；③ 历史签署：王祎豪在 PR #12 head 1b2e8a95 曾 Review Approve（后因主干推进被 GitHub 标 DISMISSED），PR #33 '
+           'head 44f774e0 已 Review Approve。本次复核人王祎豪于 2026-12-28 补签同意解除 TODO（负责人交付见上述合并 PR，本收口 PR '
+           '同步请负责人核对确认）。'},
  {'id': 'API-051',
   'group': '管理端·审计与治理',
   'method': 'POST',

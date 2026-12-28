@@ -885,7 +885,7 @@
 |---|---|---|---|---|---|---|
 | API-012 | GET | `/questions/hot` | 近 7 天审核标准问 Top10，不返回用户原话 | FR-U05 | P0 | **已实现** |
 | API-013 | GET | `/questions/recommended` | 按主题/本人历史推荐；冷启动退回热榜或预置题库 | FR-U05 | P0 | **已实现** |
-| API-014 | POST | `/messages/{id}/feedback` | 赞、踩或撤票；仅本人已完成助手消息，同票幂等 | FR-U06 | P0 | **TODO** |
+| API-014 | POST | `/messages/{id}/feedback` | 赞、踩或撤票；仅本人已完成助手消息，同票幂等 | FR-U06 | P0 | **已实现** |
 | API-015 | POST | `/messages/{id}/correction` | 提交纠错或补充依据，进入管理员审核 | FR-U07 | P1 | **已实现** |
 | API-016 | GET | `/favorites` | 分页查看本人收藏，返回目标是否仍可用 | FR-U09 | P1 | **已实现** |
 | API-017 | POST | `/favorites` | 收藏问答或文档；已收藏返回原项 200 | FR-U09 | P1 | **已实现** |
@@ -955,8 +955,8 @@
 
 | 编号 | 方法 | 路径（相对 `/api/v1`） | 用途与关键约束 | 关联需求 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| API-049 | GET | `/admin/qa-records` | 按时间/用户/主题/关键词/满意度/终态分页审计问答 | FR-A04 | P0 | **TODO** |
-| API-050 | GET | `/admin/qa-records/{messageId}` | 查看单轮问答、引用和已有标记的只读详情 | FR-A04 | P0 | **TODO** |
+| API-049 | GET | `/admin/qa-records` | 按时间/用户/主题/关键词/满意度/终态分页审计问答 | FR-A04 | P0 | **已实现** |
+| API-050 | GET | `/admin/qa-records/{messageId}` | 查看单轮问答、引用和已有标记的只读详情 | FR-A04 | P0 | **已实现** |
 | API-051 | POST | `/admin/qa-records/{messageId}/mark` | 提交低质量标记（原因白名单+备注） | FR-A05 | P1 | **已实现** |
 | API-052 | GET | `/admin/qa-records/{messageId}/trace` | 只读检索过程：阶段耗时、双路名次、RRF、重排、引用 | FR-A12 | P1 | **已实现** |
 | API-053 | GET | `/admin/quality-marks` | 按状态/原因分页处理低质量标记 | FR-A05 | P1 | **已实现** |

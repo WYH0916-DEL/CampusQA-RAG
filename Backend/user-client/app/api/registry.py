@@ -283,13 +283,20 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'priority': 'P0',
   'stage': 'G3',
   'owner': '梁展榕',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': 'type取up/down/null；撤票删投票行；仅本人status=done助手消息可投，否则409 MESSAGE_NOT_READY；已随 PR #12 合入主干（合并提交 '
            '23f5946）API：POST /messages/{id}/feedback，up/down/null 同票幂等/改票单行/撤票删行，仅本人未删会话 done 助手，409 '
            'MESSAGE_NOT_READY，422 校验；真实库测试2项，仍 TODO 待复核签字；feat/g4c-auto-gap-events（基于 main '
            'fec5dc4，待复核合入）补强：真实投票从非down改为down且发生变化时，自动以脱敏提问摘要归并 knowledge_gaps 并写 '
            'gap_occurrences(reason=down) 与 gap.create/contribute '
-           '审计（detail.source=auto）；up/撤票/同票重放不新增，历史发生事实只追加；自动旁路异常不阻断点踩主事务；CSV仍TODO待复核签字'},
+           '审计（detail.source=auto）；up/撤票/同票重放不新增，历史发生事实只追加；自动旁路异常不阻断点踩主事务；CSV仍TODO待复核签字。覆盖：up/down/null '
+           '同票幂等、改票单行、撤票删行、非本人/非 done 409/404、If-Match/UUID 幂等与点踩自动归集 knowledge_gaps 旁路审计。解除 TODO 复核签署（基线 '
+           '8.4，2026-12-28）：① 负责人梁展榕代码已合入主干（PR #12 merge 23f5946，PR #33 点踩自动归集缺口增量 merge 35130c6）；② '
+           '复核人王祎豪在最新主干基点 5989195 用一次性隔离 PG16 沙箱（PostgreSQL 16.14、迁移至当前单 head、运行角色 '
+           'campusqa_app、CAMPUSQA_REQUIRE_DB_TESTS=1）实跑：管理端 tests/test_qa_records_api.py 7 passed/0 '
+           'skipped、用户端 tests/test_feedback_api.py + test_run_idempotent_postgres.py 8 passed/0 skipped；③ '
+           '历史签署：王祎豪在 PR #12 head 1b2e8a95 曾 Review Approve（后因主干推进被 GitHub 标 DISMISSED），PR #33 head 44f774e0 '
+           '已 Review Approve。本次复核人王祎豪于 2026-12-28 补签同意解除 TODO（负责人交付见上述合并 PR，本收口 PR 同步请负责人核对确认）。'},
  {'id': 'API-015',
   'group': '推荐、反馈与收藏',
   'method': 'POST',
