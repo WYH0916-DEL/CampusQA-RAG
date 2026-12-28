@@ -522,14 +522,14 @@ function rollbackDiffPayload(overrides: Record<string, unknown> = {}) {
       grades: { from: [2026], to: [2025] },
       campuses: { from: ['莞城校区'], to: ['松山湖校区'] },
     },
-    relatedFaqCount: null,
-    faqComparisonAvailable: false,
-    faqUnavailableReason: 'UPSTREAM_FAQS_NOT_AVAILABLE',
+    relatedFaqCount: 0,
+    faqComparisonAvailable: true,
+    faqUnavailableReason: null,
     ...overrides,
   }
 }
 
-test('真实版本列表区分解析状态，点击对比请求正确 from/to 并展示截断差异与 FAQ 占位', async () => {
+test('真实版本列表区分解析状态，点击对比请求正确 from/to 并展示截断差异与 FAQ 关联数', async () => {
   const diffCalls: string[] = []
   let diffFail = false
   const longContent = '超长新增正文'.repeat(160)
@@ -583,9 +583,9 @@ test('真实版本列表区分解析状态，点击对比请求正确 from/to �
           title: { from: '旧标题', to: '新标题' },
           audiences: { from: ['undergraduate'], to: ['undergraduate', 'staff'] },
         },
-        relatedFaqCount: null,
-        faqComparisonAvailable: false,
-        faqUnavailableReason: 'UPSTREAM_FAQS_NOT_AVAILABLE',
+        relatedFaqCount: 2,
+        faqComparisonAvailable: true,
+        faqUnavailableReason: null,
       })
     }
     if (url.pathname === '/api/v1/admin/documents/101' && method === 'GET') {
@@ -647,8 +647,7 @@ test('真实版本列表区分解析状态，点击对比请求正确 from/to �
     expect(policy.text()).toContain('适用对象')
     expect(policy.text()).toContain('本科生 → 本科生、教职工')
     const faq = wrapper.get('[data-testid="diff-faq"]').text()
-    expect(faq).toContain('FAQ关联数待上游表/接口，当前不可用')
-    expect(faq).not.toContain('0')
+    expect(faq).toContain('基准版本 v1 关联 FAQ：2 条')
 
     diffFail = true
     await wrapper.findAll('.version-compare-bar button').find((button) => button.text().includes('加载差异'))?.trigger('click')
@@ -773,9 +772,9 @@ test('真实版本回滚仅 ready 可用，携带 If-Match 与重试复用幂等
     expect(policy).toContain('适用校区')
     expect(policy).toContain('莞城校区 → 松山湖校区')
     expect(dialog().get('[data-testid="rollback-faq"]').text()).toBe(
-      'FAQ 关联数暂不可用（上游 FAQ 表/接口未接入）',
+      '基准版本 v2 关联 FAQ：0 条（切换后需复核）',
     )
-    expect(dialog().get('[data-testid="rollback-faq"]').text()).not.toContain('0')
+    expect(dialog().get('[data-testid="rollback-faq"]').text()).toContain('0 条')
 
     const reasonInput = () => dialog().get('textarea[aria-label="恢复原因"]')
     await reasonInput().setValue('历史版本更符合现行政策')
@@ -1021,7 +1020,7 @@ test('回滚弹窗差异加载中/失败如实提示不伪造 0，重载后可�
       '差异摘要暂不可用（UNAVAILABLE：差异服务暂不可用）',
     )
     expect(wrapper.find('[data-testid="rollback-diff-counts"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="rollback-faq"]').text()).toContain('FAQ 关联数暂不可用')
+    expect(wrapper.get('[data-testid="rollback-faq"]').text()).toContain('受影响 FAQ 统计暂不可用')
 
     const reloadDiffButton = diffBox().findAll('button').find((button) => button.text().includes('重新加载差异'))
     await reloadDiffButton?.trigger('click')
@@ -1041,7 +1040,7 @@ test('回滚弹窗差异加载中/失败如实提示不伪造 0，重载后可�
     await flushPromises()
     expect(wrapper.get('[data-testid="rollback-diff-counts"]').text()).toContain('新增块数：0')
     expect(wrapper.get('[data-testid="rollback-policy-diff"]').text()).toContain('适用范围/政策字段无差异')
-    expect(wrapper.get('[data-testid="rollback-faq"]').text()).toContain('受影响 FAQ 条数：3 条')
+    expect(wrapper.get('[data-testid="rollback-faq"]').text()).toContain('3 条')
     expect(diffAttempts).toBe(2)
   } finally {
     wrapper.unmount()

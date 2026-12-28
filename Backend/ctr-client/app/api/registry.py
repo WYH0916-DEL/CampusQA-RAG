@@ -821,12 +821,14 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'status': '已实现',
   'notes': 'V3.0 新增接口；PR #13 分支实现见 router.py 与 service.py（from/to 必填正整数漏传 '
            '422、response_model=VersionDiffOut；changed 按 chunkIndex 比较 '
-           'content/sectionTitle/pageStart/pageEnd/charStart/charEnd 并输出 changedFields 与前后定位 from/to；FAQ 未接入 '
-           'relatedFaqCount=null），测试见 tests/test_documents_api.py（含仅 pageEnd 与 charStart/charEnd 位置变化断言）及 '
-           'AdminDocsView.spec.ts；解除 TODO 签署（基线 8.4）：负责人 梁展榕（实现合入 PR #13，merge commit df5bb62，2026-12-24，分支 '
-           'head a76facd），复核人 曾谞炫（GitHub Review Approve 2026-12-24，commit a76facd，PR #13，该 PR 另获王祎豪 '
-           'Approve；台账经本收口 PR #35 核对），合并树隔离 PG16 真库回归参考：复核人梁展榕 2026-12-25 实测用户端基线 747 passed/0 skipped、#43 '
-           '后管理端全量 267 passed/0 skipped（均 0 skipped）'},
+           'content/sectionTitle/pageStart/pageEnd/charStart/charEnd 并输出 changedFields 与前后定位 from/to；FAQ 表已随 '
+           '0014_faqs/PR #81 合入，relatedFaqCount 统计基准版本 from 上 deleted_at IS NULL 的未归档关联 FAQ 数（含 '
+           '0），faqComparisonAvailable=true），测试见 tests/test_documents_api.py（含仅 pageEnd 与 charStart/charEnd '
+           '位置变化断言）及 AdminDocsView.spec.ts；解除 TODO 签署（基线 8.4）：负责人 梁展榕（实现合入 PR #13，merge commit '
+           'df5bb62，2026-12-24，分支 head a76facd），复核人 曾谞炫（GitHub Review Approve 2026-12-24，commit a76facd，PR '
+           '#13，该 PR 另获王祎豪 Approve；台账经本收口 PR #35 核对），合并树隔离 PG16 真库回归参考：复核人梁展榕 2026-12-25 实测用户端基线 747 '
+           'passed/0 skipped、#43 后管理端全量 267 passed/0 skipped（均 0 skipped）；2026-12-28 增量 '
+           'feat/version-diff-faq-count：API-079 接入真实 faqs 计数并同步前端差异/回滚确认弹窗与真库断言'},
  {'id': 'API-081',
   'group': '管理端·版本差异与对比实验（V3.0 新增）',
   'method': 'GET',
