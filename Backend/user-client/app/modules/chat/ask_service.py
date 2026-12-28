@@ -152,6 +152,7 @@ class RegisteredTurn:
     user_identity: str | None
     router: LlmRouter
     config_snapshot: RagConfigSnapshot
+    resolved_topic_id: int | None = None
 
 
 @dataclass(slots=True)
@@ -380,6 +381,7 @@ class ChatAskService:
             client_request_id=data.client_request_id,
             content=data.content,
             explicit_topic_id=pre["explicit_tid"],
+            resolved_topic_id=rows["resolved_tid"],
             as_of=data.as_of,
             clarifies_message_id=pre["clarifies_id"],
             user_identity=pre["user_identity"],
@@ -404,6 +406,7 @@ class ChatAskService:
         user_identity = await ask_repository.load_user_identity(conn, user_id=user_id)
 
         explicit_tid = int(data.topic_id) if data.topic_id is not None else None
+        resolved_tid = explicit_tid
         if explicit_tid is not None:
             topic_row = await ask_repository.get_enabled_topic(conn, topic_id=explicit_tid)
             if topic_row is None:
@@ -412,6 +415,9 @@ class ChatAskService:
         else:
             topic_name = classify_topic_name(data.content)
             tid = await ask_repository.get_topic_id_by_name(conn, name=topic_name)
+            # “其他”只用于消息归档，不能把“那金额呢”这样的追问视为切题。
+            if topic_name != DEFAULT_TOPIC_NAME:
+                resolved_tid = tid
             if tid is None:
                 tid = await ask_repository.get_topic_id_by_name(conn, name=DEFAULT_TOPIC_NAME)
 
@@ -500,7 +506,7 @@ class ChatAskService:
         )
         auto_title = make_auto_title(data.content) if max_seq == 0 else None
         await repository.touch_session_for_turn(conn, session_id=session_id, auto_title=auto_title)
-        return {"u_row": u_row, "a_row": a_row}
+        return {"u_row": u_row, "a_row": a_row, "resolved_tid": resolved_tid}
 
     def request_cancel_turn(self, assistant_id: int) -> bool:
         """进程内取消加速信号（供断流与未来 API-011 调用）。"""
@@ -653,13 +659,21 @@ class ChatAskService:
         effective_frame, rewritten_query = self._frame_resolver.resolve_turn(
             content=reg.content,
             explicit_topic_id=reg.explicit_topic_id,
-            effective_topic_id=reg.explicit_topic_id,
+            effective_topic_id=reg.resolved_topic_id,
             explicit_as_of=reg.as_of,
             user_identity=reg.user_identity,
             base_frame=base_frame,
         )
 
-        context_window = build_context_window(context_rows, context_turns=config.context_turns)
+        # 只保留当前主题的连续追问，避免下一轮又把切题前的回答带回提示词。
+        window_limit = config.context_turns
+        if effective_frame.topic_id is not None:
+            for index, row in enumerate(reversed(context_rows)):
+                previous_topic = _opt_int(row.get("effective_topic_id"))
+                if previous_topic is not None and previous_topic != effective_frame.topic_id:
+                    window_limit = min(window_limit, index)
+                    break
+        context_window = build_context_window(context_rows, context_turns=window_limit)
         state.trace_parts["context"] = {
             "usedTurnSeqs": context_window.used_turn_seqs,
             "droppedTurnSeqs": context_window.dropped_turn_seqs,
@@ -982,10 +996,7 @@ class ChatAskService:
                 )
                 if kind == "heartbeat":
                     yield encode_sse_comment(f"ping {int(time.time())}")
-                    now_mono = time.monotonic()
-                    if now_mono - state.last_touch_monotonic >= SSE_DB_HEARTBEAT_TOUCH_SECONDS:
-                        await self._touch_heartbeat(reg.assistant_id, state)
-                        state.last_touch_monotonic = now_mono
+                    await self._touch_heartbeat_if_due(reg.assistant_id, state)
                     continue
                 if kind == "cancel":
                     cancel_reason = "user_cancel"
@@ -993,6 +1004,9 @@ class ChatAskService:
                 if kind == "eof":
                     break
 
+                # 连续 delta 可能每次都在心跳间隔内到达，不能只依赖静默 heartbeat 分支续期；
+                # 按单调时钟节流到 SSE_DB_HEARTBEAT_TOUCH_SECONDS，事件再多也不逐 token 写库。
+                await self._touch_heartbeat_if_due(reg.assistant_id, state)
                 ev: LlmStreamEvent = payload
                 if ev.type is LlmStreamEventType.FINISHED:
                     state.finished_event = ev
@@ -1112,6 +1126,17 @@ class ChatAskService:
                 )
         except AppError as exc:
             logger.warning("chat ask heartbeat touch failed status=%s", exc.status_code)
+        except Exception:
+            # 续期写库失败不得中断正在输出的原回答；由后续节流周期重试/终态竞争处理。
+            logger.warning("chat ask heartbeat touch failed", exc_info=False)
+
+    async def _touch_heartbeat_if_due(self, assistant_id: int, state: _StreamState) -> None:
+        now_mono = time.monotonic()
+        if now_mono - state.last_touch_monotonic < SSE_DB_HEARTBEAT_TOUCH_SECONDS:
+            return
+        await self._touch_heartbeat(assistant_id, state)
+        # 记录尝试时刻用于节流；即使本次写库失败也不在下一个 delta 立即重试，避免放大写压力。
+        state.last_touch_monotonic = now_mono
 
     def _build_trace(
         self, state: _StreamState, reg: RegisteredTurn, extra: dict[str, Any]

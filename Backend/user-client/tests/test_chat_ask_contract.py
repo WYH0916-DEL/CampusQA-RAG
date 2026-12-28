@@ -44,6 +44,7 @@ from app.rag.turn.frame import (
     FrameResolver,
     classify_topic_name,
     decide_clarification,
+    parse_raw_frame,
 )
 from app.rag.turn.policy import assess_conflicts
 from app.rag.turn.rerank import (
@@ -372,6 +373,121 @@ def test_has_independent_corroboration_rules() -> None:
 
 
 @pytest.mark.parametrize(
+    ("query", "content", "expected"),
+    [
+        ("借书期限", "借书期限为30天。", True),
+        ("借书期限是多久", "借书期限为30天。", True),
+        ("借书期限怎么算", "借书期限为30天。", True),
+        ("借书期限是多少？", "借书期限为30天。", True),
+        ("借书期限", "借书流程说明。", False),
+        ("借书期限", "还书期限为30天。", False),
+        ("借书期限", "借书。", False),
+        ("怎么办理", "办理流程说明。", False),
+        ("什么时候开门", "开门时间为8点。", False),
+        ("图书馆开放时间是多久？", "图书馆开放时间为8点。", True),
+        ("CET4 报名时间", "CET6 报名时间为 3 月 1 日。", False),
+        ("CET4 报名时间", "CET4 报名时间为 3 月 1 日。", True),
+        ("CET4报名时间", "CET6报名时间为3月1日。", False),
+        ("2026 级报名时间", "2025 级报名时间为 3 月 1 日。", False),
+        ("2026 级报名时间", "2026 级报名时间为 3 月 1 日。", True),
+        ("2026级报名时间", "2026 级报名时间为 3 月 1 日。", True),
+        ("2026", "2025", False),
+        ("借书期限 CET4", "借书期限为30天。", False),
+    ],
+)
+def test_short_continuous_query_corroboration_requires_exact_evidence_phrase(
+    query: str, content: str, expected: bool
+) -> None:
+    assert has_independent_corroboration(query, _candidate(1, content)) is expected
+
+
+def test_rerank_timeout_short_strong_evidence_keeps_degraded_candidates_without_score() -> None:
+    candidate = _candidate(1, "借书期限为30天。")
+
+    class TimeoutReranker:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            raise TimeoutError("rerank timeout")
+
+    res = asyncio.run(
+        apply_rerank(
+            "借书期限",
+            [candidate],
+            config=RagConfig(),
+            reranker=TimeoutReranker(),
+        )
+    )
+    assert res.ran_rerank_stage and res.degraded and res.rerank_skipped_due_to_error
+    assert res.score_source == "degraded_fusion_no_rerank_score"
+    assert [c.chunk_id for c in res.candidates] == [1]
+    assert res.candidates[0].rerank_score is None and res.candidates[0].rerank_logit is None
+
+
+@pytest.mark.parametrize(
+    ("query", "content"),
+    [
+        ("借书期限", "借书流程说明。"),
+        ("借书期限", "还书期限为30天。"),
+        ("怎么办理", "办理流程说明。"),
+    ],
+)
+def test_rerank_timeout_short_weak_or_wrong_object_evidence_still_technical_failure(
+    query: str, content: str
+) -> None:
+    class TimeoutReranker:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            raise TimeoutError("rerank timeout")
+
+    with pytest.raises(RerankDegradedFailure):
+        asyncio.run(
+            apply_rerank(
+                query,
+                [_candidate(1, content)],
+                config=RagConfig(),
+                reranker=TimeoutReranker(),
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    ("query", "content", "expected"),
+    [
+        ("CET4 报名时间", "CET6 报名时间为 3 月 1 日。", False),
+        ("CET4 报名时间", "CET4 报名时间为 3 月 1 日。", True),
+        ("2026 级报名时间", "2025 级报名时间为 3 月 1 日。", False),
+        ("2026 级报名时间", "2026 级报名时间为 3 月 1 日。", True),
+    ],
+)
+def test_rerank_timeout_mixed_object_same_evidence_degrades_but_other_object_fails(
+    query: str, content: str, expected: bool
+) -> None:
+    class TimeoutReranker:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            raise TimeoutError("rerank timeout")
+
+    if expected:
+        res = asyncio.run(
+            apply_rerank(
+                query,
+                [_candidate(1, content)],
+                config=RagConfig(),
+                reranker=TimeoutReranker(),
+            )
+        )
+        assert res.degraded and res.rerank_skipped_due_to_error
+        assert res.candidates[0].rerank_score is None and res.candidates[0].rerank_logit is None
+    else:
+        with pytest.raises(RerankDegradedFailure):
+            asyncio.run(
+                apply_rerank(
+                    query,
+                    [_candidate(1, content)],
+                    config=RagConfig(),
+                    reranker=TimeoutReranker(),
+                )
+            )
+
+
+@pytest.mark.parametrize(
     ("sentence", "ok", "reason"),
     [
         ("绩点不低于 3.0 可申请。[1]", True, "ok"),
@@ -512,6 +628,89 @@ def test_frame_resolver_inherit_switch_and_unresolved() -> None:
     )
     assert "audience" in f4.unresolved and f4.pending == []
     assert classify_topic_name("图书馆借书") == "图书" and classify_topic_name("今天天气") == "其他"
+
+
+_CAMPUS_FOLLOWUPS = [
+    ("请问一下北校区食堂几点开门？", "北校区"),
+    ("我想问一下南校区借书", "南校区"),
+    ("南、北校区有什么区别？", None),
+    ("南，北校区有什么区别？", None),
+    ("南/北校区有什么区别？", None),
+    ("南北校区有什么区别？", None),
+]
+
+
+@pytest.mark.parametrize(
+    ("question", "campus"),
+    [
+        *_CAMPUS_FOLLOWUPS,
+        ("问一下南校区", "南校区"),
+        ("在东莞理工学院松山湖校区", "松山湖校区"),
+        ("松山湖、莞城校区", None),
+        ("南, 北校区", None),
+        ("东西校区", None),
+        ("东北校区", "东北校区"),
+        ("我是本科生，北校区呢？", "北校区"),
+        ("我在南校区", "南校区"),
+        ("请问北校区食堂几点开门？", "北校区"),
+        ("我是2025级本科生，在大学城校区借书", "大学城校区"),
+        ("那东校区呢？", "东校区"),
+        ("研究生在松山湖校区办理", "松山湖校区"),
+        ("珠海校区", "珠海校区"),
+        ("我在向阳校区", "向阳校区"),
+        ("南校区和北校区有什么区别？", None),
+        ("南北两个校区", None),
+        ("南和北校区", None),
+        ("我在那曲校区", "那曲校区"),
+        ("我在哪个校区办理？", None),
+        ("不同校区的规定一样吗？", None),
+    ],
+)
+def test_campus_slot_is_a_name(question, campus) -> None:
+    raw = parse_raw_frame(content=question, topic_id=None, explicit_topic_id=None, as_of=None)
+    assert raw.campus == raw.confirmed.get("campus") == campus
+
+
+@pytest.mark.parametrize(("question", "campus"), _CAMPUS_FOLLOWUPS)
+def test_campus_followup_replaces_previous_filter(question, campus) -> None:
+    previous = SemanticFrame(campus="南校区", confirmed={"campus": "南校区"})
+    frame, _ = FrameResolver().resolve_turn(
+        content=question,
+        explicit_topic_id=None,
+        effective_topic_id=None,
+        explicit_as_of=None,
+        user_identity=None,
+        base_frame=previous,
+    )
+    assert frame.campus == frame.confirmed.get("campus") == campus
+    assert previous.confirmed["campus"] == "南校区"
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_topic_switch_without_named_matter_resets_business_conditions(explicit) -> None:
+    old = SemanticFrame(
+        topic_id=2,
+        topic_explicit=True,
+        matter="蓝桥奖",
+        audience="graduate",
+        campus="南校区",
+        grade=2023,
+        as_of="2024-03-01",
+        confirmed={"campus": "南校区"},
+        pending=["grade"],
+        unresolved=["asOf"],
+    )
+    frame, query = FrameResolver().resolve_turn(
+        content="食堂几点开门",
+        explicit_topic_id=5 if explicit else None,
+        effective_topic_id=5,
+        explicit_as_of=None,
+        user_identity="staff",
+        base_frame=old,
+    )
+    assert frame == SemanticFrame(topic_id=5, topic_explicit=explicit, audience="staff")
+    assert query == "食堂几点开门"
+    assert old.campus == "南校区" and old.pending == ["grade"]
 
 
 def test_decide_clarification_and_supplement_mapping() -> None:
@@ -972,6 +1171,109 @@ async def test_service_stream_preserves_pending_read_across_heartbeats(
         mocks["cancel"].assert_awaited_once()
 
 
+async def test_service_stream_continuous_deltas_renew_db_without_pings(monkeypatch) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    candidate = _candidate(1, "蓝桥奖申请绩点不低于 3.0。")
+    monkeypatch.setattr(ask_mod, "vector_search", AsyncMock(return_value=[candidate]))
+    monkeypatch.setattr(ask_mod, "fulltext_search", AsyncMock(return_value=[candidate]))
+    monkeypatch.setattr(ask_mod, "SSE_HEARTBEAT_INTERVAL_SECONDS", 1.0)
+    monkeypatch.setattr(ask_mod, "SSE_DB_HEARTBEAT_TOUCH_SECONDS", 0.005)
+
+    class ContinuousRouter(FakeRouter):
+        async def stream_events(self, **kwargs: Any) -> AsyncIterator[Any]:
+            pieces = ("蓝桥奖", "申请", "绩点不低于 ", "3.0", "。[1]")
+            for piece in pieces:
+                await asyncio.sleep(0.012)
+                yield ask_mod.LlmStreamEvent(
+                    type=ask_mod.LlmStreamEventType.DELTA, delta=piece
+                )
+            yield ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED)
+
+    class FakeRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [4.0]
+
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(ContinuousRouter([])),
+        rerank_port=FakeRR(),
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    chunks = [chunk async for chunk in service.stream_turn(reg, request_id="req-continuous")]
+    events, comments = _parse_sse(chunks)
+    assert events[-1][0] == "done" and events[-1][1]["outcome"] == "answered"
+    assert comments == [], "连续输出间隔小于心跳间隔时不应伪造 SSE ping"
+    # 没有静默 heartbeat 分支，也必须在连续事件期间按节流阈值续期数据库。
+    assert mocks["touch_hb"].await_count >= 2
+    assert mocks["err"].await_count == 0
+
+
+async def test_service_stream_does_not_write_db_per_delta_when_not_due(monkeypatch) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    candidate = _candidate(1, "蓝桥奖申请绩点不低于 3.0。")
+    monkeypatch.setattr(ask_mod, "vector_search", AsyncMock(return_value=[candidate]))
+    monkeypatch.setattr(ask_mod, "fulltext_search", AsyncMock(return_value=[candidate]))
+    monkeypatch.setattr(ask_mod, "SSE_DB_HEARTBEAT_TOUCH_SECONDS", 60.0)
+
+    class ManyDeltasRouter(FakeRouter):
+        async def stream_events(self, **kwargs: Any) -> AsyncIterator[Any]:
+            for char in "蓝桥奖申请绩点不低于 3.0。[1]":
+                yield ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.DELTA, delta=char)
+            yield ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED)
+
+    class FakeRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [4.0]
+
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(ManyDeltasRouter([])),
+        rerank_port=FakeRR(),
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="req-many-deltas")]
+    )
+    assert events[-1][0] == "done"
+    assert mocks["touch_hb"].await_count == 0
+
+
+async def test_service_stream_heartbeat_db_failure_does_not_break_original_answer(
+    monkeypatch,
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    mocks["touch_hb"].side_effect = RuntimeError("heartbeat db down")
+    candidate = _candidate(1, "蓝桥奖申请绩点不低于 3.0。")
+    monkeypatch.setattr(ask_mod, "vector_search", AsyncMock(return_value=[candidate]))
+    monkeypatch.setattr(ask_mod, "fulltext_search", AsyncMock(return_value=[candidate]))
+    monkeypatch.setattr(ask_mod, "SSE_HEARTBEAT_INTERVAL_SECONDS", 1.0)
+    monkeypatch.setattr(ask_mod, "SSE_DB_HEARTBEAT_TOUCH_SECONDS", 0.005)
+
+    class SlowContinuousRouter(FakeRouter):
+        async def stream_events(self, **kwargs: Any) -> AsyncIterator[Any]:
+            yield ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA, delta="蓝桥奖申请绩点不低于 3.0。[1]"
+            )
+            await asyncio.sleep(0.03)
+            yield ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED)
+
+    class FakeRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [4.0]
+
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(SlowContinuousRouter([])),
+        rerank_port=FakeRR(),
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    chunks = [chunk async for chunk in service.stream_turn(reg, request_id="req-hb-fail")]
+    events, _ = _parse_sse(chunks)
+    assert events[-1][0] == "done" and events[-1][1]["outcome"] == "answered"
+    assert mocks["touch_hb"].await_count >= 1
+    assert mocks["err"].await_count == 0 and mocks["done"].await_count == 1
+
+
 @pytest.mark.parametrize(
     ("content", "explicit_date", "expected_date"),
     [
@@ -1012,6 +1314,88 @@ async def test_service_stream_retrieves_using_resolved_as_of(
     assert _parse_sse(chunks)[0][-1][0] == "done"
 
 
+@pytest.mark.parametrize(
+    ("question", "topic_id", "expected_campus", "expected_query"),
+    [
+        ("食堂几点开门", None, None, "食堂几点开门"),
+        ("什么时候开门", "5", None, "什么时候开门"),
+        ("那金额是多少", None, "南校区", "蓝桥奖 那金额是多少"),
+        ("我在北校区", None, "北校区", "蓝桥奖 我在北校区"),
+        ("南校区和北校区有什么区别？", None, None, "蓝桥奖 南校区和北校区有什么区别？"),
+        ("那金额是多少", "2", "南校区", "蓝桥奖 那金额是多少"),
+    ],
+)
+async def test_topic_boundary_in_both_retrieval_routes(
+    monkeypatch, question, topic_id, expected_campus, expected_query
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    mocks["topic_by_name"].side_effect = lambda conn, name: 5 if name == "后勤" else 6
+    mocks["ctx_rows"].return_value = [
+        {
+            "user_seq": 1,
+            "assistant_seq": 2,
+            "question": "宿舍",
+            "answer": "旧回答",
+            "outcome": "answered",
+            "effective_topic_id": "5",
+        },
+        {
+            "user_seq": 3,
+            "assistant_seq": 4,
+            "question": "蓝桥奖",
+            "answer": "奖项说明",
+            "outcome": "answered",
+            "effective_topic_id": "2",
+        },
+    ]
+    mocks["base_frame"].return_value = {
+        "id": 9,
+        "frame_effective": SemanticFrame(
+            topic_id=2, matter="蓝桥奖", campus="南校区", grade=2023, as_of="2024-03-01"
+        ).to_dict(),
+    }
+    vector, fulltext = AsyncMock(return_value=[]), AsyncMock(return_value=[])
+    monkeypatch.setattr(ask_mod, "vector_search", vector)
+    monkeypatch.setattr(ask_mod, "fulltext_search", fulltext)
+    service = ChatAskService(Settings(), model_provider=FakeModelProvider(FakeRouter([])))
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content=question, topicId=topic_id)
+    )
+    events, _ = _parse_sse([part async for part in service.stream_turn(reg, request_id="topic")])
+    assert events[-1][0] == "done"
+    assert fulltext.await_args.kwargs["query_text"] == expected_query
+    context = mocks["done"].await_args.kwargs["trace"]["context"]
+    same_topic = reg.resolved_topic_id in (None, 2)
+    assert context["usedTurnSeqs"] == ([3] if same_topic else [])
+    assert context["droppedTurnSeqs"] == ([1] if same_topic else [1, 3])
+    for route in (vector, fulltext):
+        filters = route.await_args.kwargs
+        assert filters["campus"] == expected_campus
+        assert filters["grade"] == (2023 if same_topic else None)
+        assert (filters["effective_date"] == date(2024, 3, 1)) is same_topic
+        assert filters["explicit_topic_id"] == (int(topic_id) if topic_id else None)
+
+
+@pytest.mark.parametrize(("question", "campus"), _CAMPUS_FOLLOWUPS)
+async def test_campus_followup_in_both_retrieval_routes(monkeypatch, question, campus) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    mocks["base_frame"].return_value = {
+        "id": 9,
+        "frame_effective": SemanticFrame(campus="南校区", confirmed={"campus": "南校区"}).to_dict(),
+    }
+    vector, fulltext = AsyncMock(return_value=[]), AsyncMock(return_value=[])
+    monkeypatch.setattr(ask_mod, "vector_search", vector)
+    monkeypatch.setattr(ask_mod, "fulltext_search", fulltext)
+    service = ChatAskService(Settings(), model_provider=FakeModelProvider(FakeRouter([])))
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content=question)
+    )
+    events, _ = _parse_sse([part async for part in service.stream_turn(reg, request_id="campus")])
+    assert events[-1][0] == "done"
+    for route in (vector, fulltext):
+        assert route.await_args.kwargs["campus"] == campus
+
+
 async def test_service_stream_d12_failure_emits_error_after_db(monkeypatch) -> None:
     mocks = _patch_service_db(monkeypatch)
     ev_cand = _candidate(1, "不相关的段落文本")
@@ -1042,6 +1426,178 @@ async def test_service_stream_d12_failure_emits_error_after_db(monkeypatch) -> N
     assert mocks["err"].await_count == 1
     assert mocks["err"].await_args.kwargs["error_code"] == "UNAVAILABLE"
     assert mocks["done"].await_count == 0
+
+
+def _short_rerank_router() -> FakeRouter:
+    return FakeRouter(
+        [
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA, delta="借书期限为30天。[1]"
+            ),
+            ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED),
+        ]
+    )
+
+
+class _BrokenShortRerank:
+    async def score_pairs(self, q: str, p: Any) -> list[float]:
+        raise TimeoutError("rerank timeout")
+
+
+class _OkShortRerank:
+    async def score_pairs(self, q: str, p: Any) -> list[float]:
+        return [4.0] * len(p)
+
+
+async def test_service_stream_short_query_rerank_timeout_degrades_and_answers(monkeypatch) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    candidate = _candidate(1, "借书期限为30天。")
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=[candidate])
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=[candidate])
+    )
+    router = _short_rerank_router()
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(router),
+        rerank_port=_BrokenShortRerank(),
+    )
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="借书期限")
+    )
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="short-rerank")]
+    )
+    assert events[-1][0] == "done" and events[-1][1]["outcome"] == "answered"
+    assert router.calls == 1 and mocks["err"].await_count == 0
+    assert mocks["done"].await_count == 1 and mocks["ins_cit"].await_count == 1
+    rerank_trace = mocks["done"].await_args.kwargs["trace"]["rerank"]
+    assert rerank_trace["degraded"] is True
+    assert rerank_trace["rerankSkippedDueToError"] is True
+    assert rerank_trace["scoreSource"] == "degraded_fusion_no_rerank_score"
+    assert rerank_trace["selectedCount"] == 1
+    assert mocks["ins_cit"].await_args.kwargs["score"] is None
+
+
+async def test_service_stream_short_query_weak_evidence_rerank_timeout_is_technical_error(
+    monkeypatch,
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    candidate = _candidate(1, "借书流程说明。")
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=[candidate])
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=[candidate])
+    )
+    router = _short_rerank_router()
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(router),
+        rerank_port=_BrokenShortRerank(),
+    )
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="借书期限")
+    )
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="short-weak")]
+    )
+    assert events[-1][0] == "error" and events[-1][1]["code"] == "UNAVAILABLE"
+    assert "done" not in [name for name, _ in events]
+    assert router.calls == 0 and mocks["done"].await_count == 0
+    assert mocks["err"].await_args.kwargs["error_code"] == "UNAVAILABLE"
+    rerank_trace = mocks["err"].await_args.kwargs["trace"]["rerank"]
+    assert rerank_trace["degraded"] is True and rerank_trace["rerankSkippedDueToError"] is True
+
+
+async def test_service_stream_short_query_rerank_disabled_uses_fusion_without_score(
+    monkeypatch,
+) -> None:
+    from app.rag.turn.contracts import RagConfigSnapshot
+
+    mocks = _patch_service_db(monkeypatch)
+    mocks["load_cfg"].return_value = RagConfigSnapshot(
+        config=RagConfig.model_validate({"rerankEnabled": False}),
+        version_no=None,
+        source="code_default",
+    )
+    candidate = _candidate(1, "借书期限为30天。")
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=[candidate])
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=[candidate])
+    )
+    router = _short_rerank_router()
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(router),
+        rerank_port=_OkShortRerank(),
+    )
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="借书期限")
+    )
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="short-disabled")]
+    )
+    assert events[-1][0] == "done" and events[-1][1]["outcome"] == "answered"
+    assert "rerank" not in [data.get("stage") for name, data in events if name == "stage"]
+    rerank_trace = mocks["done"].await_args.kwargs["trace"]["rerank"]
+    assert rerank_trace["rerankSkippedByConfig"] is True
+    assert rerank_trace["scoreSource"] == "fusion_only_rerank_disabled"
+    assert mocks["ins_cit"].await_args.kwargs["score"] is None
+
+
+async def test_service_stream_short_query_single_route_failure_keeps_corroborated_evidence(
+    monkeypatch,
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    candidate = _candidate(1, "借书期限为30天。")
+    vector = AsyncMock(side_effect=TimeoutError("vector timeout"))
+    fulltext = AsyncMock(return_value=[candidate])
+    monkeypatch.setattr("app.modules.chat.ask_service.vector_search", vector)
+    monkeypatch.setattr("app.modules.chat.ask_service.fulltext_search", fulltext)
+    router = _short_rerank_router()
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(router),
+        rerank_port=_OkShortRerank(),
+    )
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="借书期限")
+    )
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="short-single-route")]
+    )
+    assert events[-1][0] == "done" and events[-1][1]["outcome"] == "answered"
+    trace = mocks["done"].await_args.kwargs["trace"]
+    assert trace["retrieval"]["vectorDegraded"] is True
+    assert trace["retrieval"]["degraded"] is True
+    assert trace["retrieval"]["corroborationFilteredCount"] == 0
+    assert router.calls == 1 and mocks["ins_cit"].await_args.kwargs["score"] is not None
+
+    # 同一单路故障下，只有弱/错误词面重合的候选应被过滤，走业务无据而非技术 error。
+    vector2 = AsyncMock(side_effect=TimeoutError("vector timeout"))
+    fulltext2 = AsyncMock(return_value=[_candidate(2, "借书流程说明。")])
+    monkeypatch.setattr("app.modules.chat.ask_service.vector_search", vector2)
+    monkeypatch.setattr("app.modules.chat.ask_service.fulltext_search", fulltext2)
+    mocks2 = _patch_service_db(monkeypatch)
+    router2 = _short_rerank_router()
+    service2 = ChatAskService(
+        Settings(), model_provider=FakeModelProvider(router2), rerank_port=_OkShortRerank()
+    )
+    reg2 = await service2.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="借书期限")
+    )
+    events2, _ = _parse_sse(
+        [chunk async for chunk in service2.stream_turn(reg2, request_id="short-weak-single")]
+    )
+    assert events2[-1][0] == "done" and events2[-1][1]["outcome"] == "refused"
+    assert "error" not in [name for name, _ in events2]
+    assert router2.calls == 0 and mocks2["done"].await_count == 1
+    assert mocks2["done"].await_args.kwargs["trace"]["retrieval"]["corroborationFilteredCount"] == 1
 
 
 async def test_service_stream_late_terminal_returns_zero_no_done_or_error(monkeypatch) -> None:
@@ -1200,3 +1756,73 @@ def test_http_router_ask_validation_and_error_envelope(monkeypatch) -> None:
         )
         assert resp.status_code == 503 and resp.json()["code"] == "LLM_UNAVAILABLE"
         assert resp.json()["requestId"] == resp.headers["X-Request-Id"]
+
+
+async def test_service_stream_mixed_id_rerank_timeout_exact_object_degrades_other_object_errors(
+    monkeypatch,
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    same = _candidate(1, "CET4 报名时间为 3 月 1 日。")
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=[same])
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=[same])
+    )
+    router = FakeRouter(
+        [
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA,
+                delta="CET4 报名时间为 3 月 1 日。[1]",
+            ),
+            ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED),
+        ]
+    )
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(router),
+        rerank_port=_BrokenShortRerank(),
+    )
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="CET4 报名时间")
+    )
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="mixed-same")]
+    )
+    assert events[-1][0] == "done" and events[-1][1]["outcome"] == "answered"
+    assert router.calls == 1 and mocks["ins_cit"].await_count == 1
+    rerank_trace = mocks["done"].await_args.kwargs["trace"]["rerank"]
+    assert rerank_trace["degraded"] is True
+    assert rerank_trace["rerankSkippedDueToError"] is True
+    assert mocks["ins_cit"].await_args.kwargs["score"] is None
+
+    other = _candidate(2, "CET6 报名时间为 3 月 1 日。")
+    vector2 = AsyncMock(return_value=[other])
+    fulltext2 = AsyncMock(return_value=[other])
+    monkeypatch.setattr("app.modules.chat.ask_service.vector_search", vector2)
+    monkeypatch.setattr("app.modules.chat.ask_service.fulltext_search", fulltext2)
+    mocks2 = _patch_service_db(monkeypatch)
+    router2 = FakeRouter(
+        [
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA,
+                delta="CET6 报名时间为 3 月 1 日。[1]",
+            ),
+            ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED),
+        ]
+    )
+    service2 = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(router2),
+        rerank_port=_BrokenShortRerank(),
+    )
+    reg2 = await service2.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="CET4 报名时间")
+    )
+    events2, _ = _parse_sse(
+        [chunk async for chunk in service2.stream_turn(reg2, request_id="mixed-other")]
+    )
+    assert events2[-1][0] == "error" and events2[-1][1]["code"] == "UNAVAILABLE"
+    assert "done" not in [name for name, _ in events2]
+    assert router2.calls == 0 and mocks2["ins_cit"].await_count == 0
+    assert mocks2["done"].await_count == 0 and mocks2["err"].await_count == 1

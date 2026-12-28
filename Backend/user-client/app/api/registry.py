@@ -523,7 +523,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'NOT_FOUND，未知/重复查询参数或非法 ID 422，无库/连接异常 503 UNAVAILABLE；响应 Cache-Control: no-store，不写 '
            'audit_logs，零新增迁移；证据 tests/test_kb_chunk_detail.py、test_kb_chunk_detail_postgres.py 与前端 '
            'ChunkDetailApi030.spec.ts；本合并树隔离 PG16 实测：用户端 724 passed/0 skipped/0 '
-           'failed（CAMPUSQA_REQUIRE_DB_TESTS=1）'},
+           'failed（CAMPUSQA_REQUIRE_DB_TESTS=1）；2026-12-28 台账核对：真实实现已挂载于主干（知识块原文与合法引用快照双模式），主干测试 '
+           'test_kb_chunk_detail.py（23 个函数/参数化 55 用例，含 TC14/TC15 快照与越权用例）与 '
+           'test_kb_chunk_detail_postgres.py（10 项真库测试）覆盖充分；8.4 第①②要件已齐、第③复核签署尚缺，已发 Issue #84 提醒复核人曾谞炫，签署前保持 '
+           'TODO'},
  {'id': 'API-031',
   'group': '知识库只读',
   'method': 'GET',

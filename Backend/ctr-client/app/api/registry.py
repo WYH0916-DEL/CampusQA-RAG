@@ -288,7 +288,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            '/ 真库严格 772 passed, 0 skipped, 0 failed；平台真库 113 passed, 0 skipped, 0 failed（17 subtests '
            'passed）；前端 Vitest 32 files / 192 tests passed（0 skipped）与 vue-tsc/oxlint/eslint/vite build 全过；容器 '
            'campusqa-g4a-st-pg（端口 55498）实测 alembic_version=0011_rag_configs，角色 campusqa_app / '
-           'campusqa_migrate'},
+           'campusqa_migrate；2026-12-28 台账核对：已在主干真实挂载（非 501），test_stats_trace_postgres.py 与 '
+           'test_qa_trace_unit.py 真库/契约测试通过，8.4 第①②要件已齐；第③复核签署尚缺，已发 Issue #83 提醒复核人梁展榕，签署前保持 TODO'},
  {'id': 'API-053',
   'group': '管理端·审计与治理',
   'method': 'GET',
@@ -573,7 +574,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            '下轮生效，TC39 与 AC-A07-04 真库覆盖；证据 tests/test_rag_configs_api.py、test_rag_configs_postgres.py 与前端 '
            'AdminSettingsRagConfig.spec.ts；本合并树（merge main 含 #31/#33/#34/#36 并顺接迁移后）隔离 PG16 实测：管理端 262 '
            'passed/0 skipped（含迁移升降级回环）、用户端 659 passed/0 skipped、平台 113 '
-           'passed（CAMPUSQA_REQUIRE_DB_TESTS=1，alembic_version=0011_rag_configs 单 head）'},
+           'passed（CAMPUSQA_REQUIRE_DB_TESTS=1，alembic_version=0011_rag_configs 单 head）；2026-12-28 '
+           '台账核对：已在主干真实挂载，test_rag_configs_postgres.py 与 test_rag_configs_api.py 覆盖快照/权限/校验；8.4 '
+           '第①②要件已齐、第③复核签署尚缺，已发 Issue #83 提醒复核人梁展榕，签署前保持 TODO'},
  {'id': 'API-071',
   'group': '管理端·配置、统计与模型',
   'method': 'PUT',
@@ -597,7 +600,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            '下轮生效，TC39 与 AC-A07-04 真库覆盖；证据 tests/test_rag_configs_api.py、test_rag_configs_postgres.py 与前端 '
            'AdminSettingsRagConfig.spec.ts；本合并树（merge main 含 #31/#33/#34/#36 并顺接迁移后）隔离 PG16 实测：管理端 262 '
            'passed/0 skipped（含迁移升降级回环）、用户端 659 passed/0 skipped、平台 113 '
-           'passed（CAMPUSQA_REQUIRE_DB_TESTS=1，alembic_version=0011_rag_configs 单 head）'},
+           'passed（CAMPUSQA_REQUIRE_DB_TESTS=1，alembic_version=0011_rag_configs 单 head）；2026-12-28 '
+           '台账核对：已在主干真实挂载，test_rag_configs_postgres.py（含 TC39、在途快照不变/下轮生效、恢复默认审计）通过；8.4 第①②要件已齐、第③复核签署尚缺，已发 '
+           'Issue #83 提醒复核人梁展榕，签署前保持 TODO'},
  {'id': 'API-072',
   'group': '管理端·配置、统计与模型',
   'method': 'GET',
@@ -617,7 +622,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            'skipped, 0 failed / 真库严格 772 passed, 0 skipped, 0 failed；平台真库 113 passed, 0 skipped, 0 failed（17 '
            'subtests passed）；前端 Vitest 32 files / 192 tests passed（0 skipped）与 vue-tsc/oxlint/eslint/vite '
            'build 全过；容器 campusqa-g4a-st-pg（端口 55498）实测 alembic_version=0011_rag_configs，角色 campusqa_app / '
-           'campusqa_migrate'},
+           'campusqa_migrate；2026-12-28 台账核对：已在主干真实挂载，test_stats_trace_postgres.py 覆盖固定样本覆盖率复算与分母排除；8.4 '
+           '第①②要件已齐、第③复核签署尚缺，已发 Issue #83 提醒复核人梁展榕，签署前保持 TODO'},
  {'id': 'API-073',
   'group': '管理端·配置、统计与模型',
   'method': 'GET',
@@ -636,7 +642,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            'passed, 0 skipped, 0 failed；平台真库 113 passed, 0 skipped, 0 failed（17 subtests passed）；前端 Vitest '
            '32 files / 192 tests passed（0 skipped）与 vue-tsc/oxlint/eslint/vite build 全过；容器 '
            'campusqa-g4a-st-pg（端口 55498）实测 alembic_version=0011_rag_configs，角色 campusqa_app / '
-           'campusqa_migrate'},
+           'campusqa_migrate；2026-12-28 台账核对：已在主干真实挂载，test_stats_api.py 与 test_stats_trace_postgres.py '
+           '覆盖日/周趋势脊柱补零与空桶比率 null；8.4 第①②要件已齐、第③复核签署尚缺，已发 Issue #83 提醒复核人梁展榕，签署前保持 TODO'},
  {'id': 'API-074',
   'group': '管理端·配置、统计与模型',
   'method': 'GET',
@@ -655,7 +662,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            '772 passed, 0 skipped, 0 failed；平台真库 113 passed, 0 skipped, 0 failed（17 subtests passed）；前端 '
            'Vitest 32 files / 192 tests passed（0 skipped）与 vue-tsc/oxlint/eslint/vite build 全过；容器 '
            'campusqa-g4a-st-pg（端口 55498）实测 alembic_version=0011_rag_configs，角色 campusqa_app / '
-           'campusqa_migrate'},
+           'campusqa_migrate；2026-12-28 台账核对：已在主干真实挂载，test_stats_trace_postgres.py 与 test_stats_api.py '
+           '覆盖改票/撤票/零票 null 复算；8.4 第①②要件已齐、第③复核签署尚缺，已发 Issue #83 提醒复核人梁展榕，签署前保持 TODO'},
  {'id': 'API-075',
   'group': '管理端·配置、统计与模型',
   'method': 'GET',
@@ -668,7 +676,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'status': 'TODO',
   'notes': '按 (priority, id) 升序返回表内 items（含 healthStatus/revision/baseUrl/apiKeyRef，不返回密钥原文）；环境主路由 '
            'priority=1 在运行时合并、不落表（D-16）；证据：test_model_routes_api.py（隔离 PostgreSQL 受限运行角色）；PR #6 '
-           '已合入主干（d30b3c4），待 8.4 复核签署回填，真实备用资源与正式验收未闭环，保持 TODO'},
+           '已合入主干（d30b3c4），待 8.4 复核签署回填，真实备用资源与正式验收未闭环，保持 TODO；2026-12-28 台账核对：路由 CRUD/健康探测代码与测试已在主干，但 '
+           'FR-A08 真实备用模型主链切换证据尚未闭环；按基线 8.4 第③签署暂缓，已在 Issue #83 B 节知会复核人梁展榕协同真实备用资源后补测补签，保持 TODO'},
  {'id': 'API-076',
   'group': '管理端·配置、统计与模型',
   'method': 'POST',
@@ -683,7 +692,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            'DEEPSEEK_API_KEY/AGNES_API_KEY，硬黑名单 JWT_SECRET/DATABASE_URL/CAMPUSQA_*/A08_* 等绝不读取；须与 Settings '
            '严格校验的 CAMPUSQA_MODEL_ROUTE_KEYS 登记地址配对且密钥非空，否则 422 INVALID_ROUTE；启用 priority=1 或启用 priority/名称冲突 '
            '409 ROUTE_CONFLICT；启用前事务外单次探测，失败 409 NOT_READY；保存、启用探测、/test 与运行时共用 Settings '
-           '解析的密钥源（D-22）；写入、审计与幂等指针同事务；PR #6 已合入主干（d30b3c4），待 8.4 复核签署回填，保持 TODO'},
+           '解析的密钥源（D-22）；写入、审计与幂等指针同事务；PR #6 已合入主干（d30b3c4），待 8.4 复核签署回填，保持 TODO；2026-12-28 台账核对：路由 '
+           'CRUD/健康探测代码与测试已在主干，但 FR-A08 真实备用模型主链切换证据尚未闭环；按基线 8.4 第③签署暂缓，已在 Issue #83 B '
+           '节知会复核人梁展榕协同真实备用资源后补测补签，保持 TODO'},
  {'id': 'API-077',
   'group': '管理端·配置、统计与模型',
   'method': 'PATCH',
@@ -695,7 +706,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'owner': '王祎豪',
   'status': 'TODO',
   'notes': 'If-Match 缺失/非法 400，版本不符 409；条件更新 revision 自增；保护最后健康启用路由集；连接参数变更探测失败保留旧值旧健康；停用后 health_status 重置 '
-           'unknown；apiKeyRef 读取遵循 D-22；PATCH 与审计同事务；PR #6 已合入主干（d30b3c4），待 8.4 复核签署回填，保持 TODO'},
+           'unknown；apiKeyRef 读取遵循 D-22；PATCH 与审计同事务；PR #6 已合入主干（d30b3c4），待 8.4 复核签署回填，保持 TODO；2026-12-28 '
+           '台账核对：路由 CRUD/健康探测代码与测试已在主干，但 FR-A08 真实备用模型主链切换证据尚未闭环；按基线 8.4 第③签署暂缓，已在 Issue #83 B '
+           '节知会复核人梁展榕协同真实备用资源后补测补签，保持 TODO'},
  {'id': 'API-078',
   'group': '管理端·配置、统计与模型',
   'method': 'POST',
@@ -709,7 +722,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'notes': '仅 POST；空对象 {} + UUID Idempotency-Key，24h 幂等回放；不要求 If-Match，探测不递增 revision；开始记录 revision，健康写回条件 '
            'id+revision，不匹配则丢弃并返回 409 REVISION_CONFLICT，同时释放幂等预留；停用重置 health_status=unknown；前置鉴权/参数失败按真实 '
            'HTTP 401/403/400/404/422，探测执行完成返回 200 四字段（healthy、latencyMs、checkedAt、errorCode）；探测接收 Settings '
-           '已解析密钥，不二次读 env；不泄密钥/上游原文；PR #6 已合入主干（d30b3c4），待 8.4 复核签署回填，保持 TODO'},
+           '已解析密钥，不二次读 env；不泄密钥/上游原文；PR #6 已合入主干（d30b3c4），待 8.4 复核签署回填，保持 TODO；2026-12-28 台账核对：路由 '
+           'CRUD/健康探测代码与测试已在主干，但 FR-A08 真实备用模型主链切换证据尚未闭环；按基线 8.4 第③签署暂缓，已在 Issue #83 B '
+           '节知会复核人梁展榕协同真实备用资源后补测补签，保持 TODO'},
  {'id': 'API-079',
   'group': '管理端·版本差异与对比实验（V3.0 新增）',
   'method': 'GET',
