@@ -6,7 +6,7 @@ import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import { PREVIEW_BANNER } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
-import { notifyApiError } from '@/utils/feedback'
+import { notifyApiError, notifyWarning } from '@/utils/feedback'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -37,7 +37,9 @@ function closeDrawer(): void {
 
 async function logout(): Promise<void> {
   try {
-    if (await auth.logout()) await router.replace({ name: 'login' })
+    const revokedOnServer = await auth.logout()
+    await router.replace({ name: 'login' })
+    if (!revokedOnServer) notifyWarning('已清除本机登录状态，但服务端会话撤销结果未确认。')
   } catch (error) {
     notifyApiError(error, '退出登录')
   }

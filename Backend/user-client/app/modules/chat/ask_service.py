@@ -243,22 +243,28 @@ class RuntimeModelProvider:
         ]
         if not admitted:
             # 仅在当前快照未准入时触发真实上游探测；已准入路由不在每次发问前重复探测拖慢首帧。
-            try:
-                await probe_routes_for_admission(
-                    resolution.routes,
-                    self._health_gate,
-                    revisions=resolution.revisions,
-                    timeout_seconds=self._settings.llm_self_check_timeout_seconds,
-                    connect_timeout_seconds=self._settings.llm_connect_timeout_seconds,
-                    transport=self._transport,
-                )
-            except (LlmError, RuntimeError):
-                logger.warning("chat ask health probe failed")
-            admitted = [
-                r
-                for r in resolution.routes
-                if self._health_gate.admits_route(r, resolution.revisions.get(r.name))
-            ]
+            # 冷启动时健康门 streak 为 0，单次探测即使健康也达不到 required_successes；
+            # 在请求内做有界补齐轮次（至多 required_successes 轮），仍保持“连续成功才准入”规则。
+            max_rounds = max(1, self._health_gate.required_successes)
+            for _ in range(max_rounds):
+                try:
+                    await probe_routes_for_admission(
+                        resolution.routes,
+                        self._health_gate,
+                        revisions=resolution.revisions,
+                        timeout_seconds=self._settings.llm_self_check_timeout_seconds,
+                        connect_timeout_seconds=self._settings.llm_connect_timeout_seconds,
+                        transport=self._transport,
+                    )
+                except (LlmError, RuntimeError):
+                    logger.warning("chat ask health probe failed")
+                admitted = [
+                    r
+                    for r in resolution.routes
+                    if self._health_gate.admits_route(r, resolution.revisions.get(r.name))
+                ]
+                if admitted:
+                    break
         if not admitted:
             return None, "health_pending"
 
