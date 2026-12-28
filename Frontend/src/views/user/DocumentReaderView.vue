@@ -30,6 +30,12 @@ const citationId = computed(() =>
 )
 const currentPage = ref(1)
 const pdfPageCount = ref(0)
+const fromAnswer = computed(() => Boolean(chunkId.value || citationId.value))
+const tocOpen = ref(false)
+const answerPath = computed(() => {
+  const session = route.query.session
+  return typeof session === 'string' && /^[1-9]\d{0,18}$/.test(session) ? `/chat/${session}` : '/chat'
+})
 
 function unwrapRecord(payload: unknown): Record<string, unknown> {
   let current: unknown = payload
@@ -138,6 +144,12 @@ const docxUnavailable = computed(() => {
 })
 
 const currentDocument = computed(() => documentData.data.value)
+const citationBanner = ref<HTMLElement | null>(null)
+watch([citationBanner, chunkContent], ([banner, content]) => {
+  if (banner && content && chunkId.value) {
+    banner.scrollIntoView?.({ block: 'start' })
+  }
+}, { flush: 'post' })
 /** 收藏回执与所属文档绑定，绝不把 A 或 B 的 favoriteId 挂到未匹配当前路由的旧详情上。 */
 const docFavorite = ref<{ id: string; docId: string } | null>(null)
 const favoriteLoadingSeq = ref(0)
@@ -218,6 +230,7 @@ function onPdfPageChange(page: number): void {
 }
 
 async function goToPage(page: number): Promise<void> {
+  tocOpen.value = false
   const maxPage = auth.isPreview
     ? Math.max(1, previewPages.value.at(-1)?.page ?? 1)
     : Math.max(1, pdfPageCount.value)
@@ -320,9 +333,16 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
       </template>
     </PageHeader>
 
-    <ApiState :state="documentData.state" :api-ids="['API-028']" :hint="'文档详情加载失败、已被停用或不在有效期内（API-028）。'" @retry="documentData.reload">
-      <div v-if="currentDocument" class="reader-layout">
-        <aside class="reader-side">
+    <ApiState friendly :state="documentData.state" :api-ids="['API-028']" hint="暂时无法打开文档，请返回知识库查看其他文档。" @retry="documentData.reload">
+      <div v-if="currentDocument" class="reader-layout" :class="{ 'from-answer': fromAnswer }">
+        <nav v-if="fromAnswer" class="citation-tools" aria-label="引用导航">
+          <button type="button" class="btn btn-soft btn-sm" :aria-expanded="tocOpen" @click="tocOpen = !tocOpen">目录</button>
+          <button type="button" class="text-button" :disabled="!pdfPageCount && !auth.isPreview" @click="goToPage(currentPage)">
+            第 {{ currentPage }} 页<span v-if="pdfPageCount || currentDocument.pages"> / 共 {{ pdfPageCount || currentDocument.pages }} 页</span>
+          </button>
+          <RouterLink :to="answerPath">{{ answerPath === '/chat' ? '返回问答' : '返回回答' }}</RouterLink>
+        </nav>
+        <aside v-if="!fromAnswer || tocOpen" class="reader-side">
           <section class="toc-card panel">
             <span class="eyebrow">Contents</span>
             <h2>文档目录</h2>
@@ -367,6 +387,27 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
 
         <main class="reader-main">
           <article class="paper">
+            <div v-if="chunkId" ref="citationBanner" class="chunk-banner">
+              <div class="chunk-banner__head">
+                <span class="chunk-banner__icon"><AppIcon name="link" :size="14" /></span>
+                <strong>回答引用片段</strong>
+                <span class="chunk-banner__meta">请结合原文核对</span>
+              </div>
+              <div class="chunk-banner__body">
+                <p v-if="auth.isPreview">当前为示例预览，请按页码核对。</p>
+                <div v-else-if="chunkData.state.loading" class="chunk-banner__note">正在读取引用片段…</div>
+                <div v-else-if="chunkData.state.error" class="chunk-banner__note">暂时无法读取引用片段，请按页码核对原文。</div>
+                <template v-else>
+                  <p v-if="isChunkSnapshot" class="chunk-banner__note" role="status">
+                    以下为该回答保留的历史引用快照{{
+                      chunkSnapshotVersion > 0 ? `（第 ${chunkSnapshotVersion} 版）` : ''
+                    }}，原文已清理、停用或已有新版本，仅供核对，不代表当前有效政策。
+                  </p>
+                  <p v-if="chunkContent">{{ chunkContent }}</p>
+                  <p v-else class="chunk-banner__note">片段正文未返回，可按页码核对原文。</p>
+                </template>
+              </div>
+            </div>
             <header class="paper__masthead">
               <div class="paper__brandline">
                 <span>CampusQ 校园知识库</span>
@@ -387,30 +428,6 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
               <div><dt>规模</dt><dd>{{ currentDocument.pages > 0 ? `${currentDocument.pages} 页 · ` : '' }}{{ currentDocument.chunkCount }} 个检索片段</dd></div>
               </dl>
             </header>
-
-            <div v-if="chunkId" class="chunk-banner">
-              <div class="chunk-banner__head">
-                <span class="chunk-banner__icon"><AppIcon name="link" :size="14" /></span>
-                <strong>回答引用片段</strong>
-                <span class="chunk-banner__meta">检索定位 · 片段 {{ chunkId }}</span>
-              </div>
-              <div class="chunk-banner__body">
-                <p v-if="auth.isPreview">已请求片段 <code>{{ chunkId }}</code> 的页码定位。当前为预览示例，正式片段高亮需接入片段接口。</p>
-                <template v-else>
-                  <div v-if="chunkData.state.loading" class="chunk-banner__note">正在读取引用片段…</div>
-                  <div v-else-if="chunkData.state.error" class="chunk-banner__note">片段接口暂不可用（API-030），仍可按页码核对原文。</div>
-                  <template v-else-if="chunkData.data.value">
-                    <p v-if="isChunkSnapshot" class="chunk-banner__note" role="status">
-                      以下为该回答保留的历史引用快照{{
-                        chunkSnapshotVersion > 0 ? `（第 ${chunkSnapshotVersion} 版）` : ''
-                      }}，原文已清理、停用或已有新版本，仅供核对，不代表当前有效政策。
-                    </p>
-                    <p v-if="chunkContent">{{ chunkContent }}</p>
-                    <p v-else class="chunk-banner__note">片段正文未返回，可按页码核对原文。</p>
-                  </template>
-                </template>
-              </div>
-            </div>
 
             <template v-if="auth.isPreview">
               <div v-if="previewPages.length" class="paper__pages">
@@ -440,7 +457,7 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
               <div v-else class="panel empty-block reader-empty">
                 <AppIcon name="file" :size="32" class="empty-block__icon" />
                 <h3>预览示例暂无正文内容</h3>
-                <p>当前仍可查看文档摘要和版本信息，真实模式将展示已发布的 PDF 预览。</p>
+                <p>当前为示例预览，可查看文档摘要和版本信息。</p>
               </div>
             </template>
             <div v-else-if="docxUnavailable" class="preview-fallback">
@@ -458,7 +475,8 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
               v-else
               :state="pdfData.state"
               :api-ids="['API-029']"
-              hint="当前文档暂无可用的 PDF 预览（API-029），可稍后重试或返回知识库选择其他文档。"
+              friendly
+              hint="当前文档暂无可用的 PDF 预览，可稍后重试或返回知识库选择其他文档。"
               @retry="pdfData.reload"
             >
               <PdfPreview
@@ -495,6 +513,30 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
   grid-template-columns: 15rem minmax(0, 1fr);
   gap: 1.1rem;
   align-items: start;
+}
+
+.reader-layout.from-answer {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.citation-tools {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem;
+  background: var(--surface);
+}
+
+.from-answer .reader-side {
+  position: fixed;
+  inset: 5rem auto 1rem 1rem;
+  width: min(20rem, 90vw);
+  z-index: 6;
+  overflow-y: auto;
+  align-content: start;
 }
 
 .reader-side {
@@ -726,6 +768,7 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
 }
 
 .chunk-banner {
+  scroll-margin-top: 5rem;
   margin: 1.25rem 2rem 0;
   padding: 0.85rem 1rem 0.95rem;
   border: 1px solid #e2e8df;

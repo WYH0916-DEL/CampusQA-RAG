@@ -381,7 +381,8 @@ test('API-026 主题接口 501 时优雅降级不影响列表，重新加载后�
   const harness = await setupFetch({ topicsStatus: 501 })
   const { wrapper } = await mountKb()
   try {
-    expect(wrapper.text()).toContain('主题选项接口（API-026）尚未挂载')
+    expect(wrapper.text()).toContain('主题分类暂不可用')
+    expect(wrapper.text()).not.toContain('API-026')
     expect(wrapper.get('select[aria-label="责任部门"]').findAll('option')).toHaveLength(3)
     expect(wrapper.findAll('.kb-card').length).toBeGreaterThan(0)
     expect(wrapper.text()).not.toContain('后端接口尚未实现 · TODO')
@@ -390,7 +391,7 @@ test('API-026 主题接口 501 时优雅降级不影响列表，重新加载后�
     harness.setTopicsStatus(200)
     await findButton(wrapper, '重新加载').trigger('click')
     await flushPromises()
-    expect(wrapper.text()).not.toContain('主题选项接口（API-026）尚未挂载')
+    expect(wrapper.text()).not.toContain('主题分类暂不可用')
     expect(findButton(wrapper, '图书借阅', true).exists()).toBe(true)
   } finally {
     wrapper.unmount()
