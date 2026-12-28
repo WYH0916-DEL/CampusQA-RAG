@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
@@ -32,6 +32,7 @@ import { useApiData } from '@/composables/useApiData'
 import { HOT_QUESTIONS, PREVIEW_SESSIONS, TOPICS, topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
 import { previewSessions } from '@/stores/previewChat'
+import { useRecentSessionsStore } from '@/stores/recentSessions'
 import type {
   ChatMessage,
   ChatSession,
@@ -42,6 +43,7 @@ import type {
   StageStep,
   Topic,
 } from '@/types/domain'
+import { displayDocTitle } from '@/utils/docTitle'
 import { formatApiErrorForToast } from '@/utils/errors'
 import { notifyApiError } from '@/utils/feedback'
 import { OUTCOME_LABELS, OUTCOME_TONES } from '@/utils/labels'
@@ -57,7 +59,9 @@ const STAGE_LABELS: Record<StageKey, string> = {
 const ALL_STAGES: StageKey[] = ['rewrite', 'retrieve', 'rerank', 'generate', 'verify']
 
 const auth = useAuthStore()
+const recents = useRecentSessionsStore()
 const route = useRoute()
+const router = useRouter()
 
 const session = ref<ChatSession | null>(null)
 const inputEl = ref<HTMLTextAreaElement | null>(null)
@@ -72,6 +76,7 @@ const recommendedVisible = computed(() => {
   return recommendedQuestions.value.filter((item) => !seen.has(item.question.trim())).slice(0, 3)
 })
 const focusedMessageId = ref<string | null>(null)
+const actionsMenuFor = ref<string | null>(null)
 const selectedCitation = ref<Citation | null>(null)
 const asideOpen = ref(false)
 const correctionTarget = ref<ChatMessage | null>(null)
@@ -106,14 +111,15 @@ const draft = computed({
 })
 
 async function loadSession(): Promise<ChatSession | null> {
-  if (!routeSessionId.value) return null
+  const requestedId = routeSessionId.value
+  if (!requestedId) return null
   if (auth.isPreview) {
-    const found = previewSessions.value.find((item) => item.id === routeSessionId.value)
+    const found = previewSessions.value.find((item) => item.id === requestedId)
     if (!found)
       throw new ApiError(404, 'SESSION_NOT_FOUND', '未找到该预览会话，可能已在本地被删除。')
     return found
   }
-  const payload = await apiGet<unknown>(`/chat/sessions/${routeSessionId.value}/messages`)
+  const payload = await apiGet<unknown>(`/chat/sessions/${requestedId}/messages`)
   const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
   const rawMessages = Array.isArray(record.messages)
     ? record.messages
@@ -128,7 +134,7 @@ async function loadSession(): Promise<ChatSession | null> {
     }
   })
   return {
-    id: routeSessionId.value,
+    id: requestedId,
     title: typeof record.title === 'string' ? record.title : '历史会话',
     isPinned: Boolean(record.isPinned),
     topicId: typeof record.topicId === 'string' ? record.topicId : null,
@@ -146,10 +152,12 @@ function handleRelogin(): void {
 }
 
 watch(data, (value) => {
-  if (routeSessionId.value) session.value = value
+  if (routeSessionId.value && value?.id === routeSessionId.value) session.value = value
 })
 
 watch(routeSessionId, (id) => {
+  // 会话创建后 URL 才同步过来：内存中已是该会话且可能正在流式生成，不能中断或重载。
+  if (id && session.value?.id === id) return
   streamSequence += 1
   streamController?.abort()
   streamController = null
@@ -161,10 +169,8 @@ watch(routeSessionId, (id) => {
   selectedCitation.value = null
   asideOpen.value = false
   resetCorrectionState()
-  if (!id) {
-    session.value = null
-    return
-  }
+  session.value = null
+  if (!id) return
   if (auth.isPreview) {
     const found = previewSessions.value.find((item) => item.id === id) ?? null
     session.value = found
@@ -182,6 +188,17 @@ const activeAssistant = computed<ChatMessage | null>(() => {
 })
 
 const activeCitations = computed(() => activeAssistant.value?.citations ?? [])
+const activeStageLabel = computed(() => {
+  const stages = activeAssistant.value?.stages ?? []
+  const active = stages.find((stage) => stage.state === 'active')
+  return active ? (STAGE_LABELS[active.key] ?? '') : ''
+})
+/** 头部过程入口的一句话摘要：生成中显示当前阶段，完成后收敛为引用条数。 */
+const insightLabel = computed(() => {
+  if (generating.value && activeStageLabel.value) return `正在${activeStageLabel.value}…`
+  const count = activeCitations.value.length
+  return count > 0 ? `过程与证据 · ${count} 条引用` : '过程与证据'
+})
 const activeStages = computed<StageStep[]>(
   () =>
     activeAssistant.value?.stages?.map((stage) => ({ ...stage })) ??
@@ -339,8 +356,17 @@ function openAsideFor(messageId: string): void {
   asideOpen.value = true
 }
 
+function toggleActionsMenu(messageId: string): void {
+  actionsMenuFor.value = actionsMenuFor.value === messageId ? null : messageId
+}
+
+function closeActionsMenu(): void {
+  actionsMenuFor.value = null
+}
+
 function handleKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape' && asideOpen.value) asideOpen.value = false
+  else if (event.key === 'Escape' && actionsMenuFor.value) closeActionsMenu()
 }
 
 function pause(ms: number, signal: AbortSignal): Promise<void> {
@@ -432,10 +458,7 @@ async function createPreviewSession(question: string): Promise<ChatSession> {
     preview: question,
     messages: [],
   }
-  previewSessions.value.unshift(created)
-  session.value = created
-  // 返回响应式代理，后续消息增量才能触发列表与处理阶段更新。
-  return session.value ?? created
+  return created
 }
 
 async function runPreviewTurn(
@@ -523,9 +546,7 @@ async function createRealSession(question: string, signal: AbortSignal): Promise
     preview: question,
     messages: [],
   }
-  sessionRequestKey = null
-  session.value = created
-  return session.value ?? created
+  return created
 }
 
 async function sendQuestion(rawQuestion: string, existingUserMessage = false): Promise<void> {
@@ -537,6 +558,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
   }
   const draftKey = routeSessionId.value ?? ''
   const draftOwner = auth.user?.id
+  const draftToken = auth.token
   const clearSentDraft = () => {
     if (
       !existingUserMessage &&
@@ -557,6 +579,20 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
       target = auth.isPreview
         ? await createPreviewSession(question)
         : await createRealSession(question, controller.signal)
+      // URL 即状态：首条消息创建会话后立即同步路由，刷新/后退/新对话才有确定语义。
+      if (
+        localSequence !== streamSequence ||
+        controller.signal.aborted ||
+        auth.user?.id !== draftOwner ||
+        auth.token !== draftToken
+      ) return
+      sessionRequestKey = null
+      if (auth.isPreview) previewSessions.value.unshift(target)
+      // 后续增量写入响应式对象，路由回调才能识别正在生成的同一会话。
+      session.value = target
+      target = session.value
+      void router.replace({ name: 'chat', params: { sessionId: target.id } })
+      void recents.refreshRecentSessions()
     }
     if (!existingUserMessage) {
       target.messages.push(buildMessage(`user-${Date.now()}`, 'user', question, formatNow()))
@@ -1044,7 +1080,7 @@ onBeforeUnmount(() => {
               @click="asideOpen = true"
             >
               <AppIcon name="layers" :size="15" />
-              过程与证据
+              {{ insightLabel }}
             </button>
             <RouterLink to="/history" class="btn btn-ghost btn-sm">
               <AppIcon name="clock" :size="15" />
@@ -1169,7 +1205,7 @@ onBeforeUnmount(() => {
                     >
                       <span class="citation-card__rank">{{ citation.rank }}</span>
                       <span class="citation-card__body">
-                        <strong>{{ citation.docTitle }}</strong>
+                        <strong>{{ displayDocTitle(citation.docTitle) }}</strong>
                         <small
                           >{{ citation.section || citationPageLabel(citation)
                           }}{{
@@ -1212,21 +1248,47 @@ onBeforeUnmount(() => {
                     >
                       <AppIcon name="thumb-down" :size="15" /> 需改进
                     </button>
-                    <button
-                      type="button"
-                      class="message-action"
-                      title="提交纠错或补充材料"
-                      @click="openCorrection(message)"
-                    >
-                      <AppIcon name="flag" :size="15" /> 纠错 / 补充
-                    </button>
-                    <button
-                      type="button"
-                      class="message-action message-action--analysis"
-                      @click="openAsideFor(message.id)"
-                    >
-                      <AppIcon name="layers" :size="15" /> 查看检索
-                    </button>
+                    <div class="message-action-menu">
+                      <button
+                        type="button"
+                        class="message-action"
+                        :aria-expanded="actionsMenuFor === message.id"
+                        aria-haspopup="menu"
+                        title="更多操作"
+                        @click.stop="toggleActionsMenu(message.id)"
+                      >
+                        <AppIcon name="more" :size="15" /> 更多
+                      </button>
+                      <div
+                        v-if="actionsMenuFor === message.id"
+                        class="action-menu-scrim"
+                        aria-hidden="true"
+                        @click="closeActionsMenu"
+                      />
+                      <div
+                        v-if="actionsMenuFor === message.id"
+                        class="action-menu"
+                        role="menu"
+                        :aria-label="`回答 ${message.id} 的更多操作`"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          class="action-menu__item"
+                          @click="openCorrection(message); closeActionsMenu()"
+                        >
+                          <AppIcon name="flag" :size="14" /> 纠错 / 补充
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          class="action-menu__item"
+                          @click="openAsideFor(message.id); closeActionsMenu()"
+                        >
+                          <AppIcon name="layers" :size="14" /> 查看检索
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </template>
@@ -1398,7 +1460,7 @@ onBeforeUnmount(() => {
             >
               <span class="aside-citation__rank">{{ citation.rank }}</span>
               <span>
-                <strong>{{ citation.docTitle }}</strong>
+                <strong>{{ displayDocTitle(citation.docTitle) }}</strong>
                 <small
                   >{{ citation.section || '原文片段' }} · {{ citationPageLabel(citation) }}</small
                 >
@@ -1432,7 +1494,7 @@ onBeforeUnmount(() => {
             <AppIcon name="x" :size="18" />
           </button>
         </div>
-        <h2>{{ selectedCitation.docTitle }}</h2>
+        <h2>{{ displayDocTitle(selectedCitation.docTitle) }}</h2>
         <div class="evidence-drawer__meta">
           <StatusChip :label="citationPageLabel(selectedCitation)" tone="gold" />
           <StatusChip :label="`版本 v${selectedCitation.versionNo}`" tone="neutral" />
@@ -1445,17 +1507,17 @@ onBeforeUnmount(() => {
           }}
         </blockquote>
         <dl class="evidence-facts">
-          <div>
-            <dt>文档 ID</dt>
-            <dd>{{ selectedCitation.documentId }}</dd>
+          <div v-if="selectedCitation.section">
+            <dt>章节</dt>
+            <dd>{{ selectedCitation.section }}</dd>
           </div>
           <div>
-            <dt>知识块 ID</dt>
-            <dd>{{ selectedCitation.chunkId || '原文已清理，使用保留快照' }}</dd>
+            <dt>页码</dt>
+            <dd>{{ citationPageLabel(selectedCitation) }}</dd>
           </div>
-          <div v-if="selectedCitation.score != null">
-            <dt>相关度</dt>
-            <dd>{{ selectedCitation.score }}</dd>
+          <div>
+            <dt>文档版本</dt>
+            <dd>第 {{ selectedCitation.versionNo }} 版</dd>
           </div>
         </dl>
         <div class="evidence-drawer__actions">
@@ -1479,7 +1541,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <p class="evidence-drawer__note">
-          引用保留当时的文档版本与知识块定位；正式原文以服务端返回的授权内容为准。
+          引用保留回答当时的文档版本与页码定位；正式原文以服务端返回的授权内容为准。
         </p>
       </aside>
     </div>
@@ -1844,6 +1906,32 @@ onBeforeUnmount(() => {
   text-decoration: underline;
 }
 
+.answer-content :deep(code) {
+  padding: 0.08rem 0.32rem;
+  border-radius: 5px;
+  color: var(--ink);
+  background: var(--surface-muted, #f5f2ea);
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+}
+
+.answer-content :deep(pre) {
+  margin: 0.55rem 0;
+  padding: 0.75rem 0.9rem;
+  overflow-x: auto;
+  border-radius: 9px;
+  color: #e8efe6;
+  background: #232a24;
+}
+
+.answer-content :deep(pre code) {
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  font-size: 0.8rem;
+  line-height: 1.7;
+}
+
 .answer-error-note,
 .live-stage-note {
   display: flex;
@@ -1993,6 +2081,47 @@ onBeforeUnmount(() => {
   background: var(--forest-soft, #e8f0e6);
 }
 
+.message-action-menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.action-menu-scrim {
+  position: fixed;
+  z-index: 25;
+  inset: 0;
+}
+
+.action-menu {
+  position: absolute;
+  z-index: 26;
+  bottom: calc(100% + 0.3rem);
+  left: 0;
+  display: grid;
+  min-width: 9rem;
+  padding: 0.28rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+.action-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.42rem 0.55rem;
+  border-radius: 6px;
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+  text-align: left;
+}
+
+.action-menu__item:hover {
+  color: var(--forest-deep);
+  background: var(--forest-soft, #e8f0e6);
+}
+
 .message-action.is-active-up {
   color: var(--forest);
   background: #e1ecdd;
@@ -2001,10 +2130,6 @@ onBeforeUnmount(() => {
 .message-action.is-active-down {
   color: #975b22;
   background: #fbefdf;
-}
-
-.message-action--analysis {
-  margin-left: auto;
 }
 
 .composer-wrap {
@@ -2586,10 +2711,6 @@ onBeforeUnmount(() => {
 
   .composer-wrap {
     padding: 0.6rem;
-  }
-
-  .message-action--analysis {
-    margin-left: 0;
   }
 }
 </style>

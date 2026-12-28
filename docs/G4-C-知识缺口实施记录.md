@@ -79,3 +79,9 @@
   - 新增 `Backend/ctr-client/tests/test_correction_gap_auto_postgres.py`：使用 `migrated_database` 真实隔离库与 runtime 角色 `campusqa_app`，种子真实管理员/用户/主题/会话/两轮 `refused` 与一轮 `clarify` 回答及 `pending` 纠错；API-056 分别 `accepted`（refused 回答）、`rejected`（refused 回答）、`accepted`（clarify 回答），实测仅 accepted+refused 生成 1 条 `gap_occurrences(reason='correction')`，summary 为脱敏提问、主题正确，`audit_logs` 有 1 条 `gap.create` 且 `detail.source=auto/reason=correction`；`rejected` 与 `clarify` 不生成缺口。**1 passed / 0 skipped**。
   - 管理端全量真库（含 PR42 治理 API 与新增 correction 缺口测试）：**267 passed / 0 skipped**（详见最终提交证据；无迁移/依赖变更）。
 - **边界**：本补强仅覆盖 `accepted` 纠错事件；`API-056` 拒绝/重复裁决语义、通知开关与去重沿用 PR42；CSV 仍全部 `TODO`、G4-C 保持 `进行中`，待正式复核签署。
+
+## 2026-12-28 现状刷新（main `a84011c`）
+> 仅刷新现状；G4-C 仍为**进行中**，接口状态与 FR 结论不变。
+- 后续已合入：PR #42（`48c008f`，API-054～056 真实现挂载）、PR #43（`9648dd5`，accepted 纠错自动缺口）、PR #53（`59d9b5e`）、PR #54（`c3c3bbb`，治理真 PG 加固）、PR #59（`584bee5`）/PR #60（`37fca5e`，G4-UX）、PR #62（`d434d70`）/PR #64（`26e2d7b`，真实模型端口与向量空间）、PR #65（`e5c8f69`）、PR #66（`a84011c`）。
+- 当前 CSV 状态（实读）：API-051/053/057～061 已实现；API-014、API-054～056、API-052 仍 `TODO`（API-054～056 负责人曾谞炫；API-052 负责人王祎豪）；G4-C 相关接口的 8.4 签署未解除。
+- 尚未闭环：真实模型质量、≥30 份核验公开语料、跨阶段提前准备的放行口径、全栈/浏览器人工走查、负责人复核人签字与阶段门禁；G4-C 保持进行中。

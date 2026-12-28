@@ -45,11 +45,11 @@ def _run_offline(direction: str) -> list[str]:
 
 def test_single_alembic_head_and_linear_chain() -> None:
     script = ScriptDirectory.from_config(Config(str(ALEMBIC_INI)))
-    assert script.get_heads() == ["0013_embedding_space_switch"]
+    assert script.get_heads() == ["0014_faqs"]
     revision = script.get_revision("0004_chat_core")
     assert revision.down_revision == "0003_operation_records"
     chain = [r.revision for r in reversed(list(script.walk_revisions("base", "heads")))]
-    assert chain[-14:] == [
+    assert chain[-15:] == [
         "20261223_a08_routes",
         "0001_platform",
         "0002_auth_boundaries",
@@ -64,6 +64,7 @@ def test_single_alembic_head_and_linear_chain() -> None:
         "0011_rag_configs",
         "0012_experiment_tables",
         "0013_embedding_space_switch",
+        "0014_faqs",
     ]
 
 
@@ -103,7 +104,8 @@ def test_orm_metadata_names_match_migration_ddl_exactly() -> None:
                 orm_named_constraints.add(constraint.name)
         orm_index_names.update(index.name for index in table.indexes)
 
-    assert orm_named_constraints == ddl_named_constraints
+    # 0014_faqs 后补的 FAQ 外键由后续迁移建立，不属于 0004 初始 DDL。
+    assert orm_named_constraints - {"fk_chat_messages_faq_id"} == ddl_named_constraints
     assert orm_index_names == ddl_index_names
 
 
@@ -167,10 +169,10 @@ def test_orm_columns_and_cross_table_fk_deferral_contract() -> None:
         assert {col.name for col in table.primary_key.columns} == {"id"}
         assert table.c.id.primary_key
 
-    # 未就绪目标表（standard_questions / faqs / chunks）不得提前建外键
+    # 0004 当时未就绪的 standard_questions / chunks 不得提前建外键；faqs 由 0014 后补。
     all_foreign_tables = {
         fk.target_fullname.split(".")[0]
         for table in Base.metadata.tables.values()
         for fk in table.foreign_keys
     }
-    assert not {"standard_questions", "faqs", "chunks"} & all_foreign_tables
+    assert not {"standard_questions", "chunks"} & all_foreign_tables

@@ -30,6 +30,8 @@ from app.modules.documents.router import router as documents_router
 from app.modules.experiments.router import EXPERIMENT_ENDPOINT_IDS
 from app.modules.experiments.router import router as experiments_router
 from app.modules.experiments.runner import ActiveExperimentRegistry
+from app.modules.faqs.router import FAQ_ENDPOINT_IDS
+from app.modules.faqs.router import router as faqs_router
 from app.modules.gaps.router import GAP_ENDPOINT_IDS
 from app.modules.gaps.router import router as gaps_router
 from app.modules.governance.router import GOVERNANCE_ENDPOINT_IDS
@@ -60,6 +62,7 @@ IMPLEMENTED_ADMIN_ENDPOINT_IDS = (
     | AUDIT_LOG_ENDPOINT_IDS
     | GAP_ENDPOINT_IDS
     | STANDARD_QUESTION_ENDPOINT_IDS
+    | FAQ_ENDPOINT_IDS
     | RAG_CONFIG_ENDPOINT_IDS
     | GOVERNANCE_ENDPOINT_IDS
     | STATS_ENDPOINT_IDS
@@ -129,11 +132,12 @@ def create_app() -> FastAPI:
             "CampusQA-RAG 管理端 API。已登记 53 项管理员契约；"
             "API-075～API-078 模型路由、API-032～API-048 文档治理、API-079 版本差异"
             "、API-049/050 问答审计、API-051/053/057～061 治理与缺口"
-            "、API-062～064 标准问题、API-070/071 RAG 参数配置、"
+            "、API-062～064 标准问题、API-065～069 FAQ 审核工作区、"
+            "API-070/071 RAG 参数配置、"
             "API-072～074 运行统计、API-052 检索过程诊断、"
             "API-081～085 对照实验、"
-            "API-054～056 治理复核已接入，"
-            "其余 TODO 接口返回 501 NOT_IMPLEMENTED。"
+            "API-054～056 治理复核已接入，全部管理端契约均已挂载真实实现；"
+            "CSV 的 TODO 表示待复核签署，不表示 501。"
         ),
         docs_url="/docs",
         redoc_url=None,
@@ -163,8 +167,8 @@ def create_app() -> FastAPI:
             "liveness": "/livez",
             "note": (
                 "模型路由、文档治理、问答审计、统计诊断与对照实验接口已接入，"
-                "标准问题与 RAG 参数配置已接入，"
-                "其余管理端契约为 TODO。所有接口检查管理员登录态。"
+                "标准问题、FAQ 审核工作区与 RAG 参数配置已接入，"
+                "全部管理端契约已挂载真实实现。所有接口检查管理员登录态。"
             ),
         }
 
@@ -188,6 +192,7 @@ def create_app() -> FastAPI:
     app.include_router(
         standard_questions_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin"
     )
+    app.include_router(faqs_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
     app.include_router(rag_configs_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
     app.include_router(stats_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
     app.include_router(qa_trace_router, prefix=f"{settings.api_v1_prefix.rstrip('/')}/admin")
