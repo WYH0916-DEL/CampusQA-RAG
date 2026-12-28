@@ -290,7 +290,8 @@ async def test_faq_lifecycle_source_stale_and_document_linkage(
     assert after_disable["updated_at"] > before_faq["updated_at"]
     review_audit = await owner.fetchrow(
         "SELECT actor_id, detail FROM public.audit_logs "
-        "WHERE action='faq.review' AND target_type='faq' AND target_id=$1",
+        "WHERE action='faq.review' AND target_type='faq' AND target_id=$1 "
+        "AND actor_id IS NULL AND detail->>'reason' = 'source_disabled'",
         int(faq_id),
     )
     assert review_audit is not None
