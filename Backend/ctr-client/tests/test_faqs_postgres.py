@@ -428,6 +428,28 @@ async def test_archived_faq_keeps_terminal_message_and_citation(
     # 运行角色仅有 SELECT/受控列 UPDATE，无物理 DELETE 权限。
     with pytest.raises(asyncpg.InsufficientPrivilegeError):
         await runtime.execute("DELETE FROM public.faqs WHERE id=$1", faq_id)
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):
+        await runtime.execute(
+            "UPDATE public.faqs SET created_by=$2 WHERE id=$1", faq_id, admin_id
+        )
+
+    # 非 FAQ 的文档停用/发布更新触发 review_faqs_on_document_change 时，
+    # 运行角色仅需触发器显式 SET 的列权限，不得因缺权限导致文档发布失败。
+    async with runtime.transaction():
+        await runtime.execute(
+            "UPDATE public.documents SET status = 'ready', revision = revision + 1 WHERE id=$1",
+            doc_id,
+        )
+        await runtime.execute(
+            "UPDATE public.documents SET publish_status = 'disabled', revision = revision + 1 "
+            "WHERE id=$1",
+            doc_id,
+        )
+        await runtime.execute(
+            "UPDATE public.documents SET publish_status = 'published', revision = revision + 1 "
+            "WHERE id=$1",
+            doc_id,
+        )
 
     await service.delete_faq(
         raw_id=faq.id,

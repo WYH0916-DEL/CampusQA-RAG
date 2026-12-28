@@ -240,7 +240,7 @@ _UPGRADE_STATEMENTS = (
     GRANT UPDATE (
         question, answer, topic_id, standard_question_id,
         document_id, version_no, chunk_ids, normalized_key, embedding,
-        enabled, reviewed_by, status, reviewed_at, revision, deleted_at
+        enabled, reviewed_by, status, reviewed_at, revision, deleted_at, updated_at
     ) ON public.faqs TO campusqa_app
     """,
     r"""
