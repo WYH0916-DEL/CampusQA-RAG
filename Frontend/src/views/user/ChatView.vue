@@ -70,6 +70,11 @@ const generating = ref(false)
 const topics = ref<Topic[]>([])
 const hotQuestions = ref<HotQuestion[]>([])
 const recommendedQuestions = ref<HotQuestion[]>([])
+const selectedTopicId = ref<string | null>(null)
+let recommendedSeq = 0
+const selectedTopic = computed(
+  () => topics.value.find((item) => item.id === selectedTopicId.value) ?? null,
+)
 const hotVisible = computed(() => hotQuestions.value.slice(0, 3))
 const recommendedVisible = computed(() => {
   const seen = new Set(hotVisible.value.map((item) => item.question.trim()))
@@ -659,8 +664,14 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
     try {
       await streamSse({
         path: `/chat/sessions/${target.id}/messages`,
-        // 页面没有显式主题选项，交由服务端推断本轮主题。
-        body: { content: question, clientRequestId: requestId },
+        // 选中显式主题（合法十进制 ID）时传入 topicId 走主题硬过滤；未选交由服务端推断。
+        body: {
+          content: question,
+          clientRequestId: requestId,
+          ...(selectedTopicId.value && /^[1-9]\d*$/.test(selectedTopicId.value)
+            ? { topicId: selectedTopicId.value }
+            : {}),
+        },
         signal: controller.signal,
         onOpen: clearSentDraft,
         onEvent: (event) => {
@@ -1020,6 +1031,47 @@ async function loadDiscovery(): Promise<void> {
     recommendedQuestions.value = extractItems<HotQuestion>(recommendedResult.value)
 }
 
+async function toggleTopic(topic: Topic): Promise<void> {
+  const nextId = selectedTopicId.value === topic.id ? null : topic.id
+  selectedTopicId.value = nextId
+  const seq = ++recommendedSeq
+  if (!nextId) {
+    if (auth.isPreview) {
+      recommendedQuestions.value = HOT_QUESTIONS.filter((item) => item.kind === 'recommended')
+    } else {
+      try {
+        const res = await apiGet<unknown>('/questions/recommended')
+        if (seq === recommendedSeq) recommendedQuestions.value = extractItems<HotQuestion>(res)
+      } catch {
+        // 恢复默认推荐失败时保留现有推荐列表，不打断输入。
+      }
+    }
+    return
+  }
+
+  if (auth.isPreview) {
+    recommendedQuestions.value = HOT_QUESTIONS.filter((item) => item.kind === 'recommended')
+    return
+  }
+  try {
+    const res = await apiGet<unknown>(
+      `/questions/recommended?topicId=${encodeURIComponent(nextId)}`,
+    )
+    if (seq === recommendedSeq && selectedTopicId.value === nextId) {
+      recommendedQuestions.value = extractItems<HotQuestion>(res)
+    }
+  } catch {
+    // 拉取该主题推荐失败时保留现有推荐，不打断咨询；发问仍会带上选中的 topicId。
+  }
+}
+
+watch(welcomeVisible, (visible) => {
+  if (!visible) {
+    selectedTopicId.value = null
+    recommendedSeq += 1
+  }
+})
+
 onMounted(() => {
   void loadDiscovery()
   globalThis.addEventListener('keydown', handleKeydown)
@@ -1344,12 +1396,29 @@ onBeforeUnmount(() => {
               :key="topic.id"
               type="button"
               class="topic-card"
-              @click="fillDraft(topic.examples[0] ?? topic.name)"
+              :class="{ 'is-active': selectedTopicId === topic.id }"
+              :aria-pressed="selectedTopicId === topic.id"
+              @click="toggleTopic(topic)"
             >
               <AppIcon :name="topic.icon || 'folder'" :size="16" />
               <span class="topic-card__name">{{ topic.name }}</span>
             </button>
           </div>
+          <p v-if="selectedTopic" class="topic-filter-bar" data-testid="active-topic-filter">
+            <span>
+              已选主题：{{ selectedTopic.name }}（推荐已按主题筛选，提问限定该主题）
+              <button
+                type="button"
+                class="topic-filter-clear"
+                @click="fillDraft(selectedTopic.examples[0] ?? selectedTopic.name)"
+              >
+                填入示例问题
+              </button>
+            </span>
+            <button type="button" class="topic-filter-clear" @click="toggleTopic(selectedTopic)">
+              清除主题
+            </button>
+          </p>
 
           <div v-if="hotVisible.length || recommendedVisible.length" class="suggest-grid">
             <div v-if="hotVisible.length" class="suggest-column">
@@ -1737,6 +1806,31 @@ onBeforeUnmount(() => {
 .topic-card:hover {
   border-color: var(--line-strong);
   background: var(--accent-soft);
+}
+
+.topic-card.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+.topic-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0.6rem 0 0;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+.topic-filter-clear {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 0.8rem;
 }
 
 .topic-card :deep(svg),
