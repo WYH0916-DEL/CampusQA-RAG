@@ -115,15 +115,10 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
     </header>
 
     <main id="login-main" class="login-shell" tabindex="-1">
-      <section class="login-intro" aria-label="CampusQA 简介">
-        <h1>校园里的事，<br />一起查个明白。</h1>
-        <p class="login-lede">从选课到毕业，问过的问题都可以回来接着聊。</p>
-        <img class="campus-scene" src="@/assets/lakeside.webp" alt="" width="1800" height="900" />
-      </section>
-
+      <img class="letter" src="@/assets/plane.webp" alt="" width="900" height="600" />
       <section class="login-card" aria-label="登录">
         <div class="login-card__head">
-          <h2>欢迎回来</h2>
+          <h1>欢迎回来</h1>
           <p>输入学校分配给你的账号和密码。</p>
         </div>
 
@@ -212,9 +207,7 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
           </button>
         </form>
 
-        <p class="login-help">
-          <AppIcon name="info" :size="14" /> 忘记密码？请联系管理员重置。
-        </p>
+        <p class="login-help"><AppIcon name="info" :size="14" /> 忘记密码？请联系管理员重置。</p>
 
         <details v-if="auth.previewEnabled" class="preview-drawer">
           <summary>
@@ -245,7 +238,7 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
   flex-direction: column;
   min-height: 100vh;
   padding: 0 clamp(1.25rem, 4vw, 3.5rem);
-  background: linear-gradient(105deg, #e7f4ea, #f7faf3 54%, #fffaf0);
+  background: #dbeeff url('@/assets/skyline.webp') center / 100% 100% no-repeat;
 }
 
 .login-skip {
@@ -276,46 +269,45 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
 
 .login-shell {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(22rem, 25rem);
-  align-items: center;
-  gap: clamp(2rem, 6vw, 6rem);
-  width: min(100%, 1140px);
+  justify-items: center;
+  width: min(100%, 25rem);
   margin: auto;
-  padding: 1.5rem 0 5vh;
+  padding-bottom: clamp(2rem, 12vh, 10rem);
 }
-
-.login-intro {
-  min-width: 0;
-}
-
-.login-intro h1 {
-  font: 700 clamp(2.35rem, 3.85vw, 3.55rem) / 1.32 var(--font-editorial);
-  color: var(--forest-deep);
-}
-
-.login-lede {
-  margin-top: 1rem;
-  font-size: 1rem;
-  color: var(--ink-soft);
-}
-
-.campus-scene {
-  width: 110%;
+.letter {
+  width: min(12rem, 24vh);
   height: auto;
-  margin: 0 0 0 -6%;
+  margin-bottom: -1.5rem;
+  z-index: 1;
+  pointer-events: none;
 }
-
 .login-card {
   width: 100%;
-  padding: clamp(1.4rem, 3vw, 2rem);
-  border: 1px solid rgb(5 76 60 / 8%);
-  border-radius: 26px;
-  background: var(--surface);
-  box-shadow: 0 20px 64px rgb(22 69 50 / 9%);
+  padding: clamp(1.3rem, 3vw, 2.2rem);
+  background: rgb(255 255 255 / 95%);
+  border-radius: 2rem;
+  box-shadow: 0 2rem 5rem -1rem #1b52aa35;
 }
-
-.login-card__head h2 {
-  font-size: 1.45rem;
+.login-card__head {
+  text-align: center;
+}
+.login-card__head h1 {
+  font-size: 1.8rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .letter {
+    animation: fold-in 850ms var(--ease-out);
+    transition: transform 0.42s var(--ease-out);
+  }
+  .login-shell:focus-within .letter {
+    transform: translate(12px, -5px) rotate(-7deg);
+  }
+  @keyframes fold-in {
+    from {
+      transform: translate(-120px, 30px) rotate(15deg);
+      opacity: 0;
+    }
+  }
 }
 
 .login-card__head p {
@@ -507,35 +499,14 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
   }
 }
 
-@media (max-width: 900px) {
-  .login-shell {
-    grid-template-columns: minmax(0, 25rem);
-    justify-content: center;
-    gap: 0;
-    padding-top: 0;
-  }
-
-  .login-intro h1,
-  .login-lede {
-    display: none;
-  }
-
-  .campus-scene {
-    width: 100%;
-    max-height: 18svh;
-    object-fit: contain;
-    margin: 0 auto -0.4rem;
-  }
-}
-
-@media (max-width: 480px) {
+@media (max-width: 760px) {
   .login-page {
-    padding: 0 1rem;
+    padding-inline: 1rem;
+    background-image: url('@/assets/quad.webp');
+    background-size: 100% 100%;
   }
-
   .login-card {
-    padding: 1.25rem;
-    box-shadow: none;
+    padding: 1.4rem;
   }
 }
 </style>

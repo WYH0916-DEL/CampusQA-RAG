@@ -56,7 +56,9 @@ function asOptionalString(value: unknown): string | undefined {
 function mapReaderDocument(payload: unknown): ReaderDocument {
   const record = unwrapRecord(payload)
   const policy =
-    record.policy && typeof record.policy === 'object' ? (record.policy as Record<string, unknown>) : {}
+    record.policy && typeof record.policy === 'object'
+      ? (record.policy as Record<string, unknown>)
+      : {}
   const chapters = Array.isArray(record.chapters)
     ? record.chapters
         .map((item) => {
@@ -87,14 +89,16 @@ function mapReaderDocument(payload: unknown): ReaderDocument {
     publishStatus: 'published',
     chapters,
     fileType: asOptionalString(record.fileType),
-    previewAvailable: typeof record.previewAvailable === 'boolean' ? record.previewAvailable : undefined,
+    previewAvailable:
+      typeof record.previewAvailable === 'boolean' ? record.previewAvailable : undefined,
   }
 }
 
 const documentData = useApiData<ReaderDocument>(async () => {
   if (auth.isPreview) {
     const found = findDocument(documentId.value)
-    if (!found || found.publishStatus !== 'published') throw new Error('文档不存在或尚未发布，请返回知识库重新选择。')
+    if (!found || found.publishStatus !== 'published')
+      throw new Error('文档不存在或尚未发布，请返回知识库重新选择。')
     return found
   }
   return mapReaderDocument(await apiGet(`/kb/documents/${documentId.value}`))
@@ -227,7 +231,9 @@ async function goToPage(page: number): Promise<void> {
   currentPage.value = target
   await router.replace({ query: { ...route.query, page: String(target) } })
   await nextTick()
-  document.getElementById(`reader-page-${target}`)?.scrollIntoView({ behavior: 'auto', block: 'start' })
+  document
+    .getElementById(`reader-page-${target}`)
+    ?.scrollIntoView({ behavior: 'auto', block: 'start' })
   if (!auth.isPreview) {
     document.querySelector('.pdf-preview')?.scrollIntoView({ behavior: 'auto', block: 'start' })
   }
@@ -302,7 +308,11 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
       back-to="/kb"
       back-label="返回知识库"
       :title="currentDocument?.title || '文档阅读'"
-      :description="currentDocument ? `${currentDocument.department} · ${currentDocument.versionLabel}` : '核对原文依据、版本与引用页码。'"
+      :description="
+        currentDocument
+          ? `${currentDocument.department} · ${currentDocument.versionLabel}`
+          : '核对原文依据、版本与引用页码。'
+      "
     >
       <template #actions>
         <FavoriteButton
@@ -322,7 +332,12 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
       </template>
     </PageHeader>
 
-    <ApiState :state="documentData.state" :api-ids="['API-028']" :hint="'暂时无法打开这份文档。请重试，或返回知识库查找最新版本。'" @retry="documentData.reload">
+    <ApiState
+      :state="documentData.state"
+      :api-ids="['API-028']"
+      :hint="'暂时无法打开这份文档。请重试，或返回知识库查找最新版本。'"
+      @retry="documentData.reload"
+    >
       <div v-if="currentDocument" class="reader-layout">
         <aside class="reader-side">
           <section class="toc-card panel">
@@ -374,7 +389,9 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
           <section class="source-card panel">
             <div class="source-card__icon"><AppIcon name="shield" :size="19" /></div>
             <h3>引用与版本说明</h3>
-            <p>回答中的角标指向本页原文片段。若制度更新，历史回答仍保留当时的版本号，不自动改写既有结论。</p>
+            <p>
+              回答中的角标指向本页原文片段。若制度更新，历史回答仍保留当时的版本号，不自动改写既有结论。
+            </p>
             <StatusChip label="已发布 · 只读" tone="ok" />
           </section>
         </aside>
@@ -384,21 +401,52 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
             <header class="paper__masthead">
               <div class="paper__brandline">
                 <span>CampusQ 校园知识库</span>
-            <span>PUBLIC DOCUMENT · {{ currentDocument.fileType || 'FILE' }}</span>
+                <span>PUBLIC DOCUMENT · {{ currentDocument.fileType || 'FILE' }}</span>
               </div>
               <div class="paper__labels">
-                <StatusChip :label="topic?.name || currentDocument.topicName || '综合咨询'" tone="gold" :dot="false" />
-            <StatusChip :label="currentDocument.issuedOn ? `发布 ${currentDocument.issuedOn}` : '发布日期待确认'" tone="neutral" :dot="false" />
+                <StatusChip
+                  :label="topic?.name || currentDocument.topicName || '综合咨询'"
+                  tone="gold"
+                  :dot="false"
+                />
+                <StatusChip
+                  :label="
+                    currentDocument.issuedOn ? `发布 ${currentDocument.issuedOn}` : '发布日期待确认'
+                  "
+                  tone="neutral"
+                  :dot="false"
+                />
               </div>
-            <h1>{{ currentDocument.title }}</h1>
-            <p class="paper__summary">{{ currentDocument.summary || '该文档暂无摘要。' }}</p>
+              <h1>{{ currentDocument.title }}</h1>
+              <p class="paper__summary">{{ currentDocument.summary || '该文档暂无摘要。' }}</p>
               <dl class="paper__meta">
-              <div><dt>责任部门</dt><dd>{{ currentDocument.department }}</dd></div>
-              <div><dt>版本</dt><dd>{{ currentDocument.versionLabel || '—' }}</dd></div>
-                <div><dt>有效期</dt><dd>{{ validity }}</dd></div>
-              <div><dt>最新更新</dt><dd>{{ currentDocument.updatedAt || '—' }}</dd></div>
-              <div><dt>来源</dt><dd>{{ currentDocument.source || '—' }}</dd></div>
-              <div><dt>规模</dt><dd>{{ currentDocument.pages > 0 ? `${currentDocument.pages} 页 · ` : '' }}{{ currentDocument.chunkCount }} 个检索片段</dd></div>
+                <div>
+                  <dt>责任部门</dt>
+                  <dd>{{ currentDocument.department }}</dd>
+                </div>
+                <div>
+                  <dt>版本</dt>
+                  <dd>{{ currentDocument.versionLabel || '—' }}</dd>
+                </div>
+                <div>
+                  <dt>有效期</dt>
+                  <dd>{{ validity }}</dd>
+                </div>
+                <div>
+                  <dt>最新更新</dt>
+                  <dd>{{ currentDocument.updatedAt || '—' }}</dd>
+                </div>
+                <div>
+                  <dt>来源</dt>
+                  <dd>{{ currentDocument.source || '—' }}</dd>
+                </div>
+                <div>
+                  <dt>规模</dt>
+                  <dd>
+                    {{ currentDocument.pages > 0 ? `${currentDocument.pages} 页 · ` : ''
+                    }}{{ currentDocument.chunkCount }} 个检索片段
+                  </dd>
+                </div>
               </dl>
             </header>
 
@@ -411,8 +459,12 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
               <div class="chunk-banner__body">
                 <p v-if="auth.isPreview">当前为预览示例，请按页码核对原文。</p>
                 <template v-else>
-                  <div v-if="chunkData.state.loading" class="chunk-banner__note">正在读取引用片段…</div>
-                  <div v-else-if="chunkData.state.error" class="chunk-banner__note">暂时无法定位引用片段，可以按页码核对原文。</div>
+                  <div v-if="chunkData.state.loading" class="chunk-banner__note">
+                    正在读取引用片段…
+                  </div>
+                  <div v-else-if="chunkData.state.error" class="chunk-banner__note">
+                    暂时无法定位引用片段，可以按页码核对原文。
+                  </div>
                   <template v-else-if="chunkData.data.value">
                     <p v-if="isChunkSnapshot" class="chunk-banner__note" role="status">
                       以下为该回答保留的历史引用快照{{
@@ -438,15 +490,17 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
                 >
                   <div class="paper-page__top">
                     <span>{{ page.heading }}</span>
-              <span>第 {{ page.page }} / {{ currentDocument.pages }} 页</span>
+                    <span>第 {{ page.page }} / {{ currentDocument.pages }} 页</span>
                   </div>
                   <h2>{{ page.heading }}</h2>
                   <template v-if="page.paragraphs.length">
-                    <p v-for="(paragraph, paragraphIndex) in page.paragraphs" :key="paragraphIndex">{{ paragraph }}</p>
+                    <p v-for="(paragraph, paragraphIndex) in page.paragraphs" :key="paragraphIndex">
+                      {{ paragraph }}
+                    </p>
                   </template>
-                  <p v-else class="paper-page__blank">本页正文尚未由预览接口返回。</p>
+                  <p v-else class="paper-page__blank">这页暂时没有可预览的正文。</p>
                   <div class="paper-page__foot">
-              <span>CampusQ · {{ currentDocument.title }}</span>
+                    <span>CampusQ · {{ currentDocument.title }}</span>
                     <span>{{ page.page }}</span>
                   </div>
                 </section>
@@ -460,10 +514,18 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
             <div v-else-if="docxUnavailable" class="preview-fallback">
               <span class="preview-fallback__icon"><AppIcon name="file" :size="18" /></span>
               <div>
-                <h3>{{ chunkContent ? '已展示回答引用的原文片段' : '该文档暂不提供在线原样预览' }}</h3>
+                <h3>
+                  {{ chunkContent ? '已展示回答引用的原文片段' : '该文档暂不提供在线原样预览' }}
+                </h3>
                 <p>
-                  当前文档为 {{ (currentDocument.fileType || 'docx').toUpperCase() }} 格式，系统已提取正文用于检索和回答引用。{{
-                    chunkContent ? '上方为本次引用定位到的原文片段。' : '可在智能咨询中提问该文档内容，查看引用片段。'
+                  当前文档为
+                  {{
+                    (currentDocument.fileType || 'docx').toUpperCase()
+                  }}
+                  格式，系统已提取正文用于检索和回答引用。{{
+                    chunkContent
+                      ? '上方为本次引用定位到的原文片段。'
+                      : '可在智能咨询中提问该文档内容，查看引用片段。'
                   }}
                 </p>
               </div>
@@ -486,7 +548,10 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
             </ApiState>
 
             <footer class="paper__footer">
-              <p>本文档为 CampusQ 知识库已发布内容的阅读视图。正式使用请以责任部门发布的最新版本为准。</p>
+              <p>
+                本文档为 CampusQ
+                知识库已发布内容的阅读视图。正式使用请以责任部门发布的最新版本为准。
+              </p>
               <button type="button" class="btn btn-soft btn-sm" @click="router.push('/chat')">
                 <AppIcon name="chat" :size="15" />
                 去智能咨询

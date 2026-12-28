@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 
 import AppIcon from '@/components/AppIcon.vue'
@@ -32,8 +32,19 @@ const activeSessionId = computed(() => {
   return typeof value === 'string' && value ? value : null
 })
 
+const menuTrigger = ref<HTMLButtonElement | null>(null)
+const closeButton = ref<HTMLButtonElement | null>(null)
+
+async function openDrawer(): Promise<void> {
+  drawerOpen.value = true
+  await nextTick()
+  closeButton.value?.focus()
+}
+
 function closeDrawer(): void {
+  if (!drawerOpen.value) return
   drawerOpen.value = false
+  void nextTick(() => menuTrigger.value?.focus())
 }
 
 function startNewChat(): void {
@@ -74,7 +85,9 @@ watch(
 )
 watch(
   [() => auth.user?.id, () => auth.token, () => auth.isPreview],
-  () => { void recents.refreshRecentSessions() },
+  () => {
+    void recents.refreshRecentSessions()
+  },
   { immediate: true },
 )
 
@@ -90,7 +103,11 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
 
     <div v-if="drawerOpen" class="drawer-scrim" aria-hidden="true" @click="closeDrawer" />
     <aside
+      v-show="drawerOpen"
+      id="account-drawer"
       class="user-sidebar"
+      role="dialog"
+      aria-modal="true"
       :class="{ 'user-sidebar--open': drawerOpen }"
       aria-label="用户端导航"
     >
@@ -100,6 +117,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
         </RouterLink>
         <button
           type="button"
+          ref="closeButton"
           class="btn-icon sidebar-close"
           aria-label="关闭导航"
           @click="closeDrawer"
@@ -132,7 +150,11 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
       <nav class="recent-nav" aria-label="最近会话">
         <p class="recent-nav__label">最近会话</p>
         <div v-if="recents.recentSessionGroups.length" class="recent-nav__list">
-          <section v-for="group in recents.recentSessionGroups" :key="group.label" class="recent-group">
+          <section
+            v-for="group in recents.recentSessionGroups"
+            :key="group.label"
+            class="recent-group"
+          >
             <p class="recent-group__label">{{ group.label }}</p>
             <RouterLink
               v-for="item in group.items"
@@ -212,7 +234,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
       </div>
     </aside>
 
-    <div class="user-frame">
+    <div class="user-frame" :inert="drawerOpen">
       <div class="sticky-top">
         <div v-if="auth.isPreview" class="preview-ribbon">
           <AppIcon name="info" :size="13" />
@@ -224,13 +246,34 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
               type="button"
               class="btn-icon menu-toggle"
               aria-label="打开导航"
-              @click="drawerOpen = true"
+              aria-controls="account-drawer"
+              :aria-expanded="drawerOpen"
+              ref="menuTrigger"
+              @click="openDrawer"
             >
               <AppIcon name="menu" />
             </button>
-            <span class="topbar-context">{{ route.meta.title || '智能咨询' }}</span>
+            <RouterLink to="/chat" aria-label="CampusQA 首页"><BrandMark /></RouterLink>
           </div>
+          <nav class="sky-nav" aria-label="常用功能">
+            <RouterLink
+              v-for="item in [...primaryNav, ...secondaryNav.slice(0, 2)]"
+              :key="item.to"
+              :to="item.to"
+              :class="{ active: route.path === item.to || route.path.startsWith(item.to + '/') }"
+            >
+              <AppIcon :name="item.icon" :size="17" />{{ item.label }}
+            </RouterLink>
+          </nav>
           <div class="topbar-right">
+            <button
+              v-if="activeSessionId"
+              class="btn btn-soft btn-sm"
+              type="button"
+              @click="startNewChat"
+            >
+              <AppIcon name="plus" :size="16" /> 新咨询
+            </button>
             <RouterLink
               v-if="auth.isAdmin"
               to="/admin/docs"
@@ -239,7 +282,12 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
               <AppIcon name="shield" :size="15" />
               <span class="hide-narrow">管理后台</span>
             </RouterLink>
-            <RouterLink to="/profile#notifications" class="btn-icon" aria-label="站内通知" title="站内通知">
+            <RouterLink
+              to="/profile#notifications"
+              class="btn-icon"
+              aria-label="站内通知"
+              title="站内通知"
+            >
               <AppIcon name="bell" :size="18" />
             </RouterLink>
             <RouterLink to="/profile" class="topbar-user" aria-label="打开个人资料">
@@ -287,7 +335,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   padding: 1.15rem 0.85rem 0.9rem;
   overflow-y: auto;
   border-right: 1px solid var(--line);
-  background: #f0f5ef;
+  background: var(--surface);
 }
 
 .user-sidebar__head {
@@ -298,7 +346,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
 }
 
 .sidebar-close {
-  display: none;
+  display: grid;
 }
 
 .new-chat {
@@ -313,7 +361,9 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   width: 100%;
   font-size: 0.92rem;
   font-weight: 600;
-  transition: transform 180ms var(--ease-out), background 180ms;
+  transition:
+    transform 180ms var(--ease-out),
+    background 180ms;
 }
 
 .new-chat:hover {
@@ -570,7 +620,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   display: flex;
   flex-direction: column;
   min-height: 100vh;
-  margin-left: 236px;
+  margin: 0;
 }
 
 .sticky-top {
@@ -587,8 +637,8 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   min-height: 3.55rem;
   padding: 0 1.6rem;
   border-bottom: 1px solid transparent;
-  background: rgb(251 252 249 / 91%);
-  backdrop-filter: blur(14px);
+  background: rgb(255 255 255 / 94%);
+  border-bottom-color: var(--line);
 }
 
 .topbar-left,
@@ -600,27 +650,78 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
 }
 
 .menu-toggle {
-  display: none;
-}
-
-.topbar-context {
+  display: grid;
   color: var(--ink);
-  font-size: 0.9rem;
-  font-weight: 600;
 }
-
-.topbar-user {
-  display: none;
+.topbar-user,
+.topbar-admin {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--ink);
+}
+.sky-nav {
+  display: flex;
+  align-items: center;
+  gap: clamp(0.4rem, 2vw, 2rem);
+}
+.sky-nav a {
+  display: flex;
   align-items: center;
   gap: 0.45rem;
-  color: var(--ink);
-  font-size: 0.8rem;
-  font-weight: 600;
+  color: var(--ink-soft);
+  padding: 0.4rem 0.65rem;
+  font-weight: 550;
 }
-
-/* 桌面端侧栏常驻个人信息与运营入口，顶栏不再重复展示；窄屏侧栏收起后才显示。 */
-.topbar-admin {
-  display: none;
+.sky-nav a:hover,
+.sky-nav .active {
+  color: var(--accent);
+}
+.sky-nav .active {
+  background: var(--accent-soft);
+  border-radius: 100px;
+}
+.user-frame:has(.is-welcome) {
+  background: #dbeeff url('@/assets/skyline.webp') center / 100% 100% no-repeat fixed;
+}
+.user-frame:has(.is-welcome) .user-topbar {
+  background: transparent;
+  border: none;
+}
+.user-frame:has(.is-welcome) .sky-nav a {
+  color: var(--ink);
+}
+.user-frame:has(.is-welcome) .sky-nav a:hover,
+.user-frame:has(.is-welcome) .sky-nav .active {
+  background: #ffffffb8;
+  border-radius: 100px;
+}
+.user-frame:has(.is-welcome) .avatar {
+  color: white;
+  background: var(--ink);
+}
+.user-frame:has(.is-welcome) .sticky-top {
+  position: relative;
+}
+.user-frame:has(.preview-ribbon) {
+  --notice-height: 1.7rem;
+}
+.user-frame:has(.is-welcome) {
+  overflow-x: clip;
+}
+.user-frame:has(.is-welcome) .user-content {
+  align-content: center;
+}
+.user-frame:has(.is-welcome) .preview-ribbon {
+  background: #daeefa;
+  border: none;
+  color: #204575;
+}
+@media (max-width: 840px) and (min-width: 560px) {
+  .user-frame:has(.is-welcome) {
+    background-image: linear-gradient(#eff7ff77, #ffffff35), url('@/assets/skyline.webp');
+    background-size: 145% 100svh;
+  }
 }
 
 .topbar-user__name {
@@ -643,53 +744,77 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
 }
 
 .drawer-scrim {
-  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  background: rgb(14 34 76 / 23%);
+  backdrop-filter: blur(5px);
 }
-
-@media (max-width: 1024px) {
-  .topbar-user {
-    display: flex;
-  }
-
-  .topbar-admin {
-    display: inline-flex;
-  }
-
+.user-sidebar {
+  width: min(86vw, 20rem);
+  box-shadow: 10px 0 45px #0c30811c;
+}
+@media (prefers-reduced-motion: no-preference) {
   .user-sidebar {
-    width: min(84vw, 264px);
-    transform: translateX(-102%);
-    transition: transform 0.22s ease;
+    animation: pull-open 240ms var(--ease-out);
   }
-
-  .user-sidebar--open {
-    transform: translateX(0);
-  }
-
-  .sidebar-close,
-  .menu-toggle {
-    display: grid;
-  }
-
-  .user-frame {
-    margin-left: 0;
-  }
-
-  .drawer-scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 35;
-    display: block;
-    background: rgb(15 23 42 / 36%);
-  }
-
-  .user-topbar {
-    padding: 0 1rem;
+  @keyframes pull-open {
+    from {
+      transform: translateX(-100%);
+    }
   }
 }
-
-@media (max-width: 560px) {
+@media (max-width: 1060px) {
+  .sky-nav a {
+    font-size: 0.82rem;
+    padding-inline: 0.4rem;
+  }
   .topbar-user__name,
   .hide-narrow {
+    display: none;
+  }
+  .user-topbar {
+    padding: 0 0.8rem;
+    gap: 0.3rem;
+  }
+}
+@media (max-width: 840px) {
+  .sky-nav,
+  .topbar-admin {
+    display: none;
+  }
+}
+@media (max-width: 559px) {
+  .user-frame:has(.is-welcome) {
+    background-attachment: scroll;
+    background-image: url('@/assets/quad.webp');
+    background-size: 100% 100svh;
+    background-position: center bottom;
+  }
+}
+@media (max-width: 500px) {
+  .topbar-left,
+  .topbar-right {
+    gap: 0.1rem;
+  }
+  .topbar-left :deep(.brand__text strong) {
+    font-size: 1rem;
+  }
+  .user-topbar {
+    padding: 0 0.5rem;
+  }
+  .topbar-left :deep(.brand) {
+    gap: 0.18rem;
+  }
+  .topbar-right .btn {
+    padding-inline: 0.38rem;
+  }
+}
+@media (max-width: 380px) {
+  .topbar-left :deep(.brand__text) {
+    display: none;
+  }
+  .topbar-right .btn :deep(svg) {
     display: none;
   }
 }

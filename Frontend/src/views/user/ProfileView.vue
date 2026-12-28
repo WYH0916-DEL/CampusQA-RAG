@@ -201,7 +201,8 @@ const AVATAR_IN_PROGRESS_LIMIT = 3
 /** 只允许同源 /api/ 相对路径，拒绝外部 http(s):// 或协议相对地址，防止 Bearer Token 外带。 */
 function resolveAvatarFetchUrl(path: string): string | null {
   const trimmed = path.trim()
-  if (!trimmed.startsWith('/api/') || trimmed.startsWith('//') || trimmed.includes('\\')) return null
+  if (!trimmed.startsWith('/api/') || trimmed.startsWith('//') || trimmed.includes('\\'))
+    return null
   const base = new URL(apiUrl('/'), window.location.origin)
   return `${base.origin}${trimmed}`
 }
@@ -388,7 +389,9 @@ async function onAvatarChange(event: Event): Promise<void> {
       ElMessage.success('头像已由服务端处理完成，已同步最新头像')
       await loadAvatarImage(currentAvatarUrl)
     } else {
-      ElMessage.warning('头像仍在处理中，已暂停自动重试；请稍后刷新页面核对头像，或稍后重新选择文件上传')
+      ElMessage.warning(
+        '头像仍在处理中，已暂停自动重试；请稍后刷新页面核对头像，或稍后重新选择文件上传',
+      )
     }
   } finally {
     uploading.value = false
@@ -525,7 +528,7 @@ watch(
         <section class="privacy-note">
           <AppIcon name="shield" :size="17" />
           <div>
-            <strong>你的资料边界</strong>
+            <strong>谁能修改资料</strong>
             <p>
               昵称、身份与通知偏好仅用于个人化和咨询范围判断；普通用户不能自行修改账号、角色或权限。
             </p>
@@ -726,7 +729,7 @@ watch(
                 >
                   <div class="correction-head">
                     <StatusChip
-                      :label="item.messageId ? `关联消息 #${item.messageId}` : '纠错记录'"
+                      :label="item.messageId ? `消息 #${item.messageId}` : '纠错记录'"
                       tone="neutral"
                     />
                     <StatusChip
@@ -799,14 +802,14 @@ watch(
   width: 4.4rem;
   height: 4.4rem;
   overflow: hidden;
-  border: 3px solid #f4ead7;
+  border: 3px solid white;
   border-radius: 50%;
   color: #fffdf5;
-  background: linear-gradient(145deg, #2e6b52, #174f3e);
+  background: var(--accent);
   font-family: var(--font-display);
   font-size: 1.55rem;
   font-weight: 700;
-  box-shadow: 0 5px 15px rgb(23 79 62 / 18%);
+  box-shadow: 0 5px 15px rgb(23 79 162 / 18%);
 }
 
 .avatar__img {
@@ -866,10 +869,10 @@ watch(
   align-items: flex-start;
   gap: 0.5rem;
   padding: 0.85rem;
-  border: 1px dashed #cdd8c5;
+  border: 1px solid var(--line);
   border-radius: 12px;
   color: var(--forest);
-  background: #f1f6ee;
+  background: var(--surface-soft);
   font-size: 0.71rem;
   line-height: 1.65;
 }
