@@ -522,7 +522,7 @@ async def diff_document_versions(
     from_version: Annotated[int, Query(..., ge=1, alias="from")],
     to_version: Annotated[int, Query(..., ge=1, alias="to")],
 ) -> VersionDiffOut:
-    """API-079：比较两版本活动知识块与政策条件差异；FAQ 关联数在表未就绪时为空。"""
+    """API-079：比较两版本块与政策差异，并统计基准版本（from）上未归档的关联 FAQ 数。"""
 
     return VersionDiffOut.model_validate(
         await service.diff_document_versions(

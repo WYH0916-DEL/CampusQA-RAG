@@ -949,7 +949,7 @@
 
 **版本恢复与差异（G4-A03，PR #13 的 API-048、API-079 已合入主干并按 8.4 标为已实现）**
 
-- API-048 `POST /admin/documents/{id}/versions/{v}/rollback`：`If-Match` + UUID `Idempotency-Key`（完整路径作用域，跨文档同键各自独立任务不回放他文档 taskId），仅恢复 `ready` 历史修订的同事务**块快照**：保留人工编辑/合并/拆分后的块正文、块数、`chunkIndex`、`page_no/page_end/char_start/char_end/source_locator` 与向量，原件锁内不 `read_bytes()`；源块资产不完整返回 409 `NOT_READY` 且不建新候选。Worker 对 `rollback` 候选仅校验快照置 `ready`（不从原件重新解析覆盖），未另行发布前线上 `current_version` 不变。API-079 `from/to` 必填正整数（漏传 422）、`response_model=VersionDiffOut`，`changed` 比较正文/章节及 `pageStart/pageEnd/charStart/charEnd` 并输出 `changedFields` 与 from/to 定位；FAQ 关联数上游无表返回 `null`。前端确认弹窗展示目标/线上/候选版本与块/政策差异，409 `REVISION_CONFLICT` 后作废旧 diff 并在重取成功前禁用确认。详见 [G4-A03 实施记录](G4-A03-版本恢复与差异实施记录.md)。
+- API-048 `POST /admin/documents/{id}/versions/{v}/rollback`：`If-Match` + UUID `Idempotency-Key`（完整路径作用域，跨文档同键各自独立任务不回放他文档 taskId），仅恢复 `ready` 历史修订的同事务**块快照**：保留人工编辑/合并/拆分后的块正文、块数、`chunkIndex`、`page_no/page_end/char_start/char_end/source_locator` 与向量，原件锁内不 `read_bytes()`；源块资产不完整返回 409 `NOT_READY` 且不建新候选。Worker 对 `rollback` 候选仅校验快照置 `ready`（不从原件重新解析覆盖），未另行发布前线上 `current_version` 不变。API-079 `from/to` 必填正整数（漏传 422）、`response_model=VersionDiffOut`，`changed` 比较正文/章节及 `pageStart/pageEnd/charStart/charEnd` 并输出 `changedFields` 与 from/to 定位；FAQ 表已随 `0014_faqs` 合入，`relatedFaqCount` 统计基准版本 `from` 上未归档（`deleted_at IS NULL`）的关联 FAQ 数、`faqComparisonAvailable=true`。前端确认弹窗展示目标/线上/候选版本与块/政策差异及受影响 FAQ 数，409 `REVISION_CONFLICT` 后作废旧 diff 并在重取成功前禁用确认。详见 [G4-A03 实施记录](G4-A03-版本恢复与差异实施记录.md)。
 
 #### 管理端·审计与治理
 

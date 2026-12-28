@@ -2153,6 +2153,19 @@ async def diff_document_versions(
                         "from": normalized(before_value, alias),
                         "to": normalized(after_value, alias),
                     }
+            # FAQ 绑定具体 document_id/version_no。从基准版本 from_version 切换/回滚后，
+            # 绑定该版本的未归档 FAQ 将偏离 current_version（0014 触发器会把已发布项转 review），
+            # 因此 relatedFaqCount 精确统计 from_version 上 deleted_at IS NULL 的 FAQ 数。
+            related_faq_count = int(
+                await conn.fetchval(
+                    """
+                    SELECT count(*) FROM public.faqs
+                    WHERE document_id = $1 AND version_no = $2 AND deleted_at IS NULL
+                    """,
+                    doc_id,
+                    from_version,
+                )
+            )
             await _audit(
                 conn,
                 actor_id=actor_id,
@@ -2170,7 +2183,7 @@ async def diff_document_versions(
         "removed": removed,
         "changed": changed,
         "policyDiff": policy_diff,
-        "relatedFaqCount": None,
-        "faqComparisonAvailable": False,
-        "faqUnavailableReason": "UPSTREAM_FAQS_NOT_AVAILABLE",
+        "relatedFaqCount": related_faq_count,
+        "faqComparisonAvailable": True,
+        "faqUnavailableReason": None,
     }

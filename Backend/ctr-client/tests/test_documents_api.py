@@ -764,7 +764,57 @@ def test_version_diff_and_rollback_creates_new_candidate_without_rewriting_histo
     assert diff["policyDiff"]["grades"] == {"from": [2025], "to": [2026]}
     assert diff["policyDiff"]["validTo"] == {"from": "2027-12-31", "to": "2028-06-30"}
     assert diff["policyDiff"]["issuedOn"] == {"from": "2026-01-01", "to": "2026-06-01"}
-    assert diff["relatedFaqCount"] is None and diff["faqComparisonAvailable"] is False
+    assert diff["relatedFaqCount"] == 0 and diff["faqComparisonAvailable"] is True
+    assert diff["faqUnavailableReason"] is None
+
+    # 上游 0014_faqs 已合入：绑定基准版本 v1 的未归档 FAQ 计入 relatedFaqCount；
+    # 绑定其他版本或已软删归档的 FAQ 不计入。
+    chunk_rows = _owner_fetch(
+        "SELECT id FROM public.chunks WHERE document_id=$1 AND version_no=1 AND NOT is_deleted "
+        "ORDER BY chunk_index LIMIT 2",
+        int(document_id),
+    )
+    assert len(chunk_rows) >= 1
+    c1 = int(chunk_rows[0]["id"])
+    topic_id = int(
+        _owner_fetch("SELECT topic_id FROM public.documents WHERE id=$1", int(document_id))[0][
+            "topic_id"
+        ]
+    )
+    _owner_execute(
+        "INSERT INTO public.faqs (question, answer, topic_id, document_id, version_no, chunk_ids, "
+        "normalized_key, enabled, created_by, status) VALUES "
+        "($1, $2, $3, $4, 1, $5::bigint[], 'diff-faq-a', false, $6, 'draft')",
+        "差异测试问题甲",
+        "应提交材料[1]。",
+        topic_id,
+        int(document_id),
+        [c1],
+        900001,
+    )
+    # 归档 FAQ（status=disabled 且 deleted_at 非空）不应计入。
+    _owner_execute(
+        "INSERT INTO public.faqs (question, answer, topic_id, document_id, version_no, chunk_ids, "
+        "normalized_key, enabled, created_by, status, deleted_at) VALUES "
+        "($1, $2, $3, $4, 1, $5::bigint[], 'diff-faq-archived', false, $6, 'disabled', now())",
+        "已归档差异测试问题",
+        "归档依据[1]。",
+        topic_id,
+        int(document_id),
+        [c1],
+        900001,
+    )
+    diff_with_faqs = client.get(
+        diff_path, params={"from": 1, "to": 2}, headers=auth
+    ).json()
+    assert diff_with_faqs["relatedFaqCount"] == 1
+    assert diff_with_faqs["faqComparisonAvailable"] is True
+    assert diff_with_faqs["faqUnavailableReason"] is None
+    _owner_execute(
+        "DELETE FROM public.faqs WHERE document_id=$1 AND version_no=1 "
+        "AND normalized_key IN ('diff-faq-a', 'diff-faq-archived')",
+        int(document_id),
+    )
     assert client.get(diff_path, params={"from": 0, "to": 2}, headers=auth).status_code == 422
     assert client.get(diff_path, params={"from": 1, "to": 99}, headers=auth).status_code == 404
     diff_openapi = client.app.openapi()[

@@ -1752,10 +1752,10 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
               </div>
               <p class="diff-faq" data-testid="diff-faq">
                 <template v-if="diffData.faqComparisonAvailable && diffData.relatedFaqCount != null">
-                  关联 FAQ：{{ diffData.relatedFaqCount }} 条
+                  基准版本 v{{ diffData.fromVersionNo }} 关联 FAQ：{{ diffData.relatedFaqCount }} 条
                 </template>
                 <template v-else>
-                  FAQ关联数待上游表/接口，当前不可用
+                  FAQ 关联数暂不可用，请稍后重试
                   <small v-if="diffData.faqUnavailableReason">（{{ diffData.faqUnavailableReason }}）</small>
                 </template>
               </p>
@@ -1996,13 +1996,13 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
               受影响 FAQ：差异摘要加载中…
             </template>
             <template v-else-if="rollbackDiffError">
-              FAQ 关联数暂不可用（上游 FAQ 表/接口未接入）
+              受影响 FAQ 统计暂不可用，请重试差异加载
             </template>
             <template v-else-if="rollbackDiff && rollbackDiff.faqComparisonAvailable && rollbackDiff.relatedFaqCount != null">
-              受影响 FAQ 条数：{{ rollbackDiff.relatedFaqCount }} 条
+              基准版本 v{{ rollbackDiff.fromVersionNo }} 关联 FAQ：{{ rollbackDiff.relatedFaqCount }} 条（切换后需复核）
             </template>
             <template v-else-if="rollbackDiff">
-              FAQ 关联数暂不可用（上游 FAQ 表/接口未接入）
+              受影响 FAQ 统计暂不可用
             </template>
           </p>
         </section>
