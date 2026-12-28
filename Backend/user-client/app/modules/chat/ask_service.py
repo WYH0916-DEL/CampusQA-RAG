@@ -72,7 +72,7 @@ from app.rag.turn.frame import (
     parse_raw_frame,
 )
 from app.rag.turn.generate import PROMPT_VERSION, build_prompt_messages
-from app.rag.turn.policy import BasicPolicyJudge, classify_scope_question
+from app.rag.turn.policy import BasicPolicyJudge, assess_conflicts, classify_scope_question
 from app.rag.turn.rerank import (
     RerankDegradedFailure,
     UnavailableReranker,
@@ -152,6 +152,7 @@ class RegisteredTurn:
     user_identity: str | None
     router: LlmRouter
     config_snapshot: RagConfigSnapshot
+    resolved_topic_id: int | None = None
 
 
 @dataclass(slots=True)
@@ -175,6 +176,12 @@ class _StreamState:
     stage_timings_ms: dict[str, int] = field(default_factory=dict)
     verify_elapsed_ms: float = 0.0
     policy_filter: dict[str, Any] | None = None
+
+    def citation_rank(self, chunk: EvidenceCandidate) -> int:
+        if chunk.chunk_id not in self.chunk_rank_map:
+            self.ordered_chunks.append(chunk)
+            self.chunk_rank_map[chunk.chunk_id] = len(self.ordered_chunks)
+        return self.chunk_rank_map[chunk.chunk_id]
 
 
 def _opt_int(value: Any) -> int | None:
@@ -374,6 +381,7 @@ class ChatAskService:
             client_request_id=data.client_request_id,
             content=data.content,
             explicit_topic_id=pre["explicit_tid"],
+            resolved_topic_id=rows["resolved_tid"],
             as_of=data.as_of,
             clarifies_message_id=pre["clarifies_id"],
             user_identity=pre["user_identity"],
@@ -398,6 +406,7 @@ class ChatAskService:
         user_identity = await ask_repository.load_user_identity(conn, user_id=user_id)
 
         explicit_tid = int(data.topic_id) if data.topic_id is not None else None
+        resolved_tid = explicit_tid
         if explicit_tid is not None:
             topic_row = await ask_repository.get_enabled_topic(conn, topic_id=explicit_tid)
             if topic_row is None:
@@ -406,6 +415,9 @@ class ChatAskService:
         else:
             topic_name = classify_topic_name(data.content)
             tid = await ask_repository.get_topic_id_by_name(conn, name=topic_name)
+            # “其他”只用于消息归档，不能把“那金额呢”这样的追问视为切题。
+            if topic_name != DEFAULT_TOPIC_NAME:
+                resolved_tid = tid
             if tid is None:
                 tid = await ask_repository.get_topic_id_by_name(conn, name=DEFAULT_TOPIC_NAME)
 
@@ -494,7 +506,7 @@ class ChatAskService:
         )
         auto_title = make_auto_title(data.content) if max_seq == 0 else None
         await repository.touch_session_for_turn(conn, session_id=session_id, auto_title=auto_title)
-        return {"u_row": u_row, "a_row": a_row}
+        return {"u_row": u_row, "a_row": a_row, "resolved_tid": resolved_tid}
 
     def request_cancel_turn(self, assistant_id: int) -> bool:
         """进程内取消加速信号（供断流与未来 API-011 调用）。"""
@@ -647,13 +659,21 @@ class ChatAskService:
         effective_frame, rewritten_query = self._frame_resolver.resolve_turn(
             content=reg.content,
             explicit_topic_id=reg.explicit_topic_id,
-            effective_topic_id=reg.explicit_topic_id,
+            effective_topic_id=reg.resolved_topic_id,
             explicit_as_of=reg.as_of,
             user_identity=reg.user_identity,
             base_frame=base_frame,
         )
 
-        context_window = build_context_window(context_rows, context_turns=config.context_turns)
+        # 只保留当前主题的连续追问，避免下一轮又把切题前的回答带回提示词。
+        window_limit = config.context_turns
+        if effective_frame.topic_id is not None:
+            for index, row in enumerate(reversed(context_rows)):
+                previous_topic = _opt_int(row.get("effective_topic_id"))
+                if previous_topic is not None and previous_topic != effective_frame.topic_id:
+                    window_limit = min(window_limit, index)
+                    break
+        context_window = build_context_window(context_rows, context_turns=window_limit)
         state.trace_parts["context"] = {
             "usedTurnSeqs": context_window.used_turn_seqs,
             "droppedTurnSeqs": context_window.dropped_turn_seqs,
@@ -931,6 +951,25 @@ class ChatAskService:
                 yield frame
             return
 
+        conflict = assess_conflicts(rr.candidates)
+        if conflict.has_verifiable_conflict:
+            yield encode_sse_event("stage", {"stage": "verify", "ts": int(time.time())})
+            state.trace_parts["policyConflict"] = {"kind": conflict.details}
+            quotes = []
+            for index, clause in conflict.sources:
+                rank = state.citation_rank(rr.candidates[index - 1])
+                # 原文自带的方括号不能在客户端被识别为额外的引用编号。
+                quote = clause.replace("[", "［").replace("]", "］")
+                quotes.append(f"「{quote}」[{rank}]")
+            text = "查到的规定存在冲突，暂时无法确认哪条适用。\n" + "\n".join(quotes)
+            async for frame in self._emit_controlled_token(state, text):
+                yield frame
+            async for frame in self._finalize_done_frames(
+                reg, state, outcome=Outcome.PARTIAL, choices=None, frame=effective_frame
+            ):
+                yield frame
+            return
+
         yield encode_sse_event("stage", {"stage": "generate", "ts": int(time.time())})
         messages = build_prompt_messages(
             question=reg.content,
@@ -1068,12 +1107,7 @@ class ChatAskService:
             return None
 
         def _rank_of(evidence_idx: int) -> int:
-            cand = evidence[evidence_idx - 1]
-            cid = cand.chunk_id
-            if cid not in state.chunk_rank_map:
-                state.ordered_chunks.append(cand)
-                state.chunk_rank_map[cid] = len(state.ordered_chunks)
-            return state.chunk_rank_map[cid]
+            return state.citation_rank(evidence[evidence_idx - 1])
 
         final_sentence = relabel_sentence(unit, _rank_of)
         now_mono = time.monotonic()

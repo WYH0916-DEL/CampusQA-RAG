@@ -424,3 +424,23 @@ async def test_ac_u11_03_disabled_and_invisible_old_urls_return_404_on_real_pg(
         body = resp.json()
         assert body["code"] == "NOT_FOUND"
         assert "已停用政策" not in resp.text and "title" not in body
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("doc_id", [DOC_DISABLED, DOC_EXPIRED])
+async def test_ac_u11_03_preview_stream_also_404_on_real_pg(
+    runtime_env: dict[str, Any], doc_id: int
+) -> None:
+    """AC-U11-03 停用或过期文档不仅详情 404，/preview 原件流也不返回 PDF 且不泄露标题。"""
+    client = TestClient(app)
+    try:
+        detail = client.get(f"/api/v1/kb/documents/{doc_id}", headers=_headers())
+        preview = client.get(
+            f"/api/v1/kb/documents/{doc_id}/preview", headers=_headers()
+        )
+        assert detail.status_code == 404 and detail.json()["code"] == "NOT_FOUND"
+        assert preview.status_code == 404, preview.text[:200]
+        assert "application/pdf" not in preview.headers.get("content-type", "")
+        assert "已停用政策" not in detail.text and "已停用政策" not in preview.text
+    finally:
+        client.close()
