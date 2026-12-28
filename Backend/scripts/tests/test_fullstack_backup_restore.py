@@ -20,8 +20,8 @@ import asyncpg
 
 THIS = Path(__file__).resolve().parent
 sys.path.insert(0, str(THIS))
-import test_backup_snapshot as snap  # noqa: E402
-import test_file_volume_backup as fvol  # noqa: E402
+import test_backup_snapshot as snap
+import test_file_volume_backup as fvol
 
 ROOT = snap.ROOT
 SOURCE_DB = "campusqa_g5c_fullstack_test"
