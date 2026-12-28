@@ -52,6 +52,7 @@ async def pg_ctx(
         "dept_ids": [],
         "topic_ids": [],
         "doc_ids": [],
+        "faq_ids": [],
         "session_ids": [],
         "message_ids": [],
         "owner": owner,
@@ -214,6 +215,10 @@ async def pg_ctx(
             await owner.execute(
                 "DELETE FROM public.chat_sessions WHERE id = ANY($1::bigint[])",
                 ctx["session_ids"],
+            )
+        if ctx.get("faq_ids"):
+            await owner.execute(
+                "DELETE FROM public.faqs WHERE id = ANY($1::bigint[])", ctx["faq_ids"]
             )
         if ctx.get("admin_id"):
             await owner.execute(
@@ -823,11 +828,38 @@ async def test_pg_trace_legacy_faq_and_rerank_disabled(pg_ctx: dict[str, Any]) -
         "configSnapshot": {"topK": 5, "rerankEnabled": False, "rerankThreshold": 0.35},
     }
     faq_trace = {"context": {"contextTurns": 5}, "llmCalled": False}
+    owner: asyncpg.Connection = pg_ctx["owner"]
+    doc_id = int(pg_ctx["doc"])
+    version_no = int(
+        await owner.fetchval(
+            "SELECT version_no FROM public.chunks WHERE id = $1", pg_ctx["chunk_a"]
+        )
+    )
+    faq_id = int(
+        await owner.fetchval(
+            """
+            INSERT INTO public.faqs (
+                question, answer, topic_id, document_id, version_no, chunk_ids,
+                normalized_key, enabled, created_by, status
+            ) VALUES ($1, $2, $3, $4, $5, $6::bigint[], $7, false, $8, 'draft')
+            RETURNING id
+            """,
+            "学生社区入住申请表怎么提交？",
+            "提交学生社区入住申请表[1]。",
+            pg_ctx["topic_a"],
+            doc_id,
+            version_no,
+            [pg_ctx["chunk_a"]],
+            "faq trace 学生社区入住申请 " + uuid4().hex,
+            int(pg_ctx["admin_id"]),
+        )
+    )
+    pg_ctx["faq_ids"].append(faq_id)
     ids = await _seed_turns(
         pg_ctx,
         [
             {"tag": "legacy", "outcome": "answered", "trace": legacy_trace, "citation_score": 0.66},
-            {"tag": "faq", "outcome": "answered", "trace": faq_trace, "faq_id": 880123},
+            {"tag": "faq", "outcome": "answered", "trace": faq_trace, "faq_id": faq_id},
         ],
         base,
     )
@@ -843,7 +875,7 @@ async def test_pg_trace_legacy_faq_and_rerank_disabled(pg_ctx: dict[str, Any]) -
 
     assert faq.status_code == 200
     fb = faq.json()
-    assert fb["path"] == "faq_direct" and fb["faqId"] == "880123"
+    assert fb["path"] == "faq_direct" and fb["faqId"] == str(faq_id)
     assert fb["candidates"] == [] and fb["candidateSource"] == "none"
     assert len(fb["citations"]) == 1
     by_stage = {s["stage"]: s for s in fb["stages"]}

@@ -39,7 +39,7 @@ _STANDARD_QUESTION_TABLES = ["standard_questions"]
 _NOTIFICATION_TABLES = ["notifications"]
 _RAG_CONFIG_TABLES = ["rag_config_versions", "rag_config_values"]
 _EXPERIMENT_REVISION = "0012_experiment_tables"
-_HEAD_REVISION = "0013_embedding_space_switch"
+_HEAD_REVISION = "0014_faqs"
 _EXPERIMENT_TABLES = ["experiment_runs", "experiment_items", "experiment_ratings"]
 _ROUTE_TABLE = "model_routes"
 _INSERT_ROUTE = (
@@ -356,6 +356,7 @@ async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> N
             *_EXPERIMENT_TABLES,
             "embedding_space_state",
             "embedding_rebuild_batches",
+            "faqs",
         ]
         await _assert_schema(owner, _HEAD_REVISION, all_tables)
         await _assert_operation_record_grants(owner, runtime)

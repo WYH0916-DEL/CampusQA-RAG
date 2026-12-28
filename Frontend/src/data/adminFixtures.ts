@@ -44,8 +44,12 @@ export interface FaqDraft {
   question: string
   answer: string
   topicId: string
-  status: 'draft' | 'pending_review' | 'published' | 'disabled'
+  documentId: string
+  versionNo: number
+  chunkIds: string[]
+  status: 'draft' | 'review' | 'published' | 'disabled'
   citations: number
+  revision: number
   updatedAt: string
   owner: string
 }
@@ -223,9 +227,13 @@ export const PREVIEW_FAQS: FaqDraft[] = [
     id: 'faq-preview-01',
     question: '国家励志奖学金每年什么时候可以申请？',
     topicId: 'scholarship',
+    documentId: 'doc-preview-03',
+    versionNo: 1,
+    chunkIds: ['chunk-preview-01'],
     answer: '按学年评审，学校通常在秋季学期开学后启动申请。具体时间以当年通知为准。',
     status: 'published',
     citations: 1,
+    revision: 1,
     updatedAt: '2026-12-18',
     owner: '学生工作部',
   },
@@ -233,9 +241,13 @@ export const PREVIEW_FAQS: FaqDraft[] = [
     id: 'faq-preview-02',
     question: '缓考申请需要准备什么材料？',
     topicId: 'academic',
+    documentId: 'doc-preview-01',
+    versionNo: 1,
+    chunkIds: ['chunk-preview-02', 'chunk-preview-03'],
     answer: '示例草稿：需提交缓考申请表及相关证明材料，具体清单请以现行办法和学院通知为准。',
-    status: 'pending_review',
+    status: 'review',
     citations: 2,
+    revision: 2,
     updatedAt: '2026-12-20',
     owner: '教务处',
   },
@@ -243,9 +255,13 @@ export const PREVIEW_FAQS: FaqDraft[] = [
     id: 'faq-preview-03',
     question: '校园卡补办需要多长时间？',
     topicId: 'campus',
+    documentId: 'doc-preview-02',
+    versionNo: 1,
+    chunkIds: ['chunk-preview-04'],
     answer: '示例草稿：补办申请受理后按服务中心告知的时间领取。',
     status: 'draft',
     citations: 1,
+    revision: 1,
     updatedAt: '2026-12-19',
     owner: '后勤保障部',
   },
