@@ -383,6 +383,14 @@ def test_has_independent_corroboration_rules() -> None:
         ("怎么办理", "办理流程说明。", False),
         ("什么时候开门", "开门时间为8点。", False),
         ("图书馆开放时间是多久？", "图书馆开放时间为8点。", True),
+        ("CET4 报名时间", "CET6 报名时间为 3 月 1 日。", False),
+        ("CET4 报名时间", "CET4 报名时间为 3 月 1 日。", True),
+        ("CET4报名时间", "CET6报名时间为3月1日。", False),
+        ("2026 级报名时间", "2025 级报名时间为 3 月 1 日。", False),
+        ("2026 级报名时间", "2026 级报名时间为 3 月 1 日。", True),
+        ("2026级报名时间", "2026 级报名时间为 3 月 1 日。", True),
+        ("2026", "2025", False),
+        ("借书期限 CET4", "借书期限为30天。", False),
     ],
 )
 def test_short_continuous_query_corroboration_requires_exact_evidence_phrase(
@@ -436,6 +444,45 @@ def test_rerank_timeout_short_weak_or_wrong_object_evidence_still_technical_fail
                 reranker=TimeoutReranker(),
             )
         )
+
+
+@pytest.mark.parametrize(
+    ("query", "content", "expected"),
+    [
+        ("CET4 报名时间", "CET6 报名时间为 3 月 1 日。", False),
+        ("CET4 报名时间", "CET4 报名时间为 3 月 1 日。", True),
+        ("2026 级报名时间", "2025 级报名时间为 3 月 1 日。", False),
+        ("2026 级报名时间", "2026 级报名时间为 3 月 1 日。", True),
+    ],
+)
+def test_rerank_timeout_mixed_object_same_evidence_degrades_but_other_object_fails(
+    query: str, content: str, expected: bool
+) -> None:
+    class TimeoutReranker:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            raise TimeoutError("rerank timeout")
+
+    if expected:
+        res = asyncio.run(
+            apply_rerank(
+                query,
+                [_candidate(1, content)],
+                config=RagConfig(),
+                reranker=TimeoutReranker(),
+            )
+        )
+        assert res.degraded and res.rerank_skipped_due_to_error
+        assert res.candidates[0].rerank_score is None and res.candidates[0].rerank_logit is None
+    else:
+        with pytest.raises(RerankDegradedFailure):
+            asyncio.run(
+                apply_rerank(
+                    query,
+                    [_candidate(1, content)],
+                    config=RagConfig(),
+                    reranker=TimeoutReranker(),
+                )
+            )
 
 
 @pytest.mark.parametrize(
@@ -1355,3 +1402,73 @@ def test_http_router_ask_validation_and_error_envelope(monkeypatch) -> None:
         )
         assert resp.status_code == 503 and resp.json()["code"] == "LLM_UNAVAILABLE"
         assert resp.json()["requestId"] == resp.headers["X-Request-Id"]
+
+
+async def test_service_stream_mixed_id_rerank_timeout_exact_object_degrades_other_object_errors(
+    monkeypatch,
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    same = _candidate(1, "CET4 报名时间为 3 月 1 日。")
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=[same])
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=[same])
+    )
+    router = FakeRouter(
+        [
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA,
+                delta="CET4 报名时间为 3 月 1 日。[1]",
+            ),
+            ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED),
+        ]
+    )
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(router),
+        rerank_port=_BrokenShortRerank(),
+    )
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="CET4 报名时间")
+    )
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="mixed-same")]
+    )
+    assert events[-1][0] == "done" and events[-1][1]["outcome"] == "answered"
+    assert router.calls == 1 and mocks["ins_cit"].await_count == 1
+    rerank_trace = mocks["done"].await_args.kwargs["trace"]["rerank"]
+    assert rerank_trace["degraded"] is True
+    assert rerank_trace["rerankSkippedDueToError"] is True
+    assert mocks["ins_cit"].await_args.kwargs["score"] is None
+
+    other = _candidate(2, "CET6 报名时间为 3 月 1 日。")
+    vector2 = AsyncMock(return_value=[other])
+    fulltext2 = AsyncMock(return_value=[other])
+    monkeypatch.setattr("app.modules.chat.ask_service.vector_search", vector2)
+    monkeypatch.setattr("app.modules.chat.ask_service.fulltext_search", fulltext2)
+    mocks2 = _patch_service_db(monkeypatch)
+    router2 = FakeRouter(
+        [
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA,
+                delta="CET6 报名时间为 3 月 1 日。[1]",
+            ),
+            ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED),
+        ]
+    )
+    service2 = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(router2),
+        rerank_port=_BrokenShortRerank(),
+    )
+    reg2 = await service2.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="CET4 报名时间")
+    )
+    events2, _ = _parse_sse(
+        [chunk async for chunk in service2.stream_turn(reg2, request_id="mixed-other")]
+    )
+    assert events2[-1][0] == "error" and events2[-1][1]["code"] == "UNAVAILABLE"
+    assert "done" not in [name for name, _ in events2]
+    assert router2.calls == 0 and mocks2["ins_cit"].await_count == 0
+    assert mocks2["done"].await_count == 0 and mocks2["err"].await_count == 1
