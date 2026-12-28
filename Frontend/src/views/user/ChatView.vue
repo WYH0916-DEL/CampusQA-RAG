@@ -1892,13 +1892,14 @@ onBeforeUnmount(() => {
   width: min(92%, 32rem, clamp(12rem, 85svh - 20rem, 56svh));
   aspect-ratio: 2;
   margin: 0 auto;
-  background: url('@/assets/campus.webp') left bottom / 83% auto no-repeat;
+  /* 钟楼尖顶在原图宽度的 51.7% 处，按尖顶对齐标题中线。 */
+  background: url('@/assets/campus.webp') 41% bottom / 83% auto no-repeat;
 }
 .flight {
   position: absolute;
-  top: -3%;
-  right: 0;
-  width: 37%;
+  top: 0;
+  right: -6%;
+  width: 32%;
 }
 .flight img {
   position: relative;
@@ -1913,7 +1914,7 @@ onBeforeUnmount(() => {
   position: absolute;
   right: 64%;
   bottom: 13%;
-  width: 76%;
+  width: 96%;
   height: 55%;
   border: 2px dashed #3976de99;
   border-top-color: transparent;
