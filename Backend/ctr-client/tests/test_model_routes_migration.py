@@ -356,6 +356,7 @@ async def test_alembic_upgrade_downgrade_upgrade_roundtrip_and_privileges() -> N
             *_EXPERIMENT_TABLES,
             "embedding_space_state",
             "embedding_rebuild_batches",
+            "faqs",
         ]
         await _assert_schema(owner, _HEAD_REVISION, all_tables)
         await _assert_operation_record_grants(owner, runtime)
