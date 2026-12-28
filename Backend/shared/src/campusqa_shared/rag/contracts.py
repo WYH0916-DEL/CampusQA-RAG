@@ -127,6 +127,8 @@ class EvidenceCandidate:
     rrf_score: float = 0.0
     rerank_score: float | None = None
     rerank_logit: float | None = None
+    doc_kind: str = "policy"
+    issuer: str | None = None
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> EvidenceCandidate:
@@ -151,6 +153,8 @@ class EvidenceCandidate:
             fulltext_score=(
                 float(row["fulltext_score"]) if row["fulltext_score"] is not None else None
             ),
+            doc_kind=str(row.get("doc_kind") or "policy"),
+            issuer=(str(row["issuer"]) if row.get("issuer") is not None else None),
         )
 
     def excerpt(self, max_chars: int = 240) -> str:

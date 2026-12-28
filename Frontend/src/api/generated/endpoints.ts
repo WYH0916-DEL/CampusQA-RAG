@@ -144,7 +144,7 @@ export const API_ENDPOINTS = [
     "stage": "G3",
     "owner": "王祎豪",
     "status": "已实现",
-    "notes": "fetch POST SSE；仅连接失败/429/503有限重试；流中依据失效按5.6停止；重排无佐证故障记技术error（D-12）；分支 feat/chat-sse-ask 已挂载真实 SSE 实现（CSV 仍 TODO，待合并与复核签署）：两段短事务会话锁受理（先 404/查重/忙碌后模型准入预检再复查插两行）+ clientRequestId 部分唯一去重（同键同体 409 DUPLICATE_REQUEST 带 details.messageId、异体 409 IDEMPOTENCY_CONFLICT、新键 busy 409 SESSION_BUSY）；SSE 仅发已校验整句 token（方向/无据数字拦截与 rank 重编号），终态条件 UPDATE 与引用同事务提交 COMMIT 后再发 citation/done；取消/断流走 shield 清理置 cancelled 直接关流不发 done/error（D-15）；D-12 重排无独立佐证记技术 error UNAVAILABLE；A07 表未建前 to_regclass 回退默认七键，嵌入默认 local-hash-v1 如实入 trace（未接真实 BGE-M3/reranker）；实测：无库用户端 367 passed/44 skipped（新增纯单测 33 项），独立 PG16 容器迁移至 0006_feedbacks_quality 以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 411 passed/0 skipped（新增真实 PG 集成测试 16 项）；G3-A 真实检索主链切片 feat/g3a-real-rag-cutover 已挂载共享端口工厂与按 DB embedding_space_state.active_model_id 选编码器的查询协议（同事务 MVCC 复核指针、指针漂移按单路降级、HNSW ef_search 不足扩大重查、单路降级佐证过滤），重排原始 logit 与阈值通过布尔入 trace 并经 API-052 可选白名单输出，含迁移 0013 影子向量与切量批次；待独立全量测试、真实远端 ONNX 联调与复核签署，按基线 8.4 实现状态保持 TODO，设计见 docs/G3-A-真实检索主链切换与向量空间迁移详细设计.md；独立测试复核：GitHub CI 五项于 74045ec 全绿（docs/test-offline/test-pg(0 skipped)/frontend/scripts），真实远端 BGE-M3/reranker 隔离库联调通过（影子重算+公开标题探针 docRecallAt5=1.0、原子 switch 至 BAAI/bge-m3、API-010 SSE embeddingModelId=BAAI/bge-m3 且 vectorCount=3、原始 logit 单次 sigmoid 核验通过、API-052 白名单新字段正常、D-12 重排故障 error/UNAVAILABLE 且零新增缺口、rollback 恢复 local-hash-v1；API-010 待合入主干与 8.4 签署解除 TODO）；解除 TODO 签署（基线 8.4）：负责人 王祎豪（实现已合入主干 PR #64 merge 26e2d7b 及 PR #65 合并树，并在生产应用机 26e2d7b/e5c8f69 受控部署验证），复核人 曾谞炫（delivery-plan G3-A 台账复核人；本收口 PR（分支 docs/api-010-signoff）GitHub Review Approve 确认后生效；梁展榕已在 PR #64 Review Approve on a046e04 完成代码复核与空白库全量 0 skipped 实测）；证据：云端 CI 5 项全绿（含 test-pg 严格 0 skipped）、真实远端 BGE/reranker 联调 docRecallAt5=1.0 与原始 logit 单次 sigmoid 误差 0.0 及 D-12 故障 error/UNAVAILABLE 零新增缺口；生产最新 main e5c8f69 真实全链冒烟 API-010 SSE HTTP 200 done/answered、真实外部 LLM deepseek-flash llmCalled=true、BGE embeddingModelId=BAAI/bge-m3 vectorCount=7、rerankModelId=BAAI/bge-reranker-v2-m3 scoreSource=rerank_sigmoid、落库引用 2 条，临时冒烟会话/消息/令牌已清理且冒烟用户已物理删除零残留；D-28 契约备注（PR-D2 仅登记契约，字段实现归后续 PR，本备注不改实现状态）：CitationOut 计划新增可选只读 docKind（policy/guide/reference，存量 message_citations.doc_kind 为 NULL 时回退 policy）与 issuer（可空 string，默认 null）；SSE citation 事件与历史消息查询共用同一序列化；AI 主检索排除 doc_kind=form 的表单模板"
+    "notes": "fetch POST SSE；仅连接失败/429/503有限重试；流中依据失效按5.6停止；重排无佐证故障记技术error（D-12）；分支 feat/chat-sse-ask 已挂载真实 SSE 实现（CSV 仍 TODO，待合并与复核签署）：两段短事务会话锁受理（先 404/查重/忙碌后模型准入预检再复查插两行）+ clientRequestId 部分唯一去重（同键同体 409 DUPLICATE_REQUEST 带 details.messageId、异体 409 IDEMPOTENCY_CONFLICT、新键 busy 409 SESSION_BUSY）；SSE 仅发已校验整句 token（方向/无据数字拦截与 rank 重编号），终态条件 UPDATE 与引用同事务提交 COMMIT 后再发 citation/done；取消/断流走 shield 清理置 cancelled 直接关流不发 done/error（D-15）；D-12 重排无独立佐证记技术 error UNAVAILABLE；A07 表未建前 to_regclass 回退默认七键，嵌入默认 local-hash-v1 如实入 trace（未接真实 BGE-M3/reranker）；实测：无库用户端 367 passed/44 skipped（新增纯单测 33 项），独立 PG16 容器迁移至 0006_feedbacks_quality 以 campusqa_app 运行 CAMPUSQA_REQUIRE_DB_TESTS=1 全量 411 passed/0 skipped（新增真实 PG 集成测试 16 项）；G3-A 真实检索主链切片 feat/g3a-real-rag-cutover 已挂载共享端口工厂与按 DB embedding_space_state.active_model_id 选编码器的查询协议（同事务 MVCC 复核指针、指针漂移按单路降级、HNSW ef_search 不足扩大重查、单路降级佐证过滤），重排原始 logit 与阈值通过布尔入 trace 并经 API-052 可选白名单输出，含迁移 0013 影子向量与切量批次；待独立全量测试、真实远端 ONNX 联调与复核签署，按基线 8.4 实现状态保持 TODO，设计见 docs/G3-A-真实检索主链切换与向量空间迁移详细设计.md；独立测试复核：GitHub CI 五项于 74045ec 全绿（docs/test-offline/test-pg(0 skipped)/frontend/scripts），真实远端 BGE-M3/reranker 隔离库联调通过（影子重算+公开标题探针 docRecallAt5=1.0、原子 switch 至 BAAI/bge-m3、API-010 SSE embeddingModelId=BAAI/bge-m3 且 vectorCount=3、原始 logit 单次 sigmoid 核验通过、API-052 白名单新字段正常、D-12 重排故障 error/UNAVAILABLE 且零新增缺口、rollback 恢复 local-hash-v1；API-010 待合入主干与 8.4 签署解除 TODO）；解除 TODO 签署（基线 8.4）：负责人 王祎豪（实现已合入主干 PR #64 merge 26e2d7b 及 PR #65 合并树，并在生产应用机 26e2d7b/e5c8f69 受控部署验证），复核人 曾谞炫（delivery-plan G3-A 台账复核人；本收口 PR（分支 docs/api-010-signoff）GitHub Review Approve 确认后生效；梁展榕已在 PR #64 Review Approve on a046e04 完成代码复核与空白库全量 0 skipped 实测）；证据：云端 CI 5 项全绿（含 test-pg 严格 0 skipped）、真实远端 BGE/reranker 联调 docRecallAt5=1.0 与原始 logit 单次 sigmoid 误差 0.0 及 D-12 故障 error/UNAVAILABLE 零新增缺口；生产最新 main e5c8f69 真实全链冒烟 API-010 SSE HTTP 200 done/answered、真实外部 LLM deepseek-flash llmCalled=true、BGE embeddingModelId=BAAI/bge-m3 vectorCount=7、rerankModelId=BAAI/bge-reranker-v2-m3 scoreSource=rerank_sigmoid、落库引用 2 条，临时冒烟会话/消息/令牌已清理且冒烟用户已物理删除零残留；D-28 契约备注（D3 后端已落地，前端展示归 PR-D4；本备注不改实现状态）：CitationOut 新增可选只读 docKind（policy/guide/reference，存量 message_citations.doc_kind 为 NULL 时回退 policy）与 issuer（可空 string，默认 null）；SSE citation 事件与历史消息查询共用同一序列化；RAG 向量与全文双路已过滤排除 doc_kind=form 表单模板"
   },
   {
     "id": "API-011",
@@ -365,7 +365,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "廖沅恒",
     "status": "已实现",
-    "notes": "P1/G4 正式验收（D-11）；G2-D 可提前实现查询服务但不计入 G2 的 15 项接口验收；deptId/topicId 交集；未知/重复参数 422；按可见性规则读取当前发布且 ready、有块、有效期覆盖的文档（不读 documents.status）；PR #7；G2-C 已接真实 PostgreSQL 仓储，仅未配置或连接失败返回 503；证据 tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py；解除 TODO 签署（基线 8.4）：负责人 廖沅恒（incc-11），复核人 曾谞炫（AEngr-Koria，与负责人不同人）于 2026-12-28 在 Issue #91 出具正式 8.4 复核签署 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/91 （签署正文创建/更新于 2026-12-28T05:16:19Z，无后续更正评论），逐项明确“同意解除 TODO（→已实现）”；复核基点 origin/main=025d279，复核人独立复跑离线相关测试 198 passed/0 failed、全新隔离 PG16 库 campusqa_g4d_sign_test（迁移至单 head、campusqa_app 运行角色，测后已 DROP 且核验残留 0）22 passed/0 skipped/0 failed（RC=0）、前端 ProfileView/KbView/DocumentDetailApi028 共 3 files 33 passed；另核对已合入主干 #72/#74 严格全量回归 1349 passed/0 skipped/0 failed 与前端 234 passed 覆盖相关 FR 边界；本收口 PR 另请复核人 Review Approve 核对转写后合并；D-28 契约备注（字段实现归 PR-D3/D4，不改动既有实现状态与签署）：列表项计划新增可选只读 issuer（string 或 null）与 docKind（policy/guide/reference/form）；查询参数不变（deptId/topicId/page/pageSize），deptId 支持开放字典新增部门 ID；form 在知识库列表正常可见并标表单模板"
+    "notes": "P1/G4 正式验收（D-11）；G2-D 可提前实现查询服务但不计入 G2 的 15 项接口验收；deptId/topicId 交集；未知/重复参数 422；按可见性规则读取当前发布且 ready、有块、有效期覆盖的文档（不读 documents.status）；PR #7；G2-C 已接真实 PostgreSQL 仓储，仅未配置或连接失败返回 503；证据 tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py；解除 TODO 签署（基线 8.4）：负责人 廖沅恒（incc-11），复核人 曾谞炫（AEngr-Koria，与负责人不同人）于 2026-12-28 在 Issue #91 出具正式 8.4 复核签署 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/91 （签署正文创建/更新于 2026-12-28T05:16:19Z，无后续更正评论），逐项明确“同意解除 TODO（→已实现）”；复核基点 origin/main=025d279，复核人独立复跑离线相关测试 198 passed/0 failed、全新隔离 PG16 库 campusqa_g4d_sign_test（迁移至单 head、campusqa_app 运行角色，测后已 DROP 且核验残留 0）22 passed/0 skipped/0 failed（RC=0）、前端 ProfileView/KbView/DocumentDetailApi028 共 3 files 33 passed；另核对已合入主干 #72/#74 严格全量回归 1349 passed/0 skipped/0 failed 与前端 234 passed 覆盖相关 FR 边界；本收口 PR 另请复核人 Review Approve 核对转写后合并；D-28 契约备注（D3 后端字段已落地，前端展示归 PR-D4，不改动既有实现状态与签署）：列表项新增可选只读 issuer（string 或 null）与 docKind（policy/guide/reference/form）；查询参数不变（deptId/topicId/page/pageSize），deptId 支持开放字典新增部门 ID；form 在知识库列表正常可见并标表单模板"
   },
   {
     "id": "API-028",
@@ -378,7 +378,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "廖沅恒",
     "status": "已实现",
-    "notes": "已合并主干（PR #26，合并提交 61f07aa）：文档详情摘要、policy、版本、可预览性与章节元数据读取，按可见性规则对不可见或停用后旧地址返回 404；证据 tests/test_kb_document_detail.py、tests/test_kb_document_detail_postgres.py；解除 TODO 签署（基线 8.4）：负责人 廖沅恒（incc-11），复核人 曾谞炫（AEngr-Koria，与负责人不同人）于 2026-12-28 在 Issue #91 出具正式 8.4 复核签署 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/91 （签署正文创建/更新于 2026-12-28T05:16:19Z，无后续更正评论），逐项明确“同意解除 TODO（→已实现）”；复核基点 origin/main=025d279，复核人独立复跑离线相关测试 198 passed/0 failed、全新隔离 PG16 库 campusqa_g4d_sign_test（迁移至单 head、campusqa_app 运行角色，测后已 DROP 且核验残留 0）22 passed/0 skipped/0 failed（RC=0）、前端 ProfileView/KbView/DocumentDetailApi028 共 3 files 33 passed；另核对已合入主干 #72/#74 严格全量回归 1349 passed/0 skipped/0 failed 与前端 234 passed 覆盖相关 FR 边界；本收口 PR 另请复核人 Review Approve 核对转写后合并；D-28 契约备注（字段实现归 PR-D3/D4）：详情计划新增 issuer 与 docKind（取当前发布版本快照值）；其余查询参数与可见性口径不变"
+    "notes": "已合并主干（PR #26，合并提交 61f07aa）：文档详情摘要、policy、版本、可预览性与章节元数据读取，按可见性规则对不可见或停用后旧地址返回 404；证据 tests/test_kb_document_detail.py、tests/test_kb_document_detail_postgres.py；解除 TODO 签署（基线 8.4）：负责人 廖沅恒（incc-11），复核人 曾谞炫（AEngr-Koria，与负责人不同人）于 2026-12-28 在 Issue #91 出具正式 8.4 复核签署 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/91 （签署正文创建/更新于 2026-12-28T05:16:19Z，无后续更正评论），逐项明确“同意解除 TODO（→已实现）”；复核基点 origin/main=025d279，复核人独立复跑离线相关测试 198 passed/0 failed、全新隔离 PG16 库 campusqa_g4d_sign_test（迁移至单 head、campusqa_app 运行角色，测后已 DROP 且核验残留 0）22 passed/0 skipped/0 failed（RC=0）、前端 ProfileView/KbView/DocumentDetailApi028 共 3 files 33 passed；另核对已合入主干 #72/#74 严格全量回归 1349 passed/0 skipped/0 failed 与前端 234 passed 覆盖相关 FR 边界；本收口 PR 另请复核人 Review Approve 核对转写后合并；D-28 契约备注（D3 后端字段已落地，前端展示归 PR-D4）：详情新增 issuer 与 docKind（取当前发布版本快照值）；其余查询参数与可见性口径不变"
   },
   {
     "id": "API-029",
@@ -417,7 +417,7 @@ export const API_ENDPOINTS = [
     "stage": "G4",
     "owner": "曾谞炫",
     "status": "已实现",
-    "notes": "已挂载真实实现并合入主干：鉴权全文检索当前可见已发布有效文档知识块；q 清洗后 2～100 字，可叠加 deptId/topicId/page/pageSize；复用中文二元切分 search_vector 与 ts_rank_cd 相关度排序并按 chunkId 稳定排序；仅查当前发布版本未软删块并按今日过滤有效期；结果总数上限 20、pageSize 1～20；返回 documentId/title/chunkId/section/pageStart/pageEnd/snippet/highlights（片段内码点左闭右开区间且纯文本不返回 HTML）；未登录 401、非法参数 422、存储不可用 503。证据 tests/test_kb_search.py；离线用户端 608 passed/74 skipped；隔离 PG 未在本机复跑；前端交互分支 feat/g4b-kb-search-ui 实现 KbView 全文检索表单/结果/码点安全高亮/筛选分页/迟到响应防护/空态与去智能咨询（证据 KbViewSearch.spec.ts 与 highlight.spec.ts；前端全量 29 files/172 passed，已合入主干）；解除 TODO 签署（基线 8.4）：负责人 曾谞炫（AEngr-Koria），复核人 梁展榕（DGLZR，与负责人不同人）于 2026-12-28 在 Issue #92 出具正式 8.4 复核签署 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/92#issuecomment-8140252505 ，逐项明确“同意解除 TODO（→已实现）”；复核基点 origin/main=025d279，复核人在全新隔离 PG16（迁移至 0014_faqs 单 head、campusqa_app 运行角色、CAMPUSQA_REQUIRE_DB_TESTS=1）独立复跑 test_kb_document_preview.py、test_kb_search.py、test_kb_navigation.py、test_knowledge_repository_postgres.py 共 135 passed/0 skipped/0 failed/0 error；本收口 PR 另请复核人 Review Approve 核对转写后合并；D-28 契约备注（字段实现归 PR-D3/D4）：命中项计划新增只读 docKind（policy/guide/reference/form，form 命中时前端提示表单模板）；全文搜索 SQL 不排除 form，仅排除非当前发布/不可见/过期不可见文档"
+    "notes": "已挂载真实实现并合入主干：鉴权全文检索当前可见已发布有效文档知识块；q 清洗后 2～100 字，可叠加 deptId/topicId/page/pageSize；复用中文二元切分 search_vector 与 ts_rank_cd 相关度排序并按 chunkId 稳定排序；仅查当前发布版本未软删块并按今日过滤有效期；结果总数上限 20、pageSize 1～20；返回 documentId/title/chunkId/section/pageStart/pageEnd/snippet/highlights（片段内码点左闭右开区间且纯文本不返回 HTML）；未登录 401、非法参数 422、存储不可用 503。证据 tests/test_kb_search.py；离线用户端 608 passed/74 skipped；隔离 PG 未在本机复跑；前端交互分支 feat/g4b-kb-search-ui 实现 KbView 全文检索表单/结果/码点安全高亮/筛选分页/迟到响应防护/空态与去智能咨询（证据 KbViewSearch.spec.ts 与 highlight.spec.ts；前端全量 29 files/172 passed，已合入主干）；解除 TODO 签署（基线 8.4）：负责人 曾谞炫（AEngr-Koria），复核人 梁展榕（DGLZR，与负责人不同人）于 2026-12-28 在 Issue #92 出具正式 8.4 复核签署 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/92#issuecomment-8140252505 ，逐项明确“同意解除 TODO（→已实现）”；复核基点 origin/main=025d279，复核人在全新隔离 PG16（迁移至 0014_faqs 单 head、campusqa_app 运行角色、CAMPUSQA_REQUIRE_DB_TESTS=1）独立复跑 test_kb_document_preview.py、test_kb_search.py、test_kb_navigation.py、test_knowledge_repository_postgres.py 共 135 passed/0 skipped/0 failed/0 error；本收口 PR 另请复核人 Review Approve 核对转写后合并；D-28 契约备注（D3 后端字段已落地，前端提示归 PR-D4）：命中项新增只读 docKind（policy/guide/reference/form，form 命中时前端提示表单模板）；全文搜索 SQL 不排除 form，仅排除非当前发布/不可见/过期不可见文档"
   },
   {
     "id": "API-032",
@@ -430,7 +430,7 @@ export const API_ENDPOINTS = [
     "stage": "G2",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "multipart; 仅文本 PDF/DOCX/PPTX，不 OCR；D-28 契约备注（字段实现归 PR-D3/D4）：Form 计划新增可选 issuer（trim 非空 1～200 字）与 docKind（默认 policy，取值 policy/guide/reference/form），deptId/topicId 仍必填且 deptId 校验 departments 启用行（含新增 4 个字典部门）；非法 docKind 或超长/纯空白 issuer 返回 422（field 分别为 docKind/issuer）；幂等 fingerprint 按规范化后 docKind=policy 默认值与 issuer（null 或 trim 后值）计算；响应 DTO 同步返回 issuer/docKind"
+    "notes": "multipart; 仅文本 PDF/DOCX/PPTX，不 OCR；D-28 契约备注（D3 后端已落地，前端表单归 PR-D4）：Form 新增可选 issuer（trim 非空 1～200 字）与 docKind（默认 policy，取值 policy/guide/reference/form），deptId/topicId 仍必填且 deptId 校验 departments 启用行（含新增 4 个字典部门）；非法 docKind 或超长/纯空白 issuer 返回 422（field 分别为 docKind/issuer）；幂等 fingerprint 按规范化后 docKind=policy 默认值与 issuer（null 或 trim 后值）计算；响应 DTO 同步返回 issuer/docKind"
   },
   {
     "id": "API-033",
@@ -443,7 +443,7 @@ export const API_ENDPOINTS = [
     "stage": "G2",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "D-28 契约备注（字段实现归 PR-D3/D4）：管理筛选计划可选新增 docKind 查询参数（默认不过滤，非法值 422）；列表项计划新增 issuer 与 docKind"
+    "notes": "D-28 契约备注（D3 后端已落地，前端筛选归 PR-D4）：管理筛选新增可选 docKind 查询参数（默认不过滤，非法值 422 且 details[].field=docKind）；列表项新增 issuer 与 docKind"
   },
   {
     "id": "API-034",
@@ -456,7 +456,7 @@ export const API_ENDPOINTS = [
     "stage": "G2",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "versionNo 为当前处理/候选稿版本号，publishedVersionNo 为线上发布版本号（未发布为 null），publishStatus 为主表发布状态（D-10）；D-28 契约备注（字段实现归 PR-D3/D4）：详情当前/候选版本对象均计划返回 issuer 与 docKind"
+    "notes": "versionNo 为当前处理/候选稿版本号，publishedVersionNo 为线上发布版本号（未发布为 null），publishStatus 为主表发布状态（D-10）；D-28 契约备注（D3 后端已落地，前端展示归 PR-D4）：详情及版本对象返回 issuer 与 docKind"
   },
   {
     "id": "API-035",
@@ -469,7 +469,7 @@ export const API_ENDPOINTS = [
     "stage": "G2",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "D-28 契约备注（字段实现归 PR-D3/D4）：草稿/候选版本元数据计划可改 issuer 与 docKind（沿用 If-Match 乐观锁，冲突 409 REVISION_CONFLICT，非法值 422）；已发布定稿版本不可原地改 docKind（返回 409），变更须走新版本流程；审计 detail 记录 issuer/docKind 变更前后值"
+    "notes": "D-28 契约备注（D3 后端已落地，前端表单归 PR-D4）：草稿/候选版本元数据可改 issuer 与 docKind（沿用 If-Match 乐观锁，冲突 409 REVISION_CONFLICT，非法值 422）；已发布定稿版本不可原地改 docKind（返回 409），变更须走新版本流程；审计 detail 记录 issuer/docKind 变更前后值"
   },
   {
     "id": "API-036",
@@ -495,7 +495,7 @@ export const API_ENDPOINTS = [
     "stage": "G2",
     "owner": "梁展榕",
     "status": "TODO",
-    "notes": "受影响块向量在发布事务外重算齐备后才可发布；发布事务只复核完整性并原子切指针（见基线 B.3 发布事务）；本切片已将发布收敛为只复核向量完整性、非空正文与 DB 激活 embedding_model 一致并原子切指针（G3-A 切量切片，实测证据待独立测试模型回填）；D-28 契约备注（发布门禁实现归 PR-D3）：Body 计划新增可选布尔 longTermValidConfirmed 与 scopeVerified（默认均 false）；严格档 policy/guide/reference 发布门禁要求合法 http(s) sourceUrl、非空 issuedOn、validTo 与 longTermValidConfirmed=true 二选一、scopeVerified=true，缺失返回 422 VALIDATION_ERROR（field 为 sourceUrl/issuedOn/validTo/scopeVerified）且事务回滚不动指针；form 档必填合法 sourceUrl 与 scopeVerified=true、豁免 issuedOn/validTo；无跳过门禁参数，发布事务同步 documents 的 issuer/docKind"
+    "notes": "受影响块向量在发布事务外重算齐备后才可发布；发布事务只复核完整性并原子切指针（见基线 B.3 发布事务）；本切片已将发布收敛为只复核向量完整性、非空正文与 DB 激活 embedding_model 一致并原子切指针（G3-A 切量切片，实测证据待独立测试模型回填）；D-28 契约备注（发布门禁 D3 后端已实现，前端确认弹窗归 PR-D4）：Body 新增可选布尔 longTermValidConfirmed 与 scopeVerified（默认均 false）；严格档 policy/guide/reference 发布门禁要求合法 http(s) sourceUrl、非空 issuedOn、validTo 与 longTermValidConfirmed=true 二选一、scopeVerified=true，缺失返回 422 VALIDATION_ERROR（details[].field 为 sourceUrl/issuedOn/validTo/scopeVerified）且事务回滚不动指针；form 档必填合法 sourceUrl 与 scopeVerified=true、豁免 issuedOn/validTo；无跳过门禁参数，发布事务同步 documents 的 issuer/docKind"
   },
   {
     "id": "API-038",

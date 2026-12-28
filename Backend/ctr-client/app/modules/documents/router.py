@@ -30,6 +30,7 @@ from app.modules.documents.schemas import (
     ChunkOut,
     DisableRequest,
     DocumentDetail,
+    DocumentPage,
     DocumentPatch,
     EditChunkRequest,
     MergeChunksRequest,
@@ -78,6 +79,8 @@ async def upload_documents(
     files: Annotated[list[UploadFile], File()],
     dept_id: Annotated[str, Form(alias="deptId")],
     topic_id: Annotated[str, Form(alias="topicId")],
+    doc_kind: Annotated[str, Form(alias="docKind")] = "policy",
+    issuer: Annotated[str | None, Form(alias="issuer")] = None,
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> Response:
     """API-032：批量上传 1～10 份，逐件校验，部分受理返回 202。"""
@@ -85,6 +88,8 @@ async def upload_documents(
     key = _idempotency_key(request, idempotency_key)
     if not 1 <= len(files) <= service.MAX_UPLOAD_FILES:
         raise AppError(422, "VALIDATION_ERROR", "每批必须上传 1～10 份文件")
+    normalized_doc_kind = service.normalize_doc_kind(doc_kind)
+    normalized_issuer = service.normalize_issuer(issuer)
     payload: list[tuple[str, str, bytes]] = []
     for item in files:
         data = await item.read(MAX_READ)
@@ -100,6 +105,8 @@ async def upload_documents(
             files=payload,
             dept_id=dept_id,
             topic_id=topic_id,
+            doc_kind=normalized_doc_kind,
+            issuer=normalized_issuer,
             actor_id=_actor(principal),
             request_id=_rid(request),
             idempotency_key=key,
@@ -109,23 +116,30 @@ async def upload_documents(
         actor_id=_actor(principal),
         path=request.url.path,
         key=key,
-        payload={"deptId": dept_id, "topicId": topic_id, "files": fingerprint},
+        payload={
+            "deptId": dept_id,
+            "topicId": topic_id,
+            "docKind": normalized_doc_kind,
+            "issuer": normalized_issuer,
+            "files": fingerprint,
+        },
         operation=operation,
     )
     return JSONResponse(status_code=status, content=body)
 
 
-@router.get("/documents")
+@router.get("/documents", response_model=DocumentPage)
 async def list_documents(
     keyword: str | None = None,
     status: str | None = None,
     publish_status: Annotated[str | None, Query(alias="publishStatus")] = None,
     dept_id: Annotated[str | None, Query(alias="deptId")] = None,
     topic_id: Annotated[str | None, Query(alias="topicId")] = None,
+    doc_kind: Annotated[str | None, Query(alias="docKind")] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(alias="pageSize", ge=1, le=100)] = 20,
 ) -> Any:
-    """API-033：按关键词、状态、发布状态、部门、主题分页筛选文档。"""
+    """API-033：按关键词、状态、发布状态、部门、主题、内容性质分页筛选文档。"""
 
     return await service.list_documents(
         keyword=keyword,
@@ -133,6 +147,7 @@ async def list_documents(
         publish_status=publish_status,
         dept_id=dept_id,
         topic_id=topic_id,
+        doc_kind=doc_kind,
         page=page,
         page_size=page_size,
     )

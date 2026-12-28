@@ -181,6 +181,79 @@ async def _require_dictionary(
             )
 
 
+_DOC_KINDS = frozenset({"policy", "guide", "reference", "form"})
+
+
+def normalize_issuer(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned or len(cleaned) > 200:
+        raise AppError(
+            422,
+            "VALIDATION_ERROR",
+            "issuer 须为 1～200 字的非空文本",
+            [{"field": "issuer", "message": "去首尾空白后长度须为 1～200 字"}],
+        )
+    return cleaned
+
+
+def normalize_doc_kind(value: str) -> str:
+    if value not in _DOC_KINDS:
+        raise AppError(
+            422,
+            "VALIDATION_ERROR",
+            "docKind 取值非法",
+            [{"field": "docKind", "message": "必须是 policy、guide、reference 或 form 之一"}],
+        )
+    return value
+
+
+def _valid_source_url(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    if not text or len(text) > 2048:
+        return False
+    try:
+        parsed = urlsplit(text)
+    except ValueError:
+        return False
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
+def validate_publish_metadata(
+    *,
+    doc_kind: str,
+    source_url: Any,
+    issued_on: date | None,
+    valid_from: date | None,
+    valid_to: date | None,
+    long_term_valid_confirmed: bool,
+    scope_verified: bool,
+) -> None:
+    """按 D-28 §4.3 死表校验加锁后读取的版本行元数据（无跳过开关）。"""
+
+    details: list[dict[str, str]] = []
+    if not _valid_source_url(source_url):
+        details.append({"field": "sourceUrl", "message": "必须提供合法 http(s) 来源地址"})
+    if doc_kind != "form":
+        if issued_on is None:
+            details.append({"field": "issuedOn", "message": "印发日期必填"})
+        if valid_from is not None and valid_to is not None and valid_from > valid_to:
+            details.append({"field": "validTo", "message": "失效日期不得早于生效日期"})
+        elif valid_to is None and not long_term_valid_confirmed:
+            details.append(
+                {"field": "validTo", "message": "须填写失效日期或显式确认长期有效"}
+            )
+    if not scope_verified:
+        details.append(
+            {"field": "scopeVerified", "message": "须确认已核对适用范围或非名单表单"}
+        )
+    if details:
+        raise AppError(422, "VALIDATION_ERROR", "发布元数据门禁校验未通过", details)
+
+
 def _validate_file(name: str, content_type: str, data: bytes) -> str:
     filename = Path(name or "").name.strip()
     if not filename:
@@ -277,6 +350,8 @@ def _row_detail(row: asyncpg.Record) -> DocumentDetail:
         sourceUrl=row["source_url"],
         issuedOn=row["issued_on"],
         chunkCount=row["chunk_count"],
+        issuer=(row["version_issuer"] if row["version_no"] is not None else row["issuer"]),
+        docKind=(row["version_doc_kind"] or row["doc_kind"]),
     )
 
 
@@ -284,6 +359,7 @@ _DETAIL_SELECT = """
     SELECT d.*, dp.name AS dept_name, tp.name AS topic_name,
            v.version_no, v.title AS version_title, v.dept_id AS version_dept_id,
            v.topic_id AS version_topic_id, v.embedding_model,
+           v.issuer AS version_issuer, v.doc_kind AS version_doc_kind,
            v.file_name, v.file_type, v.file_size, v.file_hash,
            v.storage_path, v.progress, v.stage, v.chunk_count,
            v.error_code, v.error_msg, v.policy_no, v.source_url, v.issued_on,
@@ -325,6 +401,8 @@ async def _create_version_row(
     source: asyncpg.Record | None = None,
     reuse_storage: bool | None = None,
     task_key: str | None = None,
+    issuer: str | None = None,
+    doc_kind: str = "policy",
 ) -> tuple[int, int, str]:
     version_no = int(
         await conn.fetchval(
@@ -355,9 +433,9 @@ async def _create_version_row(
                 dept_id, topic_id, file_name, file_type, file_size, file_hash,
                 storage_path, preview_path,
                 policy_no, source_url, issued_on, valid_from, valid_to, audiences, grades,
-                campuses, supersedes_id, status, stage, progress, task_key
+                campuses, supersedes_id, issuer, doc_kind, status, stage, progress, task_key
             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
-                      $20,$21,$22,$23,'pending','queued',0,$24)
+                      $20,$21,$22,$23,$24,$25,'pending','queued',0,$26)
             RETURNING id
             """,
             document_id,
@@ -383,6 +461,8 @@ async def _create_version_row(
             (list(source["grades"]) if source is not None else []),
             (list(source["campuses"]) if source is not None else []),
             (source["supersedes_id"] if source is not None else None),
+            (source["issuer"] if source is not None else issuer),
+            (source["doc_kind"] if source is not None else doc_kind),
             task_key or str(uuid4()),
         )
     except Exception:
@@ -400,9 +480,13 @@ async def upload_documents(
     actor_id: int,
     request_id: str,
     idempotency_key: str = "",
+    doc_kind: str = "policy",
+    issuer: str | None = None,
 ) -> dict[str, Any]:
     if not 1 <= len(files) <= MAX_UPLOAD_FILES:
         raise AppError(422, "VALIDATION_ERROR", "每批必须上传 1～10 份文件")
+    doc_kind = normalize_doc_kind(doc_kind)
+    issuer = normalize_issuer(issuer)
     dept = _bigint(dept_id, "deptId")
     topic = _bigint(topic_id, "topicId")
     items: list[dict[str, Any]] = []
@@ -442,12 +526,15 @@ async def upload_documents(
                 async with conn.transaction():
                     document_id = await conn.fetchval(
                         "INSERT INTO public.documents "
-                        "(title, dept_id, topic_id, uploaded_by, status, publish_status) "
-                        "VALUES ($1,$2,$3,$4,'pending','draft') RETURNING id",
+                        "(title, dept_id, topic_id, uploaded_by, status, publish_status, "
+                        "issuer, doc_kind) "
+                        "VALUES ($1,$2,$3,$4,'pending','draft',$5,$6) RETURNING id",
                         title,
                         dept,
                         topic,
                         actor_id,
+                        issuer,
+                        doc_kind,
                     )
                     version_id, version_no, _ = await _create_version_row(
                         conn,
@@ -461,6 +548,8 @@ async def upload_documents(
                         data=data,
                         change_type="upload",
                         task_key=f"{idempotency_key}:{index}" if idempotency_key else None,
+                        issuer=issuer,
+                        doc_kind=doc_kind,
                     )
                     await conn.execute(
                         "UPDATE public.documents SET candidate_version = $2, updated_at = now() "
@@ -475,7 +564,12 @@ async def upload_documents(
                         target_type="document",
                         target_id=document_id,
                         request_id=request_id,
-                        detail={"versionNo": version_no, "taskId": str(version_id)},
+                        detail={
+                            "versionNo": version_no,
+                            "taskId": str(version_id),
+                            "issuer": issuer,
+                            "docKind": doc_kind,
+                        },
                     )
             except (asyncpg.PostgresError, OSError):
                 items.append({"index": index, "code": "STORAGE_ERROR"})
@@ -487,6 +581,8 @@ async def upload_documents(
                     "versionNo": version_no,
                     "status": "pending",
                     "publishStatus": "draft",
+                    "issuer": issuer,
+                    "docKind": doc_kind,
                 }
             )
     if not any("documentId" in item for item in items):
@@ -547,7 +643,13 @@ async def create_alternative_version(
             )
             await conn.execute(
                 "UPDATE public.documents SET candidate_version = $2, status = 'pending', "
-                "error_msg = NULL, revision = revision + 1, updated_at = now() WHERE id = $1",
+                "error_msg = NULL, revision = revision + 1, updated_at = now(), "
+                "issuer = CASE WHEN current_version IS NULL THEN (SELECT issuer FROM "
+                "public.document_versions WHERE document_id = $1 AND version_no = $2) "
+                "ELSE issuer END, "
+                "doc_kind = CASE WHEN current_version IS NULL THEN (SELECT doc_kind FROM "
+                "public.document_versions WHERE document_id = $1 AND version_no = $2) "
+                "ELSE doc_kind END WHERE id = $1",
                 doc_id,
                 version_no,
             )
@@ -618,7 +720,13 @@ async def reprocess_document(
             )
             await conn.execute(
                 "UPDATE public.documents SET candidate_version = $2, status = 'pending', "
-                "error_msg = NULL, revision = revision + 1, updated_at = now() WHERE id = $1",
+                "error_msg = NULL, revision = revision + 1, updated_at = now(), "
+                "issuer = CASE WHEN current_version IS NULL THEN (SELECT issuer FROM "
+                "public.document_versions WHERE document_id = $1 AND version_no = $2) "
+                "ELSE issuer END, "
+                "doc_kind = CASE WHEN current_version IS NULL THEN (SELECT doc_kind FROM "
+                "public.document_versions WHERE document_id = $1 AND version_no = $2) "
+                "ELSE doc_kind END WHERE id = $1",
                 doc_id,
                 version_no,
             )
@@ -960,6 +1068,7 @@ async def list_documents(
     topic_id: str | None,
     page: int,
     page_size: int,
+    doc_kind: str | None = None,
 ) -> dict[str, Any]:
     conditions = ["d.publish_status <> 'deleted'"]
     args: list[Any] = []
@@ -982,6 +1091,9 @@ async def list_documents(
         add("d.dept_id = ${index}", _bigint(dept_id))
     if topic_id:
         add("d.topic_id = ${index}", _bigint(topic_id))
+    if doc_kind is not None:
+        normalize_doc_kind(doc_kind)
+        add("d.doc_kind = ${index}", doc_kind)
     offset = (page - 1) * page_size
     args.extend([page_size, offset])
     where = " AND ".join(conditions)
@@ -1016,6 +1128,8 @@ async def list_documents(
             revision=row["revision"],
             createdAt=row["created_at"],
             updatedAt=row["updated_at"],
+            issuer=row["issuer"],
+            docKind=row["doc_kind"],
         ).model_dump(by_alias=True)
         for row in rows
     ]
@@ -1099,6 +1213,28 @@ async def patch_document(
                 updates["source_url"] = source_url
             if "issued_on" in fields:
                 updates["issued_on"] = fields["issued_on"]
+            cur_issuer = (
+                row["version_issuer"] if row["version_no"] is not None else row["issuer"]
+            )
+            cur_doc_kind = row["version_doc_kind"] or row["doc_kind"]
+            next_issuer = (
+                normalize_issuer(fields["issuer"]) if "issuer" in fields else cur_issuer
+            )
+            if "doc_kind" in fields:
+                if fields["doc_kind"] is None:
+                    raise AppError(
+                        422,
+                        "VALIDATION_ERROR",
+                        "docKind 不可为 null",
+                        [{"field": "docKind", "message": "必须是非空内容性质枚举值"}],
+                    )
+                next_doc_kind = normalize_doc_kind(fields["doc_kind"])
+            else:
+                next_doc_kind = cur_doc_kind
+            if "issuer" in fields:
+                updates["issuer"] = next_issuer
+            if "doc_kind" in fields:
+                updates["doc_kind"] = next_doc_kind
             if "title" in fields:
                 updates["title"] = title
             if updates:
@@ -1115,12 +1251,27 @@ async def patch_document(
                 "title = CASE WHEN current_version IS NULL THEN $2 ELSE title END, "
                 "dept_id = CASE WHEN current_version IS NULL THEN $3 ELSE dept_id END, "
                 "topic_id = CASE WHEN current_version IS NULL THEN $4 ELSE topic_id END, "
+                "issuer = CASE WHEN current_version IS NULL THEN $5 ELSE issuer END, "
+                "doc_kind = CASE WHEN current_version IS NULL THEN $6 ELSE doc_kind END, "
                 "revision = revision + 1, updated_at = now() WHERE id = $1",
                 doc_id,
                 title,
                 dept_id,
                 topic_id,
+                next_issuer,
+                next_doc_kind,
             )
+            audit_detail: dict[str, Any] = {
+                "versionNo": row["version_no"],
+                "fields": sorted(body.model_fields_set),
+            }
+            meta_changes: dict[str, Any] = {}
+            if "issuer" in fields:
+                meta_changes["issuer"] = {"from": cur_issuer, "to": next_issuer}
+            if "doc_kind" in fields:
+                meta_changes["docKind"] = {"from": cur_doc_kind, "to": next_doc_kind}
+            if meta_changes:
+                audit_detail["changes"] = meta_changes
             await _audit(
                 conn,
                 actor_id=actor_id,
@@ -1128,7 +1279,7 @@ async def patch_document(
                 target_type="document",
                 target_id=doc_id,
                 request_id=request_id,
-                detail={"versionNo": row["version_no"], "fields": sorted(body.model_fields_set)},
+                detail=audit_detail,
             )
             fresh = await _fetch_detail(conn, doc_id)
     return _row_detail(fresh)
@@ -1152,21 +1303,36 @@ async def publish_document(
                 raise AppError(404, "NOT_FOUND", "文档不存在")
             if row["version_no"] != body.version_no:
                 raise AppError(409, "REVISION_CONFLICT", "候选稿版本已变化，请刷新后重试")
-            if row["status"] != "ready" or row["chunk_count"] <= 0:
+            version_row = await conn.fetchrow(
+                "SELECT * FROM public.document_versions "
+                "WHERE document_id = $1 AND version_no = $2 FOR UPDATE",
+                doc_id,
+                body.version_no,
+            )
+            if version_row is None:
+                raise AppError(409, "REVISION_CONFLICT", "候选稿版本已变化，请刷新后重试")
+            if version_row["status"] != "ready" or version_row["chunk_count"] <= 0:
                 raise AppError(409, "NOT_READY", "仅 ready 且存在有效知识块的修订可发布")
+            validate_publish_metadata(
+                doc_kind=str(version_row["doc_kind"]),
+                source_url=version_row["source_url"],
+                issued_on=version_row["issued_on"],
+                valid_from=version_row["valid_from"],
+                valid_to=version_row["valid_to"],
+                long_term_valid_confirmed=body.long_term_valid_confirmed,
+                scope_verified=body.scope_verified,
+            )
             if (
-                not row["issued_on"]
-                or not row["source_url"]
-                or not row["grades"]
-                or not row["campuses"]
+                version_row["valid_from"]
+                and version_row["valid_to"]
+                and version_row["valid_from"] > version_row["valid_to"]
             ):
                 raise AppError(
                     422,
                     "VALIDATION_ERROR",
-                    "发布前须补齐 issuedOn、sourceUrl、grades 与 campuses",
+                    "政策日期范围非法",
+                    [{"field": "validTo", "message": "失效日期不得早于生效日期"}],
                 )
-            if row["valid_from"] and row["valid_to"] and row["valid_from"] > row["valid_to"]:
-                raise AppError(422, "VALIDATION_ERROR", "政策日期范围非法")
             if row["supersedes_id"] == doc_id:
                 raise AppError(422, "VALIDATION_ERROR", "替代关系禁止自指")
             cursor = row["supersedes_id"]
@@ -1215,6 +1381,8 @@ async def publish_document(
                     versionNo=body.version_no,
                     publishStatus="published",
                     revision=row["revision"],
+                    issuer=version_row["issuer"],
+                    docKind=version_row["doc_kind"],
                 )
             await conn.execute(
                 "UPDATE public.document_versions SET published_at = COALESCE(published_at, now()), "
@@ -1226,13 +1394,16 @@ async def publish_document(
                 await conn.fetchval(
                     "UPDATE public.documents SET publish_status = 'published', "
                     "current_version = $2, title = $3, dept_id = $4, topic_id = $5, "
+                    "issuer = $6, doc_kind = $7, "
                     "status = 'ready', revision = revision + 1, updated_at = now() "
                     "WHERE id = $1 RETURNING revision",
                     doc_id,
                     body.version_no,
-                    row["version_title"],
-                    row["version_dept_id"],
-                    row["version_topic_id"],
+                    version_row["title"],
+                    version_row["dept_id"],
+                    version_row["topic_id"],
+                    version_row["issuer"],
+                    version_row["doc_kind"],
                 )
             )
             await _audit(
@@ -1242,13 +1413,20 @@ async def publish_document(
                 target_type="document",
                 target_id=doc_id,
                 request_id=request_id,
-                detail={"versionNo": body.version_no, "revision": revision},
+                detail={
+                    "versionNo": body.version_no,
+                    "revision": revision,
+                    "issuer": version_row["issuer"],
+                    "docKind": version_row["doc_kind"],
+                },
             )
     return PublishOut(
         id=str(doc_id),
         versionNo=body.version_no,
         publishStatus="published",
         revision=revision,
+        issuer=version_row["issuer"],
+        docKind=version_row["doc_kind"],
     )
 
 
@@ -1875,6 +2053,8 @@ async def list_versions(*, document_id: str, page: int, page_size: int) -> dict[
                 fileSize=row["file_size"],
                 createdAt=row["created_at"],
                 publishedAt=row["published_at"],
+                issuer=row["issuer"],
+                docKind=row["doc_kind"],
             ).model_dump(by_alias=True)
             for row in rows
         ],
@@ -1994,8 +2174,13 @@ async def rollback_document(
             revision = int(
                 await conn.fetchval(
                     "UPDATE public.documents SET candidate_version=$2, status='pending', "
-                    "error_msg=NULL, revision=revision+1, updated_at=now() "
-                    "WHERE id=$1 RETURNING revision",
+                    "error_msg=NULL, revision=revision+1, updated_at=now(), "
+                    "issuer=CASE WHEN current_version IS NULL THEN (SELECT issuer FROM "
+                    "public.document_versions WHERE document_id=$1 AND version_no=$2) "
+                    "ELSE issuer END, "
+                    "doc_kind=CASE WHEN current_version IS NULL THEN (SELECT doc_kind FROM "
+                    "public.document_versions WHERE document_id=$1 AND version_no=$2) "
+                    "ELSE doc_kind END WHERE id=$1 RETURNING revision",
                     doc_id,
                     new_version_no,
                 )
