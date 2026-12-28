@@ -59,6 +59,11 @@ _GENERIC_CAMPUS = {
     "那个",
 }
 _UNRESOLVED_RE = re.compile(r"不知道|不清楚|没法提供|无法提供|提供不了|不确定")
+_COMPARE_INTENT_RE = re.compile(
+    r"(?:区别|对比|比较|差别|差异|分别|哪个|哪些|哪几个|哪一个|各|不同|两|多).{0,6}(?:校区|年级)"
+    r"|(?:校区|年级).{0,6}(?:区别|对比|比较|差别|差异|分别|不同)"
+    r"|(?:东西|南北|南东|北东|南西|北西)校区"
+)
 
 _KEY_ATTR_MAP = {
     "audience": "audience",
@@ -217,16 +222,22 @@ class FrameResolver:
 
 
 def decide_clarification(
-    frame: SemanticFrame, candidates: Sequence[EvidenceCandidate]
+    frame: SemanticFrame,
+    candidates: Sequence[EvidenceCandidate],
+    *,
+    query: str = "",
 ) -> tuple[str, list[str], str] | None:
-    """服务端判定是否需要先澄清（当前规则：对象身份维度候选值域分歧且未确认）。"""
+    """服务端判定是否需要先澄清：身份/校区/年级维度值域分歧且会改变规则结论。"""
 
     if not candidates:
+        return None
+    if query and _COMPARE_INTENT_RE.search(query):
+        # 用户主动比较多个校区/年级时按证据并列呈现，不再反问其指定哪一个。
         return None
     if frame.audience is None and "audience" not in frame.unresolved:
         present = {a for c in candidates for a in c.audiences if a in AUDIENCE_LABELS}
         ordered = [a for a in AUDIENCE_ORDER if a in present]
-        if len(ordered) >= 2:
+        if len(ordered) >= 2 and not _same_conclusion(candidates, "audience", ordered):
             choices = [AUDIENCE_LABELS[a] for a in ordered]
             text = (
                 "该政策对不同适用对象的条件规定不同。请问您查询的是"
@@ -234,4 +245,77 @@ def decide_clarification(
                 + "中的哪一类？"
             )
             return ("audience", choices, text)
+    if frame.campus is None and "campus" not in frame.unresolved:
+        campus_values = _condition_values(candidates, "campus")
+        if len(campus_values) >= 2 and not _same_conclusion(
+            candidates, "campus", campus_values
+        ):
+            text = (
+                "该政策对不同校区的规定不同。请问您查询的是"
+                + "、".join(campus_values)
+                + "中的哪个校区？"
+            )
+            return ("campus", campus_values, text)
+    if frame.grade is None and "grade" not in frame.unresolved:
+        grade_values = sorted(_condition_values(candidates, "grade"))
+        if len(grade_values) >= 2 and not _same_conclusion(
+            candidates, "grade", [str(value) for value in grade_values]
+        ):
+            choices = [f"{value}级" for value in grade_values]
+            text = (
+                "该政策对不同入学年级的规定不同。请问您查询的是"
+                + "、".join(choices)
+                + "中的哪一级？"
+            )
+            return ("grade", choices, text)
     return None
+
+
+def _condition_values(candidates: Sequence[EvidenceCandidate], key: str) -> list[Any]:
+    values: list[Any] = []
+    for candidate in candidates:
+        raw_values = (
+            candidate.audiences
+            if key == "audience"
+            else candidate.campuses
+            if key == "campus"
+            else candidate.grades
+        )
+        for value in raw_values:
+            if value is not None and value != "" and value not in values:
+                values.append(value)
+    return values
+
+
+def _same_conclusion(
+    candidates: Sequence[EvidenceCandidate], key: str, values: Sequence[Any]
+) -> bool:
+    """候选只在条件标签上不同、去掉标签后正文一致时，不制造多余澄清。"""
+
+    normalized: list[str] = []
+    for candidate in candidates:
+        raw_values = (
+            candidate.audiences
+            if key == "audience"
+            else candidate.campuses
+            if key == "campus"
+            else candidate.grades
+        )
+        if not raw_values:
+            return False
+        text = candidate.content
+        if key == "audience":
+            for label in ("本科生", "本科", "研究生", "硕士", "博士", "教职工", "教师", "老师"):
+                text = text.replace(label, "")
+        elif key == "campus":
+            for value in values:
+                text = text.replace(str(value), "")
+            text = text.replace("校区", "")
+        else:
+            for value in values:
+                text = text.replace(f"{value}级", "")
+                text = text.replace(f"{value}年入学", "")
+                text = text.replace(str(value), "")
+            text = text.replace("年级", "")
+        normalized.append(re.sub(r"[\s，。；;,.!?！？、（）()：:]+", "", text))
+    return len(set(normalized)) == 1

@@ -535,11 +535,13 @@ topicExplicit: bool          # 本轮或继承中主题是否由用户显式指�
 5. **`unresolved` 防重复追问（AC-U01-06）**：若本轮对某 `pending` 条件回复了“不知道/不清楚/没法提供/没有”等显式无法提供表达（确定性词表匹配），把该键从 `pending` 移入 `unresolved`，后续计算 `pending` 时过滤掉 `unresolved` 中的键，**永不重复追问同一键**（即使后续因此无法精确判定而输出 `refused` 或 `partial` 说明缺少该条件）。
 6. `clarifyRuleVersion = "clarify-rules-v1"` 常量写入助手行 `frame_effective["clarifyRuleVersion"]` 与 `trace["clarifyRuleVersion"]`（D-14），**不放进 A07 七键 `configSnapshot`**。
 
-**服务端澄清判定（不由模型决定，02 口径）**：候选证据经硬过滤后非空，且存在决定性条件 `k ∈ {audience, asOf/日期, matter}`（规则包 `{对象身份, 咨询时点, 政策类型/事项}`）满足：
+**服务端澄清判定（不由模型决定，02 口径）**：候选证据经硬过滤后非空，且存在决定性条件 `k ∈ {audience, campus, grade, asOf/日期, matter}`（规则包 `{对象身份, 校区, 入学年级, 咨询时点, 政策类型/事项}`）满足：
 - 当前生效帧中 `k` 未确认（值为 `None` 或 `audience` 来自未知态）且 `k` 不在 `unresolved`；且
-- 候选集合在 `k` 上存在**不同且会改变结论的取值分布**（例如候选的 `audiences` 不同子集导致门槛不同；对 `audience` 直接统计候选中 `audiences` 非空的不同身份代码集合，若集合大小 ≥2 或集合为某单一受限值与“其他身份无规则”分歧且政策门槛未知 → 判定需澄清 `k`）；
+- 候选集合在 `k` 上存在**不同且会改变结论的取值分布**（例如候选的 `audiences` 不同子集导致门槛不同；`campuses` 出现不同校区或 `grades` 出现不同入学年份且正文结论不同；同维度值域集合大小 ≥2 才构成分歧）；
 
-满足则走 `clarify`：`choices` 从候选实际存在的维度值反推映射为中文标签列表（`audience`：`undergraduate→本科生`、`graduate→研究生`、`staff→教职工`，排序固定 `undergraduate, graduate, staff`；`choices` 非空字符串数组，最多 6 项去重）。受控澄清文案由固定模板生成（如 `f"请问您咨询的对象是{'、'.join(choices)}中的哪一类？"`），发单个 `token` → `done(outcome='clarify', choices=...)`，`frame_effective` 写入已确认条件与新的 `pending` 列表。0 引用（DB 触发器允许且 04 要求后三类无引用）。
+满足则走 `clarify`：`choices` 从候选实际存在的维度值反推映射为中文标签列表（`audience`：`undergraduate→本科生`、`graduate→研究生`、`staff→教职工`，排序固定 `undergraduate, graduate, staff`；`campus` 用候选规范校区名；`grade` 用 `2024级`/`2025级` 等标签并按年份升序；`choices` 非空字符串数组，最多 6 项去重）。受控澄清文案由固定模板生成（如 `f"请问您咨询的对象是{'、'.join(choices)}中的哪一类？"`），发单个 `token` → `done(outcome='clarify', choices=...)`，`frame_effective` 写入已确认条件与新的 `pending` 列表。0 引用（DB 触发器允许且 04 要求后三类无引用）。
+
+**减少多余追问（Issue #78 第 5 项）**：维度优先级固定 `audience → campus → grade`，一次只问一个；当前帧已明确 `campus`/`grade` 的维度不再问。若候选仅在条件标签上不同、去掉标签后正文/结论一致（规范化空白和标点后相同），不发起澄清。用户本轮明确要求比较/区别（如“南校区和北校区有什么区别”“不同年级的规定有什么不同”“哪个校区”）时不反问其指定哪一个，按检索证据并列回答；用户对 `pending` 条件回答“不知道/不清楚”等时进入 `unresolved` 并清除 `pending`，后续不再重复问同一键，按可用证据生成 `answered`/`partial` 或说明缺少条件。
 
 ### 7.3 上下文组装与预算留痕（AC-U01-05、TC17）
 

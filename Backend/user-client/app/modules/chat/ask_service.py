@@ -844,7 +844,7 @@ class ChatAskService:
             corroboration_filtered_count = before_corroboration - len(fused)
         state.trace_parts["retrieval"]["corroborationFilteredCount"] = corroboration_filtered_count
 
-        clarify_info = decide_clarification(effective_frame, fused)
+        clarify_info = decide_clarification(effective_frame, fused, query=reg.content)
         if clarify_info is not None:
             key, choices, text = clarify_info
             if key not in effective_frame.pending:

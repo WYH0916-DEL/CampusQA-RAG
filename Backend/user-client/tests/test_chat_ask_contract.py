@@ -623,6 +623,67 @@ def test_decide_clarification_and_supplement_mapping() -> None:
     assert decide_clarification(merged, cands) is None
 
 
+def test_decide_clarification_campus_and_grade_only_when_conclusion_differs() -> None:
+    south = _candidate(1, "南校区借书期限为30天。", campuses=("南校区",))
+    north = _candidate(2, "北校区借书期限为10天。", campuses=("北校区",))
+    info = decide_clarification(SemanticFrame(), [south, north])
+    assert info is not None
+    key, choices, text = info
+    assert key == "campus" and choices == ["南校区", "北校区"]
+    assert "校区" in text
+    assert decide_clarification(SemanticFrame(campus="南校区"), [south, north]) is None
+    assert (
+        decide_clarification(SemanticFrame(unresolved=["campus"]), [south, north])
+        is None
+    )
+    assert (
+        decide_clarification(
+            SemanticFrame(), [south, north], query="南校区和北校区有什么区别？"
+        )
+        is None
+    )
+
+    same_south = _candidate(1, "南校区借书期限为30天。", campuses=("南校区",))
+    same_north = _candidate(2, "北校区借书期限为30天。", campuses=("北校区",))
+    assert decide_clarification(SemanticFrame(), [same_south, same_north]) is None
+
+    g2024 = _candidate(1, "2024级借书期限为30天。", grades=(2024,))
+    g2025 = _candidate(2, "2025级借书期限为10天。", grades=(2025,))
+    grade_info = decide_clarification(SemanticFrame(), [g2024, g2025])
+    assert grade_info is not None
+    grade_key, grade_choices, grade_text = grade_info
+    assert grade_key == "grade" and grade_choices == ["2024级", "2025级"]
+    assert "年级" in grade_text
+    assert decide_clarification(SemanticFrame(grade=2024), [g2024, g2025]) is None
+    assert (
+        decide_clarification(SemanticFrame(unresolved=["grade"]), [g2024, g2025])
+        is None
+    )
+    assert (
+        decide_clarification(
+            SemanticFrame(), [g2024, g2025], query="不同年级的规定有什么区别？"
+        )
+        is None
+    )
+    same_g2024 = _candidate(1, "2024级借书期限为30天。", grades=(2024,))
+    same_g2025 = _candidate(2, "2025级借书期限为30天。", grades=(2025,))
+    assert decide_clarification(SemanticFrame(), [same_g2024, same_g2025]) is None
+
+    # 两个维度都分歧时一次只问一个，先 campus；已回答 campus 后由过滤后的候选再问 grade。
+    both = [
+        _candidate(1, "南校区2024级借书期限为30天。", campuses=("南校区",), grades=(2024,)),
+        _candidate(2, "北校区2025级借书期限为10天。", campuses=("北校区",), grades=(2025,)),
+    ]
+    first = decide_clarification(SemanticFrame(), both)
+    assert first is not None and first[0] == "campus"
+    same_campus = [
+        _candidate(1, "南校区2024级借书期限为30天。", campuses=("南校区",), grades=(2024,)),
+        _candidate(2, "南校区2025级借书期限为10天。", campuses=("南校区",), grades=(2025,)),
+    ]
+    second = decide_clarification(SemanticFrame(campus="南校区"), same_campus)
+    assert second is not None and second[0] == "grade"
+
+
 def test_build_context_window_limits_turns_and_tracks_dropped() -> None:
     rows = [
         {
@@ -1366,3 +1427,151 @@ def test_http_router_ask_validation_and_error_envelope(monkeypatch) -> None:
         )
         assert resp.status_code == 503 and resp.json()["code"] == "LLM_UNAVAILABLE"
         assert resp.json()["requestId"] == resp.headers["X-Request-Id"]
+
+
+class _ScopeRerank:
+    async def score_pairs(self, q: str, p: Any) -> list[float]:
+        return [4.0] * len(p)
+
+
+def _scope_candidates() -> list[EvidenceCandidate]:
+    return [
+        _candidate(1, "南校区借书期限为30天。", campuses=("南校区",), topic_id=2),
+        _candidate(2, "北校区借书期限为10天。", campuses=("北校区",), topic_id=2),
+    ]
+
+
+async def test_service_clarifies_campus_then_filters_retrieval_after_supplement(
+    monkeypatch,
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    candidates = _scope_candidates()
+    vector = AsyncMock(return_value=candidates)
+    fulltext = AsyncMock(return_value=candidates)
+    monkeypatch.setattr("app.modules.chat.ask_service.vector_search", vector)
+    monkeypatch.setattr("app.modules.chat.ask_service.fulltext_search", fulltext)
+    router = FakeRouter([])
+    service = ChatAskService(
+        Settings(), model_provider=FakeModelProvider(router), rerank_port=_ScopeRerank()
+    )
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="借书期限是多少")
+    )
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="scope-clarify")]
+    )
+    assert events[-1][0] == "done" and events[-1][1]["outcome"] == "clarify"
+    assert events[-1][1]["choices"] == ["南校区", "北校区"]
+    assert not [name for name, _ in events if name == "citation"]
+    assert router.calls == 0
+    clarify_frame = mocks["done"].await_args.kwargs["frame_effective"]
+    assert "campus" in clarify_frame["pending"]
+    assert clarify_frame["campus"] is None
+
+    # 第二轮补充“南校区”：保留 pending 关联的 frame，新条件写入 confirmed 并清除 pending；
+    # 检索硬过滤只保留南校区候选，最终引用为南校区来源。
+    mocks["base_frame"].return_value = {"id": 9, "frame_effective": clarify_frame}
+    router2 = FakeRouter(
+        [
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA,
+                delta="南校区借书期限为30天。[1]",
+            ),
+            ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED),
+        ]
+    )
+    service2 = ChatAskService(
+        Settings(), model_provider=FakeModelProvider(router2), rerank_port=_ScopeRerank()
+    )
+    reg2 = await service2.register_turn(
+        session_id=5,
+        user_id=7,
+        data=_make_ask_data(content="南校区", clarifiesMessageId=clarify_frame.get("messageId")),
+    )
+    events2, _ = _parse_sse(
+        [chunk async for chunk in service2.stream_turn(reg2, request_id="scope-supplement")]
+    )
+    assert events2[-1][0] == "done" and events2[-1][1]["outcome"] == "answered"
+    assert router2.calls == 1
+    assert fulltext.await_args.kwargs["campus"] == "南校区"
+    assert [call.kwargs["chunk_id"] for call in mocks["ins_cit"].await_args_list] == [1]
+    done_frame = mocks["done"].await_args.kwargs["frame_effective"]
+    assert done_frame["campus"] == "南校区" and done_frame["pending"] == []
+    assert "campus" not in done_frame["unresolved"]
+
+
+async def test_service_unknown_campus_does_not_ask_again(monkeypatch) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    candidates = _scope_candidates()
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=candidates)
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=candidates)
+    )
+    mocks["base_frame"].return_value = {
+        "id": 9,
+        "frame_effective": SemanticFrame(
+            matter="借书", topic_id=2, pending=["campus"]
+        ).to_dict(),
+    }
+    router = FakeRouter(
+        [
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA,
+                delta="南校区借书期限为30天。[1]",
+            ),
+            ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED),
+        ]
+    )
+    service = ChatAskService(
+        Settings(), model_provider=FakeModelProvider(router), rerank_port=_ScopeRerank()
+    )
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="不知道")
+    )
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="scope-unknown")]
+    )
+    assert events[-1][0] == "done"
+    assert events[-1][1]["outcome"] != "clarify"
+    assert "choices" not in events[-1][1]
+    assert router.calls == 1
+    done_frame = mocks["done"].await_args.kwargs["frame_effective"]
+    assert "campus" in done_frame["unresolved"] and done_frame["pending"] == []
+
+
+async def test_service_compare_query_skips_clarification_and_answers_both(monkeypatch) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    candidates = _scope_candidates()
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=candidates)
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=candidates)
+    )
+    router = FakeRouter(
+        [
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA,
+                delta="南校区借书期限为30天[1]，北校区借书期限为10天[2]。",
+            ),
+            ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED),
+        ]
+    )
+    service = ChatAskService(
+        Settings(), model_provider=FakeModelProvider(router), rerank_port=_ScopeRerank()
+    )
+    reg = await service.register_turn(
+        session_id=5,
+        user_id=7,
+        data=_make_ask_data(content="南校区和北校区有什么区别？"),
+    )
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="scope-compare")]
+    )
+    assert events[-1][0] == "done"
+    assert events[-1][1]["outcome"] == "answered"
+    assert "choices" not in events[-1][1]
+    assert router.calls == 1
+    assert [call.kwargs["chunk_id"] for call in mocks["ins_cit"].await_args_list] == [1, 2]
