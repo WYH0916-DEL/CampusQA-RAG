@@ -11,6 +11,7 @@ import { ApiError, apiDelete, apiGet, apiPatch } from '@/api/http'
 import { useApiData } from '@/composables/useApiData'
 import { topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
+import { useRecentSessionsStore } from '@/stores/recentSessions'
 import { previewSessions } from '@/stores/previewChat'
 import type { ChatSession } from '@/types/domain'
 import { confirmAction, notifyApiError } from '@/utils/feedback'
@@ -34,6 +35,7 @@ interface SessionPage {
 type HistorySession = SessionSummary | ChatSession
 
 const auth = useAuthStore()
+const recents = useRecentSessionsStore()
 const router = useRouter()
 
 const keyword = ref('')
@@ -122,10 +124,12 @@ async function mutateSession(
   try {
     if (patch) await apiPatch(path, patch, options)
     else await apiDelete(path, options)
-    await reload()
+    await Promise.all([reload(), recents.refreshRecentSessions()])
   } catch (error) {
     notifyApiError(error, action)
-    if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') await reload()
+    if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') {
+      await Promise.all([reload(), recents.refreshRecentSessions()])
+    }
   }
 }
 
