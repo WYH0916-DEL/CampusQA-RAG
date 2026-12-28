@@ -12,15 +12,15 @@ AC-U01-02 追问“那需要什么材料”继承当前事项。
 AC-U01-03 切换会话不继承上文。
 AC-U01-04 改名后刷新仍保留。
 AC-U01-05 上下文组装留痕，记录实际送入的轮次序号、被裁剪轮次与改写结果。
-AC-U01-06 用户明确表示无法提供的条件不再重复追问。",未执行,工作簿《需求追踪》《逐项验收》V3.0（截至 2026-12-22，尚无运行证据）
+AC-U01-06 用户明确表示无法提供的条件不再重复追问。",未执行,2026-12-28 台账核对（原 2026-12-22 工作簿无证据描述已过时）：主干已有测试覆盖——test_chat_ask_contract.py::test_frame_resolver_inherit_switch_and_unresolved（继承/切换/unresolved 不再追问）、test_chat_sessions_postgres.py::test_pg05_cross_user_admin_and_soft_deleted_404（跨会话隔离）、test_pg06_if_match_flow_and_concurrent_patch（改名持久化）、test_chat_ask_postgres.py::test_pg07_clarify_then_supplement_audience 及 trace context 的 usedTurnSeqs/droppedTurnSeqs/rewrittenQuery 留痕用例（main CI test-pg 全绿）。因尚未按 AC-U01-01～06 逐条完成正式验收签署，当前结论按规则保持未执行。
 FR-U02,流式回答与中断,P0,G3,王祎豪,/chat/sessions/{id}/messages,TC18 / TC19 / TC20,4,"AC-U02-01 正常连接 1 秒内显示阶段。
 AC-U02-02 故意加入无依据日期时屏幕从未出现该句。
 AC-U02-03 断流后不计成功。
-AC-U02-04 终态与刷新后的正文一致。",未执行,工作簿《需求追踪》《逐项验收》V3.0（截至 2026-12-22，尚无运行证据）
+AC-U02-04 终态与刷新后的正文一致。",未执行,2026-12-28 台账核对（原无运行证据描述已过时）：主干已有 GroundingVerifier 无依据数字/许可拦截测试、test_chat_ask_postgres.py::test_pg12_client_disconnect_cleanup_and_late_reap（断流/迟到回收）、终态后读取一致性测试、test_pg14_model_failure_error_frame_and_attempts_trace 与 PR #68 冷启动测试；API-010 生产真实 LLM 冒烟已 done/answered。AC-U02-01～04 尚未完成逐条正式验收签署，当前结论保持未执行。
 FR-U03,引用与证据核对,P0,G3,王祎豪,/kb/chunks/{id},TC14 / TC15,4,"AC-U03-01 越界编号不生成链接。
 AC-U03-02 同一证据重复引用只列一次。
 AC-U03-03 已删除原文不能通过旧链接取回。
-AC-U03-04 拒答不展示虚构依据。",未执行,工作簿《需求追踪》《逐项验收》V3.0（截至 2026-12-22，尚无运行证据）
+AC-U03-04 拒答不展示虚构依据。",未执行,2026-12-28 台账核对：主干已有 test_kb_chunk_detail.py::test_tc14_version_upgrade_snapshot_keeps_historical_version_and_never_new_text、test_tc15_deleted_document_snapshot_kept_but_raw_url_404、test_mismatched_citation_chunk_never_returns_public_target_chunk 与 test_kb_chunk_detail_postgres.py::test_pg_02_citation_mismatch_and_cross_version_protection；引用落库与拒答快照规则在 test_chat_ask_postgres.py 覆盖。AC-U03-01～04 待逐条正式验收签署，暂保持未执行。
 FR-U04,分类导航与问题归类,P0,G3,曾谞炫,/kb/topics,TC24,4,"AC-U04-01 初始化脚本新增主题后刷新可见。
 AC-U04-02 限制图书主题时排除后勤文件。
 AC-U04-03 无候选提问也有分类。
@@ -40,7 +40,7 @@ AC-U07-04 采纳记录可追踪处理人和时间。",通过,docs/G5-D-回归与
 FR-U08,历史查找与删除,P0,G3,王祎豪,/chat/sessions/{id},TC29,4,"AC-U08-01 仅正文命中也返回会话。
 AC-U08-02 置顶重登后保留。
 AC-U08-03 删后直达不可见。
-AC-U08-04 管理端标记已删除且普通用户无法恢复。",未执行,工作簿《需求追踪》《逐项验收》V3.0（截至 2026-12-22，尚无运行证据）
+AC-U08-04 管理端标记已删除且普通用户无法恢复。",未执行,2026-12-28 台账核对：主干 test_chat_sessions_postgres.py 已有 test_pg10_keyword_matches_message_body_and_escapes_like（正文命中检索）、test_pg09_list_order_pagination_and_query_rules（置顶排序）、test_pg08_soft_delete_blocked_by_streaming_until_finished 与 test_pg05_cross_user_admin_and_soft_deleted_404（软删不可达），main CI test-pg 全绿。AC-U08-01～04（含重登与管理端标记核对）尚未完成逐条正式验收签署，保持未执行。
 FR-U09,收藏问答与文档,P1,G4,廖沅恒,/favorites,TC30,4,"AC-U09-01 重复新增只出现一条。
 AC-U09-02 不同类型相同编号可并存。
 AC-U09-03 原会话删除后看不到正文。
@@ -71,7 +71,7 @@ AC-U13-04 无法定位时明确提示。",未执行,工作簿《需求追踪》�
 FR-U14,主动澄清与部分回答,P0,G3,王祎豪,/chat/sessions/{id}/messages,TC21 / TC22,4,"AC-U14-01 只问“奖学金何时申请”时先区分类型。
 AC-U14-02 补充后不重复询问。
 AC-U14-03 两问仅一问有据时标记 partial。
-AC-U14-04 跨会话不沿用条件。",未执行,工作簿《需求追踪》《逐项验收》V3.0（截至 2026-12-22，尚无运行证据）
+AC-U14-04 跨会话不沿用条件。",未执行,2026-12-28 台账核对：主干已有 test_chat_ask_postgres.py::test_pg07_clarify_then_supplement_audience（澄清后补充继承）、test_pg08_unsupported_refused_and_partial（partial/无据终态）、test_chat_ask_contract.py::test_done_event_choices_only_for_clarify_shape 与 test_frame_resolver_inherit_switch_and_unresolved。AC-U14-01～04 尚未完成逐条正式验收签署，保持未执行。
 FR-A01,批量上传与逐件解析,P0,G2,梁展榕,/admin/documents/upload,TC04 / TC05 / TC06,5,"AC-A01-01 超批上限拒绝。
 AC-A01-02 批内坏件不阻断好件。
 AC-A01-03 零块不得就绪。
@@ -105,17 +105,17 @@ AC-A06-04 修改后需复核。",未执行,工作簿《需求追踪》《逐项�
 FR-A07,检索参数管理,P1,G4,王祎豪,/admin/rag-configs,TC39,4,"AC-A07-01 非法值整批拒绝。
 AC-A07-02 保存前已开始的请求不变。
 AC-A07-03 下一请求使用新版本。
-AC-A07-04 恢复默认值也留审计。",未执行,工作簿《需求追踪》《逐项验收》V3.0（截至 2026-12-22，尚无运行证据）
+AC-A07-04 恢复默认值也留审计。",通过,2026-12-28 按 AC 逐条核实回填：AC-A07-01 由 test_rag_configs_postgres.py::test_pg_04_tc39_invalid_submission_rejected_without_side_effect 与 test_rag_configs_api.py::test_invalid_body_or_seven_keys_422_without_partial_write 验证；AC-A07-02/03 由 test_pg_06_in_flight_snapshot_unchanged_and_next_request_uses_new_version 验证；AC-A07-04 由 test_pg_08_restore_default_and_repeat_all_write_audit 与 test_identical_values_and_restore_default_each_create_snapshot_and_audit 验证。主干 CI test-pg 严格全量通过（https://github.com/WYH0916-DEL/CampusQA-RAG/actions/runs/51923554019/job/160536261637）。复核确认以本台账收口 PR Review 记录为准。
 FR-A08,备用模型路由,P1,G4,王祎豪,/admin/model-routes,TC47 / TC51 / TC52 / TC53,7,"AC-A08-01 未配置备用时明确报错。
 AC-A08-02 主备均失败无无限重试。
 AC-A08-03 切换留痕且不泄露密钥。
 AC-A08-04 流中故障标记未完成。
 AC-A08-05 路由优先级冲突或凭据引用无效时整次保存失败，既有配置不变。
 AC-A08-06 首句前切换只产生一条业务问答，分别记录各次上游消耗。结果未知时禁止盲目重发。
-AC-A08-07 断流后历史不显示成功，学生端、日志和截图中均不暴露凭据。",阻塞,docs/G1-C-验收记录.md（管理路由隔离回归记录；正式问答历史、真实备用切换与复核签字待闭环；PR #6 已合入主干（d30b3c4），未复核签字，未准入）
+AC-A08-07 断流后历史不显示成功，学生端、日志和截图中均不暴露凭据。",阻塞,2026-12-28 台账核对：路由 CRUD、健康门与探测逻辑测试已在主干（test_model_routes_api.py、test_route_resolver.py、test_llm_adapter.py）且 PR #68 冷启动准入修复已合入；仍处阻塞的外部条件为真实备用模型资源未在正式 U02 主链完成切换实测，另有 AC-A08-06 切换单问答与上游消耗专项证据及 API-075～078 的 8.4 复核签署待闭环（已在 Issue #83 B 节协同资源渠道）。
 FR-A09,运行统计与指标解释,P1,G4,王祎豪,/admin/stats/overview,TC40 / TC41,3,"AC-A09-01 10 次成功终态中 6 次有据时覆盖 60%。
 AC-A09-02 2 赞 1 踩时满意度 66.7%。
-AC-A09-03 无评测记录不显示假分数。",未执行,工作簿《需求追踪》《逐项验收》V3.0（截至 2026-12-22，尚无运行证据）
+AC-A09-03 无评测记录不显示假分数。",通过,2026-12-28 按 AC 逐条核实回填：AC-A09-01 由 test_stats_trace_postgres.py::test_pg_overview_denominator_soft_delete_and_topic_counts 真库断言 successCount=10、coveredCount=6、coverage 约 0.6；AC-A09-02 由 test_pg_satisfaction_vote_change_withdraw_and_soft_delete 断言 up=2、down=1、satisfaction 约 2/3；AC-A09-03 由 test_stats_api.py::test_overview_zero_denominator_returns_null、test_satisfaction_contract_and_zero_votes 与 test_pg_time_boundary_exact_and_zero_denominator 验证返回 null。主干 CI test-pg 通过（https://github.com/WYH0916-DEL/CampusQA-RAG/actions/runs/51923554019/job/160536261637）。复核确认以本收口 PR Review 记录为准。
 FR-A10,政策适用性与冲突处置,P0,G2,梁展榕,/admin/documents/{id}/publish,TC09 / TC10 / TC11 / TC12 / TC13,4,"AC-A10-01 生效当日可用。
 AC-A10-02 失效次日排除。
 AC-A10-03 显式查旧年度仅取该期有效版本。
@@ -127,8 +127,8 @@ AC-A11-04 重开保留旧处置记录。",未执行,工作簿《需求追踪》�
 FR-A12,检索过程可视化,P1,G4,王祎豪,/admin/qa-records/{messageId}/trace,TC44 / TC45,4,"AC-A12-01 重排关闭时显示跳过。
 AC-A12-02 候选与最终引用可对应。
 AC-A12-03 FAQ 直答无虚构检索。
-AC-A12-04 用户无访问权限。",未执行,工作簿《需求追踪》《逐项验收》V3.0（截至 2026-12-22，尚无运行证据）
+AC-A12-04 用户无访问权限。",通过,2026-12-28 按 AC 逐条核实回填：AC-A12-01 由 test_qa_trace_unit.py::test_ac_a12_01_rerank_disabled_shows_skipped_and_null_scores 与 test_pg_trace_legacy_faq_and_rerank_disabled 验证；AC-A12-02 由 test_qa_trace_unit.py::test_full_enhanced_trace_maps_stages_and_db_citations 与 test_stats_trace_postgres.py::test_pg_trace_enhanced_alignment_and_audit 验证；AC-A12-03 由 test_ac_a12_03_faq_direct_has_no_fabricated_candidates 验证；AC-A12-04 由 test_trace_auth_matrix_ac_a12_04 与 test_pg_auth_matrix_and_runtime_minimal_privileges 验证。主干 CI test-pg 通过（https://github.com/WYH0916-DEL/CampusQA-RAG/actions/runs/51923554019/job/160536261637）。复核确认以本收口 PR Review 记录为准。
 FR-A13,管理员对比实验台,P1,G4,王祎豪,/admin/experiments,TC54～TC59,4,"AC-A13-01 普通用户不能读取、创建、评分或取消实验。管理员仅能处理获授权的批次。
 AC-A13-02 B～F 可在隔离试验区在线比较。A 只读展示已归档的离线结果，不向在线接口提交 A 组请求。
 AC-A13-03 固定同一问题与同一快照可复查各列的模型、参数及来源。运行中不受其他管理员修改默认值影响。
-AC-A13-04 实验不得进入师生历史、热榜、运营看板、正式缺口统计或盲测成绩。",未执行,工作簿《需求追踪》《逐项验收》V3.0（截至 2026-12-22，尚无运行证据）
+AC-A13-04 实验不得进入师生历史、热榜、运营看板、正式缺口统计或盲测成绩。",通过,2026-12-28 按 AC 逐条核实回填：TC54～TC59 全部在 test_experiments_postgres.py 真库实现并在主干 CI test-pg 通过——AC-A13-01 由 test_pg_tc54_auth_matrix_and_offline_shared_access 覆盖；AC-A13-02/03 由 test_pg_tc55_all_arms_execute_and_stage_fidelity（含 TC55/TC56）及 test_pg_tc59_a07_update_does_not_change_frozen_run 覆盖；AC-A13-04 由 test_pg_tc58_zero_side_effects_on_online_business_tables 与 PR #59 九表 MD5 零污染实测覆盖；评分幂等与仲裁由 test_pg_tc59_rating_idempotency_and_if_match 覆盖。五接口已按 8.4 签署解除 TODO（PR #57），复核确认见本收口 PR Review。
