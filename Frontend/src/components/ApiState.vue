@@ -33,6 +33,6 @@ function handleRelogin(): void {
     @retry="emit('retry')"
     @relogin="handleRelogin"
   />
-  <TodoPanel v-else-if="state.notImplemented" :api-ids="apiIds" :hint="hint" />
+  <TodoPanel v-else-if="state.notImplemented" :api-ids="apiIds" :hint="hint" @retry="emit('retry')" />
   <slot v-else />
 </template>

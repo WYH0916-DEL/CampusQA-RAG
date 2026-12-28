@@ -239,6 +239,9 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
               <AppIcon name="shield" :size="15" />
               <span class="hide-narrow">管理后台</span>
             </RouterLink>
+            <RouterLink to="/profile#notifications" class="btn-icon" aria-label="站内通知" title="站内通知">
+              <AppIcon name="bell" :size="18" />
+            </RouterLink>
             <RouterLink to="/profile" class="topbar-user" aria-label="打开个人资料">
               <span class="avatar avatar--sm">{{ auth.user?.nickname?.slice(0, 1) || '访' }}</span>
               <span class="topbar-user__name">{{ auth.user?.nickname || '访客' }}</span>
@@ -247,7 +250,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
         </header>
       </div>
 
-      <main id="user-main" class="user-content">
+      <main id="user-main" class="user-content" :class="{ 'is-chat': route.name === 'chat' }">
         <RouterView />
       </main>
     </div>
@@ -284,7 +287,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   padding: 1.15rem 0.85rem 0.9rem;
   overflow-y: auto;
   border-right: 1px solid var(--line);
-  background: var(--surface);
+  background: #f0f5ef;
 }
 
 .user-sidebar__head {
@@ -303,18 +306,19 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   align-items: center;
   justify-content: center;
   gap: 0.42rem;
-  width: 100%;
-  min-height: 2.55rem;
-  border-radius: 10px;
+  min-height: 2.8rem;
+  border-radius: 14px;
   color: #fff;
   background: var(--forest);
-  font-size: 0.84rem;
+  width: 100%;
+  font-size: 0.92rem;
   font-weight: 600;
-  transition: background-color 0.15s ease;
+  transition: transform 180ms var(--ease-out), background 180ms;
 }
 
 .new-chat:hover {
   background: var(--forest-deep);
+  transform: translateY(-2px);
 }
 
 .side-nav {
@@ -582,9 +586,9 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   gap: 1rem;
   min-height: 3.55rem;
   padding: 0 1.6rem;
-  border-bottom: 1px solid var(--line);
-  background: rgb(255 255 255 / 90%);
-  backdrop-filter: blur(12px);
+  border-bottom: 1px solid transparent;
+  background: rgb(251 252 249 / 91%);
+  backdrop-filter: blur(14px);
 }
 
 .topbar-left,
@@ -631,7 +635,11 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   width: 100%;
   max-width: 1360px;
   margin: 0 auto;
-  padding: clamp(1rem, 2vw, 1.6rem);
+  padding: clamp(1rem, 2.4vw, 2.5rem);
+}
+
+.user-content.is-chat {
+  padding-block: 0;
 }
 
 .drawer-scrim {

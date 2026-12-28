@@ -4,7 +4,10 @@ import { useAuthStore } from '@/stores/auth'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
-  scrollBehavior: () => ({ top: 0 }),
+  scrollBehavior: (to) => {
+    if (to.name === 'profile' && to.hash === '#notifications') return { el: to.hash }
+    return { top: 0 }
+  },
   routes: [
     {
       path: '/login',

@@ -116,15 +116,15 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
 
     <main id="login-main" class="login-shell" tabindex="-1">
       <section class="login-intro" aria-label="CampusQA 简介">
-        <h1>校园里的事，<br />一起查个明白<span>。</span></h1>
-        <p class="login-lede">从选课到毕业，随时提问，也可以顺着引用读原文。</p>
-        <img class="campus-scene" src="@/assets/campus.webp" alt="" width="1500" height="680" />
+        <h1>校园里的事，<br />一起查个明白。</h1>
+        <p class="login-lede">从选课到毕业，问过的问题都可以回来接着聊。</p>
+        <img class="campus-scene" src="@/assets/lakeside.webp" alt="" width="1800" height="900" />
       </section>
 
       <section class="login-card" aria-label="登录">
         <div class="login-card__head">
           <h2>欢迎回来</h2>
-          <p>用分配给你的账号登录 CampusQA。</p>
+          <p>输入学校分配给你的账号和密码。</p>
         </div>
 
         <div v-if="expiredNotice" class="notice notice--warn" role="status">
@@ -236,8 +236,6 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
         </details>
       </section>
     </main>
-
-    <footer class="login-foot">CampusQA · 校园智能咨询</footer>
   </div>
 </template>
 
@@ -247,7 +245,7 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
   flex-direction: column;
   min-height: 100vh;
   padding: 0 clamp(1.25rem, 4vw, 3.5rem);
-  background: linear-gradient(115deg, #edf3ff, #f9fbff 65%, #fff9ef);
+  background: linear-gradient(105deg, #e7f4ea, #f7faf3 54%, #fffaf0);
 }
 
 .login-skip {
@@ -278,13 +276,12 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
 
 .login-shell {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(22rem, 25rem);
-  gap: clamp(2.5rem, 7vw, 6rem);
+  grid-template-columns: minmax(0, 1fr) minmax(22rem, 25rem);
   align-items: center;
-  width: 100%;
-  max-width: 1060px;
+  gap: clamp(2rem, 6vw, 6rem);
+  width: min(100%, 1140px);
   margin: auto;
-  padding: 1.5rem 0 2.5rem;
+  padding: 1.5rem 0 5vh;
 }
 
 .login-intro {
@@ -292,33 +289,29 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
 }
 
 .login-intro h1 {
-  font: 700 clamp(2.5rem, 4vw, 3.75rem) / 1.25 var(--font-editorial);
-  color: var(--ink);
-}
-
-.login-intro h1 span {
-  color: var(--accent);
+  font: 700 clamp(2.35rem, 3.85vw, 3.55rem) / 1.32 var(--font-editorial);
+  color: var(--forest-deep);
 }
 
 .login-lede {
-  margin: 1.25rem 0 0;
+  margin-top: 1rem;
+  font-size: 1rem;
   color: var(--ink-soft);
-  line-height: 1.8;
 }
 
 .campus-scene {
-  width: 116%;
+  width: 110%;
   height: auto;
-  margin: 1rem 0 0 -8%;
+  margin: 0 0 0 -6%;
 }
 
 .login-card {
   width: 100%;
   padding: clamp(1.4rem, 3vw, 2rem);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
+  border: 1px solid rgb(5 76 60 / 8%);
+  border-radius: 26px;
   background: var(--surface);
-  box-shadow: 0 24px 64px rgb(27 66 161 / 9%);
+  box-shadow: 0 20px 64px rgb(22 69 50 / 9%);
 }
 
 .login-card__head h2 {
@@ -504,13 +497,6 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
   font-size: 0.68rem;
 }
 
-.login-foot {
-  padding: 0.7rem 0 1.2rem;
-  color: var(--muted);
-  font-size: 0.68rem;
-  text-align: center;
-}
-
 .spin {
   animation: spin 0.9s linear infinite;
 }
@@ -551,7 +537,5 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
     padding: 1.25rem;
     box-shadow: none;
   }
-
-
 }
 </style>

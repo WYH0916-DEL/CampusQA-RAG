@@ -294,7 +294,7 @@ const topicLabel = computed(
 
 const topicOptionsNotice = computed(() => {
   if (topicOptionsState.value === 'todo') {
-    return '主题选项接口（API-026）尚未挂载，主题分类暂不可用，可先按部门筛选浏览。'
+    return '暂时无法按主题筛选，可先按部门浏览。'
   }
   if (topicOptionsState.value === 'error') {
     return topicOptionsError.value || '主题选项加载失败，请稍后重试。'
@@ -350,7 +350,7 @@ void loadTopics()
 
 <template>
   <div class="kb-page">
-    <PageHeader title="知识库" description="浏览已发布、可引用的校园制度与服务指南。" />
+    <PageHeader title="知识库" />
 
     <section class="kb-search-panel panel">
       <div class="kb-search">
@@ -378,9 +378,9 @@ void loadTopics()
               type="search"
               maxlength="100"
               aria-label="全文检索已发布文档"
-              placeholder="搜索已发布文档，例如：转专业"
+              placeholder="搜制度、办事指南或关键词"
             />
-            <button type="submit" class="btn btn-primary btn-sm">检索</button>
+            <button type="submit" class="btn btn-primary btn-sm">搜索</button>
           </div>
           <p v-if="searchHint" class="kb-search__error" role="alert">{{ searchHint }}</p>
         </form>
@@ -487,7 +487,7 @@ void loadTopics()
       v-if="!searchActive"
       :state="listState"
       :api-ids="['API-027']"
-      :hint="'部门/主题浏览接口（API-027）尚未接入，真实文档列表暂不可用。'"
+      :hint="'暂时无法加载文档列表，请稍后重试。'"
       @retry="reloadList"
     >
       <div v-if="documents.length" class="kb-grid">
@@ -569,7 +569,7 @@ void loadTopics()
       v-else
       :state="searchState"
       :api-ids="['API-031']"
-      hint="知识库全文检索接口（API-031）暂不可用，可稍后重试或清空关键词继续浏览。"
+      hint="搜索暂时不可用，稍后再试，或清空关键词浏览文档。"
       @retry="reloadSearch"
     >
       <div v-if="searchResults.length" class="kb-search-results">
@@ -636,29 +636,10 @@ void loadTopics()
       </nav>
     </ApiState>
 
-    <section class="kb-guidance">
-      <div class="kb-guidance__item">
-        <span>01</span>
-        <div>
-          <strong>浏览范围</strong>
-          <p>用户端只展示已发布且当前有效的文档；草稿、停用与处理中的文件仅管理员可见。</p>
-        </div>
-      </div>
-      <div class="kb-guidance__item">
-        <span>02</span>
-        <div>
-          <strong>如何阅读引用</strong>
-          <p>问答中的角标对应原文片段。阅读页展示版本、页码与章节，便于回到制度原文核对。</p>
-        </div>
-      </div>
-      <div class="kb-guidance__item">
-        <span>03</span>
-        <div>
-          <strong>发现内容有误</strong>
-          <p>请在相关回答下提交纠错或补充依据，由工作人员审核；知识库正文不能由用户自行修改。</p>
-        </div>
-      </div>
-    </section>
+    <details class="kb-guidance">
+      <summary>如何核对回答里的引用？</summary>
+      <p>点击回答中的编号，查看引用片段和版本。打开文档后可以按页码核对原文。如果发现差异，请在对应回答下提交纠错。</p>
+    </details>
   </div>
 </template>
 
@@ -1105,35 +1086,22 @@ void loadTopics()
 }
 
 .kb-guidance {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 1rem;
-  margin-top: 1.6rem;
-  padding-top: 1.25rem;
+  margin-top: 1.5rem;
+  padding-block: 1rem;
   border-top: 1px solid var(--line);
+  color: var(--ink-soft);
+  font-size: 0.875rem;
 }
 
-.kb-guidance__item {
-  display: flex;
-  gap: 0.65rem;
+.kb-guidance summary {
+  width: fit-content;
+  color: var(--forest);
+  cursor: pointer;
 }
 
-.kb-guidance__item > span {
-  color: var(--gold-deep);
-  font-family: var(--font-display);
-  font-size: 0.8rem;
-}
-
-.kb-guidance__item strong {
-  display: block;
-  font-size: 0.78rem;
-}
-
-.kb-guidance__item p {
-  margin-top: 0.25rem;
-  color: var(--muted);
-  font-size: 0.7rem;
-  line-height: 1.7;
+.kb-guidance p {
+  margin-top: 0.625rem;
+  max-width: 40rem;
 }
 
 .kb-fulltext {
@@ -1223,8 +1191,7 @@ void loadTopics()
     display: none;
   }
 
-  .kb-grid,
-  .kb-guidance {
+  .kb-grid {
     grid-template-columns: 1fr;
   }
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
@@ -447,6 +448,16 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
   if (status.includes('驳回')) return 'neutral'
   return 'warn'
 }
+
+const route = useRoute()
+const inbox = ref<HTMLElement | null>(null)
+watch(
+  [() => route?.hash, inbox],
+  ([hash, section]) => {
+    if (hash === '#notifications') section?.focus()
+  },
+  { flush: 'post' },
+)
 </script>
 
 <template>
@@ -526,7 +537,7 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
         <ApiState
           :state="state"
           :api-ids="['API-019']"
-          hint="个人资料接口尚未接入。"
+          hint="暂时无法查看个人资料，请稍后再试。"
           @retry="reload"
         >
           <section class="panel panel-pad">
@@ -613,7 +624,7 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
         </ApiState>
 
         <div class="records-grid">
-          <section class="panel record-panel">
+          <section id="notifications" ref="inbox" tabindex="-1" class="panel record-panel">
             <div class="section-head section-head--compact">
               <div>
                 <span class="eyebrow">Notifications</span>
@@ -648,7 +659,7 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
             <ApiState
               :state="notificationsData.state"
               :api-ids="['API-023']"
-              hint="通知接口尚未接入。"
+              hint="暂时无法查看通知，请稍后再试。"
               @retry="notificationsData.reload"
             >
               <ul v-if="notificationsData.data.value?.length" class="record-list">
@@ -701,7 +712,7 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
             <ApiState
               :state="correctionsData.state"
               :api-ids="['API-022']"
-              hint="纠错记录接口尚未接入。"
+              hint="暂时无法查看纠错记录，请稍后再试。"
               @retry="correctionsData.reload"
             >
               <p v-if="locateHint" class="locate-hint" role="status">{{ locateHint }}</p>
@@ -746,6 +757,14 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
 </template>
 
 <style scoped>
+#notifications {
+  scroll-margin-block: 6rem;
+}
+
+#notifications:target {
+  border-color: var(--accent);
+}
+
 .profile-page {
   animation: rise-in 0.35s ease both;
 }

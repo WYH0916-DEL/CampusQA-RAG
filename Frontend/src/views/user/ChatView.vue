@@ -64,6 +64,9 @@ const route = useRoute()
 const router = useRouter()
 
 const session = ref<ChatSession | null>(null)
+const hour = new Date().getHours()
+const greeting = hour < 6 ? '夜深了' : hour < 12 ? '早上好' : hour < 18 ? '下午好' : '晚上好'
+const readingEarlier = ref(false)
 const inputEl = ref<HTMLTextAreaElement | null>(null)
 const messagesEl = ref<HTMLElement | null>(null)
 const generating = ref(false)
@@ -163,6 +166,7 @@ watch(data, (value) => {
 watch(routeSessionId, (id) => {
   // 会话创建后 URL 才同步过来：内存中已是该会话且可能正在流式生成，不能中断或重载。
   if (id && session.value?.id === id) return
+  readingEarlier.value = false
   streamSequence += 1
   streamController?.abort()
   streamController = null
@@ -202,7 +206,7 @@ const activeStageLabel = computed(() => {
 const insightLabel = computed(() => {
   if (generating.value && activeStageLabel.value) return `正在${activeStageLabel.value}…`
   const count = activeCitations.value.length
-  return count > 0 ? `过程与证据 · ${count} 条引用` : '过程与证据'
+  return count > 0 ? `查看 ${count} 条引用` : '查看依据'
 })
 const activeStages = computed<StageStep[]>(
   () =>
@@ -349,7 +353,13 @@ function newRequestId(): string {
   return createUuid()
 }
 
-function scrollToBottom(behavior: ScrollBehavior = 'smooth'): void {
+function trackReadingPosition(): void {
+  const el = messagesEl.value
+  readingEarlier.value = !!el && el.scrollHeight - el.scrollTop - el.clientHeight > 72
+}
+
+function scrollToBottom(behavior: ScrollBehavior = 'auto'): void {
+  readingEarlier.value = false
   void nextTick(() => {
     if (messagesEl.value)
       messagesEl.value.scrollTo({ top: messagesEl.value.scrollHeight, behavior })
@@ -495,7 +505,7 @@ async function runPreviewTurn(
       await pause(14, signal)
       written = Math.min(answer.content.length, written + 4)
       assistant.content = answer.content.slice(0, written)
-      scrollToBottom('auto')
+      if (!readingEarlier.value) scrollToBottom()
     }
     await pause(180, signal)
   })()
@@ -615,7 +625,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
     target.preview = question
     target.updatedAt = now
     focusedMessageId.value = assistantId
-    scrollToBottom()
+    scrollToBottom('auto')
 
     if (auth.isPreview) {
       clearSentDraft()
@@ -634,7 +644,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
           streamController = null
         }
       }
-      scrollToBottom()
+      if (localSequence === streamSequence && !readingEarlier.value) scrollToBottom()
       return
     }
 
@@ -701,7 +711,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
             }
           } else if (event.event === 'token' && typeof payload.delta === 'string') {
             assistant.content += payload.delta
-            scrollToBottom('auto')
+            if (localSequence === streamSequence && !readingEarlier.value) scrollToBottom()
           } else if (event.event === 'done') {
             terminal = true
             assistant.status = 'done'
@@ -771,7 +781,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
         currentRequestId.value = null
       }
     }
-    scrollToBottom()
+    if (localSequence === streamSequence && !readingEarlier.value) scrollToBottom()
   } catch (error) {
     if (localSequence === streamSequence) {
       generating.value = false
@@ -783,15 +793,23 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
 
 function quickAsk(question: string): void {
   if (generating.value) return
-  draft.value = question
+  const text = draft.value.trimEnd()
+  const next = text ? `${text} ${question}` : question
+  if (next.length > 500) {
+    ElMessage.info('加上这句话会超过 500 字，请先精简一下问题。')
+  } else {
+    draft.value = next
+  }
   inputEl.value?.focus()
 }
 
-function fillDraft(text: string): void {
-  if (generating.value) return
-  draft.value = draft.value ? `${draft.value} ${text}` : text
-  inputEl.value?.focus()
-}
+watch([draft, inputEl], () => {
+  const field = inputEl.value
+  if (!field) return
+  field.style.height = 'auto'
+  field.style.height = `${field.scrollHeight}px`
+  if (!readingEarlier.value) scrollToBottom()
+}, { flush: 'post' })
 
 function onComposerKeydown(event: KeyboardEvent): void {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -959,6 +977,15 @@ async function submitCorrection(): Promise<void> {
   }
 }
 
+function followReference(event: MouseEvent, message: ChatMessage): void {
+  const target = event.target
+  if (!(target instanceof Element)) return
+  const button = target.closest<HTMLButtonElement>('button.citation-ref')
+  if (!button) return
+  const source = message.citations?.find((entry) => entry.rank === Number(button.dataset.rank))
+  if (source) openCitation(source)
+}
+
 function openCitation(citation: Citation): void {
   selectedCitation.value = citation
 }
@@ -1101,7 +1128,7 @@ onBeforeUnmount(() => {
     <TodoPanel
       v-else-if="routeSessionId && state.notImplemented"
       :api-ids="['API-009', 'API-005']"
-      hint="历史消息与会话详情接口尚未接入；输入框不会向未实现的服务发送伪造回答。"
+      hint="这段对话暂时打不开，请稍后再试。"
       @retry="reload"
     />
     <ErrorNotice
@@ -1143,12 +1170,12 @@ onBeforeUnmount(() => {
 
         <div v-if="welcomeVisible" class="welcome">
           <div>
-            <h1>你好，<br /><span>今天想了解什么？</span></h1>
-            <p class="welcome__lead">问问校园里的事，我帮你找出处。</p>
+            <h1>{{ greeting }}，<br />今天想问点什么？</h1>
+            <p class="welcome__lead">选课、住宿、办手续，都可以问我。</p>
           </div>
-          <img src="@/assets/campus.webp" alt="" width="1500" height="680" />
+          <img src="@/assets/lakeside.webp" alt="" width="1800" height="900" />
         </div>
-        <div v-else ref="messagesEl" class="conversation-scroll">
+        <div v-else ref="messagesEl" class="conversation-scroll" @scroll="trackReadingPosition">
           <div class="message-list" aria-live="polite">
             <article
               v-for="message in session?.messages"
@@ -1203,22 +1230,21 @@ onBeforeUnmount(() => {
                     <time v-if="message.createdAt">{{ messageTime(message.createdAt) }}</time>
                   </div>
 
+                  <p v-if="message.status === 'error'" class="answer-error-note" role="alert">
+                    <AppIcon name="alert-circle" :size="15" />
+                    回答中断了，下方内容可能不完整。
+                    <button type="button" class="text-button" @click="retryAnswer(message)">重新回答</button>
+                  </p>
                   <div v-if="message.status === 'streaming' && !message.content" class="thinking">
                     <span></span><span></span><span></span>
-                    <em>正在从知识库中寻找依据…</em>
+                    <em>正在查找相关原文…</em>
                   </div>
                   <div
                     v-else-if="message.role === 'assistant' && message.content"
                     class="answer-content"
-                    v-html="renderMarkdown(message.content)"
+                    @click="followReference($event, message)"
+                    v-html="renderMarkdown(message.content, message.status === 'done' ? message.citations?.map((c) => c.rank) : undefined)"
                   ></div>
-                  <p v-if="message.status === 'error'" class="answer-error-note">
-                    <AppIcon name="alert-circle" :size="15" />
-                    本次回答没有完成，未完成内容不作为正式答案。
-                    <button type="button" class="text-button" @click="retryAnswer(message)">
-                      重试
-                    </button>
-                  </p>
                   <p
                     v-if="message.status === 'streaming' && message.stages?.length"
                     class="live-stage-note"
@@ -1349,15 +1375,19 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="composer-wrap">
+          <button v-if="readingEarlier && !welcomeVisible" type="button" class="jump-to-latest" @click="scrollToBottom('auto')">
+            <AppIcon name="chevron-down" :size="16" /> 回到最新回答
+          </button>
           <form class="composer" @submit.prevent="canSend && sendQuestion(draft)">
             <textarea
               ref="inputEl"
+              aria-describedby="composer-privacy"
               v-model="draft"
               class="composer__input"
               rows="2"
               maxlength="500"
               :disabled="generating"
-              placeholder="有什么想问的？比如，缓考需要准备哪些材料？"
+              :placeholder="welcomeVisible ? '比如，申请缓考要准备什么材料？' : '接着问，或者换个话题…'"
               aria-label="输入校园问题"
               @keydown="onComposerKeydown"
             ></textarea>
@@ -1382,12 +1412,12 @@ onBeforeUnmount(() => {
                 class="btn btn-primary btn-sm composer__send"
                 :disabled="!canSend"
               >
-                <AppIcon name="send" :size="15" />
+                <AppIcon name="arrow-up" :size="18" />
                 发送
               </button>
             </div>
           </form>
-          <p class="composer__hint">请勿输入身份证号、密码等隐私信息。</p>
+          <p id="composer-privacy" class="composer__hint">请勿输入身份证号、密码等隐私信息。</p>
         </div>
         <div v-if="welcomeVisible" class="examples">
           <div v-if="topics.length" class="topic-grid">
@@ -1406,11 +1436,11 @@ onBeforeUnmount(() => {
           </div>
           <p v-if="selectedTopic" class="topic-filter-bar" data-testid="active-topic-filter">
             <span>
-              已选主题：{{ selectedTopic.name }}（推荐已按主题筛选，提问限定该主题）
+              只查「{{ selectedTopic.name }}」里的内容
               <button
                 type="button"
                 class="topic-filter-clear"
-                @click="fillDraft(selectedTopic.examples[0] ?? selectedTopic.name)"
+                @click="quickAsk(selectedTopic.examples[0] ?? selectedTopic.name)"
               >
                 填入示例问题
               </button>
@@ -1435,7 +1465,7 @@ onBeforeUnmount(() => {
               </button>
             </div>
             <div v-if="recommendedVisible.length" class="suggest-column">
-              <h2 class="suggest-title"><AppIcon name="spark" :size="18" /> 为你推荐</h2>
+              <h2 class="suggest-title"><AppIcon name="book" :size="18" /> {{ selectedTopic ? selectedTopic.name + '相关问题' : '还可以这样问' }}</h2>
               <button
                 v-for="item in recommendedVisible"
                 :key="item.id"
@@ -1452,7 +1482,7 @@ onBeforeUnmount(() => {
             <AppIcon name="shield" :size="15" />
             {{
               auth.isPreview
-                ? '当前为开发预览：推荐与回答都是示意数据，不代表学校真实政策。'
+                ? '预览模式下的问题与回答仅作示例，请以学校正式文件为准。'
                 : '回答仅供咨询参考，以学校正式发布的最新文件为准。'
             }}
           </p>
@@ -1572,7 +1602,7 @@ onBeforeUnmount(() => {
         <blockquote class="evidence-quote">
           {{
             selectedCitation.excerpt ||
-            '此引用未附带摘录。请在真实模式下通过引用原文接口查看对应片段。'
+            '这条引用没有附上摘录，可以打开原文核对。'
           }}
         </blockquote>
         <dl class="evidence-facts">
@@ -1691,7 +1721,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .chat-page {
-  animation: rise-in 0.35s ease both;
+  animation: none;
 }
 
 .chat-state {
@@ -1711,7 +1741,7 @@ onBeforeUnmount(() => {
 .chat-card {
   display: flex;
   flex-direction: column;
-  min-height: calc(100vh - 10.5rem);
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -1724,7 +1754,14 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--line);
 }
 
+.conversation-head > div:first-child {
+  min-width: 0;
+}
+
 .conversation-head h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   margin: 0;
   overflow-wrap: anywhere;
   font-size: 1.2rem;
@@ -1741,17 +1778,16 @@ onBeforeUnmount(() => {
 .conversation-scroll {
   flex: 1;
   min-height: 0;
-  max-height: calc(100vh - 21rem);
   overflow-y: auto;
   padding: 1.35rem;
-  scroll-behavior: smooth;
+  overscroll-behavior: contain;
 }
 
 /* The same form stays mounted as the welcome turns into a conversation. */
 .chat-card.is-welcome {
   width: min(100%, 52rem);
   margin: 0 auto;
-  padding: clamp(0.5rem, 6vh, 5rem) 0 1rem;
+  padding: clamp(0.25rem, 5vh, 4rem) 0 1.5rem;
   border: 0;
   background: transparent;
   overflow: visible;
@@ -1759,26 +1795,27 @@ onBeforeUnmount(() => {
 
 .welcome {
   display: grid;
-  grid-template-columns: 1fr 48%;
+  grid-template-columns: minmax(0, 1fr) 49%;
   align-items: center;
+  gap: 1rem;
   margin-bottom: 1rem;
 }
 
 .welcome img {
   width: 100%;
   height: auto;
+  transform-origin: 50% 85%;
+  transition: transform 600ms var(--ease-out);
 }
 
 .welcome h1 {
-  font: 700 clamp(1.875rem, 3vw, 2.65rem) / 1.32 var(--font-editorial);
-}
-
-.welcome h1 span {
-  color: var(--accent);
+  font: 700 clamp(1.95rem, 2.9vw, 2.65rem) / 1.37 var(--font-editorial);
+  color: var(--forest-deep);
+  letter-spacing: 0.01em;
 }
 
 .welcome__lead {
-  margin-top: 0.75rem;
+  margin-top: 0.7rem;
   color: var(--ink-soft);
   font-size: 0.96rem;
 }
@@ -1795,17 +1832,17 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 0.375rem;
   padding: 0.5rem 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  background: var(--surface);
-  font-size: 0.84rem;
+  border: 1px solid transparent;
+  border-radius: 99px;
+  background: var(--surface-soft);
+  font-size: 0.88rem;
   color: var(--ink-soft);
   transition: background 160ms, border-color 160ms;
 }
 
 .topic-card:hover {
   border-color: var(--line-strong);
-  background: var(--accent-soft);
+  background: var(--surface);
 }
 
 .topic-card.is-active {
@@ -1842,7 +1879,7 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
   gap: 2rem;
-  margin-top: clamp(1.5rem, 5vh, 3rem);
+  margin-top: clamp(1.25rem, 4vh, 2.5rem);
   text-align: left;
 }
 
@@ -1863,15 +1900,17 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 0.5rem;
   width: 100%;
-  padding: 0.875rem 0;
+  padding: 0.8rem 0;
   border-bottom: 1px solid var(--line);
   color: var(--ink-soft);
-  font-size: 0.8rem;
+  transition: color 160ms, padding 200ms var(--ease-out);
+  font-size: 0.91rem;
   line-height: 1.55;
   text-align: left;
 }
 
 .suggest-row:hover {
+  padding-inline-start: 0.4rem;
   color: var(--forest);
 }
 
@@ -1885,9 +1924,9 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   justify-content: center;
   gap: 0.35rem;
-  margin: 2rem 0 0;
+  margin: 1.85rem 0 0;
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.78rem;
   line-height: 1.6;
 }
 
@@ -1988,11 +2027,24 @@ onBeforeUnmount(() => {
   color: var(--ink);
 }
 
-.answer-content :deep(.citation-ref) {
-  margin: 0 0.05rem;
-  color: var(--forest);
-  font-size: 0.68rem;
-  font-weight: 700;
+.answer-content :deep(button.citation-ref) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.65rem;
+  min-height: 1.65rem;
+  margin-inline: 0.14rem;
+  padding: 0 0.28rem;
+  border-radius: 7px;
+  color: var(--forest-deep);
+  background: var(--accent-soft);
+  font: 600 0.8rem var(--font-mono);
+  vertical-align: 0.15em;
+}
+
+.answer-content :deep(button.citation-ref:hover) {
+  color: white;
+  background: var(--accent);
 }
 
 .answer-content :deep(a) {
@@ -2038,6 +2090,11 @@ onBeforeUnmount(() => {
 }
 
 .answer-error-note {
+  flex-wrap: wrap;
+  margin-block: 0.75rem;
+  padding: 0.6rem 0.8rem;
+  background: var(--warn-soft);
+  border-radius: var(--r-sm);
   color: #975b22;
 }
 
@@ -2226,10 +2283,35 @@ onBeforeUnmount(() => {
   background: #fbefdf;
 }
 
-.composer-wrap {
-  padding: 0.7rem 1.1rem 0.75rem;
-  border-top: 1px solid var(--line);
+.jump-to-latest {
+  position: absolute;
+  z-index: 2;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.65rem;
+  padding: 0 1rem;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  color: var(--forest-deep);
   background: var(--surface);
+  box-shadow: var(--shadow-md);
+  white-space: nowrap;
+}
+
+.jump-to-latest:hover {
+  background: var(--forest-soft);
+}
+
+.composer-wrap {
+  position: relative;
+  width: min(100%, 52rem);
+  margin-inline: auto;
+  padding: 0.7rem 1.1rem max(0.75rem, env(safe-area-inset-bottom));
+  background: transparent;
 }
 
 .composer {
@@ -2237,7 +2319,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--line-strong);
-  border-radius: 15px;
+  border-radius: 20px;
   background: var(--surface);
   box-shadow: var(--shadow-sm);
   transition:
@@ -2252,11 +2334,12 @@ onBeforeUnmount(() => {
 }
 
 .is-welcome .composer {
-  border-color: #b6c9f6;
-  border-radius: var(--r-lg);
-  box-shadow: 0 10px 32px rgb(36 87 229 / 9%);
+  border-color: var(--line-strong);
+  border-radius: 22px;
+  box-shadow: 0 12px 28px -12px rgb(10 66 49 / 16%), 0 2px 5px rgb(10 66 49 / 4%);
 }
 
+.is-welcome .composer:focus-within,
 .composer:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -2269,14 +2352,16 @@ onBeforeUnmount(() => {
 
 .composer__input {
   width: 100%;
-  min-height: 3.35rem;
+  min-height: 4.6rem;
+  max-height: max(4.6rem, min(28dvh, 12rem));
+  overflow-y: auto;
   padding: 1rem 1.25rem 0.5rem;
   border: 0;
   outline: 0;
   color: var(--ink);
   background: transparent;
   font: inherit;
-  font-size: 0.87rem;
+  font-size: 1rem;
   line-height: 1.65;
   resize: none;
 }
@@ -2297,7 +2382,7 @@ onBeforeUnmount(() => {
   margin-left: auto;
   font-family: var(--font-mono);
   color: var(--muted);
-  font-size: 0.64rem;
+  font-size: 0.75rem;
 }
 
 .composer__count.is-over {
@@ -2306,14 +2391,14 @@ onBeforeUnmount(() => {
 
 .composer__send {
   min-width: 5.5rem;
-  min-height: 2.375rem;
-  border-radius: var(--r-md);
+  min-height: 2.65rem;
+  border-radius: 16px;
 }
 
 .composer__hint {
   margin: 0.45rem 0 0;
   color: var(--muted);
-  font-size: 0.64rem;
+  font-size: 0.75rem;
   text-align: center;
 }
 
@@ -2720,6 +2805,26 @@ onBeforeUnmount(() => {
   }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .welcome,
+  .is-welcome .composer,
+  .suggest-grid {
+    animation: rise-in 500ms var(--ease-out) backwards;
+  }
+
+  .is-welcome .composer {
+    animation-delay: 60ms;
+  }
+
+  .suggest-grid {
+    animation-delay: 120ms;
+  }
+
+  .is-welcome:focus-within .welcome img {
+    transform: translateY(-4px) rotate(-1deg);
+  }
+}
+
 @media (max-width: 1100px) {
   .chat-workspace {
     grid-template-columns: minmax(0, 1fr);
@@ -2736,47 +2841,42 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 760px) {
-  .chat-card {
-    min-height: calc(100vh - 8.5rem);
-  }
 
   .conversation-head {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 0.5rem;
     padding: 0.8rem 0.9rem;
   }
 
-  .conversation-head__meta .btn {
-    display: none;
-  }
-
-  .conversation-scroll {
-    padding: 0.9rem;
-    max-height: none;
+  .conversation-head__meta {
+    flex-shrink: 0;
   }
 
   .welcome {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    text-align: center;
   }
 
   .welcome img {
     grid-row: 1;
-    width: min(80%, 32svh);
-    margin: 0 auto 0.75rem;
+    width: min(90%, 38svh, 22rem);
+    margin: 0 auto;
   }
 
   .welcome h1 br,
-  .composer__shortcut {
+  .composer__shortcut,
+  .conversation-head__meta > :not(.chat-insight-toggle) {
     display: none;
   }
 
   .welcome h1 {
-    font-size: clamp(1.35rem, 5.8vw, 1.875rem);
+    font-size: clamp(1.28rem, 5.6vw, 1.95rem);
   }
 
   .welcome__lead {
-    margin-top: 0.4rem;
-    font-size: 0.84rem;
+    margin-top: 0.35rem;
+    font-size: 0.87rem;
   }
 
   .chat-card.is-welcome {
@@ -2784,15 +2884,15 @@ onBeforeUnmount(() => {
   }
 
   .topic-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    justify-content: center;
     gap: 0.375rem;
   }
 
   .topic-card {
     justify-content: center;
-    padding: 0.625rem 0.125rem;
-    font-size: 0.75rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.85rem;
   }
 
   .chat-aside {
@@ -2804,7 +2904,19 @@ onBeforeUnmount(() => {
   }
 
   .composer-wrap {
-    padding: 0.6rem;
+    padding: 0.6rem 0.6rem max(0.6rem, env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-height: 620px) {
+  .chat-card:not(.is-welcome) .composer__input {
+    min-height: 2.875rem;
+    max-height: 20dvh;
+    padding-block: 0.5rem;
+  }
+
+  .chat-card:not(.is-welcome) .composer__hint {
+    display: none;
   }
 }
 </style>

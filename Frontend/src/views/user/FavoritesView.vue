@@ -123,7 +123,7 @@ async function remove(item: FavoriteItem): Promise<void> {
       </template>
     </PageHeader>
 
-    <ApiState :state="state" :api-ids="['API-016']" :hint="'收藏列表加载失败，请检查后端服务后重试。'" @retry="reload">
+    <ApiState :state="state" :api-ids="['API-016']" :hint="'暂时打不开收藏夹，请稍后重试。'" @retry="reload">
       <div class="favorites-toolbar panel">
         <div class="search-box">
           <AppIcon name="search" :size="18" class="search-box__icon" />

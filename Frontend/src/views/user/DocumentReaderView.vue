@@ -29,6 +29,7 @@ const citationId = computed(() =>
     : '',
 )
 const currentPage = ref(1)
+const contentsOpen = ref(false)
 const pdfPageCount = ref(0)
 
 function unwrapRecord(payload: unknown): Record<string, unknown> {
@@ -222,12 +223,13 @@ async function goToPage(page: number): Promise<void> {
     ? Math.max(1, previewPages.value.at(-1)?.page ?? 1)
     : Math.max(1, pdfPageCount.value)
   const target = Math.min(Math.max(1, page), maxPage)
+  contentsOpen.value = false
   currentPage.value = target
   await router.replace({ query: { ...route.query, page: String(target) } })
   await nextTick()
-  document.getElementById(`reader-page-${target}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  document.getElementById(`reader-page-${target}`)?.scrollIntoView({ behavior: 'auto', block: 'start' })
   if (!auth.isPreview) {
-    document.querySelector('.pdf-preview')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    document.querySelector('.pdf-preview')?.scrollIntoView({ behavior: 'auto', block: 'start' })
   }
 }
 
@@ -320,39 +322,51 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
       </template>
     </PageHeader>
 
-    <ApiState :state="documentData.state" :api-ids="['API-028']" :hint="'文档详情加载失败、已被停用或不在有效期内（API-028）。'" @retry="documentData.reload">
+    <ApiState :state="documentData.state" :api-ids="['API-028']" :hint="'暂时无法打开这份文档。请重试，或返回知识库查找最新版本。'" @retry="documentData.reload">
       <div v-if="currentDocument" class="reader-layout">
         <aside class="reader-side">
           <section class="toc-card panel">
-            <span class="eyebrow">Contents</span>
             <h2>文档目录</h2>
-            <nav v-if="chapterList.length" class="toc-list" aria-label="文档目录">
-              <button
-                v-for="(chapter, index) in chapterList"
-                :key="`${chapter.page}-${chapter.title}`"
-                type="button"
-                class="toc-item"
-                :class="{ 'is-current': currentPage === chapter.page }"
-                @click="goToPage(chapter.page)"
-              >
-                <span class="toc-item__index">{{ String(index + 1).padStart(2, '0') }}</span>
-                <span class="toc-item__title">{{ chapter.title }}</span>
-                <span class="toc-item__page">P.{{ chapter.page }}</span>
-              </button>
-            </nav>
-            <p v-else class="toc-empty">该文档未提供章节目录，可从右侧/下方页码逐页阅读。</p>
-            <div class="toc-pages" v-if="auth.isPreview && previewPages.length">
-              <span class="toc-pages__label">预览页码</span>
-              <div class="toc-pages__buttons">
+            <button
+              type="button"
+              class="contents-toggle"
+              :aria-expanded="contentsOpen"
+              aria-controls="reader-contents"
+              @click="contentsOpen = !contentsOpen"
+            >
+              <AppIcon name="book" :size="17" />
+              {{ contentsOpen ? '收起目录' : '文档目录' }}
+              <span>第 {{ currentPage }} 页</span>
+            </button>
+            <div id="reader-contents" :class="{ 'is-open': contentsOpen }">
+              <nav v-if="chapterList.length" class="toc-list" aria-label="文档目录">
                 <button
-                  v-for="page in previewPages"
-                  :key="page.page"
+                  v-for="(chapter, index) in chapterList"
+                  :key="`${chapter.page}-${chapter.title}`"
                   type="button"
-                  :class="{ 'is-current': currentPage === page.page }"
-                  @click="goToPage(page.page)"
+                  class="toc-item"
+                  :class="{ 'is-current': currentPage === chapter.page }"
+                  @click="goToPage(chapter.page)"
                 >
-                  {{ page.page }}
+                  <span class="toc-item__index">{{ String(index + 1).padStart(2, '0') }}</span>
+                  <span class="toc-item__title">{{ chapter.title }}</span>
+                  <span class="toc-item__page">P.{{ chapter.page }}</span>
                 </button>
+              </nav>
+              <p v-else class="toc-empty">这份文档没有目录，可以按页阅读。</p>
+              <div class="toc-pages" v-if="auth.isPreview && previewPages.length">
+                <span class="toc-pages__label">预览页码</span>
+                <div class="toc-pages__buttons">
+                  <button
+                    v-for="page in previewPages"
+                    :key="page.page"
+                    type="button"
+                    :class="{ 'is-current': currentPage === page.page }"
+                    @click="goToPage(page.page)"
+                  >
+                    {{ page.page }}
+                  </button>
+                </div>
               </div>
             </div>
           </section>
@@ -395,10 +409,10 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
                 <span class="chunk-banner__meta">检索定位 · 片段 {{ chunkId }}</span>
               </div>
               <div class="chunk-banner__body">
-                <p v-if="auth.isPreview">已请求片段 <code>{{ chunkId }}</code> 的页码定位。当前为预览示例，正式片段高亮需接入片段接口。</p>
+                <p v-if="auth.isPreview">当前为预览示例，请按页码核对原文。</p>
                 <template v-else>
                   <div v-if="chunkData.state.loading" class="chunk-banner__note">正在读取引用片段…</div>
-                  <div v-else-if="chunkData.state.error" class="chunk-banner__note">片段接口暂不可用（API-030），仍可按页码核对原文。</div>
+                  <div v-else-if="chunkData.state.error" class="chunk-banner__note">暂时无法定位引用片段，可以按页码核对原文。</div>
                   <template v-else-if="chunkData.data.value">
                     <p v-if="isChunkSnapshot" class="chunk-banner__note" role="status">
                       以下为该回答保留的历史引用快照{{
@@ -458,7 +472,7 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
               v-else
               :state="pdfData.state"
               :api-ids="['API-029']"
-              hint="当前文档暂无可用的 PDF 预览（API-029），可稍后重试或返回知识库选择其他文档。"
+              hint="这份文档暂时无法预览，请稍后重试或返回知识库。"
               @retry="pdfData.reload"
             >
               <PdfPreview
@@ -499,7 +513,9 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
 
 .reader-side {
   position: sticky;
-  top: 1rem;
+  top: 6rem;
+  max-height: calc(100dvh - 7rem);
+  overflow-y: auto;
   display: grid;
   gap: 0.8rem;
 }
@@ -508,10 +524,8 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
   padding: 1rem 0.8rem 0.9rem;
 }
 
-.toc-card .eyebrow {
-  display: block;
-  padding: 0 0.3rem;
-  font-size: 0.6rem;
+.contents-toggle {
+  display: none;
 }
 
 .toc-card h2 {
@@ -926,22 +940,62 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
   font-size: 0.76rem;
 }
 
+#reader-contents {
+  min-width: 0;
+}
+
+.reader-main :deep(.pdf-preview),
+.reader-main [id^='reader-page-'] {
+  scroll-margin-top: 6rem;
+}
+
 @media (max-width: 980px) {
   .reader-layout {
     grid-template-columns: 1fr;
   }
 
   .reader-side {
-    position: static;
-    grid-template-columns: 1fr 1fr;
+    display: contents;
+  }
+
+  .source-card {
+    grid-row: 3;
+  }
+
+  .toc-card {
+    padding: 0.375rem 0.875rem;
+  }
+
+  .toc-card h2,
+  #reader-contents:not(.is-open) {
+    display: none;
+  }
+
+  .contents-toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    min-height: 2.75rem;
+    border: 0;
+    color: var(--forest-deep);
+    background: transparent;
+    font-weight: 600;
+  }
+
+  .contents-toggle span {
+    margin-left: auto;
+    color: var(--muted);
+    font-weight: 400;
+  }
+
+  #reader-contents {
+    max-height: 45dvh;
+    overflow-y: auto;
   }
 }
 
 @media (max-width: 680px) {
-  .reader-side {
-    grid-template-columns: 1fr;
-  }
-
   .paper__masthead,
   .paper__pages,
   .paper__footer {
