@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from campusqa_shared.rag.contracts import (
     ConflictVerdict,
+    EvidenceCandidate,
     PolicyJudgePort,
     PolicyVerdict,
     SemanticFrame,
 )
+from campusqa_shared.rag.facts import clauses, limits, permissions
 
 # 涉及个人学业数据/代办请求：知识库无个人数据接口，按 unsupported 受控回复（TC22）。
 _UNSUPPORTED_PATTERNS = (
@@ -58,8 +61,27 @@ class BasicPolicyJudge(PolicyJudgePort):
         return PolicyVerdict(True)
 
 
-def assess_conflicts(candidates: list[Any]) -> ConflictVerdict:
-    """基础冲突检测占位边界：可核实数值互斥由后续治理规则包细化，不凭相似度猜冲突。"""
-
-    _ = candidates
+def assess_conflicts(candidates: Sequence[EvidenceCandidate]) -> ConflictVerdict:
+    """仅对已通过适用性过滤的同范围、同事项条款给出可引用的冲突对。"""
+    seen: dict[tuple, tuple[bool | Decimal, int, str]] = {}
+    for index, candidate in enumerate(candidates, 1):
+        scope = (
+            candidate.topic_id,
+            frozenset(candidate.audiences),
+            frozenset(candidate.grades),
+            frozenset(candidate.campuses),
+        )
+        for clause in clauses(candidate.content):
+            for kind, facts in (
+                ("permission", permissions(clause)),
+                ("limit", limits(clause)),
+            ):
+                for key, value in facts:
+                    previous, rank, text = seen.setdefault(
+                        (scope, kind, key), (value, index, clause)
+                    )
+                    if previous != value:
+                        return ConflictVerdict(
+                            True, kind, ((rank, text), (index, clause))
+                        )
     return ConflictVerdict(False)

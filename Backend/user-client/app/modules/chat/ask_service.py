@@ -72,7 +72,7 @@ from app.rag.turn.frame import (
     parse_raw_frame,
 )
 from app.rag.turn.generate import PROMPT_VERSION, build_prompt_messages
-from app.rag.turn.policy import BasicPolicyJudge, classify_scope_question
+from app.rag.turn.policy import BasicPolicyJudge, assess_conflicts, classify_scope_question
 from app.rag.turn.rerank import (
     RerankDegradedFailure,
     UnavailableReranker,
@@ -175,6 +175,12 @@ class _StreamState:
     stage_timings_ms: dict[str, int] = field(default_factory=dict)
     verify_elapsed_ms: float = 0.0
     policy_filter: dict[str, Any] | None = None
+
+    def citation_rank(self, chunk: EvidenceCandidate) -> int:
+        if chunk.chunk_id not in self.chunk_rank_map:
+            self.ordered_chunks.append(chunk)
+            self.chunk_rank_map[chunk.chunk_id] = len(self.ordered_chunks)
+        return self.chunk_rank_map[chunk.chunk_id]
 
 
 def _opt_int(value: Any) -> int | None:
@@ -931,6 +937,25 @@ class ChatAskService:
                 yield frame
             return
 
+        conflict = assess_conflicts(rr.candidates)
+        if conflict.has_verifiable_conflict:
+            yield encode_sse_event("stage", {"stage": "verify", "ts": int(time.time())})
+            state.trace_parts["policyConflict"] = {"kind": conflict.details}
+            quotes = []
+            for index, clause in conflict.sources:
+                rank = state.citation_rank(rr.candidates[index - 1])
+                # 原文自带的方括号不能在客户端被识别为额外的引用编号。
+                quote = clause.replace("[", "［").replace("]", "］")
+                quotes.append(f"「{quote}」[{rank}]")
+            text = "查到的规定存在冲突，暂时无法确认哪条适用。\n" + "\n".join(quotes)
+            async for frame in self._emit_controlled_token(state, text):
+                yield frame
+            async for frame in self._finalize_done_frames(
+                reg, state, outcome=Outcome.PARTIAL, choices=None, frame=effective_frame
+            ):
+                yield frame
+            return
+
         yield encode_sse_event("stage", {"stage": "generate", "ts": int(time.time())})
         messages = build_prompt_messages(
             question=reg.content,
@@ -1068,12 +1093,7 @@ class ChatAskService:
             return None
 
         def _rank_of(evidence_idx: int) -> int:
-            cand = evidence[evidence_idx - 1]
-            cid = cand.chunk_id
-            if cid not in state.chunk_rank_map:
-                state.ordered_chunks.append(cand)
-                state.chunk_rank_map[cid] = len(state.ordered_chunks)
-            return state.chunk_rank_map[cid]
+            return state.citation_rank(evidence[evidence_idx - 1])
 
         final_sentence = relabel_sentence(unit, _rank_of)
         now_mono = time.monotonic()
