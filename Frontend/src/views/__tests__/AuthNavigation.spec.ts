@@ -129,3 +129,67 @@ test('退出请求在途期间切换新账号时不清除新会话', async () =>
   expect(auth.isAuthenticated).toBe(true)
   expect(globalThis.localStorage.getItem('campusqa.accessToken')).toBe('fixture-session-2')
 })
+
+test('跨标签页退出登录时同步清理本标签页会话、草稿并跳转登录页', async () => {
+  const pinia = createPinia()
+  const auth = useAuthStore(pinia)
+  auth.setSession(account('1'))
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { name: 'login', path: '/login', component: LoginView, meta: { public: true } },
+      { name: 'chat', path: '/chat', component: ChatView, meta: { requiresAuth: true } },
+    ],
+  })
+  await router.push('/chat')
+  const wrapper = mount(App, { global: { plugins: [pinia, router] } })
+  try {
+    await flushPromises()
+    auth.setChatDraft('', '未发送草稿')
+    globalThis.localStorage.removeItem('campusqa.accessToken')
+    globalThis.localStorage.removeItem('campusqa.user')
+    globalThis.dispatchEvent(new StorageEvent('storage', { key: 'campusqa.accessToken', newValue: null }))
+    await flushPromises()
+
+    expect(auth.isAuthenticated).toBe(false)
+    expect(auth.token).toBeNull()
+    expect(router.currentRoute.value.name).toBe('login')
+    expect(auth.getChatDraft('')).toBe('')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('跨标签页切换新账号时同步身份且不串用旧账号草稿', async () => {
+  const pinia = createPinia()
+  const auth = useAuthStore(pinia)
+  auth.setSession(account('1'))
+  auth.setChatDraft('', '账号1草稿')
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { name: 'login', path: '/login', component: LoginView, meta: { public: true } },
+      { name: 'chat', path: '/chat', component: ChatView, meta: { requiresAuth: true } },
+    ],
+  })
+  await router.push('/chat')
+  const wrapper = mount(App, { global: { plugins: [pinia, router] } })
+  try {
+    await flushPromises()
+    const nextAccount = account('2')
+    globalThis.localStorage.setItem('campusqa.accessToken', nextAccount.accessToken)
+    globalThis.localStorage.setItem('campusqa.user', JSON.stringify(nextAccount.user))
+    globalThis.dispatchEvent(
+      new StorageEvent('storage', { key: 'campusqa.accessToken', newValue: nextAccount.accessToken }),
+    )
+    await flushPromises()
+
+    expect(auth.token).toBe(nextAccount.accessToken)
+    expect(auth.user?.id).toBe('2')
+    expect(auth.isAuthenticated).toBe(true)
+    expect(router.currentRoute.value.name).toBe('chat')
+    expect(auth.getChatDraft('')).toBe('')
+  } finally {
+    wrapper.unmount()
+  }
+})

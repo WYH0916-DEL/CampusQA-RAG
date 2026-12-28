@@ -40,6 +40,14 @@ function readStoredUser(): AuthUser | null {
   }
 }
 
+function readStoredToken(): string | null {
+  try {
+    return globalThis.localStorage?.getItem(AUTH_STORAGE_KEYS.token) ?? null
+  } catch {
+    return null
+  }
+}
+
 function previewUser(role: UserRole): AuthUser {
   return {
     id: `preview-${role}`,
@@ -209,6 +217,28 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  function syncStorageSession(storageKey: string | null): void {
+    if (preview.value) return
+    if (storageKey !== null && storageKey !== AUTH_STORAGE_KEYS.token) return
+
+    const storedToken = readStoredToken()
+    if (!storedToken) {
+      if (token.value) clearSession()
+      return
+    }
+    if (storedToken === token.value) return
+
+    const nextUser = readStoredUser()
+    if (nextUser && draftOwner !== nextUser.id) drafts.clear()
+    if (nextUser) draftOwner = nextUser.id
+    expiredUserId.value = null
+    setActiveToken(storedToken)
+    token.value = storedToken
+    user.value = nextUser
+    verifiedToken = nextUser ? storedToken : null
+    if (!nextUser) void restoreSession()
+  }
+
   return {
     token,
     user,
@@ -230,5 +260,6 @@ export const useAuthStore = defineStore('auth', () => {
     getChatDraft,
     setChatDraft,
     enterPreview,
+    syncStorageSession,
   }
 })
