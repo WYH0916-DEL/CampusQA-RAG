@@ -957,10 +957,7 @@ class ChatAskService:
                 )
                 if kind == "heartbeat":
                     yield encode_sse_comment(f"ping {int(time.time())}")
-                    now_mono = time.monotonic()
-                    if now_mono - state.last_touch_monotonic >= SSE_DB_HEARTBEAT_TOUCH_SECONDS:
-                        await self._touch_heartbeat(reg.assistant_id, state)
-                        state.last_touch_monotonic = now_mono
+                    await self._touch_heartbeat_if_due(reg.assistant_id, state)
                     continue
                 if kind == "cancel":
                     cancel_reason = "user_cancel"
@@ -968,6 +965,9 @@ class ChatAskService:
                 if kind == "eof":
                     break
 
+                # 连续 delta 可能每次都在心跳间隔内到达，不能只依赖静默 heartbeat 分支续期；
+                # 按单调时钟节流到 SSE_DB_HEARTBEAT_TOUCH_SECONDS，事件再多也不逐 token 写库。
+                await self._touch_heartbeat_if_due(reg.assistant_id, state)
                 ev: LlmStreamEvent = payload
                 if ev.type is LlmStreamEventType.FINISHED:
                     state.finished_event = ev
@@ -1092,6 +1092,17 @@ class ChatAskService:
                 )
         except AppError as exc:
             logger.warning("chat ask heartbeat touch failed status=%s", exc.status_code)
+        except Exception:
+            # 续期写库失败不得中断正在输出的原回答；由后续节流周期重试/终态竞争处理。
+            logger.warning("chat ask heartbeat touch failed", exc_info=False)
+
+    async def _touch_heartbeat_if_due(self, assistant_id: int, state: _StreamState) -> None:
+        now_mono = time.monotonic()
+        if now_mono - state.last_touch_monotonic < SSE_DB_HEARTBEAT_TOUCH_SECONDS:
+            return
+        await self._touch_heartbeat(assistant_id, state)
+        # 记录尝试时刻用于节流；即使本次写库失败也不在下一个 delta 立即重试，避免放大写压力。
+        state.last_touch_monotonic = now_mono
 
     def _build_trace(
         self, state: _StreamState, reg: RegisteredTurn, extra: dict[str, Any]
