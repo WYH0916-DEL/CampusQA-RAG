@@ -55,13 +55,19 @@ def _strip_heredocs(text: str) -> str:
     return "\n".join(kept)
 
 
-def test_deploy_workflow_manual_only_no_self_overwrite_and_inline_env_gate() -> None:
+def test_deploy_workflow_auto_main_and_manual_guard_no_self_overwrite_inline_env_gate() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "workflow_run" not in text
+    assert "push:" in text
+    assert 'branches: ["main"]' in text
     assert "workflow_dispatch:" in text
     assert "environment: production" in text
     assert "refs/heads/main" in text
     assert "deploy-main" in text
+    assert "ref: ${{ github.sha }}" in text
+    assert 'TARGET_SHA="$(git rev-parse HEAD)"' in text
+    assert "seq 1 45" in text
+    assert "cancel-in-progress: false" in text
     assert "sudo install" not in text
     assert "sudo -n /usr/local/sbin/campusqa-deploy" in text
     assert "StrictHostKeyChecking=yes" in text

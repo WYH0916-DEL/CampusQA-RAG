@@ -1,6 +1,8 @@
 name: Deploy
 
 on:
+  push:
+    branches: ["main"]
   workflow_dispatch:
     inputs:
       confirm:
@@ -21,46 +23,61 @@ jobs:
   deploy-app:
     name: deploy-main-artifact
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     environment: production
     env:
       DEPLOY_HOST: 8.138.168.223
       DEPLOY_USER: deploy
     steps:
-      - name: 校验仅手动触发 main 分支且确认串正确
+      - name: 校验 main 分支 push 自动触发或 workflow_dispatch 确认串正确
         shell: bash
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
-            echo "仅允许 workflow_dispatch 手动触发"; exit 1
-          fi
           if [ "${{ github.ref }}" != "refs/heads/main" ]; then
             echo "禁止从非 main 分支触发部署：${{ github.ref }}"; exit 1
           fi
-          if [ "${{ inputs.confirm }}" != "deploy-main" ]; then
-            echo "确认参数必须为 deploy-main"; exit 1
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ "${{ inputs.confirm }}" != "deploy-main" ]; then
+              echo "确认参数必须为 deploy-main"; exit 1
+            fi
+          elif [ "${{ github.event_name }}" != "push" ]; then
+            echo "不允许的事件类型：${{ github.event_name }}"; exit 1
           fi
 
-      - name: 检出 main（完整历史）
+      - name: 检出本次事件 commit（完整历史）
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
-      - name: 锁定 main 当前 HEAD 并校验五项 CI 全绿
+      - name: 锁定被部署精确 SHA 并轮询等待五项 CI 全绿
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          TARGET_SHA="$(git rev-parse origin/main)"
+          TARGET_SHA="$(git rev-parse HEAD)"
           if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "非法 main HEAD SHA"; exit 1
+            echo "非法部署目标 SHA"; exit 1
+          fi
+          if [ "$TARGET_SHA" != "${{ github.sha }}" ]; then
+            echo "检出 commit 与触发事件 commit 不一致"; exit 1
           fi
           echo "RELEASE_SHA=$TARGET_SHA" >> "$GITHUB_ENV"
           # 同一 step 内必须用行内环境变量或 export 传递（写 $GITHUB_ENV 仅后续 step 生效）。
-          RELEASE_SHA="$TARGET_SHA" python3 scripts/check_release_ci_gate.py
+          CI_GREEN=0
+          for i in $(seq 1 45); do
+            if RELEASE_SHA="$TARGET_SHA" python3 scripts/check_release_ci_gate.py; then
+              CI_GREEN=1
+              break
+            fi
+            echo "第 $i/45 次检查：CI 尚未全绿，20 秒后重试..."
+            sleep 20
+          done
+          if [ "$CI_GREEN" != "1" ]; then
+            echo "等待 CI 全绿超时（约 15 分钟），终止发布"; exit 1
+          fi
 
       - name: 安装 Node 24 与 pnpm（版本固定）
         uses: actions/setup-node@v4
