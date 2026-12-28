@@ -276,7 +276,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '王祎豪',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': '分支 feat/g4a-stats-trace 已挂载真实实现（CSV 仍 TODO）：GET /admin/qa-records/{messageId}/trace 按助手消息只读投影历史 '
            'trace 白名单字段与不可变引用快照，固定 5 阶段区分 completed/skipped/degraded/error/cancelled/unknown（重排关闭 ms=null '
            '且候选重排分强制 null、clarify/超范围短路跳过、真实零结果 retrieve 仍 completed），FAQ 直答 path=faq_direct '
@@ -288,8 +288,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            '/ 真库严格 772 passed, 0 skipped, 0 failed；平台真库 113 passed, 0 skipped, 0 failed（17 subtests '
            'passed）；前端 Vitest 32 files / 192 tests passed（0 skipped）与 vue-tsc/oxlint/eslint/vite build 全过；容器 '
            'campusqa-g4a-st-pg（端口 55498）实测 alembic_version=0011_rag_configs，角色 campusqa_app / '
-           'campusqa_migrate；2026-12-28 台账核对：已在主干真实挂载（非 501），test_stats_trace_postgres.py 与 '
-           'test_qa_trace_unit.py 真库/契约测试通过，8.4 第①②要件已齐；第③复核签署尚缺，已发 Issue #83 提醒复核人梁展榕，签署前保持 TODO'},
+           'campusqa_migrate；解除 TODO 签署（基线 8.4）：负责人 王祎豪，复核人 梁展榕（DGLZR，与负责人不同人）于 2026-12-28 在 Issue #83 '
+           '出具正式签署评论 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/83#issuecomment-8138783285 ，逐项同意解除 '
+           'TODO→已实现；复核基点 origin/main=b2923a0（含已合并 PR #85 merge fc23d95），复核人在隔离 PG16 '
+           'campusqa_pr82a_ctr_test（迁移 head 0013_embedding_space_switch、运行角色 campusqa_app）独立复跑 6 个测试文件共 116 '
+           'passed/0 skipped/0 failed/0 error（RC=0），generate_contracts.py --check 与 '
+           'check_docs_consistency.py 均 [OK]；本收口 PR 另请复核人 Review Approve 核对转写后合并'},
  {'id': 'API-053',
   'group': '管理端·审计与治理',
   'method': 'GET',
@@ -584,7 +588,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '王祎豪',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': '7 键白名单见 8.4；分支 feat/g4a-rag-configs 已挂载真实 PostgreSQL 实现（CSV 仍 TODO，待合并与复核签署）：D-03 两表迁移 '
            '0011_rag_configs（version_no 全局正数唯一、部分唯一索引至多一行 is_active、JSONB 严格七键 CHECK 函数、快照内容不可变触发器、初始默认快照 '
            'version_no=1 种子、campusqa_app 仅 SELECT 与列级 INSERT/UPDATE(is_active)）；D-03 '
@@ -598,9 +602,13 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            '下轮生效，TC39 与 AC-A07-04 真库覆盖；证据 tests/test_rag_configs_api.py、test_rag_configs_postgres.py 与前端 '
            'AdminSettingsRagConfig.spec.ts；本合并树（merge main 含 #31/#33/#34/#36 并顺接迁移后）隔离 PG16 实测：管理端 262 '
            'passed/0 skipped（含迁移升降级回环）、用户端 659 passed/0 skipped、平台 113 '
-           'passed（CAMPUSQA_REQUIRE_DB_TESTS=1，alembic_version=0011_rag_configs 单 head）；2026-12-28 '
-           '台账核对：已在主干真实挂载，test_rag_configs_postgres.py 与 test_rag_configs_api.py 覆盖快照/权限/校验；8.4 '
-           '第①②要件已齐、第③复核签署尚缺，已发 Issue #83 提醒复核人梁展榕，签署前保持 TODO'},
+           'passed（CAMPUSQA_REQUIRE_DB_TESTS=1，alembic_version=0011_rag_configs 单 head）；解除 TODO 签署（基线 '
+           '8.4）：负责人 王祎豪，复核人 梁展榕（DGLZR，与负责人不同人）于 2026-12-28 在 Issue #83 出具正式签署评论 '
+           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/83#issuecomment-8138783285 ，逐项同意解除 '
+           'TODO→已实现；复核基点 origin/main=b2923a0（含已合并 PR #85 merge fc23d95），复核人在隔离 PG16 '
+           'campusqa_pr82a_ctr_test（迁移 head 0013_embedding_space_switch、运行角色 campusqa_app）独立复跑 6 个测试文件共 116 '
+           'passed/0 skipped/0 failed/0 error（RC=0），generate_contracts.py --check 与 '
+           'check_docs_consistency.py 均 [OK]；本收口 PR 另请复核人 Review Approve 核对转写后合并'},
  {'id': 'API-071',
   'group': '管理端·配置、统计与模型',
   'method': 'PUT',
@@ -610,7 +618,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '王祎豪',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': '分支 feat/g4a-rag-configs 已挂载真实 PostgreSQL 实现（CSV 仍 TODO，待合并与复核签署）：D-03 两表迁移 '
            '0011_rag_configs（version_no 全局正数唯一、部分唯一索引至多一行 is_active、JSONB 严格七键 CHECK 函数、快照内容不可变触发器、初始默认快照 '
            'version_no=1 种子、campusqa_app 仅 SELECT 与列级 INSERT/UPDATE(is_active)）；D-03 '
@@ -624,9 +632,13 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            '下轮生效，TC39 与 AC-A07-04 真库覆盖；证据 tests/test_rag_configs_api.py、test_rag_configs_postgres.py 与前端 '
            'AdminSettingsRagConfig.spec.ts；本合并树（merge main 含 #31/#33/#34/#36 并顺接迁移后）隔离 PG16 实测：管理端 262 '
            'passed/0 skipped（含迁移升降级回环）、用户端 659 passed/0 skipped、平台 113 '
-           'passed（CAMPUSQA_REQUIRE_DB_TESTS=1，alembic_version=0011_rag_configs 单 head）；2026-12-28 '
-           '台账核对：已在主干真实挂载，test_rag_configs_postgres.py（含 TC39、在途快照不变/下轮生效、恢复默认审计）通过；8.4 第①②要件已齐、第③复核签署尚缺，已发 '
-           'Issue #83 提醒复核人梁展榕，签署前保持 TODO'},
+           'passed（CAMPUSQA_REQUIRE_DB_TESTS=1，alembic_version=0011_rag_configs 单 head）；解除 TODO 签署（基线 '
+           '8.4）：负责人 王祎豪，复核人 梁展榕（DGLZR，与负责人不同人）于 2026-12-28 在 Issue #83 出具正式签署评论 '
+           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/83#issuecomment-8138783285 ，逐项同意解除 '
+           'TODO→已实现；复核基点 origin/main=b2923a0（含已合并 PR #85 merge fc23d95），复核人在隔离 PG16 '
+           'campusqa_pr82a_ctr_test（迁移 head 0013_embedding_space_switch、运行角色 campusqa_app）独立复跑 6 个测试文件共 116 '
+           'passed/0 skipped/0 failed/0 error（RC=0），generate_contracts.py --check 与 '
+           'check_docs_consistency.py 均 [OK]；本收口 PR 另请复核人 Review Approve 核对转写后合并'},
  {'id': 'API-072',
   'group': '管理端·配置、统计与模型',
   'method': 'GET',
@@ -636,7 +648,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '王祎豪',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': '分支 feat/g4a-stats-trace 已挂载真实实现（CSV 仍 TODO）：GET /admin/stats/overview 排除软删会话、按提问创建时间北京时间界左闭右开 '
            '[from,to) 单 SQL 快照统计 '
            'questionCount/activeUsers/successCount/coveredCount/coverage/refusedCount/refusalRate/errorCount/cancelledCount/streamingCount/avgLatencyMs/topicCounts，coveredCount '
@@ -646,8 +658,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            'skipped, 0 failed / 真库严格 772 passed, 0 skipped, 0 failed；平台真库 113 passed, 0 skipped, 0 failed（17 '
            'subtests passed）；前端 Vitest 32 files / 192 tests passed（0 skipped）与 vue-tsc/oxlint/eslint/vite '
            'build 全过；容器 campusqa-g4a-st-pg（端口 55498）实测 alembic_version=0011_rag_configs，角色 campusqa_app / '
-           'campusqa_migrate；2026-12-28 台账核对：已在主干真实挂载，test_stats_trace_postgres.py 覆盖固定样本覆盖率复算与分母排除；8.4 '
-           '第①②要件已齐、第③复核签署尚缺，已发 Issue #83 提醒复核人梁展榕，签署前保持 TODO'},
+           'campusqa_migrate；解除 TODO 签署（基线 8.4）：负责人 王祎豪，复核人 梁展榕（DGLZR，与负责人不同人）于 2026-12-28 在 Issue #83 '
+           '出具正式签署评论 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/83#issuecomment-8138783285 ，逐项同意解除 '
+           'TODO→已实现；复核基点 origin/main=b2923a0（含已合并 PR #85 merge fc23d95），复核人在隔离 PG16 '
+           'campusqa_pr82a_ctr_test（迁移 head 0013_embedding_space_switch、运行角色 campusqa_app）独立复跑 6 个测试文件共 116 '
+           'passed/0 skipped/0 failed/0 error（RC=0），generate_contracts.py --check 与 '
+           'check_docs_consistency.py 均 [OK]；本收口 PR 另请复核人 Review Approve 核对转写后合并'},
  {'id': 'API-073',
   'group': '管理端·配置、统计与模型',
   'method': 'GET',
@@ -657,7 +673,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '王祎豪',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': '分支 feat/g4a-stats-trace 已挂载真实实现（CSV 仍 TODO）：GET /admin/stats/trends granularity 仅 day/week（默认 '
            'day、周一为周起点，非法 422），北京时区 generate_series 日历脊柱补齐空桶（计数 0 且 coverage=null），桶内按提问时间左闭右开统计 '
            'questionCount/successCount/coveredCount 与 0～1 coverage（分母 0 回 null），排除软删会话、窗口上限 366 '
@@ -666,8 +682,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            'passed, 0 skipped, 0 failed；平台真库 113 passed, 0 skipped, 0 failed（17 subtests passed）；前端 Vitest '
            '32 files / 192 tests passed（0 skipped）与 vue-tsc/oxlint/eslint/vite build 全过；容器 '
            'campusqa-g4a-st-pg（端口 55498）实测 alembic_version=0011_rag_configs，角色 campusqa_app / '
-           'campusqa_migrate；2026-12-28 台账核对：已在主干真实挂载，test_stats_api.py 与 test_stats_trace_postgres.py '
-           '覆盖日/周趋势脊柱补零与空桶比率 null；8.4 第①②要件已齐、第③复核签署尚缺，已发 Issue #83 提醒复核人梁展榕，签署前保持 TODO'},
+           'campusqa_migrate；解除 TODO 签署（基线 8.4）：负责人 王祎豪，复核人 梁展榕（DGLZR，与负责人不同人）于 2026-12-28 在 Issue #83 '
+           '出具正式签署评论 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/83#issuecomment-8138783285 ，逐项同意解除 '
+           'TODO→已实现；复核基点 origin/main=b2923a0（含已合并 PR #85 merge fc23d95），复核人在隔离 PG16 '
+           'campusqa_pr82a_ctr_test（迁移 head 0013_embedding_space_switch、运行角色 campusqa_app）独立复跑 6 个测试文件共 116 '
+           'passed/0 skipped/0 failed/0 error（RC=0），generate_contracts.py --check 与 '
+           'check_docs_consistency.py 均 [OK]；本收口 PR 另请复核人 Review Approve 核对转写后合并'},
  {'id': 'API-074',
   'group': '管理端·配置、统计与模型',
   'method': 'GET',
@@ -677,7 +697,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'priority': 'P1',
   'stage': 'G4',
   'owner': '王祎豪',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': '分支 feat/g4a-stats-trace 已挂载真实实现（CSV 仍 TODO）：GET /admin/stats/satisfaction 在统一非软删 rounds 基座上关联本人 '
            'feedbacks 最新票，返回 up/down/unrated/validVotes/questionCount/satisfaction，恒等式 '
            'up+down+unrated=questionCount，satisfaction=up/(up+down) 且分母为 0 时返回 null（页面显示 —），改票 UPDATE 与撤票 '
@@ -686,8 +706,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
            '772 passed, 0 skipped, 0 failed；平台真库 113 passed, 0 skipped, 0 failed（17 subtests passed）；前端 '
            'Vitest 32 files / 192 tests passed（0 skipped）与 vue-tsc/oxlint/eslint/vite build 全过；容器 '
            'campusqa-g4a-st-pg（端口 55498）实测 alembic_version=0011_rag_configs，角色 campusqa_app / '
-           'campusqa_migrate；2026-12-28 台账核对：已在主干真实挂载，test_stats_trace_postgres.py 与 test_stats_api.py '
-           '覆盖改票/撤票/零票 null 复算；8.4 第①②要件已齐、第③复核签署尚缺，已发 Issue #83 提醒复核人梁展榕，签署前保持 TODO'},
+           'campusqa_migrate；解除 TODO 签署（基线 8.4）：负责人 王祎豪，复核人 梁展榕（DGLZR，与负责人不同人）于 2026-12-28 在 Issue #83 '
+           '出具正式签署评论 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/83#issuecomment-8138783285 ，逐项同意解除 '
+           'TODO→已实现；复核基点 origin/main=b2923a0（含已合并 PR #85 merge fc23d95），复核人在隔离 PG16 '
+           'campusqa_pr82a_ctr_test（迁移 head 0013_embedding_space_switch、运行角色 campusqa_app）独立复跑 6 个测试文件共 116 '
+           'passed/0 skipped/0 failed/0 error（RC=0），generate_contracts.py --check 与 '
+           'check_docs_consistency.py 均 [OK]；本收口 PR 另请复核人 Review Approve 核对转写后合并'},
  {'id': 'API-075',
   'group': '管理端·配置、统计与模型',
   'method': 'GET',

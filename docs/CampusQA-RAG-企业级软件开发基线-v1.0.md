@@ -911,7 +911,7 @@
 | API-027 | GET | `/kb/documents` | 按部门/主题分页浏览当前可见文档（按发布指针 current_version） | FR-U11 | P1 | **TODO** |
 | API-028 | GET | `/kb/documents/{id}` | 文档摘要、policy、版本、可预览性与章节 | FR-U11 / FR-U13 | P1 | **TODO** |
 | API-029 | GET | `/kb/documents/{id}/preview` | 鉴权流式返回 application/pdf；支持单段 Range | FR-U13 | P1 | **TODO** |
-| API-030 | GET | `/kb/chunks/{id}` | 取可用原文；带 citationId 时校验归属并降级快照 | FR-U03 | P0 | **TODO** |
+| API-030 | GET | `/kb/chunks/{id}` | 取可用原文；带 citationId 时校验归属并降级快照 | FR-U03 | P0 | **已实现** |
 | API-031 | GET | `/kb/search` | 全文检索；q≥2 字，可叠加部门/主题，返回高亮片段 | FR-U12 | P1 | **TODO** |
 
 ### 8.2 管理端接口
@@ -958,7 +958,7 @@
 | API-049 | GET | `/admin/qa-records` | 按时间/用户/主题/关键词/满意度/终态分页审计问答 | FR-A04 | P0 | **TODO** |
 | API-050 | GET | `/admin/qa-records/{messageId}` | 查看单轮问答、引用和已有标记的只读详情 | FR-A04 | P0 | **TODO** |
 | API-051 | POST | `/admin/qa-records/{messageId}/mark` | 提交低质量标记（原因白名单+备注） | FR-A05 | P1 | **已实现** |
-| API-052 | GET | `/admin/qa-records/{messageId}/trace` | 只读检索过程：阶段耗时、双路名次、RRF、重排、引用 | FR-A12 | P1 | **TODO** |
+| API-052 | GET | `/admin/qa-records/{messageId}/trace` | 只读检索过程：阶段耗时、双路名次、RRF、重排、引用 | FR-A12 | P1 | **已实现** |
 | API-053 | GET | `/admin/quality-marks` | 按状态/原因分页处理低质量标记 | FR-A05 | P1 | **已实现** |
 | API-054 | PATCH | `/admin/quality-marks/{id}` | 解决或重开质量标记，备注需写明依据 | FR-A05 | P1 | **TODO** |
 | API-055 | GET | `/admin/corrections` | 分页查看用户纠错/补充记录 | FR-A05 / FR-U07 | P1 | **TODO** |
@@ -986,11 +986,11 @@
 
 | 编号 | 方法 | 路径（相对 `/api/v1`） | 用途与关键约束 | 关联需求 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| API-070 | GET | `/admin/rag-configs` | 读取整组 RAG 参数、集合 revision 与当前值 | FR-A07 | P1 | **TODO** |
-| API-071 | PUT | `/admin/rag-configs` | If-Match 整组校验、保存快照并写审计 | FR-A07 | P1 | **TODO** |
-| API-072 | GET | `/admin/stats/overview` | 总览：提问量、活跃用户、成功/覆盖、主题分布等 | FR-A09 | P1 | **TODO** |
-| API-073 | GET | `/admin/stats/trends` | 按日/周返回提问量、成功数、覆盖率趋势 | FR-A09 | P1 | **TODO** |
-| API-074 | GET | `/admin/stats/satisfaction` | 赞/踩/未评及满意度（分母为有效投票） | FR-A09 | P1 | **TODO** |
+| API-070 | GET | `/admin/rag-configs` | 读取整组 RAG 参数、集合 revision 与当前值 | FR-A07 | P1 | **已实现** |
+| API-071 | PUT | `/admin/rag-configs` | If-Match 整组校验、保存快照并写审计 | FR-A07 | P1 | **已实现** |
+| API-072 | GET | `/admin/stats/overview` | 总览：提问量、活跃用户、成功/覆盖、主题分布等 | FR-A09 | P1 | **已实现** |
+| API-073 | GET | `/admin/stats/trends` | 按日/周返回提问量、成功数、覆盖率趋势 | FR-A09 | P1 | **已实现** |
+| API-074 | GET | `/admin/stats/satisfaction` | 赞/踩/未评及满意度（分母为有效投票） | FR-A09 | P1 | **已实现** |
 | API-075 | GET | `/admin/model-routes` | 按 priority 升序查看主备路由与健康状态 | FR-A08 | P1 | **TODO** |
 | API-076 | POST | `/admin/model-routes` | 登记路由；apiKeyRef 仅允许 LLM_* 或显式 DEEPSEEK_API_KEY/AGNES_API_KEY，启用项 priority 不重复（priority=1 保留主路由） | FR-A08 | P1 | **TODO** |
 | API-077 | PATCH | `/admin/model-routes/{id}` | If-Match 修改路由；保护最后健康启用路由集合非空 | FR-A08 | P1 | **TODO** |

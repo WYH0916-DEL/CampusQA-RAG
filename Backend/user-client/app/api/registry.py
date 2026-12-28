@@ -513,7 +513,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'priority': 'P0',
   'stage': 'G3',
   'owner': '王祎豪',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': '分支 feat/kb-chunk-detail 已挂载真实 PostgreSQL 实现（已合并最新主干含 #33/#31/#34/#36，CSV 暂保持 TODO 待按 8.4 '
            '复核签署）：默认返回当前线上可用块原文 content（publish_status=published、current_version=version_no、ready、未软删、有效期按 '
            'Asia/Shanghai 当天含首尾，不读 documents.status 候选任务态），snapshot=false 且附线上版本 policy；带 citationId '
@@ -523,10 +523,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'NOT_FOUND，未知/重复查询参数或非法 ID 422，无库/连接异常 503 UNAVAILABLE；响应 Cache-Control: no-store，不写 '
            'audit_logs，零新增迁移；证据 tests/test_kb_chunk_detail.py、test_kb_chunk_detail_postgres.py 与前端 '
            'ChunkDetailApi030.spec.ts；本合并树隔离 PG16 实测：用户端 724 passed/0 skipped/0 '
-           'failed（CAMPUSQA_REQUIRE_DB_TESTS=1）；2026-12-28 台账核对：真实实现已挂载于主干（知识块原文与合法引用快照双模式），主干测试 '
-           'test_kb_chunk_detail.py（23 个函数/参数化 55 用例，含 TC14/TC15 快照与越权用例）与 '
-           'test_kb_chunk_detail_postgres.py（10 项真库测试）覆盖充分；8.4 第①②要件已齐、第③复核签署尚缺，已发 Issue #84 提醒复核人曾谞炫，签署前保持 '
-           'TODO'},
+           'failed（CAMPUSQA_REQUIRE_DB_TESTS=1）；解除 TODO 签署（基线 8.4）：负责人 王祎豪，复核人 曾谞炫（AEngr-Koria，与负责人不同人）于 '
+           '2026-12-28 在 Issue #84 出具正式签署评论 '
+           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/84#issuecomment-8138202906 ，同意 API-030 解除 '
+           'TODO（状态改已实现）；复核基点 origin/main=0d856c5，复核人独立复跑 test_kb_chunk_detail.py 55 passed/0 skipped 及隔离 '
+           'PG16 campusqa_review030_test 下 test_kb_chunk_detail_postgres.py 10 passed/0 skipped（合计 65 '
+           'passed，测试库已删零残留），PR #85 五项 CI 全 success；本收口 PR 另请复核人 Review Approve 核对转写后合并'},
  {'id': 'API-031',
   'group': '知识库只读',
   'method': 'GET',
