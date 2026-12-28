@@ -111,7 +111,7 @@ async def reset_source(source_dsn: str, admin_dsn: str) -> None:
     )
     if result.returncode != 0:
         raise RuntimeError(f"Alembic 失败 rc={result.returncode}:\n{result.stderr[-3000:]}")
-    print("source_migrate_ok revision=0006_feedbacks_quality")
+    print("source_migrate_ok revision=head")
 
 
 async def seed_source(source_dsn: str) -> tuple[int, int, int]:
@@ -168,9 +168,9 @@ async def seed_source(source_dsn: str) -> tuple[int, int, int]:
                     content,
                 )
         revision = await conn.fetchval("SELECT version_num FROM public.alembic_version")
-        if revision != "0006_feedbacks_quality":
-            raise RuntimeError(f"迁移版本异常: {revision}")
-        return uid, dept, topic
+        if not revision:
+            raise RuntimeError("迁移版本为空")
+        return uid, dept, topic, str(revision)
     finally:
         await conn.close()
 
@@ -195,8 +195,11 @@ async def main() -> None:
     admin_dsn = plain_dsn(admin_raw)
 
     await reset_source(source_dsn, admin_dsn)
-    uid, dept, topic = await seed_source(source_dsn)
-    print("seed_ok baseline_documents=40 baseline_document_versions=40 baseline_chunks=120")
+    uid, dept, topic, expected_revision = await seed_source(source_dsn)
+    print(
+        f"seed_ok revision={expected_revision} baseline_documents=40 "
+        "baseline_document_versions=40 baseline_chunks=120"
+    )
 
     suffix = secrets.token_hex(4)
     backup_dir = ROOT / "backups" / f"g5c-snapshot-{suffix}"
@@ -301,7 +304,9 @@ async def main() -> None:
         await source_conn.close()
         await target_conn.close()
 
-    assert source_revision == "0006_feedbacks_quality"
+    # 迁移头会随项目推进（当前 0014_faqs）；脚本只要求非空并记录/比对本次实际 head，
+    # 不再硬编码 0006，否则历史演练脚本会在新主干上误报迁移版本异常。
+    assert source_revision == expected_revision
     assert snapshot_counts == restored_counts, (snapshot_counts, restored_counts)
     assert state["writes"] > 0
     assert source_current_documents > snapshot_counts["documents"], (
