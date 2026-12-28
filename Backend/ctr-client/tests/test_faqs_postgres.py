@@ -312,9 +312,150 @@ async def test_faq_lifecycle_source_stale_and_document_linkage(
         actor_id=admin_id,
         request_id="req-faq-delete",
     )
-    assert await owner.fetchval("SELECT count(*) FROM public.faqs WHERE id=$1", int(faq_id)) == 0
+    archived = await owner.fetchrow(
+        "SELECT status, enabled, deleted_at FROM public.faqs WHERE id=$1", int(faq_id)
+    )
+    assert archived["status"] == "disabled"
+    assert archived["enabled"] is False
+    assert archived["deleted_at"] is not None
+    with pytest.raises(AppError) as hidden:
+        await service.get_faq(faq_id)
+    assert hidden.value.status_code == 404
+    empty_after_archive = await service.list_faqs(
+        keyword=None, topic_id=str(topic_id), status=None, page=1, page_size=20
+    )
+    assert empty_after_archive.total == 0
     assert await owner.fetchval(
         "SELECT count(*) FROM public.audit_logs "
         "WHERE action='faq.delete' AND target_type='faq' AND target_id=$1",
         int(faq_id),
     ) == 1
+
+
+async def test_archived_faq_keeps_terminal_message_and_citation(
+    faq_pg: dict[str, Any],
+) -> None:
+    """被终态回答与引用快照引用的 FAQ 软删除后不触碰 chat_messages，历史引用原样保留。"""
+    ctx = faq_pg
+    owner: asyncpg.Connection = ctx["owner"]
+    runtime: asyncpg.Connection = ctx["runtime"]
+    admin_id = int(ctx["admin_id"])
+    topic_id = int(ctx["topic_id"])
+    doc_id = int(ctx["doc_id"])
+    chunk_ids = list(ctx["chunk_ids"])
+    single_chunk = [chunk_ids[0]]
+    body = FaqCreate.model_validate(
+        {
+            "question": "学生社区入住需要什么材料？",
+            "answer": "应提交入住申请表[1]。",
+            "topicId": str(topic_id),
+            "documentId": str(doc_id),
+            "versionNo": 1,
+            "chunkIds": [str(value) for value in single_chunk],
+        }
+    )
+    _status, raw = await service.create_faq(
+        body=body,
+        actor_id=admin_id,
+        request_id="req-faq-ref-create",
+        path="/api/v1/admin/faqs",
+        idempotency_key=str(uuid4()),
+    )
+    faq = FaqOut.model_validate(raw)
+    faq_id = int(faq.id)
+    published = await service.patch_faq(
+        raw_id=faq.id,
+        body=FaqPatch.model_validate({"status": "published"}),
+        if_match="1",
+        actor_id=admin_id,
+        request_id="req-faq-ref-publish",
+    )
+    assert published.status == "published"
+    await service.patch_faq(
+        raw_id=faq.id,
+        body=FaqPatch.model_validate({"status": "disabled"}),
+        if_match="2",
+        actor_id=admin_id,
+        request_id="req-faq-ref-disable",
+    )
+
+    user_id = int(
+        await owner.fetchval(
+            "INSERT INTO public.users(username,password_hash,role,nickname) "
+            "VALUES($1,'synthetic','user','引用测试用户') RETURNING id",
+            f"faq_ref_user_{uuid4().hex[:8]}",
+        )
+    )
+    session_id = int(
+        await owner.fetchval(
+            "INSERT INTO public.chat_sessions(user_id,title) "
+            "VALUES($1,'引用测试会话') RETURNING id",
+            user_id,
+        )
+    )
+    async with owner.transaction():
+        question_message = int(
+            await owner.fetchval(
+                "INSERT INTO public.chat_messages"
+                "(session_id,role,seq_no,client_request_id,content,status) "
+                "VALUES($1,'user',1,$2,'入住材料？','done') RETURNING id",
+                session_id,
+                str(uuid4()),
+            )
+        )
+        answer_message = int(
+            await owner.fetchval(
+                "INSERT INTO public.chat_messages"
+                "(session_id,role,seq_no,reply_to,status,outcome,content,faq_id,finished_at) "
+                "VALUES($1,'assistant',2,$2,'done','answered','应提交入住申请表[1]。',$3,now()) "
+                "RETURNING id",
+                session_id,
+                question_message,
+                faq_id,
+            )
+        )
+        citation_id = int(
+            await owner.fetchval(
+                "INSERT INTO public.message_citations"
+                "(message_id,chunk_id,document_id,version_no,doc_title,rank,score,excerpt) "
+                "VALUES($1,$2,$3,1,'入住材料说明',1,0.9,'应提交入住申请表') RETURNING id",
+                answer_message,
+                chunk_ids[0],
+                doc_id,
+            )
+        )
+
+    # 运行角色仅有 SELECT/受控列 UPDATE，无物理 DELETE 权限。
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):
+        await runtime.execute("DELETE FROM public.faqs WHERE id=$1", faq_id)
+
+    await service.delete_faq(
+        raw_id=faq.id,
+        if_match="3",
+        actor_id=admin_id,
+        request_id="req-faq-ref-delete",
+    )
+
+    row = await owner.fetchrow(
+        "SELECT status, faq_id, content FROM public.chat_messages WHERE id=$1", answer_message
+    )
+    assert row["status"] == "done" and int(row["faq_id"]) == faq_id
+    assert row["content"] == "应提交入住申请表[1]。"
+    assert (
+        await owner.fetchval(
+            "SELECT count(*) FROM public.message_citations WHERE id=$1", citation_id
+        )
+        == 1
+    )
+    archived = await owner.fetchrow(
+        "SELECT status, enabled, deleted_at FROM public.faqs WHERE id=$1", faq_id
+    )
+    assert archived["status"] == "disabled" and archived["deleted_at"] is not None
+
+    # 夹具兜底清理前先清引用，避免 chat_messages.faq_id RESTRICT 阻塞物理删除。
+    await owner.execute("DELETE FROM public.message_citations WHERE id=$1", citation_id)
+    await owner.execute(
+        "DELETE FROM public.chat_messages WHERE id IN ($1,$2)", question_message, answer_message
+    )
+    await owner.execute("DELETE FROM public.chat_sessions WHERE id=$1", session_id)
+    await owner.execute("DELETE FROM public.users WHERE id=$1", user_id)

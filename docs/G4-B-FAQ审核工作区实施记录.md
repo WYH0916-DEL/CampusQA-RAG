@@ -8,7 +8,7 @@
 - `API-066 POST /admin/faqs`：提交带来源文档版本、知识块与 `[n]` 角标映射的 FAQ 草稿；必填 `Idempotency-Key` UUID，24 小时同键同体回放。
 - `API-067 GET /admin/faqs/{id}`：读取完整问题、答案、来源、状态与版本。
 - `API-068 PATCH /admin/faqs/{id}`：修改 FAQ 或流转状态；已发布 FAQ 修改问题/答案/主题/来源/知识块后自动转 `review` 并停用直答；发布前校验来源与角标映射，来源失效返回 `409 SOURCE_STALE`。
-- `API-069 DELETE /admin/faqs/{id}`：已发布 FAQ 必须先停用；其余状态可删除，审计 `faq.delete`，`chat_messages.faq_id` 外键 `ON DELETE SET NULL` 保留历史回答与引用快照。
+- `API-069 DELETE /admin/faqs/{id}`：已发布 FAQ 必须先停用；其余状态软删除归档（`status=disabled`、`enabled=false`、`deleted_at` 非空）返回 204 并写 `faq.delete` 审计，归档记录不再出现在列表/详情中；`chat_messages.faq_id` 外键 `ON DELETE RESTRICT`，运行角色无物理 DELETE 权限，绝不更新终态 `chat_messages`，历史回答与引用快照原样保留。
 
 本切片未改 CSV `实现状态`（5 项仍为 `TODO`，待代码合入主干与非本人复核 Approve 后按基线 8.4 签署解除）；G4-B 保持 `进行中`。
 
@@ -19,8 +19,8 @@
 - 约束与索引：`enabled = (status = 'published')`；已发布必须有审核人与审核时间；`chunk_ids` 1～50 且无 NULL；部分唯一索引 `uq_faqs_published_source_key` 防同来源同问法重复发布。
 - 触发器 `validate_faq_publish`：数据库层兜底校验已发布 FAQ 的审核人、来源为当前已发布版本且有效、知识块属于该来源版本未删除、答案 `[n]` 角标与 `chunk_ids` 一一对应。
 - 触发器 `review_faqs_on_document_change`：文档发布新版本、停用或软删除时，同事务将关联的已发布 FAQ 转为 `review`、`enabled=false`、清空审核人并写 `faq.review` 审计（`actor_id=NULL`，记录 reason/documentId/previousVersionNo）。
-- `chat_messages.faq_id` 补建外键 `fk_chat_messages_faq_id`（`ON DELETE SET NULL`）；同步 ORM `ChatMessage` 元数据。
-- 运行角色 `campusqa_app` 获得 `faqs` 的 SELECT/INSERT/UPDATE/DELETE 与序列使用权限；向下迁移删除触发器、函数、外键与表。
+- `chat_messages.faq_id` 补建外键 `fk_chat_messages_faq_id`（`ON DELETE RESTRICT`）；同步 ORM `ChatMessage` 元数据。
+- 运行角色 `campusqa_app` 仅获得 `faqs` 的 SELECT、最小列级 INSERT 与业务字段 UPDATE 权限（含 `deleted_at`/`revision`，无 DELETE/TRUNCATE，也不允许修改 `id/created_by/created_at`）与序列使用权限；向下迁移删除触发器、函数、外键与表。
 
 ## 3. 后端与前端
 

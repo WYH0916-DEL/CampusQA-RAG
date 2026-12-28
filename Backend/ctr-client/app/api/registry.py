@@ -568,8 +568,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'status': 'TODO',
   'notes': '分支 feat/g4b-faqs 已挂载真实 PostgreSQL 实现（CSV 仍 TODO 待复核）：仅管理员；If-Match 必填正整数 revision（缺失/重复/非法 '
            '400，失配 409 REVISION_CONFLICT）；已发布 FAQ 拒绝删除 409 INVALID_TRANSITION（须先停用），draft/review/disabled '
-           '删除成功 204 并写 faq.delete 审计；chat_messages.faq_id 外键 ON DELETE SET NULL '
-           '保留历史回答与引用快照；文档发布新版本/停用/删除由迁移 0014_faqs 触发器将关联已发布 FAQ 转 review、enabled=false 并写 faq.review 审计；证据 '
+           '软删除归档（置 status=disabled、enabled=false、deleted_at 非空，运行角色无物理 DELETE 权限）并返回 204、写 faq.delete '
+           '审计；归档记录退出列表/详情查询（过滤 deleted_at IS NULL）；chat_messages.faq_id 外键 ON DELETE RESTRICT，绝不触碰终态 '
+           'chat_messages，历史回答与引用快照原样保留；文档发布新版本/停用/删除由迁移 0014_faqs 触发器将关联已发布 FAQ 转 review、enabled=false 并写 '
+           'faq.review 审计；证据 '
            'tests/test_faqs_api.py、tests/test_faqs_postgres.py、tests/test_embedding_space_switch_migration.py（0014 '
            '升降级）、tests/test_chat_core_migration.py'},
  {'id': 'API-070',

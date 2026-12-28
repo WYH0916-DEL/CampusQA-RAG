@@ -104,7 +104,7 @@ class ChatMessage(Base):
         ForeignKeyConstraint(
             ["faq_id"],
             ["faqs.id"],
-            ondelete="SET NULL",
+            ondelete="RESTRICT",
             name="fk_chat_messages_faq_id",
         ),
         ForeignKeyConstraint(

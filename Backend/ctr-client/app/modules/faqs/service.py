@@ -147,7 +147,7 @@ def _to_out(row: asyncpg.Record) -> FaqOut:
 
 async def _fetch_out(conn: asyncpg.Connection, faq_id: int) -> FaqOut:
     row = await conn.fetchrow(
-        f"SELECT {_FAQ_COLUMNS} FROM {_FAQ_FROM} WHERE f.id = $1",
+        f"SELECT {_FAQ_COLUMNS} FROM {_FAQ_FROM} WHERE f.id = $1 AND f.deleted_at IS NULL",
         faq_id,
     )
     if row is None:
@@ -369,7 +369,8 @@ async def list_faqs(
         raise _validation_error("status 仅支持 draft/published/review/disabled", "status")
     offset = (page - 1) * page_size
     where = """
-        WHERE (
+        WHERE f.deleted_at IS NULL
+          AND (
             $1::text IS NULL
             OR strpos(lower(f.question), lower($1::text)) > 0
             OR strpos(lower(f.answer), lower($1::text)) > 0
@@ -433,7 +434,7 @@ async def patch_faq(
     content_changed = bool(fields & _CONTENT_FIELDS)
     async with _db() as conn, conn.transaction():
         row = await conn.fetchrow(
-            "SELECT * FROM public.faqs WHERE id = $1 FOR UPDATE",
+            "SELECT * FROM public.faqs WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
             faq_id,
         )
         if row is None:
@@ -648,7 +649,8 @@ async def delete_faq(
     expected_revision = parse_if_match(if_match)
     async with _db() as conn, conn.transaction():
         row = await conn.fetchrow(
-            "SELECT id, status, revision FROM public.faqs WHERE id = $1 FOR UPDATE",
+            "SELECT id, status, revision FROM public.faqs "
+            "WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
             faq_id,
         )
         if row is None:
@@ -673,10 +675,12 @@ async def delete_faq(
             action="faq.delete",
             target_id=faq_id,
             request_id=request_id,
-            detail={"status": row["status"], "revision": current_revision},
+            detail={"status": row["status"], "revision": current_revision, "mode": "archive"},
         )
         await conn.execute(
-            "DELETE FROM public.faqs WHERE id = $1 AND revision = $2",
+            "UPDATE public.faqs SET status = 'disabled', enabled = false, "
+            "deleted_at = now(), revision = revision + 1 "
+            "WHERE id = $1 AND revision = $2 AND deleted_at IS NULL",
             faq_id,
             expected_revision,
         )

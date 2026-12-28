@@ -30,6 +30,7 @@ _UPGRADE_STATEMENTS = (
         revision integer NOT NULL DEFAULT 1,
         created_at timestamptz NOT NULL DEFAULT now(),
         updated_at timestamptz NOT NULL DEFAULT now(),
+        deleted_at timestamptz,
         CONSTRAINT fk_faqs_document_version
             FOREIGN KEY (document_id, version_no)
             REFERENCES public.document_versions(document_id, version_no) ON DELETE RESTRICT,
@@ -50,6 +51,10 @@ _UPGRADE_STATEMENTS = (
         CONSTRAINT ck_faqs_revision CHECK (revision > 0),
         CONSTRAINT ck_faqs_published_review CHECK (
             status <> 'published' OR (reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)
+        ),
+        CONSTRAINT ck_faqs_deleted_at CHECK (
+            deleted_at IS NULL
+            OR (deleted_at >= created_at AND status = 'disabled' AND enabled = false)
         )
     )
     """,
@@ -64,11 +69,12 @@ _UPGRADE_STATEMENTS = (
     r"""
     CREATE INDEX ix_faqs_document_version
     ON public.faqs (document_id, version_no)
+    WHERE deleted_at IS NULL
     """,
     r"""
     CREATE UNIQUE INDEX uq_faqs_published_source_key
     ON public.faqs (normalized_key, document_id, version_no)
-    WHERE status = 'published'
+    WHERE status = 'published' AND deleted_at IS NULL
     """,
     r"""
     CREATE TRIGGER maintain_timestamps BEFORE UPDATE ON public.faqs
@@ -218,10 +224,24 @@ _UPGRADE_STATEMENTS = (
     r"""
     ALTER TABLE public.chat_messages
         ADD CONSTRAINT fk_chat_messages_faq_id
-        FOREIGN KEY (faq_id) REFERENCES public.faqs(id) ON DELETE SET NULL
+        FOREIGN KEY (faq_id) REFERENCES public.faqs(id) ON DELETE RESTRICT
     """,
     r"""
-    GRANT SELECT, INSERT, UPDATE, DELETE ON public.faqs TO campusqa_app
+    GRANT SELECT ON public.faqs TO campusqa_app
+    """,
+    r"""
+    GRANT INSERT (
+        question, answer, topic_id, standard_question_id,
+        document_id, version_no, chunk_ids, normalized_key, embedding,
+        enabled, created_by, reviewed_by, hit_count, status, reviewed_at
+    ) ON public.faqs TO campusqa_app
+    """,
+    r"""
+    GRANT UPDATE (
+        question, answer, topic_id, standard_question_id,
+        document_id, version_no, chunk_ids, normalized_key, embedding,
+        enabled, reviewed_by, status, reviewed_at, revision, deleted_at
+    ) ON public.faqs TO campusqa_app
     """,
     r"""
     GRANT USAGE, SELECT ON SEQUENCE public.faqs_id_seq TO campusqa_app
