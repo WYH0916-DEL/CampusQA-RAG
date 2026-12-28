@@ -1171,6 +1171,109 @@ async def test_service_stream_preserves_pending_read_across_heartbeats(
         mocks["cancel"].assert_awaited_once()
 
 
+async def test_service_stream_continuous_deltas_renew_db_without_pings(monkeypatch) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    candidate = _candidate(1, "蓝桥奖申请绩点不低于 3.0。")
+    monkeypatch.setattr(ask_mod, "vector_search", AsyncMock(return_value=[candidate]))
+    monkeypatch.setattr(ask_mod, "fulltext_search", AsyncMock(return_value=[candidate]))
+    monkeypatch.setattr(ask_mod, "SSE_HEARTBEAT_INTERVAL_SECONDS", 1.0)
+    monkeypatch.setattr(ask_mod, "SSE_DB_HEARTBEAT_TOUCH_SECONDS", 0.005)
+
+    class ContinuousRouter(FakeRouter):
+        async def stream_events(self, **kwargs: Any) -> AsyncIterator[Any]:
+            pieces = ("蓝桥奖", "申请", "绩点不低于 ", "3.0", "。[1]")
+            for piece in pieces:
+                await asyncio.sleep(0.012)
+                yield ask_mod.LlmStreamEvent(
+                    type=ask_mod.LlmStreamEventType.DELTA, delta=piece
+                )
+            yield ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED)
+
+    class FakeRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [4.0]
+
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(ContinuousRouter([])),
+        rerank_port=FakeRR(),
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    chunks = [chunk async for chunk in service.stream_turn(reg, request_id="req-continuous")]
+    events, comments = _parse_sse(chunks)
+    assert events[-1][0] == "done" and events[-1][1]["outcome"] == "answered"
+    assert comments == [], "连续输出间隔小于心跳间隔时不应伪造 SSE ping"
+    # 没有静默 heartbeat 分支，也必须在连续事件期间按节流阈值续期数据库。
+    assert mocks["touch_hb"].await_count >= 2
+    assert mocks["err"].await_count == 0
+
+
+async def test_service_stream_does_not_write_db_per_delta_when_not_due(monkeypatch) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    candidate = _candidate(1, "蓝桥奖申请绩点不低于 3.0。")
+    monkeypatch.setattr(ask_mod, "vector_search", AsyncMock(return_value=[candidate]))
+    monkeypatch.setattr(ask_mod, "fulltext_search", AsyncMock(return_value=[candidate]))
+    monkeypatch.setattr(ask_mod, "SSE_DB_HEARTBEAT_TOUCH_SECONDS", 60.0)
+
+    class ManyDeltasRouter(FakeRouter):
+        async def stream_events(self, **kwargs: Any) -> AsyncIterator[Any]:
+            for char in "蓝桥奖申请绩点不低于 3.0。[1]":
+                yield ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.DELTA, delta=char)
+            yield ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED)
+
+    class FakeRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [4.0]
+
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(ManyDeltasRouter([])),
+        rerank_port=FakeRR(),
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="req-many-deltas")]
+    )
+    assert events[-1][0] == "done"
+    assert mocks["touch_hb"].await_count == 0
+
+
+async def test_service_stream_heartbeat_db_failure_does_not_break_original_answer(
+    monkeypatch,
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    mocks["touch_hb"].side_effect = RuntimeError("heartbeat db down")
+    candidate = _candidate(1, "蓝桥奖申请绩点不低于 3.0。")
+    monkeypatch.setattr(ask_mod, "vector_search", AsyncMock(return_value=[candidate]))
+    monkeypatch.setattr(ask_mod, "fulltext_search", AsyncMock(return_value=[candidate]))
+    monkeypatch.setattr(ask_mod, "SSE_HEARTBEAT_INTERVAL_SECONDS", 1.0)
+    monkeypatch.setattr(ask_mod, "SSE_DB_HEARTBEAT_TOUCH_SECONDS", 0.005)
+
+    class SlowContinuousRouter(FakeRouter):
+        async def stream_events(self, **kwargs: Any) -> AsyncIterator[Any]:
+            yield ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA, delta="蓝桥奖申请绩点不低于 3.0。[1]"
+            )
+            await asyncio.sleep(0.03)
+            yield ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED)
+
+    class FakeRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [4.0]
+
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(SlowContinuousRouter([])),
+        rerank_port=FakeRR(),
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    chunks = [chunk async for chunk in service.stream_turn(reg, request_id="req-hb-fail")]
+    events, _ = _parse_sse(chunks)
+    assert events[-1][0] == "done" and events[-1][1]["outcome"] == "answered"
+    assert mocks["touch_hb"].await_count >= 1
+    assert mocks["err"].await_count == 0 and mocks["done"].await_count == 1
+
+
 @pytest.mark.parametrize(
     ("content", "explicit_date", "expected_date"),
     [

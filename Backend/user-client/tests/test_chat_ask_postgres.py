@@ -1273,3 +1273,97 @@ async def _insert_manual_streaming(
             )
         )
     return u, a
+
+
+async def test_pg17_continuous_stream_renews_updated_at_and_keeps_busy(
+    ask_env: AskPgEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.modules.chat.ask_service as ask_mod
+    from app.core.errors import AppError
+
+    await ask_env.add_policy_chunk(
+        title="借书期限办法", content="借书期限为30天。", topic_name="图书"
+    )
+    s = ask_env.create_session(title="连续流续期")
+    sid = int(s["id"])
+    monkeypatch.setattr(ask_mod, "STALE_STREAM_TIMEOUT_SECONDS", 0.30)
+    monkeypatch.setattr(ask_mod, "SSE_DB_HEARTBEAT_TOUCH_SECONDS", 0.05)
+    monkeypatch.setattr(ask_mod, "SSE_HEARTBEAT_INTERVAL_SECONDS", 1.0)
+
+    crid = str(uuid4())
+    # 句末标点与引用角标必须同帧到达，避免切句器把无标签残句先送入校验。
+    pieces = ["借", "书", "期", "限", "为", "3", "0", "天", "。[1]"]
+    steps: list[Any] = []
+    for piece in pieces:
+        steps.extend([sse_chunk(piece), ("sleep", 0.06)])
+    steps.extend([sse_chunk("", finish=True), sse_end()])
+    stream = ScriptedByteStream(steps)
+    service = ask_env.make_service(script=stream)
+    reg = await service.register_turn(
+        session_id=sid,
+        user_id=ask_env.accounts["jia"].id,
+        data=_ask_req("借书期限", crid),
+    )
+    initial_updated = await ask_env.owner.fetchval(
+        "SELECT updated_at FROM public.chat_messages WHERE id = $1", reg.assistant_id
+    )
+    chunks: list[bytes] = []
+
+    async def consume() -> None:
+        async for chunk in service.stream_turn(reg, request_id="pg17-continuous"):
+            chunks.append(chunk)
+
+    task = asyncio.create_task(consume())
+    try:
+        await asyncio.wait_for(stream.started.wait(), timeout=8.0)
+        touched = False
+        deadline = asyncio.get_running_loop().time() + 0.42
+        while asyncio.get_running_loop().time() < deadline:
+            current_updated = await ask_env.owner.fetchval(
+                "SELECT updated_at FROM public.chat_messages WHERE id = $1", reg.assistant_id
+            )
+            if current_updated > initial_updated:
+                touched = True
+                break
+            await asyncio.sleep(0.01)
+        assert touched, "连续 delta 期间未刷新 updated_at（DB 续期失效）"
+        assert not task.done(), "原流在验证 SESSION_BUSY 前已结束，需调整测试时序"
+
+        with pytest.raises(AppError) as busy:
+            await service.register_turn(
+                session_id=sid,
+                user_id=ask_env.accounts["jia"].id,
+                data=_ask_req("借书期限再问", "pg17-busy"),
+            )
+        assert busy.value.status_code == 409 and busy.value.code == "SESSION_BUSY"
+        await asyncio.wait_for(task, timeout=8.0)
+    finally:
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    events, comments = _parse_sse_bytes(b"".join(chunks))
+    assert comments == [], "连续输出间隔小于 SSE 心跳时不应发送伪造 ping"
+    assert events[-1][0] == "done" and events[-1][1]["outcome"] == "answered"
+    assert len([d for e, d in events if e == "citation"]) == 1
+    assert ask_env.stream_call_count == 1
+    history = await ask_env.read_history_turn(sid, crid)
+    assert len(history["items"]) == 2
+    assert history["items"][1]["outcome"] == "answered"
+    assert len(history["items"][1]["citations"]) == 1
+    rows = await ask_env.owner.fetch(
+        "SELECT role, status, outcome FROM public.chat_messages "
+        "WHERE session_id = $1 ORDER BY seq_no ASC",
+        sid,
+    )
+    assert [(r["role"], r["status"], r["outcome"]) for r in rows] == [
+        ("user", "done", None),
+        ("assistant", "done", "answered"),
+    ]
+    final_updated = await ask_env.owner.fetchval(
+        "SELECT updated_at FROM public.chat_messages WHERE id = $1", reg.assistant_id
+    )
+    assert final_updated > initial_updated
