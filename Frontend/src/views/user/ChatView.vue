@@ -1196,7 +1196,13 @@ onBeforeUnmount(() => {
             <span class="trail"></span>
             <img src="@/assets/plane.webp" alt="" width="900" height="600" />
           </div>
-          <h1>今天想问点什么？</h1>
+          <h1>
+            <span
+              v-for="(letter, index) in '今天想问点什么？'"
+              :key="index"
+              :style="{ '--index': index }"
+            >{{ letter }}</span>
+          </h1>
         </div>
         <div v-else ref="messagesEl" class="conversation-scroll">
           <div class="message-list" aria-live="polite">
@@ -1871,24 +1877,36 @@ onBeforeUnmount(() => {
   width: min(100%, 45rem);
   min-height: calc(100svh - 3.55rem - var(--notice-height, 0px));
   margin: auto;
-  padding: clamp(1rem, 4svh, 3rem) 0 max(7rem, 19svh);
-  justify-content: center;
+  padding: 0.5rem 0 env(safe-area-inset-bottom);
   border: 0;
   background: transparent;
   overflow: visible;
   box-shadow: none;
 }
+.chat-card.is-welcome::after {
+  content: '';
+  flex: none;
+  width: min(100%, 34rem, 48svh);
+  aspect-ratio: 1500 / 680;
+  margin: auto auto 0;
+  background: url('@/assets/campus.webp') center / contain no-repeat;
+  pointer-events: none;
+}
+.examples {
+  padding-bottom: 0.8rem;
+}
 .welcome {
+  margin-top: auto;
   text-align: center;
 }
 .flight {
   position: relative;
-  width: min(16rem, 32vw, 31svh);
+  width: min(15rem, 32vw, 26svh);
   margin: 0 auto;
-  pointer-events: none;
 }
 .flight img {
   position: relative;
+  pointer-events: none;
   display: block;
   width: 100%;
   height: auto;
@@ -1905,6 +1923,7 @@ onBeforeUnmount(() => {
   border-top-color: transparent;
   border-left-color: transparent;
   border-radius: 50%;
+  pointer-events: none;
   transform: rotate(-12deg);
   mask-image: linear-gradient(90deg, transparent, #000);
 }
@@ -1921,11 +1940,15 @@ onBeforeUnmount(() => {
   border-bottom-color: transparent;
 }
 .welcome h1 {
-  font: 750 clamp(2.1rem, 4.3vw, 4rem) / 1.25 var(--font-display);
+  width: fit-content;
+  font: 700 clamp(2.1rem, 4.1vw, 3.65rem) / 1.25 var(--font-display);
   letter-spacing: -0.055em;
   padding-left: 0.46em;
   margin: 0.1em auto clamp(1.5rem, 3.6vh, 2.65rem);
-  color: var(--ink);
+  color: #213963;
+}
+.welcome h1 span {
+  display: inline-block;
 }
 .topic-grid {
   display: flex;
@@ -2013,12 +2036,19 @@ onBeforeUnmount(() => {
 .question-list {
   margin: 0.2rem auto 0;
   max-width: 100%;
-  color: var(--ink-soft);
-  font-size: 0.82rem;
+  color: #314f80;
+  font-size: 0.875rem;
   text-align: center;
 }
 .question-list summary {
+  width: fit-content;
+  margin: auto;
+  padding: 0.35rem 0.7rem;
+  font-weight: 550;
   cursor: pointer;
+}
+.question-list summary:hover {
+  color: var(--accent);
 }
 .suggest-grid {
   display: grid;
@@ -2051,9 +2081,10 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 0.32rem;
-  margin: 0.7rem auto 0;
-  font-size: 0.74rem;
-  color: #375479;
+  margin: 0.4rem auto 0;
+  font-size: 0.8rem;
+  color: #455f83;
+  text-wrap: balance;
 }
 .welcome__note :deep(svg) {
   flex: none;
@@ -2456,11 +2487,11 @@ onBeforeUnmount(() => {
 
 .is-welcome .composer {
   padding: 0.35rem;
-  border: 2px solid #fff;
+  border: 2px solid #e3ebfb;
   border-radius: 1.9rem;
   box-shadow:
-    0 22px 52px -15px #1556b637,
-    0 3px 10px #1b407913;
+    0 18px 46px -16px #416cb428,
+    0 3px 10px #1b407908;
   transition:
     transform 300ms var(--ease-out),
     box-shadow 300ms,
@@ -2965,6 +2996,45 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .welcome h1:hover span {
+    animation: ripple 540ms ease-in-out calc(var(--index) * 46ms);
+  }
+  .flight:hover img {
+    animation: swoop 850ms ease-in-out;
+  }
+  .flight:hover .trail {
+    animation: wake 850ms ease-out;
+  }
+  @keyframes ripple {
+    32% {
+      transform: translateY(-0.2em) rotate(-4deg);
+      color: #3565cb;
+    }
+    62% {
+      transform: translateY(0.045em) rotate(2deg);
+    }
+  }
+  @keyframes swoop {
+    18% {
+      translate: -5% 3%;
+      rotate: 6deg;
+    }
+    52% {
+      translate: 17% -13%;
+      rotate: -12deg;
+    }
+    84% {
+      translate: -2% 1%;
+      rotate: 2deg;
+    }
+  }
+  @keyframes wake {
+    52% {
+      translate: 8% -6%;
+      scale: 1.15 1;
+      opacity: 0.45;
+    }
+  }
   .flight {
     animation: arrival 900ms var(--ease-out) both;
   }
@@ -3054,9 +3124,6 @@ onBeforeUnmount(() => {
   .composer__shortcut {
     display: none;
   }
-  .chat-card.is-welcome {
-    padding: 1rem 0 max(10rem, 25svh);
-  }
   .flight {
     width: min(12rem, 45vw);
   }
@@ -3082,14 +3149,12 @@ onBeforeUnmount(() => {
     width: fit-content;
     max-width: 100%;
     padding: 0 0.4rem;
-    border-radius: 1rem;
-    background: #ffffff85;
   }
   .sample {
     font-size: 0.84rem;
   }
   .welcome__note {
-    font-size: 0.7rem;
+    font-size: 0.78rem;
     margin-top: 0.25rem;
   }
   .is-welcome .composer__send[type='submit'] {
@@ -3157,12 +3222,28 @@ onBeforeUnmount(() => {
   }
 }
 
+@media (max-height: 840px) {
+  .flight {
+    width: min(40vw, 22svh);
+  }
+  .welcome h1 {
+    margin-bottom: 1.1rem;
+  }
+  .is-welcome .composer__input {
+    min-height: 3.25rem;
+    padding-block: 0.65rem 0.4rem;
+  }
+}
+
+@media (max-height: 790px) {
+  .chat-card.is-welcome::after {
+    width: min(100%, 43svh);
+  }
+}
+
 @media (max-height: 620px) {
   .flight {
     width: 7rem;
-  }
-  .chat-card.is-welcome {
-    padding-bottom: 6rem;
   }
   .chat-card:not(.is-welcome) .composer__input {
     min-height: 2.875rem;

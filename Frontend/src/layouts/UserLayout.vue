@@ -641,6 +641,15 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   min-width: 0;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .topbar-left :deep(.brand__mark) {
+    transition: transform 360ms var(--ease-out);
+  }
+  .topbar-left a:is(:hover, :focus-visible) :deep(.brand__mark) {
+    transform: translate(3px, -4px) rotate(-10deg);
+  }
+}
+
 .menu-toggle {
   display: grid;
   color: var(--ink);
@@ -674,7 +683,29 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   border-radius: 100px;
 }
 .user-frame:has(.is-welcome) {
-  background: #dbeeff url('@/assets/skyline.webp') center / 100% 100% no-repeat fixed;
+  isolation: isolate;
+  overflow-x: clip;
+  background:
+    radial-gradient(ellipse at 50% 40%, #fff 8%, transparent 69%),
+    linear-gradient(165deg, #eaf1ff, #f8faff 54%, #edf3ff);
+}
+@media (min-width: 70rem) {
+  .user-frame:has(.is-welcome)::before,
+  .user-frame:has(.is-welcome)::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    top: 21svh;
+    left: 0;
+    width: min(29vw, 36rem);
+    aspect-ratio: 880 / 580;
+    background: url('@/assets/cirrus.webp') left center / 200% auto no-repeat;
+    pointer-events: none;
+  }
+  .user-frame:has(.is-welcome)::after {
+    inset: 12svh 0 auto auto;
+    background-position: right center;
+  }
 }
 .user-frame:has(.is-welcome) .user-topbar {
   background: transparent;
@@ -698,22 +729,13 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
 .user-frame:has(.preview-ribbon) {
   --notice-height: 1.7rem;
 }
-.user-frame:has(.is-welcome) {
-  overflow-x: clip;
-}
 .user-frame:has(.is-welcome) .user-content {
   align-content: center;
 }
 .user-frame:has(.is-welcome) .preview-ribbon {
-  background: #daeefa;
+  background: transparent;
   border: none;
   color: #204575;
-}
-@media (max-width: 840px) and (min-width: 560px) {
-  .user-frame:has(.is-welcome) {
-    background-image: linear-gradient(#eff7ff77, #ffffff35), url('@/assets/skyline.webp');
-    background-size: 145% 100svh;
-  }
 }
 
 .topbar-user__name {
@@ -774,14 +796,6 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   .sky-nav,
   .topbar-admin {
     display: none;
-  }
-}
-@media (max-width: 559px) {
-  .user-frame:has(.is-welcome) {
-    background-attachment: scroll;
-    background-image: url('@/assets/quad.webp');
-    background-size: 100% 100svh;
-    background-position: center bottom;
   }
 }
 @media (max-width: 500px) {
