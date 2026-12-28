@@ -45,6 +45,7 @@ from app.rag.turn.frame import (
     classify_topic_name,
     decide_clarification,
 )
+from app.rag.turn.policy import assess_conflicts
 from app.rag.turn.rerank import (
     RerankDegradedFailure,
     RerankResult,
@@ -384,6 +385,60 @@ def test_grounding_verifier_rules(sentence: str, ok: bool, reason: str) -> None:
     ev = [_candidate(1, "学业奖学金申请绩点不低于 3.0。")]
     res = GroundingVerifier().verify_unit(sentence, ev)
     assert res.ok is ok and res.reason == reason
+
+
+@pytest.mark.parametrize(
+    ("claim", "source", "ok"),
+    [
+        ("允许校外人员借书", "禁止校外人员借书。", False),
+        ("允许校外人员借书", "禁止校外人员借书。允许校外人员借书。", False),
+        ("校外人员借书", "禁止校外人员借书。", False),
+        ("食堂全天营业", "图书馆周一闭馆。", False),
+        ("禁止校外人员借书", "允许校外人员借书。", False),
+        ("校外人员可以借书", "校外人员不得借书。", False),
+        ("校外人员可借书", "校外人员不可借书。校内人员可借书。", False),
+        ("允许校外人员借书", "允许校内人员借书。", False),
+        ("允许校外人员借书", "今日图书馆闭馆。", False),
+        ("校外人员不得借书", "禁止校外人员借书。允许校内人员借书。", True),
+        ("校外人员可借书", "允许校外人员借书。", True),
+        ("校外人员可借书", "校外人员可借书，禁止携带食品。", True),
+        ("校外人员可借书，但不得续借", "校外人员可借书，也可续借。", False),
+    ],
+)
+def test_permission_must_match_cited_subject_and_action(claim, source, ok) -> None:
+    evidence = [_candidate(1, source), _candidate(2, claim)]
+    assert GroundingVerifier().verify_unit(f"{claim}[1]。", evidence).ok is ok
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "conflict"),
+    [
+        ("每人最多可借5本。", "每人最多可借 10 本。", True),
+        ("每人最多借5本。", "每人最多借10本。", True),
+        ("南校区，每人最多借5本。", "北校区，每人最多借10本。", False),
+        ("借阅上限为5册。", "借阅上限为10册。", True),
+        ("绩点不低于3.0。", "绩点不低于3.5。", True),
+        ("禁止校外人员借书。", "校外人员可借书。", True),
+        ("每人最多可借5本。", "每人最多可借5.0本。", False),
+        ("每人最多可借5本。", "每人最多可借10天。", False),
+        ("每人最多可借5本。", "每人最多可续借10本。", False),
+        ("本科生最多可借5本。", "研究生最多可借10本。", False),
+        ("绩点不低于3.0。", "绩点不高于3.5。", False),
+    ],
+)
+def test_conflict_requires_same_policy_fact(first, second, conflict) -> None:
+    result = assess_conflicts([_candidate(1, first), _candidate(2, second, document_id=20)])
+    assert result.has_verifiable_conflict is conflict
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [{"campuses": ("南校区",)}, {"grades": (2025,)}, {"audiences": ("graduate",)}, {"topic_id": 3}],
+)
+def test_conflict_requires_matching_scope(scope) -> None:
+    first = _candidate(1, "每人最多可借5本。")
+    second = _candidate(2, "每人最多可借10本。", **scope)
+    assert not assess_conflicts([first, second]).has_verifiable_conflict
 
 
 def test_decide_final_outcome_invariants() -> None:
@@ -733,6 +788,36 @@ async def test_service_register_404_closes_router_and_model_precheck_503(monkeyp
     with pytest.raises(AppError) as unavail:
         await no_model.register_turn(session_id=5, user_id=7, data=_make_ask_data())
     assert unavail.value.status_code == 503 and unavail.value.code == "LLM_UNAVAILABLE"
+
+
+async def test_conflicting_rules_skip_model_and_persist_both_citations(monkeypatch) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    candidates = [
+        _candidate(1, "每人最多可借5本。"),
+        _candidate(2, "每人最多可借10本。", document_id=20),
+    ]
+    monkeypatch.setattr(ask_mod, "vector_search", AsyncMock(return_value=candidates))
+    monkeypatch.setattr(ask_mod, "fulltext_search", AsyncMock(return_value=candidates))
+
+    class FakeRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [4.0, 3.0]
+
+    router = FakeRouter([])
+    service = ChatAskService(
+        Settings(), model_provider=FakeModelProvider(router), rerank_port=FakeRR()
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="conflict")]
+    )
+    assert router.calls == 0 and router.closed
+    assert [name for name, _ in events][-3:] == ["citation", "citation", "done"]
+    assert events[-1][1]["outcome"] == "partial"
+    reply = "".join(data["delta"] for name, data in events if name == "token")
+    assert "5本" in reply and "10本" in reply and "[1]" in reply and "[2]" in reply
+    assert mocks["done"].await_args.kwargs["content"] == reply
+    assert [call.kwargs["chunk_id"] for call in mocks["ins_cit"].await_args_list] == [1, 2]
 
 
 async def test_service_stream_full_success_and_terminal_order(monkeypatch) -> None:
