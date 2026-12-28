@@ -181,3 +181,17 @@ test_exit=0
   - `restore_ok revision=0014_faqs tables=31 indexes=105 constraints=285 extensions=pg_trgm,vector chunks=120 citations=0 vector_dims=1024`；
   - `snapshot_consistency_ok backup_rc=0 verify_rc=0 snapshot_documents=163 restored_documents=163 current_source_documents=453 snapshot_document_versions=40 restored_document_versions=40 snapshot_chunks=120 restored_chunks=120 snapshot_citations=0 restored_citations=0 target=campusqa_restore_snapshot_c578a943`；进程 `RC=0`。
 - 解读边界（不夸大）：快照内 163 文档（基线 40 + 快照前已提交 123）与恢复库计数一致；备份结束时源库继续写入到 453，证明同快照清单未用事后当前库“修补”。这是**隔离 PostgreSQL 的数据库快照演练在新迁移头下的复跑证据**，不是生产 RPO/RTO，也不把无引用/无文件卷的数据库恢复解释为完整 NF05。本轮 `G5C_RUN_CLEANUP` 未开启，隔离目标库 `campusqa_restore_snapshot_c578a943` 保留待有 DROP 权限环境按 `cleanup-restore.sh` 限定前缀清理；不触碰共享库。真实业务文件卷+DB 同批次停机演练、人工抽样引用比对、盲测金标与生产定时/异地加密/PITR 边界仍按上文“尚未闭环”，G5-C 继续 `进行中`，不代签。
+
+## 2026-12-28 文件卷 + 数据库同批次隔离全栈演练（新增脚本）
+
+- 新增可在隔离环境显式复跑的 `Backend/scripts/tests/test_fullstack_backup_restore.py`（不进入默认 pytest 收集）：把现有数据库备份/恢复核验与文件卷备份/恢复核验脚本接入同一演练。脚本使用**公开语料归档中的 3 份真实 PDF**（`docs/corpus/dgut-official/files/`，非合成占位字节，共 511371 字节）复制到临时 `FILE_ROOT/documents/2026/sample-0N.pdf`；在专用隔离 PG16 源库 `campusqa_g5c_fullstack_test` 写入 3 个文档/3 个版本/6 个知识块，`document_versions.storage_path` 指向文件卷相对路径，并记录真实 `file_size`/`file_hash`（SHA-256）。
+- 执行顺序与真实脚本：`backup-database.sh` 得到 dump + 同快照四表 counts → `backup-storage.sh FILE_ROOT DATABASE_DUMP=<dump>` 生成带数据库 dump 名称/SHA-256 绑定的 storage archive → `verify-restore.sh` 恢复到全新空白隔离库 `campusqa_restore_fullstack_<suffix>` → `verify-storage-restore.sh <archive> <empty-restore-dir> DATABASE_DUMP=<dump>` 恢复到空目录；最后比对恢复文件与源文件逐字节一致、恢复库四表计数与快照清单一致、归档错误绑定 dump 时被拒绝。
+- 本轮实测（PG16 `127.0.0.1:55432`，迁移 head **`0014_faqs`**，专用隔离库，未接触共享/生产库）：
+  - `seed_ok revision=0014_faqs documents=3 files=3 bytes=511371`
+  - `backup_ok rc=0 ... counts={'documents': 3, 'document_versions': 3, 'chunks': 6, 'message_citations': 0}`
+  - `storage_backup_rc=0`，`files=3 bytes=511371`，`database_dump_bound` 输出 dump 名称及 SHA-256；
+  - `db_verify_rc=0`，`restore_ok revision=0014_faqs tables=31 indexes=105 constraints=285 extensions=pg_trgm,vector chunks=6 citations=0 vector_dims=1024`；
+  - `storage_verify_rc=0`，`storage_restore_ok files=3 bytes=511371`，`database_dump_verified`；`file_bytes_match=True files=3 bytes=511371`；
+  - 输入篡改 dump 后 `verify-storage-restore.sh` 以 `dump_mismatch_rc=3` 拒绝（清单 SHA-256 校验）；
+  - 汇总 `fullstack_restore_ok revision=0014_faqs db_counts={'documents':3,'document_versions':3,'chunks':6,'message_citations':0} files=3 archive=... target=campusqa_restore_fullstack_def026b0 bound_dump_sha256=True`；`fullstack_backup_restore_test_ok`，进程 RC=0。
+- 边界（仍不虚报）：这是**隔离临时文件卷 + 公开真实 PDF + 隔离 PG16 的同批次全栈恢复演练**，证明文件卷与数据库可由同一演练成对备份、恢复、按 dump 绑定校验并逐字节一致；不等于生产业务 `storage/` 的真实附件/预览对象全量、不等于有写入暂停/维护窗口或生产规模压测，也不替代人工抽样引用内容比对（NF05）、PDF 预览可用性验证、盲测金标与正式签字。演练未开启清理（临时目录由 TemporaryDirectory 回收，隔离目标库 `campusqa_restore_fullstack_def026b0` 保留供核查），生产/共享库全程未触碰；G5-C 仍 `进行中`，不代签。
