@@ -171,3 +171,13 @@ test_exit=0
 > 仅刷新现状；G5-C 仍为**进行中**，接口 CSV 保持原状态。
 - PR #15（`622d037`）数据库备份/恢复演练与 PR #34（`d59926a`）文件卷备份/恢复脚本均已合入主干；后续模型端口/部署流水线（PR #62/#63/#64）不改变本任务验收边界。
 - 尚未闭环（不虚报）：真实业务 `storage/` 与生产规模文件的数据库+文件卷同批次维护窗口停机演练、人工抽样引用内容比对（完整 NF05）、生产定时/异地加密/保留周期/PITR/RTO/RPO 压测、盲测金标复核与正式签字；G5-C 保持进行中。
+
+## 2026-12-28 迁移头独立化与备份/恢复演练复跑（隔离专用库）
+
+- `Backend/scripts/tests/test_backup_snapshot.py` 原先在迁移、种子前校验和最终断言中硬编码 `0006_feedbacks_quality`，主干迁移推进到 `0014_faqs` 后会在种子阶段误报“迁移版本异常”，不能直接复跑。本轮改为：迁移成功后仅校验 `public.alembic_version.version_num` 非空，读取并记录本次实际 revision，恢复后与实际 revision 严格比对（仍不默认绑定某个固定版本；与 `verify-restore.sh` 的 `EXPECTED_REVISION` 语义一致）。未改 `backup-database.sh`/`verify-restore.sh`/`cleanup-restore.sh` 数据库备份/恢复/清理逻辑。
+- 本轮在隔离 PG16（`127.0.0.1:55432`，专用源库 `campusqa_g5c_src_test`，不连接任何共享/生产库）于当前 main（`2f90d2e` + 本次脚本修订工作树，迁移 head **`0014_faqs`**）复跑：
+  - `source_migrate_ok revision=head`；`seed_ok revision=0014_faqs baseline_documents=40 baseline_document_versions=40 baseline_chunks=120`；
+  - 并发写入下 `backup_concurrent_rc=0 elapsed_ms=6778 writer_inserts=413`；`verify_concurrent_rc=0`；
+  - `restore_ok revision=0014_faqs tables=31 indexes=105 constraints=285 extensions=pg_trgm,vector chunks=120 citations=0 vector_dims=1024`；
+  - `snapshot_consistency_ok backup_rc=0 verify_rc=0 snapshot_documents=163 restored_documents=163 current_source_documents=453 snapshot_document_versions=40 restored_document_versions=40 snapshot_chunks=120 restored_chunks=120 snapshot_citations=0 restored_citations=0 target=campusqa_restore_snapshot_c578a943`；进程 `RC=0`。
+- 解读边界（不夸大）：快照内 163 文档（基线 40 + 快照前已提交 123）与恢复库计数一致；备份结束时源库继续写入到 453，证明同快照清单未用事后当前库“修补”。这是**隔离 PostgreSQL 的数据库快照演练在新迁移头下的复跑证据**，不是生产 RPO/RTO，也不把无引用/无文件卷的数据库恢复解释为完整 NF05。本轮 `G5C_RUN_CLEANUP` 未开启，隔离目标库 `campusqa_restore_snapshot_c578a943` 保留待有 DROP 权限环境按 `cleanup-restore.sh` 限定前缀清理；不触碰共享库。真实业务文件卷+DB 同批次停机演练、人工抽样引用比对、盲测金标与生产定时/异地加密/PITR 边界仍按上文“尚未闭环”，G5-C 继续 `进行中`，不代签。
