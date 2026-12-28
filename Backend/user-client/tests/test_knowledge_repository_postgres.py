@@ -233,18 +233,42 @@ async def repository(
             "TRUNCATE public.chunks, public.document_versions, public.documents "
             "RESTART IDENTITY CASCADE"
         )
+        await connection.execute(
+            "DELETE FROM public.departments WHERE id = ANY($1::bigint[])",
+            [DEPT_A, DEPT_B, DEPT_OFF],
+        )
         await connection.close()
 
 
 @pytest.mark.asyncio
 async def test_repository_hides_candidate_disabled_expired_and_failed(
     repository: PostgresKnowledgeRepository,
+    migrated_user_database: TestDatabaseSuite,
 ) -> None:
     departments = await repository.list_departments()
-    assert [(item.id, item.name) for item in departments] == [
+    owner = await asyncpg.connect(
+        normalize_database_url(migrated_user_database.migration_url), timeout=10
+    )
+    try:
+        d28_rows = {
+            r["name"]: int(r["id"])
+            for r in await owner.fetch(
+                "SELECT id, name FROM public.departments WHERE name = ANY($1::text[])",
+                ["研究生院", "国际交流处", "财务处", "学校办公室"],
+            )
+        }
+    finally:
+        await owner.close()
+    assert len(d28_rows) == 4
+    expected_departments = [
         (DEPT_A, "甲部门"),
         (DEPT_B, "乙部门"),
+        (d28_rows["研究生院"], "研究生院"),
+        (d28_rows["国际交流处"], "国际交流处"),
+        (d28_rows["财务处"], "财务处"),
+        (d28_rows["学校办公室"], "学校办公室"),
     ]
+    assert [(item.id, item.name) for item in departments] == expected_departments
     topics = await repository.list_topics()
     assert [(item.id, item.name, item.sort_order) for item in topics] == [
         (TOPIC_B, "主题乙", 10),

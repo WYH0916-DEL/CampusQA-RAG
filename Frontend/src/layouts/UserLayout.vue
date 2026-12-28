@@ -282,14 +282,6 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
               <AppIcon name="shield" :size="15" />
               <span class="hide-narrow">管理后台</span>
             </RouterLink>
-            <RouterLink
-              to="/profile#notifications"
-              class="btn-icon"
-              aria-label="站内通知"
-              title="站内通知"
-            >
-              <AppIcon name="bell" :size="18" />
-            </RouterLink>
             <RouterLink to="/profile" class="topbar-user" aria-label="打开个人资料">
               <span class="avatar avatar--sm">{{ auth.user?.nickname?.slice(0, 1) || '访' }}</span>
               <span class="topbar-user__name">{{ auth.user?.nickname || '访客' }}</span>

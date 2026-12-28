@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
@@ -201,8 +200,7 @@ const AVATAR_IN_PROGRESS_LIMIT = 3
 /** 只允许同源 /api/ 相对路径，拒绝外部 http(s):// 或协议相对地址，防止 Bearer Token 外带。 */
 function resolveAvatarFetchUrl(path: string): string | null {
   const trimmed = path.trim()
-  if (!trimmed.startsWith('/api/') || trimmed.startsWith('//') || trimmed.includes('\\'))
-    return null
+  if (!trimmed.startsWith('/api/') || trimmed.startsWith('//') || trimmed.includes('\\')) return null
   const base = new URL(apiUrl('/'), window.location.origin)
   return `${base.origin}${trimmed}`
 }
@@ -389,9 +387,7 @@ async function onAvatarChange(event: Event): Promise<void> {
       ElMessage.success('头像已由服务端处理完成，已同步最新头像')
       await loadAvatarImage(currentAvatarUrl)
     } else {
-      ElMessage.warning(
-        '头像仍在处理中，已暂停自动重试；请稍后刷新页面核对头像，或稍后重新选择文件上传',
-      )
+      ElMessage.warning('头像仍在处理中，已暂停自动重试；请稍后刷新页面核对头像，或稍后重新选择文件上传')
     }
   } finally {
     uploading.value = false
@@ -451,16 +447,6 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
   if (status.includes('驳回')) return 'neutral'
   return 'warn'
 }
-
-const route = useRoute()
-const inbox = ref<HTMLElement | null>(null)
-watch(
-  [() => route?.hash, inbox],
-  ([hash, section]) => {
-    if (hash === '#notifications') section?.focus()
-  },
-  { flush: 'post' },
-)
 </script>
 
 <template>
@@ -528,7 +514,7 @@ watch(
         <section class="privacy-note">
           <AppIcon name="shield" :size="17" />
           <div>
-            <strong>谁能修改资料</strong>
+            <strong>你的资料边界</strong>
             <p>
               昵称、身份与通知偏好仅用于个人化和咨询范围判断；普通用户不能自行修改账号、角色或权限。
             </p>
@@ -540,7 +526,7 @@ watch(
         <ApiState
           :state="state"
           :api-ids="['API-019']"
-          hint="暂时无法查看个人资料，请稍后再试。"
+          hint="个人资料接口尚未接入。"
           @retry="reload"
         >
           <section class="panel panel-pad">
@@ -627,7 +613,7 @@ watch(
         </ApiState>
 
         <div class="records-grid">
-          <section id="notifications" ref="inbox" tabindex="-1" class="panel record-panel">
+          <section class="panel record-panel">
             <div class="section-head section-head--compact">
               <div>
                 <span class="eyebrow">Notifications</span>
@@ -662,7 +648,7 @@ watch(
             <ApiState
               :state="notificationsData.state"
               :api-ids="['API-023']"
-              hint="暂时无法查看通知，请稍后再试。"
+              hint="通知接口尚未接入。"
               @retry="notificationsData.reload"
             >
               <ul v-if="notificationsData.data.value?.length" class="record-list">
@@ -715,7 +701,7 @@ watch(
             <ApiState
               :state="correctionsData.state"
               :api-ids="['API-022']"
-              hint="暂时无法查看纠错记录，请稍后再试。"
+              hint="纠错记录接口尚未接入。"
               @retry="correctionsData.reload"
             >
               <p v-if="locateHint" class="locate-hint" role="status">{{ locateHint }}</p>
@@ -729,7 +715,7 @@ watch(
                 >
                   <div class="correction-head">
                     <StatusChip
-                      :label="item.messageId ? `消息 #${item.messageId}` : '纠错记录'"
+                      :label="item.messageId ? `关联消息 #${item.messageId}` : '纠错记录'"
                       tone="neutral"
                     />
                     <StatusChip
@@ -760,14 +746,6 @@ watch(
 </template>
 
 <style scoped>
-#notifications {
-  scroll-margin-block: 6rem;
-}
-
-#notifications:target {
-  border-color: var(--accent);
-}
-
 .profile-page {
   animation: rise-in 0.35s ease both;
 }

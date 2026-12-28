@@ -207,7 +207,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'docRecallAt5=1.0 与原始 logit 单次 sigmoid 误差 0.0 及 D-12 故障 error/UNAVAILABLE 零新增缺口；生产最新 main e5c8f69 '
            '真实全链冒烟 API-010 SSE HTTP 200 done/answered、真实外部 LLM deepseek-flash llmCalled=true、BGE '
            'embeddingModelId=BAAI/bge-m3 vectorCount=7、rerankModelId=BAAI/bge-reranker-v2-m3 '
-           'scoreSource=rerank_sigmoid、落库引用 2 条，临时冒烟会话/消息/令牌已清理且冒烟用户已物理删除零残留'},
+           'scoreSource=rerank_sigmoid、落库引用 2 条，临时冒烟会话/消息/令牌已清理且冒烟用户已物理删除零残留；D-28 契约备注（D3 后端已落地，前端展示归 '
+           'PR-D4；本备注不改实现状态）：CitationOut 新增可选只读 docKind（policy/guide/reference，存量 message_citations.doc_kind '
+           '为 NULL 时回退 policy）与 issuer（可空 string，默认 null）；SSE citation 事件与历史消息查询共用同一序列化；RAG 向量与全文双路已过滤排除 '
+           'doc_kind=form 表单模板'},
  {'id': 'API-011',
   'group': '会话与流式问答',
   'method': 'POST',
@@ -283,13 +286,20 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
   'priority': 'P0',
   'stage': 'G3',
   'owner': '梁展榕',
-  'status': 'TODO',
+  'status': '已实现',
   'notes': 'type取up/down/null；撤票删投票行；仅本人status=done助手消息可投，否则409 MESSAGE_NOT_READY；已随 PR #12 合入主干（合并提交 '
            '23f5946）API：POST /messages/{id}/feedback，up/down/null 同票幂等/改票单行/撤票删行，仅本人未删会话 done 助手，409 '
            'MESSAGE_NOT_READY，422 校验；真实库测试2项，仍 TODO 待复核签字；feat/g4c-auto-gap-events（基于 main '
            'fec5dc4，待复核合入）补强：真实投票从非down改为down且发生变化时，自动以脱敏提问摘要归并 knowledge_gaps 并写 '
            'gap_occurrences(reason=down) 与 gap.create/contribute '
-           '审计（detail.source=auto）；up/撤票/同票重放不新增，历史发生事实只追加；自动旁路异常不阻断点踩主事务；CSV仍TODO待复核签字'},
+           '审计（detail.source=auto）；up/撤票/同票重放不新增，历史发生事实只追加；自动旁路异常不阻断点踩主事务；CSV仍TODO待复核签字。覆盖：up/down/null '
+           '同票幂等、改票单行、撤票删行、非本人/非 done 409/404、If-Match/UUID 幂等与点踩自动归集 knowledge_gaps 旁路审计。解除 TODO 复核签署（基线 '
+           '8.4，2026-12-28）：① 负责人梁展榕代码已合入主干（PR #12 merge 23f5946，PR #33 点踩自动归集缺口增量 merge 35130c6）；② '
+           '复核人王祎豪在最新主干基点 5989195 用一次性隔离 PG16 沙箱（PostgreSQL 16.14、迁移至当前单 head、运行角色 '
+           'campusqa_app、CAMPUSQA_REQUIRE_DB_TESTS=1）实跑：管理端 tests/test_qa_records_api.py 7 passed/0 '
+           'skipped、用户端 tests/test_feedback_api.py + test_run_idempotent_postgres.py 8 passed/0 skipped；③ '
+           '历史签署：王祎豪在 PR #12 head 1b2e8a95 曾 Review Approve（后因主干推进被 GitHub 标 DISMISSED），PR #33 head 44f774e0 '
+           '已 Review Approve。本次复核人王祎豪于 2026-12-28 补签同意解除 TODO（负责人交付见上述合并 PR，本收口 PR 同步请负责人核对确认）。'},
  {'id': 'API-015',
   'group': '推荐、反馈与收藏',
   'method': 'POST',
@@ -517,7 +527,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'passed/0 failed、全新隔离 PG16 库 campusqa_g4d_sign_test（迁移至单 head、campusqa_app 运行角色，测后已 DROP 且核验残留 '
            '0）22 passed/0 skipped/0 failed（RC=0）、前端 ProfileView/KbView/DocumentDetailApi028 共 3 files 33 '
            'passed；另核对已合入主干 #72/#74 严格全量回归 1349 passed/0 skipped/0 failed 与前端 234 passed 覆盖相关 FR 边界；本收口 PR '
-           '另请复核人 Review Approve 核对转写后合并'},
+           '另请复核人 Review Approve 核对转写后合并；D-28 契约备注（D3 后端字段已落地，前端展示归 PR-D4，不改动既有实现状态与签署）：列表项新增可选只读 '
+           'issuer（string 或 null）与 '
+           'docKind（policy/guide/reference/form）；查询参数不变（deptId/topicId/page/pageSize），deptId 支持开放字典新增部门 '
+           'ID；form 在知识库列表正常可见并标表单模板'},
  {'id': 'API-028',
   'group': '知识库只读',
   'method': 'GET',
@@ -536,7 +549,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'passed/0 failed、全新隔离 PG16 库 campusqa_g4d_sign_test（迁移至单 head、campusqa_app 运行角色，测后已 DROP 且核验残留 '
            '0）22 passed/0 skipped/0 failed（RC=0）、前端 ProfileView/KbView/DocumentDetailApi028 共 3 files 33 '
            'passed；另核对已合入主干 #72/#74 严格全量回归 1349 passed/0 skipped/0 failed 与前端 234 passed 覆盖相关 FR 边界；本收口 PR '
-           '另请复核人 Review Approve 核对转写后合并'},
+           '另请复核人 Review Approve 核对转写后合并；D-28 契约备注（D3 后端字段已落地，前端展示归 PR-D4）：详情新增 issuer 与 '
+           'docKind（取当前发布版本快照值）；其余查询参数与可见性口径不变'},
  {'id': 'API-029',
   'group': '知识库只读',
   'method': 'GET',
@@ -606,4 +620,6 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'TODO（→已实现）”；复核基点 origin/main=025d279，复核人在全新隔离 PG16（迁移至 0014_faqs 单 head、campusqa_app '
            '运行角色、CAMPUSQA_REQUIRE_DB_TESTS=1）独立复跑 '
            'test_kb_document_preview.py、test_kb_search.py、test_kb_navigation.py、test_knowledge_repository_postgres.py '
-           '共 135 passed/0 skipped/0 failed/0 error；本收口 PR 另请复核人 Review Approve 核对转写后合并'})
+           '共 135 passed/0 skipped/0 failed/0 error；本收口 PR 另请复核人 Review Approve 核对转写后合并；D-28 契约备注（D3 '
+           '后端字段已落地，前端提示归 PR-D4）：命中项新增只读 docKind（policy/guide/reference/form，form 命中时前端提示表单模板）；全文搜索 SQL 不排除 '
+           'form，仅排除非当前发布/不可见/过期不可见文档'})

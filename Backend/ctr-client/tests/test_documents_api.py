@@ -252,7 +252,7 @@ def _publish_ready_version(
     asyncio.run(_drain_main_backfill())
     published = client.post(
         f"/api/v1/admin/documents/{document_id}/publish",
-        json={"versionNo": version_no},
+        json={"versionNo": version_no, "scopeVerified": True, "longTermValidConfirmed": True},
         headers={
             **auth,
             "If-Match": str(revision),
@@ -398,11 +398,12 @@ def test_g2c_state_pointer_lock_idempotency_and_candidate_isolation(
     assert stale.status_code == 409 and stale.json()["code"] == "REVISION_CONFLICT"
     publish_key = str(uuid4())
     publish_headers = {**auth, "Idempotency-Key": publish_key, "If-Match": str(doc["revision"])}
-    published = client.post(publish_url, json={"versionNo": 1}, headers=publish_headers)
+    publish_body = {"versionNo": 1, "scopeVerified": True}
+    published = client.post(publish_url, json=publish_body, headers=publish_headers)
     assert published.status_code == 200, published.text
     pub = published.json()
     assert pub["publishStatus"] == "published" and pub["versionNo"] == 1
-    assert client.post(publish_url, json={"versionNo": 1}, headers=publish_headers).json() == pub
+    assert client.post(publish_url, json=publish_body, headers=publish_headers).json() == pub
     assert _published_title(document_id) == "缓考办法（候选标题）"
 
     explicit_alt = client.post(
@@ -442,7 +443,7 @@ def test_g2c_state_pointer_lock_idempotency_and_candidate_isolation(
 
     second_publish = client.post(
         publish_url,
-        json={"versionNo": 2},
+        json={"versionNo": 2, "scopeVerified": True},
         headers={
             **auth,
             "Idempotency-Key": str(uuid4()),
@@ -686,7 +687,7 @@ def test_version_diff_and_rollback_creates_new_candidate_without_rewriting_histo
     }
     published = client.post(
         f"/api/v1/admin/documents/{document_id}/publish",
-        json={"versionNo": 1},
+        json={"versionNo": 1, "scopeVerified": True},
         headers=pub_headers,
     )
     assert published.status_code == 200, published.text
@@ -719,7 +720,7 @@ def test_version_diff_and_rollback_creates_new_candidate_without_rewriting_histo
     doc = changed_meta.json()
     second_pub = client.post(
         f"/api/v1/admin/documents/{document_id}/publish",
-        json={"versionNo": 2},
+        json={"versionNo": 2, "scopeVerified": True},
         headers={**auth, "Idempotency-Key": str(uuid4()), "If-Match": str(doc["revision"])},
     )
     assert second_pub.status_code == 200, second_pub.text
@@ -881,7 +882,7 @@ def test_version_diff_and_rollback_creates_new_candidate_without_rewriting_histo
     )
     final_pub = client.post(
         f"/api/v1/admin/documents/{document_id}/publish",
-        json={"versionNo": 3},
+        json={"versionNo": 3, "scopeVerified": True},
         headers={
             **auth,
             "Idempotency-Key": str(uuid4()),
@@ -1120,7 +1121,7 @@ def test_rollback_preserves_human_edited_chunks_snapshot_through_worker(
     fresh_doc = client.get(f"/api/v1/admin/documents/{document_id}", headers=auth).json()
     publish_rollback = client.post(
         f"/api/v1/admin/documents/{document_id}/publish",
-        json={"versionNo": 3},
+        json={"versionNo": 3, "scopeVerified": True},
         headers={
             **auth,
             "If-Match": str(fresh_doc["revision"]),

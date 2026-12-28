@@ -1,5 +1,4 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { ElMessageBox } from 'element-plus'
 import { createPinia } from 'pinia'
 import { nextTick } from 'vue'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -275,7 +274,7 @@ test('保存元数据保留真实 policy 数组并发送真实 deptId/topicId', 
     expect(patchBody).not.toBeNull()
     expect(patchIfMatch).toBe('6')
     expect(Object.keys(patchBody ?? {}).sort()).toEqual([
-      'deptId', 'issuedOn', 'policy', 'sourceUrl', 'title', 'topicId',
+      'deptId', 'docKind', 'issuedOn', 'issuer', 'policy', 'sourceUrl', 'title', 'topicId',
     ])
     expect(patchBody).toEqual({
       title: '更新后的标题',
@@ -283,6 +282,8 @@ test('保存元数据保留真实 policy 数组并发送真实 deptId/topicId', 
       topicId: '4',
       issuedOn: '2026-08-20',
       sourceUrl: 'https://www.dgut.edu.cn/policy.pdf',
+      issuer: null,
+      docKind: 'policy',
       policy: {
         validFrom: '2026-10-01', validTo: '2027-08-31',
         audiences: ['undergraduate', 'graduate'], grades: [2023, 2024],
@@ -329,9 +330,6 @@ test('已发布文档存在未上线新候选版本时允许调用发布接口�
     }
     throw new Error(`unexpected request ${method} ${url.pathname}`)
   })
-  const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue(
-    { value: '', action: 'confirm' } as never,
-  )
   vi.stubGlobal('fetch', fetchMock)
   const router = makeRouter()
   await router.push('/admin/docs/101')
@@ -346,17 +344,26 @@ test('已发布文档存在未上线新候选版本时允许调用发布接口�
     }
     await publishButton().trigger('click')
     await flushPromises()
+    expect(wrapper.get('[data-testid="publish-dialog"]').exists()).toBe(true)
+    expect(
+      (wrapper.get('[data-testid="publish-confirm"]').element as HTMLButtonElement).disabled,
+    ).toBe(true)
+    await wrapper.get('[data-testid="publish-scope-check"]').setValue(true)
+    await wrapper.get('[data-testid="publish-confirm"]').trigger('click')
+    await flushPromises()
 
-    expect(confirmSpy).toHaveBeenCalledTimes(1)
-    expect(publishBodies).toEqual([{ versionNo: 2 }])
+    expect(publishBodies).toEqual([
+      { versionNo: 2, longTermValidConfirmed: false, scopeVerified: true },
+    ])
     expect(publishHeaders[0]?.ifMatch).toBe('7')
     expect(publishHeaders[0]?.key).toMatch(/^[0-9a-f-]{36}$/)
     expect(wrapper.text()).toContain('线上版本 v2')
     expect(document.body.textContent).toContain('发布成功')
+    expect(wrapper.find('[data-testid="publish-dialog"]').exists()).toBe(false)
 
     await publishButton().trigger('click')
     await flushPromises()
-    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="publish-dialog"]').exists()).toBe(false)
     expect(publishBodies).toHaveLength(1)
     expect(document.body.textContent).toContain('当前候选版本已是线上版本，无需重复发布')
   } finally {
@@ -449,6 +456,8 @@ test('表单编辑 grades/campuses/audiences 校验后提交真实数组并在�
     expect(patchBodies[0]).toEqual({
       title: '政策文档',
       deptId: '7',
+      issuer: null,
+      docKind: 'policy',
       topicId: '3',
       issuedOn: '2026-08-20',
       sourceUrl: 'https://www.dgut.edu.cn/policy.pdf',

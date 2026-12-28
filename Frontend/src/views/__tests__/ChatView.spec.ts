@@ -182,6 +182,7 @@ function mountChat(overrides: {
   authStore.preview = false
   authStore.user = { id: '1', username: 'student1', role: 'user', nickname: '学生' }
   const wrapper = mount(ChatView, {
+    attachTo: document.body,
     global: { plugins: [pinia], stubs: { RouterLink: true } },
   })
   return { wrapper, h }
@@ -279,9 +280,17 @@ describe('ChatView 取消与断流恢复联调', () => {
       const text = wrapper.text()
       expect(text).toContain('已停止生成')
       expect(text).toContain('服务端已保存的验证片段')
+      expect(wrapper.get('.assistant-body details').attributes('open')).toBeUndefined()
+      expect(wrapper.get('.answer-error-note').text()).toContain('重新回答')
       expect(text).not.toContain('服务端未确认受理')
       // 取消后显示复制等 done 操作按钮消失（cancelled 不允许投票/复制成功框）
       expect(wrapper.find('.message-actions').exists()).toBe(false)
+      await wrapper.get('.answer-error-note button').trigger('click')
+      await flushPromises()
+      expect(h.askBodies).toHaveLength(2)
+      expect(h.askBodies[1]?.content).toBe('蓝桥奖怎么申请')
+      expect(h.askBodies[1]?.clientRequestId).not.toBe(h.askBodies[0]?.clientRequestId)
+      await new Promise((resolve) => setTimeout(resolve, 10))
     } finally {
       wrapper.unmount()
     }
@@ -328,6 +337,19 @@ describe('ChatView 取消与断流恢复联调', () => {
       await flushPromises()
 
       expect(wrapper.text()).toContain('服务端已完整生成的答案[1]')
+      expect(wrapper.text()).toContain('查看 1 条依据')
+      const marker = wrapper.get('button[data-cite-rank="1"]')
+      for (const rank of ['1x', '2', '0', '01']) {
+        marker.element.setAttribute('data-cite-rank', rank)
+        await marker.trigger('click')
+        expect(wrapper.get('.chat-aside').classes()).not.toContain('is-open')
+      }
+      marker.element.setAttribute('data-cite-rank', '1')
+      await marker.trigger('click')
+      await flushPromises()
+      expect(document.activeElement).toBe(wrapper.get('.aside-citation.is-highlighted').element)
+      await wrapper.get('.aside-drawer-head button').trigger('click')
+      expect(document.activeElement).toBe(marker.element)
       expect(wrapper.find('.message-actions').exists()).toBe(true) // status=done 操作区可见
       expect(wrapper.findAll('.chip').some((c) => c.text() === '已停止生成')).toBe(false)
     } finally {

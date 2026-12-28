@@ -65,27 +65,21 @@ const filteredPreview = computed(() => {
       if (scope.value === 'unfinished') return isUnfinished(session)
       return true
     })
-    .sort(
-      (a, b) => Number(b.isPinned) - Number(a.isPinned) || b.updatedAt.localeCompare(a.updatedAt),
-    )
+    .sort((a, b) => Number(b.isPinned) - Number(a.isPinned) || b.updatedAt.localeCompare(a.updatedAt))
 })
 
 const sessions = computed<HistorySession[]>(() =>
-  auth.isPreview ? filteredPreview.value : (data.value?.items ?? []),
+  auth.isPreview ? filteredPreview.value : data.value?.items ?? [],
 )
-const pinnedCount = computed(
-  () => previewSessions.value.filter((session) => session.isPinned).length,
+const pinnedCount = computed(() =>
+  previewSessions.value.filter((session) => session.isPinned).length,
 )
-const total = computed(() =>
-  auth.isPreview ? filteredPreview.value.length : (data.value?.total ?? 0),
-)
+const total = computed(() => (auth.isPreview ? filteredPreview.value.length : data.value?.total ?? 0))
 const totalPages = computed(() =>
   Math.max(1, Math.ceil(total.value / (data.value?.pageSize ?? pageSize))),
 )
 const hasFilters = computed(() =>
-  auth.isPreview
-    ? Boolean(keyword.value.trim()) || scope.value !== 'all'
-    : Boolean(appliedKeyword.value),
+  auth.isPreview ? Boolean(keyword.value.trim()) || scope.value !== 'all' : Boolean(appliedKeyword.value),
 )
 
 watch(data, (result) => {
@@ -93,9 +87,7 @@ watch(data, (result) => {
 })
 
 function isUnfinished(session: ChatSession): boolean {
-  return (
-    Boolean(session.interrupted) || session.messages.some((message) => message.status !== 'done')
-  )
+  return Boolean(session.interrupted) || session.messages.some((message) => message.status !== 'done')
 }
 
 function search(): void {

@@ -193,6 +193,7 @@ def test_search_returns_contract_fields_highlights_and_filters() -> None:
             "pageEnd",
             "snippet",
             "highlights",
+            "docKind",
         }
         assert item["documentId"] == "7" and item["chunkId"] == "81"
         assert item["section"] == "第三章 转专业"

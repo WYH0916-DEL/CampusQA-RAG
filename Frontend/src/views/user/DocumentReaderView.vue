@@ -15,6 +15,7 @@ import { useApiData } from '@/composables/useApiData'
 import { findDocument, findTopic, getPreviewPages } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
 import type { DocumentChapter, KbDocument, PreviewPage } from '@/types/domain'
+import { DOC_KIND_LABELS, DOC_KIND_TONES, parseDocKind } from '@/utils/labels'
 
 const route = useRoute()
 const router = useRouter()
@@ -29,8 +30,13 @@ const citationId = computed(() =>
     : '',
 )
 const currentPage = ref(1)
-const contentsOpen = ref(false)
 const pdfPageCount = ref(0)
+const fromAnswer = computed(() => Boolean(chunkId.value || citationId.value))
+const tocOpen = ref(false)
+const answerPath = computed(() => {
+  const session = route.query.session
+  return typeof session === 'string' && /^[1-9]\d{0,18}$/.test(session) ? `/chat/${session}` : '/chat'
+})
 
 function unwrapRecord(payload: unknown): Record<string, unknown> {
   let current: unknown = payload
@@ -56,9 +62,7 @@ function asOptionalString(value: unknown): string | undefined {
 function mapReaderDocument(payload: unknown): ReaderDocument {
   const record = unwrapRecord(payload)
   const policy =
-    record.policy && typeof record.policy === 'object'
-      ? (record.policy as Record<string, unknown>)
-      : {}
+    record.policy && typeof record.policy === 'object' ? (record.policy as Record<string, unknown>) : {}
   const chapters = Array.isArray(record.chapters)
     ? record.chapters
         .map((item) => {
@@ -89,16 +93,16 @@ function mapReaderDocument(payload: unknown): ReaderDocument {
     publishStatus: 'published',
     chapters,
     fileType: asOptionalString(record.fileType),
-    previewAvailable:
-      typeof record.previewAvailable === 'boolean' ? record.previewAvailable : undefined,
+    previewAvailable: typeof record.previewAvailable === 'boolean' ? record.previewAvailable : undefined,
+    docKind: parseDocKind(record.docKind),
+    issuer: typeof record.issuer === 'string' && record.issuer ? record.issuer : null,
   }
 }
 
 const documentData = useApiData<ReaderDocument>(async () => {
   if (auth.isPreview) {
     const found = findDocument(documentId.value)
-    if (!found || found.publishStatus !== 'published')
-      throw new Error('文档不存在或尚未发布，请返回知识库重新选择。')
+    if (!found || found.publishStatus !== 'published') throw new Error('文档不存在或尚未发布，请返回知识库重新选择。')
     return found
   }
   return mapReaderDocument(await apiGet(`/kb/documents/${documentId.value}`))
@@ -143,6 +147,12 @@ const docxUnavailable = computed(() => {
 })
 
 const currentDocument = computed(() => documentData.data.value)
+const citationBanner = ref<HTMLElement | null>(null)
+watch([citationBanner, chunkContent], ([banner, content]) => {
+  if (banner && content && chunkId.value) {
+    banner.scrollIntoView?.({ block: 'start' })
+  }
+}, { flush: 'post' })
 /** 收藏回执与所属文档绑定，绝不把 A 或 B 的 favoriteId 挂到未匹配当前路由的旧详情上。 */
 const docFavorite = ref<{ id: string; docId: string } | null>(null)
 const favoriteLoadingSeq = ref(0)
@@ -223,19 +233,17 @@ function onPdfPageChange(page: number): void {
 }
 
 async function goToPage(page: number): Promise<void> {
+  tocOpen.value = false
   const maxPage = auth.isPreview
     ? Math.max(1, previewPages.value.at(-1)?.page ?? 1)
     : Math.max(1, pdfPageCount.value)
   const target = Math.min(Math.max(1, page), maxPage)
-  contentsOpen.value = false
   currentPage.value = target
   await router.replace({ query: { ...route.query, page: String(target) } })
   await nextTick()
-  document
-    .getElementById(`reader-page-${target}`)
-    ?.scrollIntoView({ behavior: 'auto', block: 'start' })
+  document.getElementById(`reader-page-${target}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   if (!auth.isPreview) {
-    document.querySelector('.pdf-preview')?.scrollIntoView({ behavior: 'auto', block: 'start' })
+    document.querySelector('.pdf-preview')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 }
 
@@ -308,11 +316,7 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
       back-to="/kb"
       back-label="返回知识库"
       :title="currentDocument?.title || '文档阅读'"
-      :description="
-        currentDocument
-          ? `${currentDocument.department} · ${currentDocument.versionLabel}`
-          : '核对原文依据、版本与引用页码。'
-      "
+      :description="currentDocument ? `${currentDocument.department} · ${currentDocument.versionLabel}` : '核对原文依据、版本与引用页码。'"
     >
       <template #actions>
         <FavoriteButton
@@ -332,56 +336,46 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
       </template>
     </PageHeader>
 
-    <ApiState
-      :state="documentData.state"
-      :api-ids="['API-028']"
-      :hint="'暂时无法打开这份文档。请重试，或返回知识库查找最新版本。'"
-      @retry="documentData.reload"
-    >
-      <div v-if="currentDocument" class="reader-layout">
-        <aside class="reader-side">
+    <ApiState friendly :state="documentData.state" :api-ids="['API-028']" hint="暂时无法打开文档，请返回知识库查看其他文档。" @retry="documentData.reload">
+      <div v-if="currentDocument" class="reader-layout" :class="{ 'from-answer': fromAnswer }">
+        <nav v-if="fromAnswer" class="citation-tools" aria-label="引用导航">
+          <button type="button" class="btn btn-soft btn-sm" :aria-expanded="tocOpen" @click="tocOpen = !tocOpen">目录</button>
+          <button type="button" class="text-button" :disabled="!pdfPageCount && !auth.isPreview" @click="goToPage(currentPage)">
+            第 {{ currentPage }} 页<span v-if="pdfPageCount || currentDocument.pages"> / 共 {{ pdfPageCount || currentDocument.pages }} 页</span>
+          </button>
+          <RouterLink :to="answerPath">{{ answerPath === '/chat' ? '返回问答' : '返回回答' }}</RouterLink>
+        </nav>
+        <aside v-if="!fromAnswer || tocOpen" class="reader-side">
           <section class="toc-card panel">
+            <span class="eyebrow">Contents</span>
             <h2>文档目录</h2>
-            <button
-              type="button"
-              class="contents-toggle"
-              :aria-expanded="contentsOpen"
-              aria-controls="reader-contents"
-              @click="contentsOpen = !contentsOpen"
-            >
-              <AppIcon name="book" :size="17" />
-              {{ contentsOpen ? '收起目录' : '文档目录' }}
-              <span>第 {{ currentPage }} 页</span>
-            </button>
-            <div id="reader-contents" :class="{ 'is-open': contentsOpen }">
-              <nav v-if="chapterList.length" class="toc-list" aria-label="文档目录">
+            <nav v-if="chapterList.length" class="toc-list" aria-label="文档目录">
+              <button
+                v-for="(chapter, index) in chapterList"
+                :key="`${chapter.page}-${chapter.title}`"
+                type="button"
+                class="toc-item"
+                :class="{ 'is-current': currentPage === chapter.page }"
+                @click="goToPage(chapter.page)"
+              >
+                <span class="toc-item__index">{{ String(index + 1).padStart(2, '0') }}</span>
+                <span class="toc-item__title">{{ chapter.title }}</span>
+                <span class="toc-item__page">P.{{ chapter.page }}</span>
+              </button>
+            </nav>
+            <p v-else class="toc-empty">该文档未提供章节目录，可从右侧/下方页码逐页阅读。</p>
+            <div class="toc-pages" v-if="auth.isPreview && previewPages.length">
+              <span class="toc-pages__label">预览页码</span>
+              <div class="toc-pages__buttons">
                 <button
-                  v-for="(chapter, index) in chapterList"
-                  :key="`${chapter.page}-${chapter.title}`"
+                  v-for="page in previewPages"
+                  :key="page.page"
                   type="button"
-                  class="toc-item"
-                  :class="{ 'is-current': currentPage === chapter.page }"
-                  @click="goToPage(chapter.page)"
+                  :class="{ 'is-current': currentPage === page.page }"
+                  @click="goToPage(page.page)"
                 >
-                  <span class="toc-item__index">{{ String(index + 1).padStart(2, '0') }}</span>
-                  <span class="toc-item__title">{{ chapter.title }}</span>
-                  <span class="toc-item__page">P.{{ chapter.page }}</span>
+                  {{ page.page }}
                 </button>
-              </nav>
-              <p v-else class="toc-empty">这份文档没有目录，可以按页阅读。</p>
-              <div class="toc-pages" v-if="auth.isPreview && previewPages.length">
-                <span class="toc-pages__label">预览页码</span>
-                <div class="toc-pages__buttons">
-                  <button
-                    v-for="page in previewPages"
-                    :key="page.page"
-                    type="button"
-                    :class="{ 'is-current': currentPage === page.page }"
-                    @click="goToPage(page.page)"
-                  >
-                    {{ page.page }}
-                  </button>
-                </div>
               </div>
             </div>
           </section>
@@ -389,94 +383,65 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
           <section class="source-card panel">
             <div class="source-card__icon"><AppIcon name="shield" :size="19" /></div>
             <h3>引用与版本说明</h3>
-            <p>
-              回答中的角标指向本页原文片段。若制度更新，历史回答仍保留当时的版本号，不自动改写既有结论。
-            </p>
+            <p>回答中的角标指向本页原文片段。若制度更新，历史回答仍保留当时的版本号，不自动改写既有结论。</p>
             <StatusChip label="已发布 · 只读" tone="ok" />
           </section>
         </aside>
 
         <main class="reader-main">
           <article class="paper">
-            <header class="paper__masthead">
-              <div class="paper__brandline">
-                <span>CampusQ 校园知识库</span>
-                <span>PUBLIC DOCUMENT · {{ currentDocument.fileType || 'FILE' }}</span>
-              </div>
-              <div class="paper__labels">
-                <StatusChip
-                  :label="topic?.name || currentDocument.topicName || '综合咨询'"
-                  tone="gold"
-                  :dot="false"
-                />
-                <StatusChip
-                  :label="
-                    currentDocument.issuedOn ? `发布 ${currentDocument.issuedOn}` : '发布日期待确认'
-                  "
-                  tone="neutral"
-                  :dot="false"
-                />
-              </div>
-              <h1>{{ currentDocument.title }}</h1>
-              <p class="paper__summary">{{ currentDocument.summary || '该文档暂无摘要。' }}</p>
-              <dl class="paper__meta">
-                <div>
-                  <dt>责任部门</dt>
-                  <dd>{{ currentDocument.department }}</dd>
-                </div>
-                <div>
-                  <dt>版本</dt>
-                  <dd>{{ currentDocument.versionLabel || '—' }}</dd>
-                </div>
-                <div>
-                  <dt>有效期</dt>
-                  <dd>{{ validity }}</dd>
-                </div>
-                <div>
-                  <dt>最新更新</dt>
-                  <dd>{{ currentDocument.updatedAt || '—' }}</dd>
-                </div>
-                <div>
-                  <dt>来源</dt>
-                  <dd>{{ currentDocument.source || '—' }}</dd>
-                </div>
-                <div>
-                  <dt>规模</dt>
-                  <dd>
-                    {{ currentDocument.pages > 0 ? `${currentDocument.pages} 页 · ` : ''
-                    }}{{ currentDocument.chunkCount }} 个检索片段
-                  </dd>
-                </div>
-              </dl>
-            </header>
-
-            <div v-if="chunkId" class="chunk-banner">
+            <div v-if="chunkId" ref="citationBanner" class="chunk-banner">
               <div class="chunk-banner__head">
                 <span class="chunk-banner__icon"><AppIcon name="link" :size="14" /></span>
                 <strong>回答引用片段</strong>
-                <span class="chunk-banner__meta">检索定位 · 片段 {{ chunkId }}</span>
+                <span class="chunk-banner__meta">请结合原文核对</span>
               </div>
               <div class="chunk-banner__body">
-                <p v-if="auth.isPreview">当前为预览示例，请按页码核对原文。</p>
+                <p v-if="auth.isPreview">当前为示例预览，请按页码核对。</p>
+                <div v-else-if="chunkData.state.loading" class="chunk-banner__note">正在读取引用片段…</div>
+                <div v-else-if="chunkData.state.error" class="chunk-banner__note">暂时无法读取引用片段，请按页码核对原文。</div>
                 <template v-else>
-                  <div v-if="chunkData.state.loading" class="chunk-banner__note">
-                    正在读取引用片段…
-                  </div>
-                  <div v-else-if="chunkData.state.error" class="chunk-banner__note">
-                    暂时无法定位引用片段，可以按页码核对原文。
-                  </div>
-                  <template v-else-if="chunkData.data.value">
-                    <p v-if="isChunkSnapshot" class="chunk-banner__note" role="status">
-                      以下为该回答保留的历史引用快照{{
-                        chunkSnapshotVersion > 0 ? `（第 ${chunkSnapshotVersion} 版）` : ''
-                      }}，原文已清理、停用或已有新版本，仅供核对，不代表当前有效政策。
-                    </p>
-                    <p v-if="chunkContent">{{ chunkContent }}</p>
-                    <p v-else class="chunk-banner__note">片段正文未返回，可按页码核对原文。</p>
-                  </template>
+                  <p v-if="isChunkSnapshot" class="chunk-banner__note" role="status">
+                    以下为该回答保留的历史引用快照{{
+                      chunkSnapshotVersion > 0 ? `（第 ${chunkSnapshotVersion} 版）` : ''
+                    }}，原文已清理、停用或已有新版本，仅供核对，不代表当前有效政策。
+                  </p>
+                  <p v-if="chunkContent">{{ chunkContent }}</p>
+                  <p v-else class="chunk-banner__note">片段正文未返回，可按页码核对原文。</p>
                 </template>
               </div>
             </div>
+            <header class="paper__masthead">
+              <div class="paper__brandline">
+                <span>CampusQ 校园知识库</span>
+            <span>PUBLIC DOCUMENT · {{ currentDocument.fileType || 'FILE' }}</span>
+              </div>
+              <div class="paper__labels">
+                <StatusChip :label="topic?.name || currentDocument.topicName || '综合咨询'" tone="gold" :dot="false" />
+            <StatusChip :label="currentDocument.issuedOn ? `发布 ${currentDocument.issuedOn}` : '发布日期待确认'" tone="neutral" :dot="false" />
+            <StatusChip
+              v-if="currentDocument.docKind && currentDocument.docKind !== 'policy'"
+              :label="DOC_KIND_LABELS[currentDocument.docKind]"
+              :tone="DOC_KIND_TONES[currentDocument.docKind]"
+              :dot="false"
+            />
+              </div>
+            <h1>{{ currentDocument.title }}</h1>
+            <p class="paper__summary">{{ currentDocument.summary || '该文档暂无摘要。' }}</p>
+              <dl class="paper__meta">
+              <div><dt>责任部门</dt><dd>{{ currentDocument.department }}</dd></div>
+              <div><dt>版本</dt><dd>{{ currentDocument.versionLabel || '—' }}</dd></div>
+                <div><dt>有效期</dt><dd>{{ validity }}</dd></div>
+              <div v-if="currentDocument.issuer"><dt>发文机构</dt><dd>{{ currentDocument.issuer }}</dd></div>
+              <div><dt>最新更新</dt><dd>{{ currentDocument.updatedAt || '—' }}</dd></div>
+              <div><dt>来源</dt><dd>{{ currentDocument.source || '—' }}</dd></div>
+              <div><dt>规模</dt><dd>{{ currentDocument.pages > 0 ? `${currentDocument.pages} 页 · ` : '' }}{{ currentDocument.chunkCount }} 个检索片段</dd></div>
+              </dl>
+            </header>
+
+            <p v-if="currentDocument.docKind === 'form'" class="form-kind-banner" role="note">
+              空白表单模板，仅供填写参考，不作为政策依据
+            </p>
 
             <template v-if="auth.isPreview">
               <div v-if="previewPages.length" class="paper__pages">
@@ -490,17 +455,15 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
                 >
                   <div class="paper-page__top">
                     <span>{{ page.heading }}</span>
-                    <span>第 {{ page.page }} / {{ currentDocument.pages }} 页</span>
+              <span>第 {{ page.page }} / {{ currentDocument.pages }} 页</span>
                   </div>
                   <h2>{{ page.heading }}</h2>
                   <template v-if="page.paragraphs.length">
-                    <p v-for="(paragraph, paragraphIndex) in page.paragraphs" :key="paragraphIndex">
-                      {{ paragraph }}
-                    </p>
+                    <p v-for="(paragraph, paragraphIndex) in page.paragraphs" :key="paragraphIndex">{{ paragraph }}</p>
                   </template>
-                  <p v-else class="paper-page__blank">这页暂时没有可预览的正文。</p>
+                  <p v-else class="paper-page__blank">本页正文尚未由预览接口返回。</p>
                   <div class="paper-page__foot">
-                    <span>CampusQ · {{ currentDocument.title }}</span>
+              <span>CampusQ · {{ currentDocument.title }}</span>
                     <span>{{ page.page }}</span>
                   </div>
                 </section>
@@ -508,24 +471,16 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
               <div v-else class="panel empty-block reader-empty">
                 <AppIcon name="file" :size="32" class="empty-block__icon" />
                 <h3>预览示例暂无正文内容</h3>
-                <p>当前仍可查看文档摘要和版本信息，真实模式将展示已发布的 PDF 预览。</p>
+                <p>当前为示例预览，可查看文档摘要和版本信息。</p>
               </div>
             </template>
             <div v-else-if="docxUnavailable" class="preview-fallback">
               <span class="preview-fallback__icon"><AppIcon name="file" :size="18" /></span>
               <div>
-                <h3>
-                  {{ chunkContent ? '已展示回答引用的原文片段' : '该文档暂不提供在线原样预览' }}
-                </h3>
+                <h3>{{ chunkContent ? '已展示回答引用的原文片段' : '该文档暂不提供在线原样预览' }}</h3>
                 <p>
-                  当前文档为
-                  {{
-                    (currentDocument.fileType || 'docx').toUpperCase()
-                  }}
-                  格式，系统已提取正文用于检索和回答引用。{{
-                    chunkContent
-                      ? '上方为本次引用定位到的原文片段。'
-                      : '可在智能咨询中提问该文档内容，查看引用片段。'
+                  当前文档为 {{ (currentDocument.fileType || 'docx').toUpperCase() }} 格式，系统已提取正文用于检索和回答引用。{{
+                    chunkContent ? '上方为本次引用定位到的原文片段。' : '可在智能咨询中提问该文档内容，查看引用片段。'
                   }}
                 </p>
               </div>
@@ -534,7 +489,8 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
               v-else
               :state="pdfData.state"
               :api-ids="['API-029']"
-              hint="这份文档暂时无法预览，请稍后重试或返回知识库。"
+              friendly
+              hint="当前文档暂无可用的 PDF 预览，可稍后重试或返回知识库选择其他文档。"
               @retry="pdfData.reload"
             >
               <PdfPreview
@@ -548,10 +504,7 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
             </ApiState>
 
             <footer class="paper__footer">
-              <p>
-                本文档为 CampusQ
-                知识库已发布内容的阅读视图。正式使用请以责任部门发布的最新版本为准。
-              </p>
+              <p>本文档为 CampusQ 知识库已发布内容的阅读视图。正式使用请以责任部门发布的最新版本为准。</p>
               <button type="button" class="btn btn-soft btn-sm" @click="router.push('/chat')">
                 <AppIcon name="chat" :size="15" />
                 去智能咨询
@@ -576,11 +529,33 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
   align-items: start;
 }
 
+.reader-layout.from-answer {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.citation-tools {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem;
+  background: var(--surface);
+}
+
+.from-answer .reader-side {
+  position: fixed;
+  inset: 5rem auto 1rem 1rem;
+  width: min(20rem, 90vw);
+  z-index: 6;
+  overflow-y: auto;
+  align-content: start;
+}
+
 .reader-side {
   position: sticky;
-  top: 6rem;
-  max-height: calc(100dvh - 7rem);
-  overflow-y: auto;
+  top: 1rem;
   display: grid;
   gap: 0.8rem;
 }
@@ -589,8 +564,10 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
   padding: 1rem 0.8rem 0.9rem;
 }
 
-.contents-toggle {
-  display: none;
+.toc-card .eyebrow {
+  display: block;
+  padding: 0 0.3rem;
+  font-size: 0.6rem;
 }
 
 .toc-card h2 {
@@ -805,6 +782,7 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
 }
 
 .chunk-banner {
+  scroll-margin-top: 5rem;
   margin: 1.25rem 2rem 0;
   padding: 0.85rem 1rem 0.95rem;
   border: 1px solid #e2e8df;
@@ -1005,62 +983,22 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
   font-size: 0.76rem;
 }
 
-#reader-contents {
-  min-width: 0;
-}
-
-.reader-main :deep(.pdf-preview),
-.reader-main [id^='reader-page-'] {
-  scroll-margin-top: 6rem;
-}
-
 @media (max-width: 980px) {
   .reader-layout {
     grid-template-columns: 1fr;
   }
 
   .reader-side {
-    display: contents;
-  }
-
-  .source-card {
-    grid-row: 3;
-  }
-
-  .toc-card {
-    padding: 0.375rem 0.875rem;
-  }
-
-  .toc-card h2,
-  #reader-contents:not(.is-open) {
-    display: none;
-  }
-
-  .contents-toggle {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    width: 100%;
-    min-height: 2.75rem;
-    border: 0;
-    color: var(--forest-deep);
-    background: transparent;
-    font-weight: 600;
-  }
-
-  .contents-toggle span {
-    margin-left: auto;
-    color: var(--muted);
-    font-weight: 400;
-  }
-
-  #reader-contents {
-    max-height: 45dvh;
-    overflow-y: auto;
+    position: static;
+    grid-template-columns: 1fr 1fr;
   }
 }
 
 @media (max-width: 680px) {
+  .reader-side {
+    grid-template-columns: 1fr;
+  }
+
   .paper__masthead,
   .paper__pages,
   .paper__footer {
@@ -1092,4 +1030,15 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
     align-items: flex-start;
   }
 }
+.form-kind-banner {
+  margin: 0.85rem 0;
+  padding: 0.65rem 0.9rem;
+  border: 1px solid #d5dae2;
+  border-radius: 10px;
+  color: #475569;
+  background: #f8fafc;
+  font-size: 0.82rem;
+  line-height: 1.6;
+}
+
 </style>

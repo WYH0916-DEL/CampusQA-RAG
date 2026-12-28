@@ -27,7 +27,6 @@ import BrandMark from '@/components/BrandMark.vue'
 import ErrorNotice from '@/components/ErrorNotice.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import StatusChip from '@/components/StatusChip.vue'
-import TodoPanel from '@/components/TodoPanel.vue'
 import { useApiData } from '@/composables/useApiData'
 import { HOT_QUESTIONS, PREVIEW_SESSIONS, TOPICS, topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
@@ -64,9 +63,6 @@ const route = useRoute()
 const router = useRouter()
 
 const session = ref<ChatSession | null>(null)
-const suggestionIndex = ref(0)
-const topicsOpen = ref(false)
-const readingEarlier = ref(false)
 const inputEl = ref<HTMLTextAreaElement | null>(null)
 const messagesEl = ref<HTMLElement | null>(null)
 const generating = ref(false)
@@ -83,14 +79,10 @@ const recommendedVisible = computed(() => {
   const seen = new Set(hotVisible.value.map((item) => item.question.trim()))
   return recommendedQuestions.value.filter((item) => !seen.has(item.question.trim())).slice(0, 3)
 })
-const suggestions = computed(() => {
-  if (selectedTopic.value) {
-    const examples = selectedTopic.value.examples.map((question) => ({ question }))
-    if (auth.isPreview || !recommendedQuestions.value.length) return examples
-    return recommendedQuestions.value
-  }
-  return [...recommendedVisible.value, ...hotVisible.value]
-})
+// 首页轮播与展开列表共用主线筛选后的问题。
+const topicsOpen = ref(false)
+const suggestionIndex = ref(0)
+const suggestions = computed(() => [...recommendedVisible.value, ...hotVisible.value])
 const sample = computed(() => {
   const items = suggestions.value
   return items.length ? items[suggestionIndex.value % items.length] : undefined
@@ -181,7 +173,6 @@ watch(data, (value) => {
 watch(routeSessionId, (id) => {
   // 会话创建后 URL 才同步过来：内存中已是该会话且可能正在流式生成，不能中断或重载。
   if (id && session.value?.id === id) return
-  readingEarlier.value = false
   streamSequence += 1
   streamController?.abort()
   streamController = null
@@ -221,7 +212,7 @@ const activeStageLabel = computed(() => {
 const insightLabel = computed(() => {
   if (generating.value && activeStageLabel.value) return `正在${activeStageLabel.value}…`
   const count = activeCitations.value.length
-  return count > 0 ? `查看 ${count} 条引用` : '查看依据'
+  return count > 0 ? `过程与证据 · ${count} 条引用` : '过程与证据'
 })
 const activeStages = computed<StageStep[]>(
   () =>
@@ -368,22 +359,43 @@ function newRequestId(): string {
   return createUuid()
 }
 
-function trackReadingPosition(): void {
-  const el = messagesEl.value
-  readingEarlier.value = !!el && el.scrollHeight - el.scrollTop - el.clientHeight > 72
-}
-
-function scrollToBottom(behavior: ScrollBehavior = 'auto'): void {
-  readingEarlier.value = false
+function scrollToBottom(behavior: ScrollBehavior = 'smooth'): void {
   void nextTick(() => {
     if (messagesEl.value)
       messagesEl.value.scrollTo({ top: messagesEl.value.scrollHeight, behavior })
   })
 }
 
-function openAsideFor(messageId: string): void {
+const evidencePanel = ref<HTMLElement | null>(null)
+const highlightedRank = ref<number | null>(null)
+let evidenceTrigger: HTMLElement | null = null
+
+function followReference(event: MouseEvent, message: ChatMessage): void {
+  if (!(event.target instanceof HTMLElement)) return
+  const rank = event.target.dataset.citeRank
+  if (!rank || !/^[1-9]\d*$/.test(rank)) return
+  const citation = message.citations?.find((item) => String(item.rank) === rank)
+  if (citation) void openAsideFor(message.id, event.target, citation.rank)
+}
+
+async function openAsideFor(messageId: string, trigger?: EventTarget | null, rank?: number): Promise<void> {
+  evidenceTrigger = trigger instanceof HTMLElement ? trigger : null
+  highlightedRank.value = rank ?? null
   focusedMessageId.value = messageId
   asideOpen.value = true
+  await nextTick()
+  const target = evidencePanel.value?.querySelector<HTMLElement>(
+    rank == null ? '.aside-drawer-head button' : '.aside-citation.is-highlighted',
+  )
+  target?.focus({ preventScroll: true })
+  target?.scrollIntoView?.({ block: 'nearest' })
+}
+
+function closeAside(): void {
+  asideOpen.value = false
+  if (evidenceTrigger?.isConnected) evidenceTrigger.focus({ preventScroll: true })
+  evidenceTrigger = null
+  highlightedRank.value = null
 }
 
 function toggleActionsMenu(messageId: string): void {
@@ -400,7 +412,7 @@ function handleKeydown(event: KeyboardEvent): void {
     inputEl.value?.focus()
     return
   }
-  if (event.key === 'Escape' && asideOpen.value) asideOpen.value = false
+  if (event.key === 'Escape' && asideOpen.value) closeAside()
   else if (event.key === 'Escape' && actionsMenuFor.value) closeActionsMenu()
 }
 
@@ -446,7 +458,7 @@ function scriptedAnswer(question: string): {
     }
   }
   return {
-    content: `当前是**前端开发预览**，尚未连接真实的 RAG 检索与大模型服务，因此我不能为“${question.slice(0, 80)}”提供可靠答案。\n\n这个页面用于验证消息排版、流式阶段、证据区和操作按钮。完成模型路由与知识库接入后，请在真实模式中提问；届时回答才会附带可核验的文档引用。`,
+    content: `当前为**示例预览**，无法回答“${question.slice(0, 80)}”。请登录后再提问，以便查阅回答和原文依据。`,
     outcome: 'unsupported',
     citations: [],
     stages: [
@@ -525,7 +537,7 @@ async function runPreviewTurn(
       await pause(14, signal)
       written = Math.min(answer.content.length, written + 4)
       assistant.content = answer.content.slice(0, written)
-      if (!readingEarlier.value) scrollToBottom()
+      scrollToBottom('auto')
     }
     await pause(180, signal)
   })()
@@ -591,7 +603,6 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
     ElMessage.warning('问题不能超过 500 个字符')
     return
   }
-  const questionTopic = selectedTopicId.value
   const draftKey = routeSessionId.value ?? ''
   const draftOwner = auth.user?.id
   const draftToken = auth.token
@@ -621,8 +632,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
         controller.signal.aborted ||
         auth.user?.id !== draftOwner ||
         auth.token !== draftToken
-      )
-        return
+      ) return
       sessionRequestKey = null
       if (auth.isPreview) previewSessions.value.unshift(target)
       // 后续增量写入响应式对象，路由回调才能识别正在生成的同一会话。
@@ -647,7 +657,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
     target.preview = question
     target.updatedAt = now
     focusedMessageId.value = assistantId
-    scrollToBottom('auto')
+    scrollToBottom()
 
     if (auth.isPreview) {
       clearSentDraft()
@@ -666,7 +676,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
           streamController = null
         }
       }
-      if (localSequence === streamSequence && !readingEarlier.value) scrollToBottom()
+      scrollToBottom()
       return
     }
 
@@ -700,7 +710,9 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
         body: {
           content: question,
           clientRequestId: requestId,
-          ...(questionTopic && /^[1-9]\d*$/.test(questionTopic) ? { topicId: questionTopic } : {}),
+          ...(selectedTopicId.value && /^[1-9]\d*$/.test(selectedTopicId.value)
+            ? { topicId: selectedTopicId.value }
+            : {}),
         },
         signal: controller.signal,
         onOpen: clearSentDraft,
@@ -731,7 +743,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
             }
           } else if (event.event === 'token' && typeof payload.delta === 'string') {
             assistant.content += payload.delta
-            if (localSequence === streamSequence && !readingEarlier.value) scrollToBottom()
+            scrollToBottom('auto')
           } else if (event.event === 'done') {
             terminal = true
             assistant.status = 'done'
@@ -801,7 +813,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
         currentRequestId.value = null
       }
     }
-    if (localSequence === streamSequence && !readingEarlier.value) scrollToBottom()
+    scrollToBottom()
   } catch (error) {
     if (localSequence === streamSequence) {
       generating.value = false
@@ -813,27 +825,15 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
 
 function quickAsk(question: string): void {
   if (generating.value) return
-  const text = draft.value.trimEnd()
-  const next = text ? `${text} ${question}` : question
-  if (next.length > 500) {
-    ElMessage.info('加上这句话会超过 500 字，请先精简一下问题。')
-  } else {
-    draft.value = next
-  }
+  draft.value = question
   inputEl.value?.focus()
 }
 
-watch(
-  [draft, inputEl],
-  () => {
-    const field = inputEl.value
-    if (!field) return
-    field.style.height = 'auto'
-    field.style.height = `${field.scrollHeight}px`
-    if (!readingEarlier.value) scrollToBottom()
-  },
-  { flush: 'post' },
-)
+function fillDraft(text: string): void {
+  if (generating.value) return
+  draft.value = draft.value ? `${draft.value} ${text}` : text
+  inputEl.value?.focus()
+}
 
 function onComposerKeydown(event: KeyboardEvent): void {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -894,6 +894,7 @@ async function cancelGeneration(): Promise<void> {
 
 async function retryAnswer(message: ChatMessage): Promise<void> {
   if (generating.value || !session.value) return
+  if (message.status !== 'cancelled' && message.status !== 'error') return
   const index = session.value.messages.findIndex((item) => item.id === message.id)
   if (index < 0) return
   const question = session.value.messages
@@ -901,8 +902,9 @@ async function retryAnswer(message: ChatMessage): Promise<void> {
     .reverse()
     .find((item) => item.role === 'user')?.content
   if (!question) return
-  session.value.messages.splice(index, 1)
-  await sendQuestion(question, true)
+  const isLatest = index === session.value.messages.length - 1
+  if (isLatest) session.value.messages.splice(index, 1)
+  await sendQuestion(question, isLatest)
 }
 
 async function copyMessage(message: ChatMessage): Promise<void> {
@@ -1001,15 +1003,6 @@ async function submitCorrection(): Promise<void> {
   }
 }
 
-function followReference(event: MouseEvent, message: ChatMessage): void {
-  const target = event.target
-  if (!(target instanceof Element)) return
-  const button = target.closest<HTMLButtonElement>('button.citation-ref')
-  if (!button) return
-  const source = message.citations?.find((entry) => entry.rank === Number(button.dataset.rank))
-  if (source) openCitation(source)
-}
-
 function openCitation(citation: Citation): void {
   selectedCitation.value = citation
 }
@@ -1048,9 +1041,7 @@ const TOPIC_EXAMPLES: Record<string, string> = {
 function normalizeTopic(raw: Record<string, unknown>, index: number): Topic {
   const name = typeof raw.name === 'string' ? raw.name.trim() : ''
   const rawExamples = Array.isArray(raw.examples)
-    ? raw.examples.filter(
-        (value): value is string => typeof value === 'string' && value.trim().length > 0,
-      )
+    ? raw.examples.filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
     : []
   const examples = rawExamples.length
     ? rawExamples
@@ -1094,7 +1085,6 @@ async function toggleTopic(topic: Topic): Promise<void> {
   const nextId = selectedTopicId.value === topic.id ? null : topic.id
   selectedTopicId.value = nextId
   const seq = ++recommendedSeq
-  recommendedQuestions.value = []
   if (!nextId) {
     if (auth.isPreview) {
       recommendedQuestions.value = HOT_QUESTIONS.filter((item) => item.kind === 'recommended')
@@ -1103,7 +1093,7 @@ async function toggleTopic(topic: Topic): Promise<void> {
         const res = await apiGet<unknown>('/questions/recommended')
         if (seq === recommendedSeq) recommendedQuestions.value = extractItems<HotQuestion>(res)
       } catch {
-        // 获取失败时仍可使用热门问题。
+        // 恢复默认推荐失败时保留现有推荐列表，不打断输入。
       }
     }
     return
@@ -1121,14 +1111,14 @@ async function toggleTopic(topic: Topic): Promise<void> {
       recommendedQuestions.value = extractItems<HotQuestion>(res)
     }
   } catch {
-    // 获取失败时仍可使用主题示例。
+    // 拉取该主题推荐失败时保留现有推荐，不打断咨询；发问仍会带上选中的 topicId。
   }
 }
 
 watch(welcomeVisible, (visible) => {
   if (!visible) {
-    selectedTopicId.value = null
     topicsOpen.value = false
+    selectedTopicId.value = null
     recommendedSeq += 1
   }
 })
@@ -1159,12 +1149,11 @@ onBeforeUnmount(() => {
     <div v-if="routeSessionId && state.loading" class="chat-state panel">
       <LoadingState label="正在载入会话…" :rows="4" />
     </div>
-    <TodoPanel
-      v-else-if="routeSessionId && state.notImplemented"
-      :api-ids="['API-009', 'API-005']"
-      hint="这段对话暂时打不开，请稍后再试。"
-      @retry="reload"
-    />
+    <div v-else-if="routeSessionId && state.notImplemented" role="status">
+      暂时无法读取这次咨询，请稍后重试。
+      <button type="button" class="btn btn-soft btn-sm" @click="reload()">重试</button>
+      <details><summary>技术详情</summary>API-009、API-005</details>
+    </div>
     <ErrorNotice
       v-else-if="routeSessionId && state.error"
       :error="state.rawError ?? state.error"
@@ -1180,16 +1169,10 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-else class="chat-workspace">
-      <section
-        class="chat-card panel"
-        :class="{ 'is-welcome': welcomeVisible }"
-        aria-label="问答区域"
-      >
+      <section class="chat-card panel" :class="{ 'is-welcome': welcomeVisible }" aria-label="问答区域">
         <div v-if="!welcomeVisible && session" class="conversation-head">
           <div>
-            <h1>
-              {{ session.title === session.messages[0]?.content ? '智能咨询' : session.title }}
-            </h1>
+            <h1>{{ session.title }}</h1>
           </div>
           <div class="conversation-head__meta">
             <StatusChip :label="topicName(session.topicId)" tone="neutral" />
@@ -1215,7 +1198,7 @@ onBeforeUnmount(() => {
           </div>
           <h1>今天想问点什么？</h1>
         </div>
-        <div v-else ref="messagesEl" class="conversation-scroll" @scroll="trackReadingPosition">
+        <div v-else ref="messagesEl" class="conversation-scroll">
           <div class="message-list" aria-live="polite">
             <article
               v-for="message in session?.messages"
@@ -1238,14 +1221,14 @@ onBeforeUnmount(() => {
                   type="button"
                   class="assistant-mark"
                   aria-label="定位到这一轮回答"
-                  title="查看回答依据"
-                  @click="openAsideFor(message.id)"
+                  title="查看本轮依据"
+                  @click="openAsideFor(message.id, $event.currentTarget)"
                 >
                   <BrandMark :compact="true" />
                 </button>
                 <div class="assistant-body">
                   <div class="assistant-meta">
-                    <strong>CampusQA</strong>
+                    <strong>CampusQ 助手</strong>
                     <StatusChip
                       v-if="message.status === 'streaming'"
                       label="正在生成"
@@ -1270,29 +1253,33 @@ onBeforeUnmount(() => {
                     <time v-if="message.createdAt">{{ messageTime(message.createdAt) }}</time>
                   </div>
 
-                  <p v-if="message.status === 'error'" class="answer-error-note" role="alert">
-                    <AppIcon name="alert-circle" :size="15" />
-                    回答中断了，下方内容可能不完整。
-                    <button type="button" class="text-button" @click="retryAnswer(message)">
-                      重新回答
-                    </button>
-                  </p>
                   <div v-if="message.status === 'streaming' && !message.content" class="thinking">
                     <span></span><span></span><span></span>
-                    <em>正在查找相关原文…</em>
+                    <em>正在从知识库中寻找依据…</em>
                   </div>
+                  <template v-else-if="message.status === 'error' || message.status === 'cancelled'">
+                    <p class="answer-error-note" role="alert">
+                      <AppIcon name="alert-circle" :size="15" />
+                      本次回答没有完成，未完成内容不作为正式答案。
+                      <button
+                        type="button"
+                        class="text-button"
+                        :disabled="generating"
+                        @click="retryAnswer(message)"
+                      >
+                        重新回答
+                      </button>
+                    </p>
+                    <details v-if="message.content">
+                      <summary>查看未完成的内容</summary>
+                      <div class="answer-content" v-html="renderMarkdown(message.content)"></div>
+                    </details>
+                  </template>
                   <div
                     v-else-if="message.role === 'assistant' && message.content"
                     class="answer-content"
                     @click="followReference($event, message)"
-                    v-html="
-                      renderMarkdown(
-                        message.content,
-                        message.status === 'done'
-                          ? message.citations?.map((c) => c.rank)
-                          : undefined,
-                      )
-                    "
+                    v-html="renderMarkdown(message.content, message.status === 'done' ? message.citations : undefined)"
                   ></div>
                   <p
                     v-if="message.status === 'streaming' && message.stages?.length"
@@ -1308,16 +1295,22 @@ onBeforeUnmount(() => {
                     v-if="message.status === 'streaming' && recoveryPendingIds.includes(message.id)"
                     class="live-stage-note"
                   >
-                    正在确认这次回答是否完成。
+                    本轮仍在后台确认最终状态，不会自动重新生成。
                     <button
                       type="button"
                       class="text-button"
                       @click="void refreshTurnStatus(message)"
                     >
-                      刷新进度
+                      立即刷新状态
                     </button>
                   </p>
 
+                  <button
+                    v-if="message.status === 'done' && message.citations?.length"
+                    type="button"
+                    class="text-button"
+                    @click="openAsideFor(message.id, $event.currentTarget)"
+                  >查看 {{ message.citations.length }} 条依据</button>
                   <div
                     v-if="message.status === 'done' && message.citations?.length"
                     class="inline-citations"
@@ -1333,6 +1326,7 @@ onBeforeUnmount(() => {
                       <span class="citation-card__rank">{{ citation.rank }}</span>
                       <span class="citation-card__body">
                         <strong>{{ displayDocTitle(citation.docTitle) }}</strong>
+                        <span v-if="citation.excerpt" class="source-excerpt">{{ citation.excerpt }}</span>
                         <small
                           >{{ citation.section || citationPageLabel(citation)
                           }}{{
@@ -1341,9 +1335,6 @@ onBeforeUnmount(() => {
                               : ''
                           }}</small
                         >
-                        <span v-if="citation.excerpt" class="source-excerpt">{{
-                          citation.excerpt
-                        }}</span>
                       </span>
                       <AppIcon name="chevron-right" :size="15" />
                     </button>
@@ -1405,10 +1396,7 @@ onBeforeUnmount(() => {
                           type="button"
                           role="menuitem"
                           class="action-menu__item"
-                          @click="
-                            openCorrection(message);
-                            closeActionsMenu()
-                          "
+                          @click="openCorrection(message); closeActionsMenu()"
                         >
                           <AppIcon name="flag" :size="14" /> 纠错 / 补充
                         </button>
@@ -1416,12 +1404,9 @@ onBeforeUnmount(() => {
                           type="button"
                           role="menuitem"
                           class="action-menu__item"
-                          @click="
-                            openAsideFor(message.id);
-                            closeActionsMenu()
-                          "
+                          @click="openAsideFor(message.id); closeActionsMenu()"
                         >
-                          <AppIcon name="layers" :size="14" /> 查看回答依据
+                          <AppIcon name="layers" :size="14" /> 查看依据与过程
                         </button>
                       </div>
                     </div>
@@ -1433,14 +1418,6 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="composer-wrap">
-          <button
-            v-if="readingEarlier && !welcomeVisible"
-            type="button"
-            class="jump-to-latest"
-            @click="scrollToBottom('auto')"
-          >
-            <AppIcon name="chevron-down" :size="16" /> 回到最新回答
-          </button>
           <form class="composer" @submit.prevent="canSend && sendQuestion(draft)">
             <textarea
               ref="inputEl"
@@ -1461,7 +1438,6 @@ onBeforeUnmount(() => {
                 v-if="welcomeVisible && topics.length"
                 class="scope-toggle"
                 type="button"
-                :disabled="generating"
                 :aria-expanded="topicsOpen"
                 aria-controls="ask-topics"
                 @click="topicsOpen = !topicsOpen"
@@ -1469,11 +1445,10 @@ onBeforeUnmount(() => {
                 <AppIcon name="layers" :size="16" />{{ selectedTopic?.name || '全部主题' }}
                 <AppIcon :name="topicsOpen ? 'chevron-up' : 'chevron-down'" :size="14" />
               </button>
-              <span v-if="!welcomeVisible" class="composer__shortcut"
+              <span class="composer__shortcut"
                 >Enter 发送 · Shift + Enter 换行</span
               >
               <span
-                v-if="draftLength || !welcomeVisible"
                 class="composer__count"
                 :class="{ 'is-over': draftLength > 500 }"
                 >{{ draftLength }} / 500</span
@@ -1503,13 +1478,12 @@ onBeforeUnmount(() => {
           <p id="composer-privacy" class="composer__hint">请勿输入身份证号、密码等隐私信息。</p>
         </div>
         <div v-if="welcomeVisible" class="examples">
-          <div v-show="topicsOpen" id="ask-topics" class="topic-grid" aria-label="选择主题">
+          <div v-show="topicsOpen" id="ask-topics" class="topic-grid" role="group" aria-label="选择主题">
             <button
               v-for="topic in topics"
               :key="topic.id"
               type="button"
               class="topic-card"
-              :disabled="generating"
               :class="{ 'is-active': selectedTopicId === topic.id }"
               :aria-pressed="selectedTopicId === topic.id"
               @click="chooseTopic(topic)"
@@ -1519,7 +1493,16 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <p v-if="selectedTopic" class="topic-filter-bar" data-testid="active-topic-filter">
-            <span> 只查「{{ selectedTopic.name }}」里的内容 </span>
+            <span>
+              已选主题：{{ selectedTopic.name }}（推荐已按主题筛选，提问限定该主题）
+              <button
+                type="button"
+                class="topic-filter-clear"
+                @click="fillDraft(selectedTopic.examples[0] ?? selectedTopic.name)"
+              >
+                填入示例问题
+              </button>
+            </span>
             <button type="button" class="topic-filter-clear" @click="toggleTopic(selectedTopic)">
               清除主题
             </button>
@@ -1530,7 +1513,7 @@ onBeforeUnmount(() => {
               :key="sample.question"
               type="button"
               class="sample"
-              @click="quickAsk(sample.question)"
+              @click="sample && quickAsk(sample.question)"
             >
               <AppIcon name="arrow-up-right" :size="16" />{{ sample.question }}
             </button>
@@ -1543,8 +1526,44 @@ onBeforeUnmount(() => {
               <AppIcon name="refresh" :size="15" /> 换一个
             </button>
           </div>
-          <p v-if="!auth.isPreview" class="welcome__note">
-            <AppIcon name="shield" :size="14" /> 办理手续前，请核对学校最新文件。
+          <details v-if="suggestions.length" class="question-list">
+            <summary>常见问题与推荐</summary>
+            <div class="suggest-grid">
+              <div v-if="hotVisible.length" class="suggest-column">
+                <h2 class="suggest-title"><AppIcon name="activity" :size="18" /> 常见问题</h2>
+                <button
+                  v-for="item in hotVisible"
+                  :key="item.id"
+                  type="button"
+                  class="suggest-row"
+                  @click="quickAsk(item.question)"
+                >
+                  <span>{{ item.question }}</span>
+                  <AppIcon name="arrow-up-right" :size="15" />
+                </button>
+              </div>
+              <div v-if="recommendedVisible.length" class="suggest-column">
+                <h2 class="suggest-title"><AppIcon name="spark" :size="18" /> 为你推荐</h2>
+                <button
+                  v-for="item in recommendedVisible"
+                  :key="item.id"
+                  type="button"
+                  class="suggest-row"
+                  @click="quickAsk(item.question)"
+                >
+                  <span>{{ item.question }}</span>
+                  <AppIcon name="arrow-up-right" :size="15" />
+                </button>
+              </div>
+            </div>
+          </details>
+          <p class="welcome__note">
+            <AppIcon name="shield" :size="15" />
+            {{
+              auth.isPreview
+                ? '当前为开发预览：推荐与回答都是示意数据，不代表学校真实政策。'
+                : '回答仅供咨询参考，以学校正式发布的最新文件为准。'
+            }}
           </p>
         </div>
       </section>
@@ -1553,24 +1572,22 @@ onBeforeUnmount(() => {
         v-if="asideOpen"
         class="chat-aside-scrim"
         aria-hidden="true"
-        @click="asideOpen = false"
+        @click="closeAside"
       />
-      <aside class="chat-aside" :class="{ 'is-open': asideOpen }" aria-label="检索与证据">
+      <aside ref="evidencePanel" class="chat-aside" :class="{ 'is-open': asideOpen }" aria-label="回答依据">
         <div class="aside-drawer-head">
-          <strong>回答依据</strong>
+          <strong>过程与证据</strong>
           <button
             type="button"
             class="btn-icon"
-            aria-label="关闭回答依据"
-            @click="asideOpen = false"
+            aria-label="关闭过程与证据"
+            @click="closeAside"
           >
             <AppIcon name="x" :size="17" />
           </button>
         </div>
-        <section class="aside-card panel">
-          <div class="aside-card__head">
-            <h2>查找进度</h2>
-          </div>
+        <details class="aside-card panel">
+          <summary>本轮处理过程</summary>
           <ol v-if="activeAssistant" class="stage-list">
             <li
               v-for="stage in activeStages"
@@ -1593,9 +1610,9 @@ onBeforeUnmount(() => {
           </ol>
           <div v-else class="aside-placeholder">
             <span><AppIcon name="layers" :size="22" /></span>
-            <p>发送问题后，可以在这里查看进度。</p>
+            <p>发送问题后，可在这里查看回答进度。</p>
           </div>
-        </section>
+        </details>
 
         <section class="aside-card panel">
           <div class="aside-card__head">
@@ -1610,6 +1627,7 @@ onBeforeUnmount(() => {
               :key="citation.citationId"
               type="button"
               class="aside-citation"
+              :class="{ 'is-highlighted': highlightedRank === citation.rank }"
               @click="openCitation(citation)"
             >
               <span class="aside-citation__rank">{{ citation.rank }}</span>
@@ -1618,12 +1636,20 @@ onBeforeUnmount(() => {
                 <small
                   >{{ citation.section || '原文片段' }} · {{ citationPageLabel(citation) }}</small
                 >
+                <small v-if="citation.docKind === 'reference' || citation.issuer" class="aside-citation-source">
+                  <template v-if="citation.docKind === 'reference'">上级/外部参考</template>
+                  <template v-if="citation.docKind === 'reference' && citation.issuer"> · </template>
+                  <template v-if="citation.issuer">落款：{{ citation.issuer }}</template>
+                </small>
               </span>
             </button>
           </div>
           <div v-else class="aside-placeholder aside-placeholder--compact">
             <span><AppIcon name="book" :size="21" /></span>
-            <p>这次回答还没有可供核对的引用。</p>
+            <p>
+              回答中出现的角标 [1]、[2]
+              可在这里和回答下方找到对应证据。没有可靠证据时，系统会明确说明。
+            </p>
           </div>
         </section>
 
@@ -1640,7 +1666,7 @@ onBeforeUnmount(() => {
     <div v-if="selectedCitation" class="overlay" @click.self="closeCitation">
       <aside class="evidence-drawer panel" role="dialog" aria-modal="true" aria-label="引用原文">
         <div class="evidence-drawer__head">
-          <span class="eyebrow">引用 {{ selectedCitation.rank }}</span>
+          <span class="eyebrow">Citation {{ selectedCitation.rank }}</span>
           <button type="button" class="btn-icon" aria-label="关闭引用原文" @click="closeCitation">
             <AppIcon name="x" :size="18" />
           </button>
@@ -1649,10 +1675,14 @@ onBeforeUnmount(() => {
         <div class="evidence-drawer__meta">
           <StatusChip :label="citationPageLabel(selectedCitation)" tone="gold" />
           <StatusChip :label="`版本 v${selectedCitation.versionNo}`" tone="neutral" />
+          <StatusChip v-if="selectedCitation.docKind === 'reference'" label="上级/外部参考" tone="warn" :dot="false" />
           <span v-if="selectedCitation.section">{{ selectedCitation.section }}</span>
         </div>
         <blockquote class="evidence-quote">
-          {{ selectedCitation.excerpt || '这条引用没有附上摘录，可以打开原文核对。' }}
+          {{
+            selectedCitation.excerpt ||
+            '此处没有摘录，请打开文档阅读并核对原文。'
+          }}
         </blockquote>
         <dl class="evidence-facts">
           <div v-if="selectedCitation.section">
@@ -1667,6 +1697,10 @@ onBeforeUnmount(() => {
             <dt>文档版本</dt>
             <dd>第 {{ selectedCitation.versionNo }} 版</dd>
           </div>
+          <div v-if="selectedCitation.issuer">
+            <dt>落款机构</dt>
+            <dd>{{ selectedCitation.issuer }}</dd>
+          </div>
         </dl>
         <div class="evidence-drawer__actions">
           <RouterLink
@@ -1677,6 +1711,7 @@ onBeforeUnmount(() => {
                 page: selectedCitation.page ?? 1,
                 chunk: selectedCitation.chunkId ?? undefined,
                 citationId: selectedCitation.citationId,
+                session: routeSessionId || undefined,
               },
             }"
             @click="closeCitation"
@@ -1703,7 +1738,7 @@ onBeforeUnmount(() => {
         @submit.prevent="submitCorrection"
       >
         <div class="evidence-drawer__head">
-          <span class="eyebrow">回答反馈</span>
+          <span class="eyebrow">Feedback</span>
           <button type="button" class="btn-icon" aria-label="关闭纠错窗口" @click="closeCorrection">
             <AppIcon name="x" :size="18" />
           </button>
@@ -1743,7 +1778,8 @@ onBeforeUnmount(() => {
           ></textarea>
         </label>
         <small class="correction-dialog__hint"
-          >请填写 1～500 字，已写 {{ correctionCodePointLength }} 字。</small
+          >去首尾空白后 1～500 字（按字符计，支持 emoji），当前
+          {{ correctionCodePointLength }} 字。</small
         >
         <p v-if="correctionError" class="correction-dialog__error" role="alert">
           {{ correctionError }}
@@ -1974,6 +2010,42 @@ onBeforeUnmount(() => {
 .another:hover :deep(svg) {
   transform: rotate(125deg);
 }
+.question-list {
+  margin: 0.2rem auto 0;
+  max-width: 100%;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  text-align: center;
+}
+.question-list summary {
+  cursor: pointer;
+}
+.suggest-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+  padding: 1rem;
+  margin-top: 0.5rem;
+  border-radius: 1rem;
+  background: var(--surface);
+  text-align: left;
+}
+.suggest-title,
+.suggest-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+}
+.suggest-row {
+  justify-content: space-between;
+  width: 100%;
+  padding-block: 0.55rem;
+  text-align: left;
+}
+.suggest-row:hover {
+  color: var(--accent);
+}
 .welcome__note {
   display: flex;
   align-items: center;
@@ -2086,6 +2158,8 @@ onBeforeUnmount(() => {
 }
 
 .answer-content :deep(button.citation-ref) {
+  cursor: pointer;
+  border: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2353,29 +2427,6 @@ onBeforeUnmount(() => {
   background: #fbefdf;
 }
 
-.jump-to-latest {
-  position: absolute;
-  z-index: 2;
-  bottom: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  min-height: 2.65rem;
-  padding: 0 1rem;
-  border: 1px solid var(--line);
-  border-radius: 99px;
-  color: var(--forest-deep);
-  background: var(--surface);
-  box-shadow: var(--shadow-md);
-  white-space: nowrap;
-}
-
-.jump-to-latest:hover {
-  background: var(--forest-soft);
-}
-
 .composer-wrap {
   position: relative;
   width: min(100%, 52rem);
@@ -2426,6 +2477,9 @@ onBeforeUnmount(() => {
 .is-welcome .composer__input {
   font-size: 1.1rem;
   min-height: 4.1rem;
+}
+.is-welcome .composer__shortcut {
+  display: none;
 }
 .is-welcome .composer__actions {
   padding: 0.15rem 0.55rem 0.55rem 0.8rem;
@@ -2673,6 +2727,11 @@ onBeforeUnmount(() => {
   border-radius: 9px;
   background: #f9fbf6;
   text-align: left;
+}
+
+.aside-citation.is-highlighted {
+  outline: 2px solid var(--forest);
+  outline-offset: 2px;
 }
 
 .aside-citation:hover {
@@ -2972,7 +3031,7 @@ onBeforeUnmount(() => {
 
   .chat-aside {
     position: static;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr;
   }
 
   .aside-tip {
@@ -3082,6 +3141,17 @@ onBeforeUnmount(() => {
     clear: both;
   }
 
+  :global(#app .chat-workspace .chat-aside:not(.is-open)) {
+    transform: translateY(100%);
+  }
+
+  :global(#app .chat-workspace .chat-aside) {
+    top: auto;
+    width: 100%;
+    max-height: 75vh;
+    border-radius: 1rem 1rem 0 0;
+  }
+
   .composer-wrap {
     padding: 0.6rem 0.6rem max(0.6rem, env(safe-area-inset-bottom));
   }
@@ -3104,4 +3174,11 @@ onBeforeUnmount(() => {
     display: none;
   }
 }
+.aside-citation-source {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
 </style>

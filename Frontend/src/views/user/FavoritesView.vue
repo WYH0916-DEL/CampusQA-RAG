@@ -66,10 +66,7 @@ const filtered = computed(() => {
   const query = keyword.value.trim().toLowerCase()
   return items.value.filter((item) => {
     const matchesType = typeFilter.value === 'all' || item.type === typeFilter.value
-    const matchesKeyword =
-      !query ||
-      item.title.toLowerCase().includes(query) ||
-      item.excerpt.toLowerCase().includes(query)
+    const matchesKeyword = !query || item.title.toLowerCase().includes(query) || item.excerpt.toLowerCase().includes(query)
     return matchesType && matchesKeyword
   })
 })

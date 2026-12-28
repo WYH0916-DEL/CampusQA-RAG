@@ -21,8 +21,9 @@ import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
 import { DEPARTMENTS, PREVIEW_DOCUMENTS, TOPICS, topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
-import type { KbDocument, KbDocumentItem, KbOption, KbSearchItem } from '@/types/domain'
+import type { DocKind, KbDocument, KbDocumentItem, KbOption, KbSearchItem } from '@/types/domain'
 import { highlightSegments } from '@/utils/highlight'
+import { DOC_KIND_LABELS, DOC_KIND_TONES, parseDocKind } from '@/utils/labels'
 
 interface KbCard {
   cardKey: string
@@ -33,6 +34,7 @@ interface KbCard {
   versionLabel: string
   summary?: string
   chapterTitle?: string
+  docKind: DocKind
 }
 
 interface DocumentPage {
@@ -158,6 +160,7 @@ function listCard(item: KbDocumentItem): KbCard {
     deptName: item.deptName,
     topicName: item.topicName,
     versionLabel: `第 ${item.versionNo} 版`,
+    docKind: parseDocKind(item.docKind),
   }
 }
 
@@ -171,6 +174,7 @@ function previewCard(document: KbDocument): KbCard {
     versionLabel: document.versionLabel,
     summary: document.summary,
     chapterTitle: document.chapters?.[0]?.title ?? '',
+    docKind: parseDocKind(document.docKind),
   }
 }
 
@@ -294,7 +298,7 @@ const topicLabel = computed(
 
 const topicOptionsNotice = computed(() => {
   if (topicOptionsState.value === 'todo') {
-    return '暂时无法按主题筛选，可先按部门浏览。'
+    return '主题分类暂不可用，可先按部门筛选浏览。'
   }
   if (topicOptionsState.value === 'error') {
     return topicOptionsError.value || '主题选项加载失败，请稍后重试。'
@@ -476,21 +480,11 @@ void loadTopics()
             </span>
           </div>
           <div class="kb-toolbar__actions">
-            <button
-              v-if="searchActive"
-              type="button"
-              class="btn btn-ghost btn-sm"
-              @click="clearSearch"
-            >
+            <button v-if="searchActive" type="button" class="btn btn-ghost btn-sm" @click="clearSearch">
               <AppIcon name="x" :size="14" />
               清除关键词
             </button>
-            <button
-              v-if="hasFilters"
-              type="button"
-              class="btn btn-ghost btn-sm"
-              @click="resetFilters"
-            >
+            <button v-if="hasFilters" type="button" class="btn btn-ghost btn-sm" @click="resetFilters">
               <AppIcon name="x" :size="14" />
               清除筛选
             </button>
@@ -501,11 +495,16 @@ void loadTopics()
           v-if="!searchActive"
           :state="listState"
           :api-ids="['API-027']"
-          :hint="'暂时无法加载文档列表，请稍后重试。'"
+          friendly
+          hint="暂时无法加载文档列表，请稍后重试。"
           @retry="reloadList"
         >
           <div v-if="documents.length" class="kb-grid">
-            <article v-for="document in documents" :key="document.cardKey" class="kb-card">
+            <article
+              v-for="document in documents"
+              :key="document.cardKey"
+              class="kb-card"
+            >
               <div class="kb-card__body">
                 <div class="kb-card__meta">
                   <StatusChip
@@ -514,11 +513,16 @@ void loadTopics()
                     tone="neutral"
                     :dot="false"
                   />
+                  <StatusChip
+                    v-if="document.docKind !== 'policy'"
+                    :label="DOC_KIND_LABELS[document.docKind]"
+                    :tone="DOC_KIND_TONES[document.docKind]"
+                    :dot="false"
+                  />
                   <span v-if="document.deptName">{{ document.deptName }}</span>
                 </div>
-                <p v-if="document.chapterTitle" class="kb-card__chapter">
-                  {{ document.chapterTitle }}
-                </p>
+                <p v-if="document.docKind === 'form'" class="kb-kind-note">仅供下载参考，非政策依据</p>
+                <p v-if="document.chapterTitle" class="kb-card__chapter">{{ document.chapterTitle }}</p>
                 <h3>
                   <RouterLink :to="`/kb/${document.id}`" class="kb-title-link">
                     {{ document.title }}
@@ -551,12 +555,7 @@ void loadTopics()
                   : '当管理员完成文档解析、审核与发布后，它会出现在这里。'
               }}
             </p>
-            <button
-              v-if="hasFilters"
-              type="button"
-              class="btn btn-soft btn-sm"
-              @click="resetFilters"
-            >
+            <button v-if="hasFilters" type="button" class="btn btn-soft btn-sm" @click="resetFilters">
               重置筛选条件
             </button>
           </div>
@@ -586,7 +585,8 @@ void loadTopics()
           v-else
           :state="searchState"
           :api-ids="['API-031']"
-          hint="搜索暂时不可用，稍后再试，或清空关键词浏览文档。"
+          friendly
+          hint="暂时无法搜索，可稍后重试或清空关键词继续浏览。"
           @retry="reloadSearch"
         >
           <div v-if="searchResults.length" class="kb-search-results">
@@ -597,6 +597,13 @@ void loadTopics()
             >
               <div class="kb-result__meta">
                 <StatusChip :label="item.section" tone="neutral" :dot="false" />
+                <StatusChip
+                  v-if="item.docKind && item.docKind !== 'policy'"
+                  :label="DOC_KIND_LABELS[item.docKind]"
+                  :tone="DOC_KIND_TONES[item.docKind]"
+                  :dot="false"
+                />
+                <span v-if="item.docKind === 'form'" class="kb-kind-note">仅供下载参考，非政策依据</span>
                 <span v-if="item.pageStart !== null" class="kb-result__page">
                   第 {{ item.pageStart
                   }}<template v-if="item.pageEnd !== null && item.pageEnd !== item.pageStart"
@@ -626,9 +633,7 @@ void loadTopics()
             <h3>未找到与“{{ searchQuery }}”匹配的内容</h3>
             <p>可以换个关键词或放宽部门、主题筛选，也可以直接去智能咨询提问。</p>
             <div class="kb-search-empty__actions">
-              <button type="button" class="btn btn-soft btn-sm" @click="clearSearch">
-                清空关键词
-              </button>
+              <button type="button" class="btn btn-soft btn-sm" @click="clearSearch">清空关键词</button>
               <button type="button" class="btn btn-primary btn-sm" @click="askFromSearch">
                 去智能咨询
               </button>
@@ -656,11 +661,30 @@ void loadTopics()
         </ApiState>
       </div>
     </div>
+
     <details class="kb-guidance">
-      <summary>如何核对回答里的引用？</summary>
-      <p>
-        点击回答中的编号，查看引用片段和版本。打开文档后可以按页码核对原文。如果发现差异，请在对应回答下提交纠错。
-      </p>
+      <summary>浏览范围、引用核对与纠错</summary>
+      <div class="kb-guidance__item">
+        <span>01</span>
+        <div>
+          <strong>浏览范围</strong>
+          <p>用户端只展示已发布且当前有效的文档；草稿、停用与处理中的文件仅管理员可见。</p>
+        </div>
+      </div>
+      <div class="kb-guidance__item">
+        <span>02</span>
+        <div>
+          <strong>如何阅读引用</strong>
+          <p>问答中的角标对应原文片段。阅读页展示版本、页码与章节，便于回到制度原文核对。</p>
+        </div>
+      </div>
+      <div class="kb-guidance__item">
+        <span>03</span>
+        <div>
+          <strong>发现内容有误</strong>
+          <p>请在相关回答下提交纠错或补充依据，由工作人员审核；知识库正文不能由用户自行修改。</p>
+        </div>
+      </div>
     </details>
   </div>
 </template>
@@ -1079,6 +1103,17 @@ void loadTopics()
   cursor: pointer;
 }
 
+.kb-guidance__item {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 0.8rem;
+}
+
+.kb-guidance__item > span {
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
 .kb-guidance p {
   margin-top: 0.625rem;
   max-width: 40rem;
@@ -1165,4 +1200,11 @@ void loadTopics()
     gap: 0.2rem;
   }
 }
+
+.kb-kind-note {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
 </style>

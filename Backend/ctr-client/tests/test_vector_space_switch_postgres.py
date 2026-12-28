@@ -335,7 +335,9 @@ async def test_vector_space_cutover_mvcc_rollback_and_chunk_h7_pg(
         with pytest.raises(AppError) as pub_err:
             await service.publish_document(
                 document_id=str(draft_doc_id),
-                body=PublishRequest.model_validate({"versionNo": 1}),
+                body=PublishRequest.model_validate(
+                {"versionNo": 1, "longTermValidConfirmed": True, "scopeVerified": True}
+            ),
                 actor_id=admin_id,
                 request_id="req-h7-pub-blocked",
                 if_match=str(detail_rev),
@@ -376,7 +378,9 @@ async def test_vector_space_cutover_mvcc_rollback_and_chunk_h7_pg(
         )
         published = await service.publish_document(
             document_id=str(draft_doc_id),
-            body=PublishRequest.model_validate({"versionNo": 1}),
+            body=PublishRequest.model_validate(
+                {"versionNo": 1, "longTermValidConfirmed": True, "scopeVerified": True}
+            ),
             actor_id=admin_id,
             request_id="req-h7-pub-ok",
             if_match=str(fresh_rev),

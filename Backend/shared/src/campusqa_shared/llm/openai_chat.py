@@ -32,6 +32,7 @@ from campusqa_shared.llm.llm_types import (
     LlmStreamEventType,
     LlmUsage,
 )
+from campusqa_shared.llm.outbound_pii import redact_outbound_messages
 
 logger = logging.getLogger(__name__)
 
@@ -244,10 +245,11 @@ class OpenAICompatibleChatClient:
     ) -> dict[str, Any]:
         resolved_model = (model or self.route.model).strip()
         resolved_max = max_tokens if max_tokens is not None else self.default_max_tokens
-        self._validate_payload_args(messages, resolved_model, temperature, resolved_max)
+        safe_messages = redact_outbound_messages(messages)
+        self._validate_payload_args(safe_messages, resolved_model, temperature, resolved_max)
         return {
             "model": resolved_model,
-            "messages": [dict(m) for m in messages],
+            "messages": safe_messages,
             "temperature": temperature,
             "max_tokens": resolved_max,
             "stream": stream,

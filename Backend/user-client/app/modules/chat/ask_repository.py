@@ -157,10 +157,10 @@ GET_MESSAGE_STATUS_SQL = """
 INSERT_CITATION_SQL = """
     INSERT INTO public.message_citations (
         message_id, chunk_id, document_id, version_no, doc_title,
-        section_title, page_no, page_end, excerpt, rank, score
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        section_title, page_no, page_end, excerpt, rank, score, doc_kind, issuer
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
     RETURNING id, message_id, chunk_id, document_id, version_no, doc_title,
-              section_title, page_no, page_end, excerpt, rank, score
+              section_title, page_no, page_end, excerpt, rank, score, doc_kind, issuer
 """
 
 REAP_STALE_BATCH_SQL = """
@@ -400,8 +400,11 @@ async def insert_citation(
     excerpt: str,
     rank: int,
     score: float | None,
+    doc_kind: str = "policy",
+    issuer: str | None = None,
 ) -> asyncpg.Record:
     clean_section = section_title if section_title and section_title.strip() else None
+    clean_doc_kind = doc_kind if doc_kind in {"policy", "guide", "reference"} else "policy"
     row = await conn.fetchrow(
         INSERT_CITATION_SQL,
         message_id,
@@ -415,6 +418,8 @@ async def insert_citation(
         excerpt or doc_title or "原文摘录",
         rank,
         score,
+        clean_doc_kind,
+        issuer,
     )
     assert row is not None
     return row

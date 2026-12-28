@@ -13,44 +13,40 @@ const props = withDefaults(
   { hint: '', compact: false },
 )
 
-defineEmits<{ retry: [] }>()
-const showDiagnostics = import.meta.env.DEV
 const endpoints = computed(() =>
   props.apiIds.map((id) => API_ENDPOINTS.find((endpoint) => endpoint.id === id) ?? null),
 )
 </script>
 
 <template>
-  <section class="todo-panel" :class="{ 'todo-panel--compact': compact }" role="status">
+  <section class="todo-panel" :class="{ 'todo-panel--compact': compact }" aria-label="待实现接口">
     <div class="todo-panel__top">
       <span class="todo-panel__icon"><AppIcon name="layers" :size="22" /></span>
       <div>
-        <h3>{{ hint || '这项服务暂时不可用，请稍后再试。' }}</h3>
-        <button type="button" class="btn btn-soft btn-sm" @click="$emit('retry')">重新加载</button>
+        <span class="eyebrow">Contract · To be implemented</span>
+        <h3>后端接口尚未实现 · TODO</h3>
+        <p v-if="hint">{{ hint }}</p>
       </div>
     </div>
 
-    <details v-if="showDiagnostics" class="diagnostics">
-      <summary>开发信息</summary>
-      <ul class="todo-panel__list">
-        <li v-for="(endpoint, index) in endpoints" :key="apiIds[index]" class="todo-card">
-          <template v-if="endpoint">
-            <span class="todo-card__id mono">{{ endpoint.id }}</span>
-            <span class="todo-card__method mono" :class="`method-${endpoint.method.toLowerCase()}`">{{ endpoint.method }}</span>
-            <code class="todo-card__path mono">{{ endpoint.path }}</code>
-            <p class="todo-card__purpose">{{ endpoint.purpose }}</p>
-            <p class="todo-card__meta">优先级 {{ endpoint.priority }} · 阶段 {{ endpoint.stage }} · 负责人 {{ endpoint.owner }}</p>
-          </template>
-          <template v-else>
-            <span class="todo-card__id mono">{{ apiIds[index] }}</span>
-            <p class="todo-card__purpose">该接口在契约清单中未登记，请查阅 docs/Api/api-todo.csv。</p>
-          </template>
-        </li>
-      </ul>
-      <p class="todo-panel__foot">
-        统一契约见 <span class="mono">docs/Api/api-todo.csv</span>；接入真实接口前，本页面不会展示虚构的业务数据。
-      </p>
-    </details>
+    <ul class="todo-panel__list">
+      <li v-for="(endpoint, index) in endpoints" :key="apiIds[index]" class="todo-card">
+        <template v-if="endpoint">
+          <span class="todo-card__id mono">{{ endpoint.id }}</span>
+          <span class="todo-card__method mono" :class="`method-${endpoint.method.toLowerCase()}`">{{ endpoint.method }}</span>
+          <code class="todo-card__path mono">{{ endpoint.path }}</code>
+          <p class="todo-card__purpose">{{ endpoint.purpose }}</p>
+          <p class="todo-card__meta">优先级 {{ endpoint.priority }} · 阶段 {{ endpoint.stage }} · 负责人 {{ endpoint.owner }}</p>
+        </template>
+        <template v-else>
+          <span class="todo-card__id mono">{{ apiIds[index] }}</span>
+          <p class="todo-card__purpose">该接口在契约清单中未登记，请查阅 docs/Api/api-todo.csv。</p>
+        </template>
+      </li>
+    </ul>
+    <p class="todo-panel__foot">
+      统一契约见 <span class="mono">docs/Api/api-todo.csv</span>；接入真实接口前，本页面不会展示虚构的业务数据。
+    </p>
   </section>
 </template>
 
@@ -66,7 +62,7 @@ const endpoints = computed(() =>
 
 .todo-panel__top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.8rem;
 }
 
@@ -83,19 +79,14 @@ const endpoints = computed(() =>
 }
 
 .todo-panel h3 {
-  font-size: 0.95rem;
-  font-weight: 500;
-  line-height: 1.65;
+  font-size: 1.1rem;
 }
 
-.diagnostics {
-  margin-top: 0.75rem;
-  font-size: 0.85rem;
+.todo-panel__top p {
+  max-width: 46rem;
+  margin-top: 0.35rem;
   color: var(--ink-soft);
-}
-
-.diagnostics summary {
-  cursor: pointer;
+  font-size: 0.84rem;
 }
 
 .todo-panel__list {

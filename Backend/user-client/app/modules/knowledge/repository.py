@@ -76,6 +76,8 @@ class DocumentRow:
     topic_id: int
     topic_name: str
     version_no: int
+    issuer: str | None = None
+    doc_kind: str = "policy"
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +89,7 @@ class SearchChunkRow:
     page_no: int | None
     page_end: int | None
     content: str
+    doc_kind: str = "policy"
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +125,8 @@ class DocumentDetailRow:
     updated_at: datetime
     pages: int
     chapters: tuple[ChapterRow, ...]
+    issuer: str | None = None
+    doc_kind: str = "policy"
 
 
 @dataclass(frozen=True, slots=True)
@@ -351,6 +356,7 @@ class PostgresKnowledgeRepository:
         query = """
             SELECT d.id, d.title, d.dept_id, dp.name AS dept_name,
                    d.topic_id, tp.name AS topic_name, d.current_version AS version_no,
+                   v.issuer, v.doc_kind,
                    count(*) OVER() AS total_count
             FROM public.documents AS d
             JOIN public.departments AS dp ON dp.id = d.dept_id
@@ -414,6 +420,8 @@ class PostgresKnowledgeRepository:
                 topic_id=int(row["topic_id"]),
                 topic_name=str(row["topic_name"]),
                 version_no=int(row["version_no"]),
+                issuer=(str(row.get("issuer")) if row.get("issuer") is not None else None),
+                doc_kind=str(row.get("doc_kind") or "policy"),
             )
             for row in rows
         ]
@@ -432,7 +440,8 @@ class PostgresKnowledgeRepository:
                    d.topic_id, tp.name AS topic_name, v.version_no,
                    v.summary, v.policy_no, v.source_url, v.issued_on,
                    v.valid_from, v.valid_to, v.audiences, v.grades, v.campuses,
-                   v.chunk_count, v.file_type, v.storage_path, v.preview_path, v.updated_at
+                   v.chunk_count, v.file_type, v.storage_path, v.preview_path, v.updated_at,
+                   v.issuer, v.doc_kind
             FROM public.documents AS d
             JOIN public.departments AS dp ON dp.id = d.dept_id
             JOIN public.topics AS tp ON tp.id = d.topic_id
@@ -506,6 +515,8 @@ class PostgresKnowledgeRepository:
                 ChapterRow(title=str(c["chapter_title"]), page=int(c["chapter_page"]))
                 for c in chapter_rows
             ),
+            issuer=(str(detail.get("issuer")) if detail.get("issuer") is not None else None),
+            doc_kind=str(detail.get("doc_kind") or "policy"),
         )
 
     async def search_visible_chunks(
@@ -550,7 +561,7 @@ class PostgresKnowledgeRepository:
             WITH q AS (SELECT to_tsquery('simple', $1::text) AS query)
             SELECT c.id AS chunk_id, c.document_id, v.title,
                    COALESCE(NULLIF(btrim(c.section_title), ''), v.title) AS section,
-                   c.page_no, c.page_end, c.content,
+                   c.page_no, c.page_end, c.content, v.doc_kind,
                    ts_rank_cd(c.search_vector, q.query, 32) AS rank
             {filters}
             ORDER BY rank DESC, c.id ASC
@@ -585,6 +596,7 @@ class PostgresKnowledgeRepository:
                 page_no=int(row["page_no"]) if row["page_no"] is not None else None,
                 page_end=int(row["page_end"]) if row["page_end"] is not None else None,
                 content=str(row["content"]),
+                doc_kind=str(row.get("doc_kind") or "policy"),
             )
             for row in rows
         ]
