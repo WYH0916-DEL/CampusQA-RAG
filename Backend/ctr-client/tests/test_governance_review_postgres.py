@@ -643,3 +643,114 @@ async def test_pg_04_quality_mark_lifecycle_and_if_match(gov_pg: dict[str, Any])
         (gov_pg["admin_a"].id, "quality_mark.resolve"),
         (gov_pg["admin_b"].id, "quality_mark.reopen"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_ac_u07_03_rejected_invalid_reply_422_without_side_effects_on_real_pg(
+    gov_pg: dict[str, Any],
+) -> None:
+    """AC-U07-03 驳回缺原因/空串/纯空白/超 1000 字均 422，纠错保持 pending 且不写通知。"""
+    owner: asyncpg.Connection = gov_pg["owner"]
+    cid = gov_pg["corr"]["c_concurrent"]
+    headers = {**_headers(gov_pg["admin_a"]), "If-Match": "1"}
+    url = f"{_CORR_BASE}/{cid}"
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        for body in (
+            {"status": "rejected"},
+            {"status": "rejected", "reply": ""},
+            {"status": "rejected", "reply": "  \n  "},
+            {"status": "rejected", "reply": "驳" * 1001},
+        ):
+            resp = await client.patch(url, json=body, headers=headers)
+            assert resp.status_code == 422, (body, resp.status_code)
+            row = await owner.fetchrow(
+                "SELECT status, revision, handled_by, handled_at "
+                "FROM public.corrections WHERE id=$1",
+                cid,
+            )
+            assert (
+                row["status"] == "pending"
+                and int(row["revision"]) == 1
+                and row["handled_by"] is None
+                and row["handled_at"] is None
+            )
+            notices = int(
+                await owner.fetchval(
+                    "SELECT count(*) FROM public.notifications WHERE correction_id=$1", cid
+                )
+            )
+            assert notices == 0
+
+
+@pytest.mark.asyncio
+async def test_ac_u07_04_accept_persists_handled_by_and_handled_at_on_real_pg(
+    gov_pg: dict[str, Any],
+) -> None:
+    """AC-U07-04 采纳后响应与 DB handled_by/handled_at 一致且时间有效。"""
+    owner: asyncpg.Connection = gov_pg["owner"]
+    cid = gov_pg["corr"]["c_already"]
+    admin_id = gov_pg["admin_a"].id
+    headers = {**_headers(gov_pg["admin_a"]), "If-Match": "1"}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        resp = await client.patch(
+            f"{_CORR_BASE}/{cid}",
+            json={"status": "accepted", "reply": "  核对无误予以采纳  "},
+            headers=headers,
+        )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["handledBy"] == str(admin_id)
+    assert body["handledAt"] is not None and body["reply"] == "核对无误予以采纳"
+
+    row = await owner.fetchrow(
+        "SELECT handled_by, handled_at, resolution, status FROM public.corrections WHERE id=$1",
+        cid,
+    )
+    assert int(row["handled_by"]) == admin_id
+    assert row["handled_at"] is not None and row["status"] == "accepted"
+    assert row["resolution"] == "核对无误予以采纳"
+    assert abs((datetime.now(UTC) - row["handled_at"]).total_seconds()) < 600
+
+
+@pytest.mark.asyncio
+async def test_ac_u10_03_staff_identity_with_user_role_forbidden_on_admin_routes(
+    gov_pg: dict[str, Any],
+) -> None:
+    """AC-U10-03 改为教职工身份后 DB role 仍为 user，新令牌访问管理端全部 403、无令牌 401。"""
+    owner: asyncpg.Connection = gov_pg["owner"]
+    uid = gov_pg["user_plain"].id
+    await owner.execute(
+        "UPDATE public.users SET identity_type='staff' WHERE id=$1", uid
+    )
+    row = await owner.fetchrow(
+        "SELECT username, role, nickname FROM public.users WHERE id=$1", uid
+    )
+    assert row["role"] == "user"
+    fresh_user = User(
+        id=uid, username=row["username"], role=row["role"], nickname=row["nickname"]
+    )
+    headers = _headers(fresh_user)
+
+    concrete_admin_paths = [
+        "/api/v1/admin/corrections",
+        "/api/v1/admin/quality-marks",
+        "/api/v1/admin/faqs",
+    ]
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        unauth = await client.get("/api/v1/admin/corrections")
+        assert unauth.status_code == 401
+        for path in concrete_admin_paths:
+            resp = await client.get(path, headers=headers)
+            assert resp.status_code == 403, (path, resp.status_code)
+        spoof = await client.get(
+            "/api/v1/admin/corrections?role=admin", headers=headers
+        )
+        assert spoof.status_code in (403, 422)

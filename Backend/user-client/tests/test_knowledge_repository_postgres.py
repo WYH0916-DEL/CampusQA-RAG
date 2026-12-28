@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
+from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import asyncpg
 import pytest
+from campusqa_platform.auth import AuthStore, User
 from campusqa_platform.db import TestDatabaseSuite, normalize_database_url
+from campusqa_platform.tokens import encode_access_token
+from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
+from app.main import app
 from app.modules.knowledge.repository import (
     PostgresKnowledgeRepository,
     get_knowledge_repository,
@@ -275,3 +281,85 @@ async def test_repository_intersection_and_pagination_totals(
     assert total1 == 4 and total4 == 4
     assert [item.id for item in page1] == [9302, 9303]
     assert not page4
+
+
+def test_ac_u11_01_u11_04_http_filter_order_and_pagination_on_real_pg(
+    repository: PostgresKnowledgeRepository,
+    migrated_user_database: TestDatabaseSuite,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC-U11-01 查询参数换序结果一致；AC-U11-02 交叉空结果；AC-U11-04 带筛选翻页不丢筛选不重复。"""
+    suite = migrated_user_database
+    secret = "s" * 64
+    actor = User(id=ACTOR, username="g5d_u11_http", role="user", nickname="U11 HTTP 测试")
+    store = AsyncMock(spec=AuthStore)
+    store.resolve.return_value = actor
+    original_store = app.state.auth_store
+    monkeypatch.setenv("DATABASE_URL", suite.runtime_url)
+    monkeypatch.setenv("JWT_SECRET", secret)
+    get_settings.cache_clear()
+    app.state.auth_store = store
+    issued_at = datetime.now(UTC).replace(microsecond=0)
+    token = encode_access_token(
+        user=actor,
+        jti=uuid4(),
+        issued_at=issued_at,
+        expires_at=issued_at + timedelta(hours=1),
+        secret=secret,
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        client = TestClient(app)
+        try:
+            unauth = client.get(
+                "/api/v1/kb/documents", params={"deptId": str(DEPT_A)}
+            )
+            assert unauth.status_code == 401
+
+            r1 = client.get(
+                "/api/v1/kb/documents",
+                params={"deptId": str(DEPT_A), "topicId": str(TOPIC_A)},
+                headers=headers,
+            )
+            r2 = client.get(
+                "/api/v1/kb/documents",
+                params={"topicId": str(TOPIC_A), "deptId": str(DEPT_A)},
+                headers=headers,
+            )
+            assert r1.status_code == 200 and r2.status_code == 200
+            assert r1.json() == r2.json() and r1.json()["total"] >= 2
+
+            cross = client.get(
+                "/api/v1/kb/documents",
+                params={"deptId": str(DEPT_A), "topicId": str(TOPIC_B)},
+                headers=headers,
+            )
+            assert cross.status_code == 200
+            assert cross.json()["total"] == 0 and cross.json()["items"] == []
+
+            b1 = client.get(
+                "/api/v1/kb/documents",
+                params={"deptId": str(DEPT_A), "page": 1, "pageSize": 1},
+                headers=headers,
+            ).json()
+            b2 = client.get(
+                "/api/v1/kb/documents",
+                params={"deptId": str(DEPT_A), "page": 2, "pageSize": 1},
+                headers=headers,
+            ).json()
+            b_far = client.get(
+                "/api/v1/kb/documents",
+                params={"deptId": str(DEPT_A), "page": 99, "pageSize": 1},
+                headers=headers,
+            ).json()
+            assert b1["total"] == b2["total"] == b_far["total"]
+            ids1 = [item["id"] for item in b1["items"]]
+            ids2 = [item["id"] for item in b2["items"]]
+            assert len(ids1) == 1 and len(ids2) == 1 and ids1 != ids2
+            assert b_far["items"] == []
+        finally:
+            client.close()
+    finally:
+        app.state.auth_store = original_store
+        app.dependency_overrides.clear()
+        get_settings.cache_clear()
