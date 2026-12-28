@@ -27,7 +27,6 @@ import BrandMark from '@/components/BrandMark.vue'
 import ErrorNotice from '@/components/ErrorNotice.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import StatusChip from '@/components/StatusChip.vue'
-import TodoPanel from '@/components/TodoPanel.vue'
 import { useApiData } from '@/composables/useApiData'
 import { HOT_QUESTIONS, PREVIEW_SESSIONS, TOPICS, topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
@@ -356,9 +355,36 @@ function scrollToBottom(behavior: ScrollBehavior = 'smooth'): void {
   })
 }
 
-function openAsideFor(messageId: string): void {
+const evidencePanel = ref<HTMLElement | null>(null)
+const highlightedRank = ref<number | null>(null)
+let evidenceTrigger: HTMLElement | null = null
+
+function followReference(event: MouseEvent, message: ChatMessage): void {
+  if (!(event.target instanceof HTMLElement)) return
+  const rank = event.target.dataset.citeRank
+  if (!rank || !/^[1-9]\d*$/.test(rank)) return
+  const citation = message.citations?.find((item) => String(item.rank) === rank)
+  if (citation) void openAsideFor(message.id, event.target, citation.rank)
+}
+
+async function openAsideFor(messageId: string, trigger?: EventTarget | null, rank?: number): Promise<void> {
+  evidenceTrigger = trigger instanceof HTMLElement ? trigger : null
+  highlightedRank.value = rank ?? null
   focusedMessageId.value = messageId
   asideOpen.value = true
+  await nextTick()
+  const target = evidencePanel.value?.querySelector<HTMLElement>(
+    rank == null ? '.aside-drawer-head button' : '.aside-citation.is-highlighted',
+  )
+  target?.focus({ preventScroll: true })
+  target?.scrollIntoView?.({ block: 'nearest' })
+}
+
+function closeAside(): void {
+  asideOpen.value = false
+  if (evidenceTrigger?.isConnected) evidenceTrigger.focus({ preventScroll: true })
+  evidenceTrigger = null
+  highlightedRank.value = null
 }
 
 function toggleActionsMenu(messageId: string): void {
@@ -370,7 +396,7 @@ function closeActionsMenu(): void {
 }
 
 function handleKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && asideOpen.value) asideOpen.value = false
+  if (event.key === 'Escape' && asideOpen.value) closeAside()
   else if (event.key === 'Escape' && actionsMenuFor.value) closeActionsMenu()
 }
 
@@ -416,7 +442,7 @@ function scriptedAnswer(question: string): {
     }
   }
   return {
-    content: `当前是**前端开发预览**，尚未连接真实的 RAG 检索与大模型服务，因此我不能为“${question.slice(0, 80)}”提供可靠答案。\n\n这个页面用于验证消息排版、流式阶段、证据区和操作按钮。完成模型路由与知识库接入后，请在真实模式中提问；届时回答才会附带可核验的文档引用。`,
+    content: `当前为**示例预览**，无法回答“${question.slice(0, 80)}”。请登录后再提问，以便查阅回答和原文依据。`,
     outcome: 'unsupported',
     citations: [],
     stages: [
@@ -852,6 +878,7 @@ async function cancelGeneration(): Promise<void> {
 
 async function retryAnswer(message: ChatMessage): Promise<void> {
   if (generating.value || !session.value) return
+  if (message.status !== 'cancelled' && message.status !== 'error') return
   const index = session.value.messages.findIndex((item) => item.id === message.id)
   if (index < 0) return
   const question = session.value.messages
@@ -859,8 +886,9 @@ async function retryAnswer(message: ChatMessage): Promise<void> {
     .reverse()
     .find((item) => item.role === 'user')?.content
   if (!question) return
-  session.value.messages.splice(index, 1)
-  await sendQuestion(question, true)
+  const isLatest = index === session.value.messages.length - 1
+  if (isLatest) session.value.messages.splice(index, 1)
+  await sendQuestion(question, isLatest)
 }
 
 async function copyMessage(message: ChatMessage): Promise<void> {
@@ -1098,12 +1126,11 @@ onBeforeUnmount(() => {
     <div v-if="routeSessionId && state.loading" class="chat-state panel">
       <LoadingState label="正在载入会话…" :rows="4" />
     </div>
-    <TodoPanel
-      v-else-if="routeSessionId && state.notImplemented"
-      :api-ids="['API-009', 'API-005']"
-      hint="历史消息与会话详情接口尚未接入；输入框不会向未实现的服务发送伪造回答。"
-      @retry="reload"
-    />
+    <div v-else-if="routeSessionId && state.notImplemented" role="status">
+      暂时无法读取这次咨询，请稍后重试。
+      <button type="button" class="btn btn-soft btn-sm" @click="reload()">重试</button>
+      <details><summary>技术详情</summary>API-009、API-005</details>
+    </div>
     <ErrorNotice
       v-else-if="routeSessionId && state.error"
       :error="state.rawError ?? state.error"
@@ -1171,8 +1198,8 @@ onBeforeUnmount(() => {
                   type="button"
                   class="assistant-mark"
                   aria-label="定位到这一轮回答"
-                  title="查看本轮检索与证据"
-                  @click="openAsideFor(message.id)"
+                  title="查看本轮依据"
+                  @click="openAsideFor(message.id, $event.currentTarget)"
                 >
                   <BrandMark :compact="true" />
                 </button>
@@ -1207,18 +1234,30 @@ onBeforeUnmount(() => {
                     <span></span><span></span><span></span>
                     <em>正在从知识库中寻找依据…</em>
                   </div>
+                  <template v-else-if="message.status === 'error' || message.status === 'cancelled'">
+                    <p class="answer-error-note" role="alert">
+                      <AppIcon name="alert-circle" :size="15" />
+                      本次回答没有完成，未完成内容不作为正式答案。
+                      <button
+                        type="button"
+                        class="text-button"
+                        :disabled="generating"
+                        @click="retryAnswer(message)"
+                      >
+                        重新回答
+                      </button>
+                    </p>
+                    <details v-if="message.content">
+                      <summary>查看未完成的内容</summary>
+                      <div class="answer-content" v-html="renderMarkdown(message.content)"></div>
+                    </details>
+                  </template>
                   <div
                     v-else-if="message.role === 'assistant' && message.content"
                     class="answer-content"
-                    v-html="renderMarkdown(message.content)"
+                    @click="followReference($event, message)"
+                    v-html="renderMarkdown(message.content, message.status === 'done' ? message.citations : undefined)"
                   ></div>
-                  <p v-if="message.status === 'error'" class="answer-error-note">
-                    <AppIcon name="alert-circle" :size="15" />
-                    本次回答没有完成，未完成内容不作为正式答案。
-                    <button type="button" class="text-button" @click="retryAnswer(message)">
-                      重试
-                    </button>
-                  </p>
                   <p
                     v-if="message.status === 'streaming' && message.stages?.length"
                     class="live-stage-note"
@@ -1243,6 +1282,12 @@ onBeforeUnmount(() => {
                     </button>
                   </p>
 
+                  <button
+                    v-if="message.status === 'done' && message.citations?.length"
+                    type="button"
+                    class="text-button"
+                    @click="openAsideFor(message.id, $event.currentTarget)"
+                  >查看 {{ message.citations.length }} 条依据</button>
                   <div
                     v-if="message.status === 'done' && message.citations?.length"
                     class="inline-citations"
@@ -1337,7 +1382,7 @@ onBeforeUnmount(() => {
                           class="action-menu__item"
                           @click="openAsideFor(message.id); closeActionsMenu()"
                         >
-                          <AppIcon name="layers" :size="14" /> 查看检索
+                          <AppIcon name="layers" :size="14" /> 查看依据与过程
                         </button>
                       </div>
                     </div>
@@ -1463,25 +1508,22 @@ onBeforeUnmount(() => {
         v-if="asideOpen"
         class="chat-aside-scrim"
         aria-hidden="true"
-        @click="asideOpen = false"
+        @click="closeAside"
       />
-      <aside class="chat-aside" :class="{ 'is-open': asideOpen }" aria-label="检索与证据">
+      <aside ref="evidencePanel" class="chat-aside" :class="{ 'is-open': asideOpen }" aria-label="回答依据">
         <div class="aside-drawer-head">
           <strong>过程与证据</strong>
           <button
             type="button"
             class="btn-icon"
             aria-label="关闭过程与证据"
-            @click="asideOpen = false"
+            @click="closeAside"
           >
             <AppIcon name="x" :size="17" />
           </button>
         </div>
-        <section class="aside-card panel">
-          <div class="aside-card__head">
-            <span class="eyebrow">Retrieval</span>
-            <h2>本轮处理过程</h2>
-          </div>
+        <details class="aside-card panel">
+          <summary>本轮处理过程</summary>
           <ol v-if="activeAssistant" class="stage-list">
             <li
               v-for="stage in activeStages"
@@ -1504,16 +1546,12 @@ onBeforeUnmount(() => {
           </ol>
           <div v-else class="aside-placeholder">
             <span><AppIcon name="layers" :size="22" /></span>
-            <p>发送问题后，可在这里查看查询理解、检索、重排与校验阶段。</p>
+            <p>发送问题后，可在这里查看回答进度。</p>
           </div>
-          <p v-if="activeAssistant" class="aside-footnote">
-            这里仅展示处理状态，不展示模型内部推理，也不虚构精确耗时。
-          </p>
-        </section>
+        </details>
 
         <section class="aside-card panel">
           <div class="aside-card__head">
-            <span class="eyebrow">Evidence</span>
             <h2>
               参考来源
               <small v-if="activeCitations.length">· {{ activeCitations.length }} 条</small>
@@ -1525,6 +1563,7 @@ onBeforeUnmount(() => {
               :key="citation.citationId"
               type="button"
               class="aside-citation"
+              :class="{ 'is-highlighted': highlightedRank === citation.rank }"
               @click="openCitation(citation)"
             >
               <span class="aside-citation__rank">{{ citation.rank }}</span>
@@ -1578,7 +1617,7 @@ onBeforeUnmount(() => {
         <blockquote class="evidence-quote">
           {{
             selectedCitation.excerpt ||
-            '此引用未附带摘录。请在真实模式下通过引用原文接口查看对应片段。'
+            '此处没有摘录，请打开文档阅读并核对原文。'
           }}
         </blockquote>
         <dl class="evidence-facts">
@@ -1608,6 +1647,7 @@ onBeforeUnmount(() => {
                 page: selectedCitation.page ?? 1,
                 chunk: selectedCitation.chunkId ?? undefined,
                 citationId: selectedCitation.citationId,
+                session: routeSessionId || undefined,
               },
             }"
             @click="closeCitation"
@@ -1999,6 +2039,10 @@ onBeforeUnmount(() => {
 }
 
 .answer-content :deep(.citation-ref) {
+  cursor: pointer;
+  vertical-align: super;
+  border: none;
+  background: var(--surface-soft);
   margin: 0 0.05rem;
   color: var(--forest);
   font-size: 0.68rem;
@@ -2500,6 +2544,11 @@ onBeforeUnmount(() => {
   text-align: left;
 }
 
+.aside-citation.is-highlighted {
+  outline: 2px solid var(--forest);
+  outline-offset: 2px;
+}
+
 .aside-citation:hover {
   border-color: #adc0a7;
 }
@@ -2737,7 +2786,7 @@ onBeforeUnmount(() => {
 
   .chat-aside {
     position: static;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr;
   }
 
   .aside-tip {
@@ -2807,6 +2856,17 @@ onBeforeUnmount(() => {
 
   .chat-aside {
     grid-template-columns: 1fr;
+  }
+
+  :global(#app .chat-workspace .chat-aside:not(.is-open)) {
+    transform: translateY(100%);
+  }
+
+  :global(#app .chat-workspace .chat-aside) {
+    top: auto;
+    width: 100%;
+    max-height: 75vh;
+    border-radius: 1rem 1rem 0 0;
   }
 
   .message-row--user {

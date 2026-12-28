@@ -28,10 +28,11 @@ const info = computed(() => normalizeApiError(props.error, props.action))
           <span>{{ issue.message }}</span>
         </li>
       </ul>
-      <p v-if="info.requestId || info.code" class="error-notice__meta mono">
+      <details v-if="info.requestId || info.code" class="error-notice__meta mono">
+        <summary>技术详情</summary>
         <span v-if="info.requestId">requestId: {{ info.requestId }}</span>
         <span v-if="info.code">code: {{ info.code }}</span>
-      </p>
+      </details>
     </div>
     <div v-if="info.retryable || info.requiresReauth" class="error-notice__actions">
       <button v-if="info.requiresReauth" type="button" class="btn btn-primary btn-sm" @click="emit('relogin')">

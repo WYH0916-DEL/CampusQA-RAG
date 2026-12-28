@@ -298,7 +298,7 @@ const topicLabel = computed(
 
 const topicOptionsNotice = computed(() => {
   if (topicOptionsState.value === 'todo') {
-    return '主题选项接口（API-026）尚未挂载，主题分类暂不可用，可先按部门筛选浏览。'
+    return '主题分类暂不可用，可先按部门筛选浏览。'
   }
   if (topicOptionsState.value === 'error') {
     return topicOptionsError.value || '主题选项加载失败，请稍后重试。'
@@ -491,7 +491,8 @@ void loadTopics()
       v-if="!searchActive"
       :state="listState"
       :api-ids="['API-027']"
-      :hint="'部门/主题浏览接口（API-027）尚未接入，真实文档列表暂不可用。'"
+      friendly
+      hint="暂时无法加载文档列表，请稍后重试。"
       @retry="reloadList"
     >
       <div v-if="documents.length" class="kb-grid">
@@ -580,7 +581,8 @@ void loadTopics()
       v-else
       :state="searchState"
       :api-ids="['API-031']"
-      hint="知识库全文检索接口（API-031）暂不可用，可稍后重试或清空关键词继续浏览。"
+      friendly
+      hint="暂时无法搜索，可稍后重试或清空关键词继续浏览。"
       @retry="reloadSearch"
     >
       <div v-if="searchResults.length" class="kb-search-results">

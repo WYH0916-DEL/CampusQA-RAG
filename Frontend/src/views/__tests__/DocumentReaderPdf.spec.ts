@@ -91,6 +91,8 @@ async function mountReader(
     if (url.startsWith('/api/v1/favorites')) {
       return Response.json({ items: [], page: 1, pageSize: 100, total: 0 })
     }
+    if (url.endsWith('/kb/chunks/7?citationId=9'))
+      return Response.json({ content: '引用条款正文', snapshot: true, versionNo: 1 })
     if (url.endsWith('/api/v1/kb/documents/401'))
       return Response.json({ ...detailPayload(), ...options.detail })
     if (url.endsWith('/api/v1/kb/documents/402')) return Response.json(detailPayload('402', '研究生奖助办法'))
@@ -119,6 +121,31 @@ afterEach(() => {
   clearStoredAuth()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+test('引用链接优先定位片段，保留历史快照警示与 PDF 页码', async () => {
+  const scroll = vi.fn()
+  const original = HTMLElement.prototype.scrollIntoView
+  HTMLElement.prototype.scrollIntoView = scroll
+  try {
+    const { wrapper } = await mountReader('/kb/401?page=2&chunk=7&citationId=9&session=31')
+    try {
+      const banner = wrapper.get('.chunk-banner')
+      expect(wrapper.get('.paper').element.firstElementChild).toBe(banner.element)
+      expect(wrapper.get('.citation-tools a').attributes('href')).toBe('/chat/31')
+      expect(wrapper.find('.reader-side').exists()).toBe(false)
+      await wrapper.get('.citation-tools button').trigger('click')
+      expect(wrapper.find('.reader-side').exists()).toBe(true)
+      expect(banner.text()).toContain('引用条款正文')
+      expect(banner.text()).toContain('不代表当前有效政策')
+      expect(scroll.mock.contexts).toContain(banner.element)
+      expect(wrapper.getComponent({ name: 'PdfPreview' }).props('page')).toBe(2)
+    } finally {
+      wrapper.unmount()
+    }
+  } finally {
+    HTMLElement.prototype.scrollIntoView = original
+  }
 })
 
 test('真实模式通过 API-029 鉴权获取 PDF，受控页码与目录跳转同步 PDF 预览器', async () => {

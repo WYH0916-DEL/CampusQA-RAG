@@ -13,6 +13,8 @@ test('403 展示无权限标题与请求号且不显示重试/登录按钮', () 
   })
   expect(wrapper.get('[role="alert"]').text()).toContain('没有操作权限')
   expect(wrapper.text()).toContain('requestId: req-forbidden')
+  expect(wrapper.get('details').attributes('open')).toBeUndefined()
+  expect(wrapper.get('summary').text()).toBe('技术详情')
   expect(wrapper.find('button').exists()).toBe(false)
 })
 
