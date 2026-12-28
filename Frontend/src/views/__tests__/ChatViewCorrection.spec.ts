@@ -15,7 +15,7 @@ const mockRoute = reactive({
 
 vi.mock('vue-router', () => ({
   useRoute: () => mockRoute,
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }))
 
 vi.mock('element-plus', () => ({
@@ -74,13 +74,23 @@ function rowOf(wrapper: VueWrapper, contentSnippet: string) {
 }
 
 function correctionButton(row: ReturnType<typeof rowOf>) {
-  const button = row.findAll('button.message-action').find((item) => item.attributes('title') === '提交纠错或补充材料')
-  expect(button, '未找到纠错 / 补充按钮').toBeTruthy()
-  return button!
+  // 纠错入口收在「更多」菜单里：先展开菜单，再取菜单项。
+  const more = row
+    .findAll('button.message-action')
+    .find((item) => item.attributes('title') === '更多操作')
+  expect(more, '未找到更多操作按钮').toBeTruthy()
+  return more!
 }
 
 async function openCorrectionFor(wrapper: VueWrapper, contentSnippet: string) {
-  await correctionButton(rowOf(wrapper, contentSnippet)).trigger('click')
+  const row = rowOf(wrapper, contentSnippet)
+  await correctionButton(row).trigger('click')
+  await flushPromises()
+  const menuItem = row
+    .findAll('.action-menu__item')
+    .find((item) => item.text().includes('纠错'))
+  expect(menuItem, '未找到纠错 / 补充菜单项').toBeTruthy()
+  await menuItem!.trigger('click')
   await flushPromises()
   expect(wrapper.find('form.correction-dialog').exists()).toBe(true)
 }

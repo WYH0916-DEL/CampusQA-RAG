@@ -33,6 +33,14 @@ class Settings(ModelRouteKeySettings):
     jwt_algorithm: Literal["HS256"] = "HS256"
 
     database_url: SecretStr = SecretStr("")
+    # 进程级 asyncpg 共享连接池；池上限需与 ctr 进程共同预留
+    # 在 PostgreSQL max_connections 预算内。
+    db_pool_min_size: int = Field(default=2, ge=0, le=50)
+    db_pool_max_size: int = Field(default=20, ge=1, le=100)
+    db_pool_acquire_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    db_pool_connect_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    db_pool_command_timeout_seconds: float = Field(default=10.0, gt=0, le=120)
+    db_pool_max_inactive_seconds: float = Field(default=300.0, ge=30, le=3600)
     # 与 ctr-client 默认文件卷一致（Backend/ctr-client/storage），避免本机无 .env 时读不到上传原件。
     file_root: str = str(Path(__file__).resolve().parents[3] / "ctr-client" / "storage")
 
@@ -80,6 +88,12 @@ class Settings(ModelRouteKeySettings):
 
         validate_jwt_secret(self.jwt_secret.get_secret_value(), environment=self.environment)
         validate_model_service_urls(self)
+        return self
+
+    @model_validator(mode="after")
+    def check_database_pool_bounds(self) -> Self:
+        if self.db_pool_min_size > self.db_pool_max_size:
+            raise ValueError("DB_POOL_MIN_SIZE 不能大于 DB_POOL_MAX_SIZE")
         return self
 
 

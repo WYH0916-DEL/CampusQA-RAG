@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import weakref
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, field
@@ -27,8 +28,7 @@ from campusqa_shared.rag.model_ports import (
 from campusqa_shared.rag.retrieve import VECTOR_TOP_K
 from fastapi import Depends, Request
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
@@ -209,6 +209,54 @@ async def _close_router_quietly(router: Any) -> None:
         logger.warning("chat ask router close failed")
 
 
+_ROUTER_ENGINES: dict[
+    int, tuple[weakref.ReferenceType[asyncio.AbstractEventLoop], dict[str, AsyncEngine]]
+] = {}
+
+
+def _router_engine(sa_url: str) -> AsyncEngine:
+    """同一事件循环与 DSN 复用小容量 SQLAlchemy 只读解析池，避免每次解析新建引擎。"""
+
+    loop = asyncio.get_running_loop()
+    for key, (owner_ref, _engines) in list(_ROUTER_ENGINES.items()):
+        owner = owner_ref()
+        if owner is None or owner.is_closed():
+            _ROUTER_ENGINES.pop(key, None)
+    entry = _ROUTER_ENGINES.get(id(loop))
+    if entry is None or entry[0]() is not loop:
+        engines: dict[str, AsyncEngine] = {}
+        entry = (weakref.ref(loop), engines)
+        _ROUTER_ENGINES[id(loop)] = entry
+    engines = entry[1]
+    engine = engines.get(sa_url)
+    if engine is None:
+        engine = create_async_engine(
+            sa_url,
+            pool_pre_ping=True,
+            pool_size=2,
+            max_overflow=2,
+            pool_timeout=5.0,
+            pool_recycle=300,
+        )
+        engines[sa_url] = engine
+    return engine
+
+
+async def dispose_router_engines() -> None:
+    """用户端 lifespan 关闭阶段释放模型路由解析引擎池。"""
+
+    entry = _ROUTER_ENGINES.pop(id(asyncio.get_running_loop()), None)
+    if entry is None:
+        return
+    for engine in list(entry[1].values()):
+        try:
+            async with asyncio.timeout(5.0):
+                await engine.dispose()
+        except Exception:
+            logger.warning("chat ask router engine dispose failed")
+    entry[1].clear()
+
+
 class RuntimeModelProvider:
     """默认模型运行时端口：DB 路由解析 + 连续健康门准入 + LlmRouter 组装。"""
 
@@ -232,7 +280,7 @@ class RuntimeModelProvider:
         else:
             sa_url = "postgresql+asyncpg://" + raw_dsn[len("postgres://") :]
 
-        engine = create_async_engine(sa_url, poolclass=NullPool)
+        engine = _router_engine(sa_url)
         try:
             async with AsyncSession(engine) as session:
                 resolution = await resolve_runtime_routes(session, settings=self._settings)
@@ -240,8 +288,6 @@ class RuntimeModelProvider:
             return None, "llm_config_unavailable"
         except SQLAlchemyError:
             raise AppError(503, "UNAVAILABLE", "会话服务暂不可用") from None
-        finally:
-            await engine.dispose()
 
         admitted = [
             r
@@ -996,10 +1042,7 @@ class ChatAskService:
                 )
                 if kind == "heartbeat":
                     yield encode_sse_comment(f"ping {int(time.time())}")
-                    now_mono = time.monotonic()
-                    if now_mono - state.last_touch_monotonic >= SSE_DB_HEARTBEAT_TOUCH_SECONDS:
-                        await self._touch_heartbeat(reg.assistant_id, state)
-                        state.last_touch_monotonic = now_mono
+                    await self._touch_heartbeat_if_due(reg.assistant_id, state)
                     continue
                 if kind == "cancel":
                     cancel_reason = "user_cancel"
@@ -1007,6 +1050,9 @@ class ChatAskService:
                 if kind == "eof":
                     break
 
+                # 连续 delta 可能每次都在心跳间隔内到达，不能只依赖静默 heartbeat 分支续期；
+                # 按单调时钟节流到 SSE_DB_HEARTBEAT_TOUCH_SECONDS，事件再多也不逐 token 写库。
+                await self._touch_heartbeat_if_due(reg.assistant_id, state)
                 ev: LlmStreamEvent = payload
                 if ev.type is LlmStreamEventType.FINISHED:
                     state.finished_event = ev
@@ -1126,6 +1172,17 @@ class ChatAskService:
                 )
         except AppError as exc:
             logger.warning("chat ask heartbeat touch failed status=%s", exc.status_code)
+        except Exception:
+            # 续期写库失败不得中断正在输出的原回答；由后续节流周期重试/终态竞争处理。
+            logger.warning("chat ask heartbeat touch failed", exc_info=False)
+
+    async def _touch_heartbeat_if_due(self, assistant_id: int, state: _StreamState) -> None:
+        now_mono = time.monotonic()
+        if now_mono - state.last_touch_monotonic < SSE_DB_HEARTBEAT_TOUCH_SECONDS:
+            return
+        await self._touch_heartbeat(assistant_id, state)
+        # 记录尝试时刻用于节流；即使本次写库失败也不在下一个 delta 立即重试，避免放大写压力。
+        state.last_touch_monotonic = now_mono
 
     def _build_trace(
         self, state: _StreamState, reg: RegisteredTurn, extra: dict[str, Any]

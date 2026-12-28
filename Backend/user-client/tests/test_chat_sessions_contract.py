@@ -749,10 +749,10 @@ async def test_chat_db_maps_connect_and_sql_errors_to_503(monkeypatch) -> None:
                 pass
         assert bad.value.status_code == 503
 
-    async def fail_connect(*args: Any, **kwargs: Any) -> Any:
+    async def fail_pool(*args: Any, **kwargs: Any) -> Any:
         raise OSError("connection refused with private detail")
 
-    monkeypatch.setattr(repository.asyncpg, "connect", fail_connect)
+    monkeypatch.setattr(repository, "get_shared_pool", fail_pool)
     ok_settings = Settings(database_url=SecretStr("postgresql://u:p@127.0.0.1:55432/db"))
     with pytest.raises(AppError) as conn_fail:
         async with repository._chat_db(ok_settings):
@@ -788,10 +788,21 @@ async def test_chat_db_maps_connect_and_sql_errors_to_503(monkeypatch) -> None:
 
     fake_conn = FakeConn()
 
-    async def ok_connect(*args: Any, **kwargs: Any) -> FakeConn:
-        return fake_conn
+    class FakeAcquire:
+        async def __aenter__(self) -> FakeConn:
+            return fake_conn
 
-    monkeypatch.setattr(repository.asyncpg, "connect", ok_connect)
+        async def __aexit__(self, *args: Any) -> bool:
+            return False
+
+    class FakePool:
+        def acquire(self, *, timeout: float | None = None) -> FakeAcquire:
+            return FakeAcquire()
+
+    async def ok_pool(*args: Any, **kwargs: Any) -> FakePool:
+        return FakePool()
+
+    monkeypatch.setattr(repository, "get_shared_pool", ok_pool)
 
     # 业务 AppError 原样穿透，不被 _chat_db 吞成 503。
     with pytest.raises(AppError) as passthrough:
