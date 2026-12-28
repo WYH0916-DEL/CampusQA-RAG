@@ -18,13 +18,28 @@ function handleUnauthorized(): void {
   void router.replace({ name: 'login', query: { next: current, expired: '1' } })
 }
 
-function handleStorage(event: StorageEvent): void {
+let storageSyncSeq = 0
+
+async function handleStorage(event: StorageEvent): Promise<void> {
   if (event.key !== null && event.key !== AUTH_STORAGE_KEYS.token) return
+  const seq = ++storageSyncSeq
   const wasAuthenticated = auth.isAuthenticated
-  auth.syncStorageSession(event.key)
-  if (wasAuthenticated && !auth.isAuthenticated && route.name !== 'login') {
-    const current = route.name === 'chat' ? route.path : route.fullPath
-    void router.replace({ name: 'login', query: { next: current } })
+  const previousUserId = auth.user?.id
+  const previousRole = auth.user?.role
+  await auth.syncStorageSession(event.key)
+  if (seq !== storageSyncSeq || route.name === 'login') return
+
+  if (!auth.isAuthenticated) {
+    if (wasAuthenticated || route.meta.requiresAuth) {
+      const current = route.name === 'chat' ? route.path : route.fullPath
+      void router.replace({ name: 'login', query: { next: current } })
+    }
+    return
+  }
+
+  const identityChanged = previousUserId !== auth.user?.id || previousRole !== auth.user?.role
+  if (route.meta.role === 'admin' && (!auth.isAdmin || identityChanged)) {
+    void router.replace(auth.homePath)
   }
 }
 
@@ -33,6 +48,7 @@ onMounted(() => {
   globalThis.addEventListener('storage', handleStorage)
 })
 onBeforeUnmount(() => {
+  storageSyncSeq += 1
   globalThis.removeEventListener('campusqa:unauthorized', handleUnauthorized)
   globalThis.removeEventListener('storage', handleStorage)
 })

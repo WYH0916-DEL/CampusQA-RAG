@@ -193,3 +193,107 @@ test('跨标签页切换新账号时同步身份且不串用旧账号草稿', as
     wrapper.unmount()
   }
 })
+
+
+test('跨标签页从管理员切为普通用户后离开管理端页面且不再具备管理权限', async () => {
+  const pinia = createPinia()
+  const auth = useAuthStore(pinia)
+  auth.setSession({
+    ...account('1'),
+    user: { id: '1', username: 'admin01', nickname: '管理员', role: 'admin' },
+  })
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { name: 'login', path: '/login', component: LoginView, meta: { public: true } },
+      { name: 'chat', path: '/chat', component: ChatView, meta: { requiresAuth: true } },
+      {
+        name: 'admin-docs',
+        path: '/admin/docs',
+        component: { template: '<div>管理端专属页面</div>' },
+        meta: { requiresAuth: true, role: 'admin' },
+      },
+    ],
+  })
+  await router.push('/admin/docs')
+  const wrapper = mount(App, { global: { plugins: [pinia, router] } })
+  try {
+    await flushPromises()
+    expect(router.currentRoute.value.name).toBe('admin-docs')
+
+    const nextUser = account('2').user
+    localStorage.setItem('campusqa.accessToken', 'token-user-2')
+    localStorage.setItem('campusqa.user', JSON.stringify(nextUser))
+    globalThis.dispatchEvent(
+      new StorageEvent('storage', { key: 'campusqa.accessToken', newValue: 'token-user-2' }),
+    )
+    await flushPromises()
+
+    expect(auth.isAdmin).toBe(false)
+    expect(auth.user?.role).toBe('user')
+    expect(router.currentRoute.value.name).not.toBe('admin-docs')
+    expect(router.currentRoute.value.name).toBe('chat')
+    expect(wrapper.text()).not.toContain('管理端专属页面')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('user 缺失时 token-2 恢复到 token-3 并发切换不会复用旧请求或被迟到响应覆盖', async () => {
+  const auth = useAuthStore(createPinia())
+  auth.setSession(account('1'))
+  const resolvers = new Map<string, (response: Response) => void>()
+  const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+    const requestToken = new Headers(init?.headers).get('Authorization')?.replace(/^Bearer /, '') ?? ''
+    return new Promise<Response>((resolve) => { resolvers.set(requestToken, resolve) })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  localStorage.setItem('campusqa.accessToken', 'token-2')
+  localStorage.removeItem('campusqa.user')
+  const sync2 = auth.syncStorageSession('campusqa.accessToken')
+  localStorage.setItem('campusqa.accessToken', 'token-3')
+  localStorage.removeItem('campusqa.user')
+  const sync3 = auth.syncStorageSession('campusqa.accessToken')
+
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  const user3 = account('3').user
+  resolvers.get('token-3')?.(Response.json(user3))
+  await sync3
+  expect(auth.token).toBe('token-3')
+  expect(auth.user?.id).toBe('3')
+  expect(auth.isAuthenticated).toBe(true)
+
+  resolvers.get('token-2')?.(Response.json(account('2').user))
+  await sync2
+  await flushPromises()
+  expect(auth.token).toBe('token-3')
+  expect(auth.user?.id).toBe('3')
+  expect(localStorage.getItem('campusqa.accessToken')).toBe('token-3')
+})
+
+test('user 缺失恢复遇 503 时保留共享 localStorage 新 token 并允许后续同步重试成功', async () => {
+  const auth = useAuthStore(createPinia())
+  auth.setSession(account('1'))
+  localStorage.setItem('campusqa.accessToken', 'token-2')
+  localStorage.removeItem('campusqa.user')
+  const user2 = account('2').user
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ code: 'UNAVAILABLE', message: '暂时不可用' }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json(user2))
+  vi.stubGlobal('fetch', fetchMock)
+
+  await auth.syncStorageSession('campusqa.accessToken')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(localStorage.getItem('campusqa.accessToken')).toBe('token-2')
+  expect(auth.token).toBe('token-2')
+  expect(auth.user).toBeNull()
+  expect(auth.isAuthenticated).toBe(false)
+
+  await auth.syncStorageSession('campusqa.accessToken')
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(auth.token).toBe('token-2')
+  expect(auth.user?.id).toBe('2')
+  expect(auth.isAuthenticated).toBe(true)
+  expect(localStorage.getItem('campusqa.accessToken')).toBe('token-2')
+})
