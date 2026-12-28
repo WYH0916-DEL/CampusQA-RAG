@@ -45,11 +45,11 @@ def _run_offline(direction: str) -> list[str]:
 
 def test_single_alembic_head_and_linear_chain() -> None:
     script = ScriptDirectory.from_config(Config(str(ALEMBIC_INI)))
-    assert script.get_heads() == ["0014_faqs"]
+    assert script.get_heads() == ["0015_kb_domain_admission"]
     revision = script.get_revision("0004_chat_core")
     assert revision.down_revision == "0003_operation_records"
     chain = [r.revision for r in reversed(list(script.walk_revisions("base", "heads")))]
-    assert chain[-15:] == [
+    assert chain[-16:] == [
         "20261223_a08_routes",
         "0001_platform",
         "0002_auth_boundaries",
@@ -65,6 +65,7 @@ def test_single_alembic_head_and_linear_chain() -> None:
         "0012_experiment_tables",
         "0013_embedding_space_switch",
         "0014_faqs",
+        "0015_kb_domain_admission",
     ]
 
 
@@ -105,7 +106,11 @@ def test_orm_metadata_names_match_migration_ddl_exactly() -> None:
         orm_index_names.update(index.name for index in table.indexes)
 
     # 0014_faqs 后补的 FAQ 外键由后续迁移建立，不属于 0004 初始 DDL。
-    assert orm_named_constraints - {"fk_chat_messages_faq_id"} == ddl_named_constraints
+    assert orm_named_constraints - {
+        "fk_chat_messages_faq_id",
+        "ck_message_citations_doc_kind",
+        "ck_message_citations_issuer",
+    } == ddl_named_constraints
     assert orm_index_names == ddl_index_names
 
 
@@ -160,6 +165,8 @@ def test_orm_columns_and_cross_table_fk_deferral_contract() -> None:
             "excerpt",
             "rank",
             "score",
+            "doc_kind",
+            "issuer",
             "created_at",
         },
     }
