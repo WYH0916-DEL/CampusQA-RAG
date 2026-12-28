@@ -34,6 +34,7 @@ export interface StandardQuestion {
   question: string
   topicId: string
   enabled: boolean
+  revision?: string
   updatedAt: string
   owner: string
   note: string
