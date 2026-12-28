@@ -5,8 +5,13 @@ from __future__ import annotations
 import html
 from collections.abc import Sequence
 
+from campusqa_shared.llm.outbound_pii import redact_pii
 from campusqa_shared.rag.context import ContextTurn
-from campusqa_shared.rag.contracts import PROMPT_VERSION, EvidenceCandidate, SemanticFrame
+from campusqa_shared.rag.contracts import (
+    PROMPT_VERSION,
+    EvidenceCandidate,
+    SemanticFrame,
+)
 
 SYSTEM_RULES = (
     "你是校园公开规则咨询助手。只允许依据下方 <evidence> 支持事实性结论；\n"
@@ -29,8 +34,8 @@ def build_prompt_messages(
     parts: list[str] = []
     if context_turns:
         history_blocks = [
-            f'<turn userSeq="{t.user_seq}"><q>{html.escape(t.question)}</q>'
-            f"<a>{html.escape(t.answer)}</a></turn>"
+            f'<turn userSeq="{t.user_seq}"><q>{html.escape(redact_pii(t.question))}</q>'
+            f"<a>{html.escape(redact_pii(t.answer))}</a></turn>"
             for t in context_turns
         ]
         parts.append(
@@ -57,7 +62,7 @@ def build_prompt_messages(
     if frame.campus:
         conditions.append(f"校区={frame.campus}")
     cond_line = f"\n已确认条件：{'；'.join(conditions)}" if conditions else ""
-    parts.append(f"<question>\n{html.escape(question)}{cond_line}\n</question>")
+    parts.append(f"<question>\n{html.escape(redact_pii(question))}{cond_line}\n</question>")
 
     return [
         {"role": "system", "content": SYSTEM_RULES},
