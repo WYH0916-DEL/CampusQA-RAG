@@ -150,3 +150,45 @@ async def test_flapping_route_alternating_success_and_failure_never_admits(
     route = build_primary_route_config(_settings())
     assert router is None and reason == "health_pending"
     assert gate.streak(route.name) == 0 and not gate.is_admitted(route.name)
+
+
+async def test_router_engine_reused_for_same_loop_and_dsn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created: list[object] = []
+
+    def fake_engine(*args: object, **kwargs: object) -> _FakeEngine:
+        created.append((args, kwargs))
+        return _FakeEngine()
+
+    monkeypatch.setattr(ask_service, "create_async_engine", fake_engine)
+    monkeypatch.setattr(ask_service, "AsyncSession", lambda *a, **k: _FakeAsyncSession())
+
+    async def fake_resolve(session: object, *, settings: object) -> RuntimeRouteResolution:
+        route = build_primary_route_config(settings)  # type: ignore[arg-type]
+        return RuntimeRouteResolution(routes=[route], skipped=[], revisions={route.name: 1})
+
+    monkeypatch.setattr(ask_service, "resolve_runtime_routes", fake_resolve)
+    ask_service._ROUTER_ENGINES.clear()
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        return _ok_response()
+
+    gate = ConsecutiveHealthGate()
+    settings = _settings()
+    provider = ask_service.RuntimeModelProvider(
+        settings, gate, transport=httpx.MockTransport(ok_handler)
+    )
+    first, first_reason = await provider.acquire_router()
+    second, second_reason = await provider.acquire_router()
+    assert first is not None and first_reason is None
+    assert second is not None and second_reason is None
+    assert len(created) == 1
+    assert created[0][1] == {
+        "pool_pre_ping": True,
+        "pool_size": 2,
+        "max_overflow": 2,
+        "pool_timeout": 5.0,
+        "pool_recycle": 300,
+    }
+    await ask_service.dispose_router_engines()

@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from campusqa_platform.auth import AuthStore
-from campusqa_platform.db import Database, DatabaseUnavailable
+from campusqa_platform.db import (
+    Database,
+    DatabaseUnavailable,
+    close_database_pools,
+    configure_database_pool,
+    pool_config_from_settings,
+)
 from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -18,6 +26,7 @@ from app.core.errors import register_exception_handlers
 from app.core.middleware import RequestIdMiddleware
 from app.modules.auth.router import AUTH_ENDPOINT_IDS
 from app.modules.auth.router import router as auth_router
+from app.modules.chat.ask_service import dispose_router_engines
 from app.modules.chat.router import (
     CHAT_CANCEL_ENDPOINT_IDS,
     CHAT_SESSION_ENDPOINT_IDS,
@@ -46,8 +55,18 @@ WHERE false
 """
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    try:
+        yield
+    finally:
+        await dispose_router_engines()
+        await close_database_pools()
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
+    configure_database_pool(pool_config_from_settings(settings))
     app = FastAPI(
         title=settings.app_name,
         version="0.1.0",
@@ -62,6 +81,7 @@ def create_app() -> FastAPI:
         docs_url="/docs",
         redoc_url=None,
         openapi_url="/openapi.json",
+        lifespan=lifespan,
     )
 
     database_url = settings.database_url.get_secret_value()

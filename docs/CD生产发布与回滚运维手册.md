@@ -27,6 +27,16 @@
    - 示例（已在生产机实测通过：`postgres` 只写 stdout、root shell 建 `0600` 文件，避免 `postgres` 对 `/var/backups` 目录无写权限）：`PRE_MIGRATION_BACKUP_CMD='umask 077 && runuser -u postgres -- /usr/bin/pg_dump -Fc campusqa > /var/backups/campusqa-predeploy-$(date +%Y%m%d%H%M%S).dump'`（反引号内为字面命令文本，由发布器在 root 子 shell 执行时求值；对应部署器为 `/usr/sbin/runuser` 或系统 PATH 可找到，配置后可先用同款命令手动试跑一次并 `pg_restore -l` 校验归档可读）。
    - 发布器只在确认该文件为 root 属主且无组/他人写权限时才读取执行；备份命令失败即中止迁移与切换。生产切换前建议显式配置该钩子。
 
+### 数据库连接池与 PostgreSQL `max_connections` 预算（Issue #70）
+
+- **单进程共享池**：user 与 ctr 各自进程内，同一事件循环、同一 `DATABASE_URL` 下，`campusqa_platform.db.Database`（认证/收藏/反馈/资料/审计等仓储）与 user 端 chat `_chat_db` **共用一个 asyncpg 池**，不再逐次 `asyncpg.connect`，也不再把第 N 个并发直接拒绝。池参数走两端 `Settings` 环境变量（`Backend/user-client/.env.example`、`Backend/ctr-client/.env.example` 均有默认值）：`DB_POOL_MIN_SIZE`（默认 2）、`DB_POOL_MAX_SIZE`（默认 20）、`DB_POOL_ACQUIRE_TIMEOUT_SECONDS`（默认 5 秒有界等待）、`DB_POOL_CONNECT_TIMEOUT_SECONDS`（默认 5）、`DB_POOL_COMMAND_TIMEOUT_SECONDS`（默认 10）、`DB_POOL_MAX_INACTIVE_SECONDS`（默认 300）。等待超过获取超时映射为 `503 UNAVAILABLE`（user 端 chat 文案为“会话服务暂不可用”）；不再出现“突发并发立即 connection limit reached”。连接在借出/归还时由 asyncpg 池重置事务与会话状态，异常/陈旧连接由池剔除重连。
+- **其它小池**：user 端 `RuntimeModelProvider` 的模型路由解析改为同一事件循环/DSN 复用一个 SQLAlchemy 异步引擎（`pool_size=2, max_overflow=2`，上限 4）；ctr 端两个既有 SQLAlchemy 引擎（模型路由请求会话工厂、实验 worker 会话工厂）同样收紧为各 `2+2`（每引擎上限 4）。它们与共享 asyncpg 池是独立预算，重连由 `pool_pre_ping`/池回收保障。
+- **联接预算（当前单进程/单 worker 部署口径）**：
+  - `campusqa-user`：共享 asyncpg 池 `DB_POOL_MAX_SIZE`（默认 20）＋ 路由解析小池 4 ＝ **24**。
+  - `campusqa-ctr`：共享 asyncpg 池 `DB_POOL_MAX_SIZE`（默认 20）＋ 两个 SQLAlchemy 小池各 4 ＝ **28**。
+  - 两进程最坏合计 **52**，PostgreSQL 默认 `max_connections=100` 时仍预留约 48 给管理员、迁移、备份/健康检查与其它连接；**若启用多 worker、多实例或自定义更高池值，必须按 `worker 数 × 单进程上限` 重新计算，确保总上限＋至少 20～30 条运维余量 ≤ `max_connections`**。
+- **生产核对命令（只读）**：`sudo -u postgres psql -c 'SHOW max_connections'`；高峰期采样 `SELECT usename, state, count(*) FROM pg_stat_activity WHERE datname = 'campusqa' GROUP BY usename, state ORDER BY count(*) DESC;`。`campusqa_app` 连接数应不超过对应进程池配置；压测后不应有 `idle in transaction` 残留。若需压测/调优，先只调 `DB_POOL_MAX_SIZE`（两端同步核算），`DB_POOL_MIN_SIZE=0` 可用于低资源演示环境但会增加冷启动握手延迟；不要在未核对其它实例/工具连接前直接把池上限调高到接近 `max_connections`。
+
 ## 3. 发布、失败与回滚状态机（对齐 8 项评审阻断项）
 
 - **迁移顺序与 expand/contract 边界**：新版本在全新唯一目录 `$RELEASES/<SHA>` 中构建（不存在则不 `mv` 已存在目录；`.venv` 原地构建不跨目录移动，避免 shebang 失效）。先执行 `alembic upgrade head`，失败直接退出、不动软链接与旧服务。迁移必须遵守向后兼容的 expand/contract 规则（先加列/加表/双写，旧版本代码在迁移后仍能正常运行），**发布器绝不执行 `alembic downgrade`**。回滚边界明确：**代码回滚只回滚代码与软链接，不回滚数据库结构**；若破坏性变更违反 expand/contract 导致旧代码不兼容，必须按 `pg_dump` 备份由管理员决策恢复数据库（这是刻意的运维决策，不伪装成自动脚本回滚）。
