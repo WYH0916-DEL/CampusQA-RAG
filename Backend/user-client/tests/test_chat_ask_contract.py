@@ -44,6 +44,7 @@ from app.rag.turn.frame import (
     FrameResolver,
     classify_topic_name,
     decide_clarification,
+    parse_raw_frame,
 )
 from app.rag.turn.policy import assess_conflicts
 from app.rag.turn.rerank import (
@@ -512,6 +513,89 @@ def test_frame_resolver_inherit_switch_and_unresolved() -> None:
     )
     assert "audience" in f4.unresolved and f4.pending == []
     assert classify_topic_name("图书馆借书") == "图书" and classify_topic_name("今天天气") == "其他"
+
+
+_CAMPUS_FOLLOWUPS = [
+    ("请问一下北校区食堂几点开门？", "北校区"),
+    ("我想问一下南校区借书", "南校区"),
+    ("南、北校区有什么区别？", None),
+    ("南，北校区有什么区别？", None),
+    ("南/北校区有什么区别？", None),
+    ("南北校区有什么区别？", None),
+]
+
+
+@pytest.mark.parametrize(
+    ("question", "campus"),
+    [
+        *_CAMPUS_FOLLOWUPS,
+        ("问一下南校区", "南校区"),
+        ("在东莞理工学院松山湖校区", "松山湖校区"),
+        ("松山湖、莞城校区", None),
+        ("南, 北校区", None),
+        ("东西校区", None),
+        ("东北校区", "东北校区"),
+        ("我是本科生，北校区呢？", "北校区"),
+        ("我在南校区", "南校区"),
+        ("请问北校区食堂几点开门？", "北校区"),
+        ("我是2025级本科生，在大学城校区借书", "大学城校区"),
+        ("那东校区呢？", "东校区"),
+        ("研究生在松山湖校区办理", "松山湖校区"),
+        ("珠海校区", "珠海校区"),
+        ("我在向阳校区", "向阳校区"),
+        ("南校区和北校区有什么区别？", None),
+        ("南北两个校区", None),
+        ("南和北校区", None),
+        ("我在那曲校区", "那曲校区"),
+        ("我在哪个校区办理？", None),
+        ("不同校区的规定一样吗？", None),
+    ],
+)
+def test_campus_slot_is_a_name(question, campus) -> None:
+    raw = parse_raw_frame(content=question, topic_id=None, explicit_topic_id=None, as_of=None)
+    assert raw.campus == raw.confirmed.get("campus") == campus
+
+
+@pytest.mark.parametrize(("question", "campus"), _CAMPUS_FOLLOWUPS)
+def test_campus_followup_replaces_previous_filter(question, campus) -> None:
+    previous = SemanticFrame(campus="南校区", confirmed={"campus": "南校区"})
+    frame, _ = FrameResolver().resolve_turn(
+        content=question,
+        explicit_topic_id=None,
+        effective_topic_id=None,
+        explicit_as_of=None,
+        user_identity=None,
+        base_frame=previous,
+    )
+    assert frame.campus == frame.confirmed.get("campus") == campus
+    assert previous.confirmed["campus"] == "南校区"
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_topic_switch_without_named_matter_resets_business_conditions(explicit) -> None:
+    old = SemanticFrame(
+        topic_id=2,
+        topic_explicit=True,
+        matter="蓝桥奖",
+        audience="graduate",
+        campus="南校区",
+        grade=2023,
+        as_of="2024-03-01",
+        confirmed={"campus": "南校区"},
+        pending=["grade"],
+        unresolved=["asOf"],
+    )
+    frame, query = FrameResolver().resolve_turn(
+        content="食堂几点开门",
+        explicit_topic_id=5 if explicit else None,
+        effective_topic_id=5,
+        explicit_as_of=None,
+        user_identity="staff",
+        base_frame=old,
+    )
+    assert frame == SemanticFrame(topic_id=5, topic_explicit=explicit, audience="staff")
+    assert query == "食堂几点开门"
+    assert old.campus == "南校区" and old.pending == ["grade"]
 
 
 def test_decide_clarification_and_supplement_mapping() -> None:
@@ -1010,6 +1094,88 @@ async def test_service_stream_retrieves_using_resolved_as_of(
     else:
         assert retrieved_date == expected_date
     assert _parse_sse(chunks)[0][-1][0] == "done"
+
+
+@pytest.mark.parametrize(
+    ("question", "topic_id", "expected_campus", "expected_query"),
+    [
+        ("食堂几点开门", None, None, "食堂几点开门"),
+        ("什么时候开门", "5", None, "什么时候开门"),
+        ("那金额是多少", None, "南校区", "蓝桥奖 那金额是多少"),
+        ("我在北校区", None, "北校区", "蓝桥奖 我在北校区"),
+        ("南校区和北校区有什么区别？", None, None, "蓝桥奖 南校区和北校区有什么区别？"),
+        ("那金额是多少", "2", "南校区", "蓝桥奖 那金额是多少"),
+    ],
+)
+async def test_topic_boundary_in_both_retrieval_routes(
+    monkeypatch, question, topic_id, expected_campus, expected_query
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    mocks["topic_by_name"].side_effect = lambda conn, name: 5 if name == "后勤" else 6
+    mocks["ctx_rows"].return_value = [
+        {
+            "user_seq": 1,
+            "assistant_seq": 2,
+            "question": "宿舍",
+            "answer": "旧回答",
+            "outcome": "answered",
+            "effective_topic_id": "5",
+        },
+        {
+            "user_seq": 3,
+            "assistant_seq": 4,
+            "question": "蓝桥奖",
+            "answer": "奖项说明",
+            "outcome": "answered",
+            "effective_topic_id": "2",
+        },
+    ]
+    mocks["base_frame"].return_value = {
+        "id": 9,
+        "frame_effective": SemanticFrame(
+            topic_id=2, matter="蓝桥奖", campus="南校区", grade=2023, as_of="2024-03-01"
+        ).to_dict(),
+    }
+    vector, fulltext = AsyncMock(return_value=[]), AsyncMock(return_value=[])
+    monkeypatch.setattr(ask_mod, "vector_search", vector)
+    monkeypatch.setattr(ask_mod, "fulltext_search", fulltext)
+    service = ChatAskService(Settings(), model_provider=FakeModelProvider(FakeRouter([])))
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content=question, topicId=topic_id)
+    )
+    events, _ = _parse_sse([part async for part in service.stream_turn(reg, request_id="topic")])
+    assert events[-1][0] == "done"
+    assert fulltext.await_args.kwargs["query_text"] == expected_query
+    context = mocks["done"].await_args.kwargs["trace"]["context"]
+    same_topic = reg.resolved_topic_id in (None, 2)
+    assert context["usedTurnSeqs"] == ([3] if same_topic else [])
+    assert context["droppedTurnSeqs"] == ([1] if same_topic else [1, 3])
+    for route in (vector, fulltext):
+        filters = route.await_args.kwargs
+        assert filters["campus"] == expected_campus
+        assert filters["grade"] == (2023 if same_topic else None)
+        assert (filters["effective_date"] == date(2024, 3, 1)) is same_topic
+        assert filters["explicit_topic_id"] == (int(topic_id) if topic_id else None)
+
+
+@pytest.mark.parametrize(("question", "campus"), _CAMPUS_FOLLOWUPS)
+async def test_campus_followup_in_both_retrieval_routes(monkeypatch, question, campus) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    mocks["base_frame"].return_value = {
+        "id": 9,
+        "frame_effective": SemanticFrame(campus="南校区", confirmed={"campus": "南校区"}).to_dict(),
+    }
+    vector, fulltext = AsyncMock(return_value=[]), AsyncMock(return_value=[])
+    monkeypatch.setattr(ask_mod, "vector_search", vector)
+    monkeypatch.setattr(ask_mod, "fulltext_search", fulltext)
+    service = ChatAskService(Settings(), model_provider=FakeModelProvider(FakeRouter([])))
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content=question)
+    )
+    events, _ = _parse_sse([part async for part in service.stream_turn(reg, request_id="campus")])
+    assert events[-1][0] == "done"
+    for route in (vector, fulltext):
+        assert route.await_args.kwargs["campus"] == campus
 
 
 async def test_service_stream_d12_failure_emits_error_after_db(monkeypatch) -> None:

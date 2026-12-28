@@ -99,7 +99,7 @@ RECENT_CONTEXT_SQL = """
     )
     SELECT q.id AS user_id, q.seq_no AS user_seq, q.content AS question,
            a.id AS assistant_id, a.seq_no AS assistant_seq,
-           a.content AS answer, a.outcome
+           a.content AS answer, a.outcome, a.frame_effective ->> 'topicId' AS effective_topic_id
     FROM recent_turns rt
     JOIN public.chat_messages AS a ON a.id = rt.assistant_id
     JOIN public.chat_messages AS q
