@@ -1,20 +1,21 @@
 {
-  "totalCandidates": 148,
-  "priorityCount": 42,
+  "totalCandidates": 250,
+  "priorityCount": 48,
   "formCount": 18,
-  "deferredOrExcludedCount": 88,
+  "deferredOrExcludedCount": 184,
   "buckets": {
-    "priority": 42,
+    "priority": 48,
     "form": 18,
-    "excluded_abolished": 3,
+    "excluded_abolished": 5,
     "excluded_scan": 5,
     "excluded_privacy": 11,
     "needs_format_conversion": 16,
     "excluded_outdated": 1,
     "deferred_phone_review": 3,
-    "deferred_time_limited": 3,
-    "deferred_pre2021": 29,
-    "deferred_backup": 17
+    "deferred_time_limited": 6,
+    "deferred_pre2021": 45,
+    "deferred_missing_date": 7,
+    "deferred_backup": 85
   },
   "bucketLabels": {
     "priority": "优先直传候选清单",
@@ -25,7 +26,7 @@
     "needs_format_conversion": "待 D5 格式转换（非 pdf/docx/pptx，不能直接走 API-032）",
     "excluded_outdated": "硬排除：过旧年度报告等非现行依据",
     "deferred_phone_review": "待定备选：含公开手机号，需人工复核后决定是否作 guide 备选",
-    "deferred_time_limited": "待定延期：仅特定招生年度适用且未核 validTo",
+    "deferred_time_limited": "待定延期：仅特定届别/招生年度适用且未核 validTo",
     "deferred_version_overlap": "待定延期：跨批同名/近名版本重叠，二选一保留较新版",
     "deferred_duplicate": "待定延期：SHA256 完全重复",
     "deferred_pre2021": "待定延期：2021 年前发布/成文且现行有效性待复核",
@@ -36,8 +37,8 @@
   },
   "priorityPublishReadiness": {
     "directMetadataReady": 0,
-    "needValidityOrLongTermConfirm": 42,
-    "suggestedLongTermCandidateCount": 39,
+    "needValidityOrLongTermConfirm": 48,
+    "suggestedLongTermCandidateCount": 48,
     "scopeVerifiedNote": "所有条目发布均需人工传 --scope-verified（或在确认后由人工显式确认 scopeVerified）才通过范围门禁"
   },
   "abolishedRules": [
@@ -59,7 +60,7 @@
       "sha256": "e34154bf2cd5970e1328ca3e3a7bc216c16644ff9c26bf1ec7beb316147cbfad",
       "matched": true,
       "reason": "已废止旧版：2021 年学院转载归档《东莞理工学院本科学生辅修制管理办法》旧版已被 2024-07-02 发布的《普通全日制本科生辅修制管理办法》取代废止，正式入库不登记旧版。",
-      "replacement": "2024 版辅修办法（https://jgy.dgut.edu.cn/info/1451/41613.htm，现行 HTML/PDF 版待另行补采）"
+      "replacement": "2024 版辅修办法（https://jgy.dgut.edu.cn/info/1451/41613.htm；batch3-agent 另已收录 jwb 官方现行页 https://jwb.dgut.edu.cn/info/1211/21411.htm）"
     },
     {
       "ruleId": "ABOLISH-BASELINE-13",
@@ -70,8 +71,84 @@
       "matched": true,
       "reason": "已废止旧版：《硕士学位授予工作细则（试行）》（莞工研〔2020〕12号）被 batch2-DGLZR 序号 2 《东莞理工学院硕士学位授予工作规范》（莞工研〔2024〕12号，自 2025-01-01 施行）第四十四条明文废止。",
       "replacement": "batch2-DGLZR#2（莞工研〔2024〕12号《东莞理工学院硕士学位授予工作规范》）"
+    },
+    {
+      "ruleId": "ABOLISH-INCC-7",
+      "sourceBatch": "batch2-incc-11",
+      "seq": "7",
+      "title": "东莞理工学院普通全日制学生学士学位授予实施细则",
+      "sha256": "bd447e9a854ee06d5016859113451268cb49050f21eea1dd058bd1bc6053cc9c",
+      "matched": true,
+      "reason": "已废止旧版：《东莞理工学院普通全日制学生学士学位授予实施细则》（莞工〔2020〕80号，2020-11-06 印发）被 2026 年新版《东莞理工学院普通全日制本科生学士学位授予工作细则》第十三条明文废止（“原《东莞理工学院普通全日制学生学士学位授予实施细则》（莞工〔2020〕80号）同时废止”）。",
+      "replacement": "batch3-agent 内 2026 版学士学位授予工作细则（https://jwb.dgut.edu.cn/info/1211/33171.htm，第十三条明文废止莞工〔2020〕80号）"
+    },
+    {
+      "ruleId": "ABOLISH-INCC-10",
+      "sourceBatch": "batch2-incc-11",
+      "seq": "10",
+      "title": "东莞理工学院本科生课外实践学分管理办法（试行）",
+      "sha256": "5bdd37df4227a7a4aea4411bd066cfd1f93a810cbe74625a96ed4fe77426dca6",
+      "matched": true,
+      "reason": "已废止旧版：《东莞理工学院本科生课外实践学分管理办法（试行）》（莞工〔2020〕66号）已被 2024 版《东莞理工学院本科生课外实践学分管理办法》（莞工〔2024〕22号，2024-04-28 印发）明文废止（“原《东莞理工学院本科生课外实践学分管理办法（试行）》（莞工〔2020〕66号）同时废止”）。",
+      "replacement": "batch3-agent 内 2024 版本科生课外实践学分管理办法（莞工〔2024〕22号，https://www.dgut.edu.cn/gzzdhbnry.jsp?urltype=news.NewsContentUrl&wbtreeid=2692&wbnewsid=82672）"
     }
   ],
+  "verifiedAbolitionReplacements": [
+    {
+      "ruleId": "ABOLISH-DGLZR-33",
+      "manifestId": "batch2-DGLZR:29",
+      "title": "东莞理工学院公有住房管理办法",
+      "bucket": "priority",
+      "inPriority": true,
+      "issuedOn": "2022-10-13"
+    },
+    {
+      "ruleId": "ABOLISH-BASELINE-13",
+      "manifestId": "batch2-DGLZR:02",
+      "title": "东莞理工学院硕士学位授予工作规范",
+      "bucket": "priority",
+      "inPriority": true,
+      "issuedOn": "2025-04-08"
+    },
+    {
+      "ruleId": "ABOLISH-INCC-9",
+      "manifestId": "batch3-agent:74",
+      "title": "东莞理工学院普通全日制本科生辅修制管理办法",
+      "bucket": "priority",
+      "inPriority": true,
+      "issuedOn": "2024-07-02"
+    },
+    {
+      "ruleId": "ABOLISH-INCC-7",
+      "manifestId": "batch3-agent:67",
+      "title": "东莞理工学院普通全日制本科生学士学位授予工作细则",
+      "bucket": "priority",
+      "inPriority": true,
+      "issuedOn": "2026-09-11"
+    },
+    {
+      "ruleId": "ABOLISH-INCC-10",
+      "manifestId": "batch3-agent:98",
+      "title": "东莞理工学院本科生课外实践学分管理办法",
+      "bucket": "priority",
+      "inPriority": true,
+      "issuedOn": "2024-04-28"
+    }
+  ],
+  "batchTotals": {
+    "dgut-official": 77,
+    "batch2-DGLZR": 57,
+    "batch2-incc-11": 14,
+    "batch3-agent": 102
+  },
+  "prioritySizeTarget": 48,
+  "priorityTopics": {
+    "教务": 31,
+    "学工": 5,
+    "后勤": 10,
+    "图书": 1,
+    "就业": 1
+  },
   "dateCorrections": [
     {
       "sourceBatch": "batch2-DGLZR",
@@ -114,7 +191,7 @@
     "possibleVersionOverlapGroups": [],
     "duplicateSha256ExtraExcluded": 0,
     "versionOverlapExtraExcluded": 0,
-    "baseline13Note": "dgut-official #13 与 batch2-DGLZR #2 的新旧版重叠已由废止规则 ABOLISH-BASELINE-13 硬排除 #13，保留 #2；#2 的 possibleVersionOverlap=false 因为废止旧版不参与重叠分组。"
+    "baseline13Note": "dgut-official #13 与 batch2-DGLZR #2 的新旧版重叠已由废止规则 ABOLISH-BASELINE-13 硬排除 #13，保留 #2；incc #7/#9/#10 亦先硬排除，不参与后续版本重叠延期。"
   },
   "sourceUrlWarningTotal": 1,
   "sourceUrlWarningInPriority": 0,
@@ -122,19 +199,24 @@
   "deptMappedCount": 44,
   "bySourceBatch": {
     "dgut-official": {
-      "priority": 8,
+      "priority": 2,
       "form": 18,
-      "deferredOrExcluded": 51
+      "deferredOrExcluded": 57
     },
     "batch2-DGLZR": {
-      "priority": 29,
+      "priority": 24,
       "form": 0,
-      "deferredOrExcluded": 28
+      "deferredOrExcluded": 33
     },
     "batch2-incc-11": {
-      "priority": 5,
+      "priority": 3,
       "form": 0,
-      "deferredOrExcluded": 9
+      "deferredOrExcluded": 11
+    },
+    "batch3-agent": {
+      "priority": 19,
+      "form": 0,
+      "deferredOrExcluded": 83
     }
   },
   "d18": {

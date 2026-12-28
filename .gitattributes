@@ -1,4 +1,10 @@
 /docs/corpus/ingest-plan/* text eol=lf
+/docs/corpus/batch3-agent/catalog.csv text eol=lf
+/docs/corpus/batch3-agent/conversion-manifest.json text eol=lf
+/docs/corpus/batch3-agent/README.md text eol=lf
+/docs/corpus/batch3-agent/notes.md text eol=lf
+/docs/corpus/batch3-agent/source-html/** -text -diff
+/docs/corpus/batch3-agent/files/** binary
 /scripts/corpus_preflight.py text eol=lf
 /scripts/batch_ingest_corpus.py text eol=lf
 /scripts/tests/test_corpus_batch_tools.py text eol=lf

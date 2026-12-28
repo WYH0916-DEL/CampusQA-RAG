@@ -130,9 +130,9 @@ env -u UV_DEFAULT_INDEX uv run --locked --python 3.13 pytest ../../scripts/tests
 
 ## 5. `corpus_preflight.py`：候选语料预检分桶清单生成器
 
-纯标准库离线脚本（系统 Python 3.12 直接可跑），读取 `dgut-official`、`batch2-DGLZR`（#123）与 `batch2-incc-11`（#126）三份 `catalog.csv`（统一 `utf-8-sig`，兼容 BOM），生成到 `docs/corpus/ingest-plan/`：
+纯标准库离线脚本（系统 Python 3.12 直接可跑），读取 `dgut-official`、`batch2-DGLZR`（#123）、`batch2-incc-11`（#126）与第三批 `batch3-agent`（102 份，含 HTML 正文经 Chromium 转 PDF 的图书/就业制度）四份 `catalog.csv`（统一 `utf-8-sig`，兼容 BOM），生成到 `docs/corpus/ingest-plan/`：
 
-- `priority-manifest.csv`：优先直传候选（默认 42 份，≥35 目标）；含 `repoFilePath`、实际校验后的 `sha256`、`deptName`/`deptMappedFrom`、`topicName`、`docKind`、`policyNo`、`issuedOn`、`sourceUrl`、`sourceUrlWarning`、确认列与 `publishGateBlocker`。
+- `priority-manifest.csv`：优先直传候选（默认 48 份，精选目标区间 42～50，含已核废止替代新版与图书/就业主题保底代表，厂商数据库软件说明书降权）；含 `repoFilePath`、实际校验后的 `sha256`、`deptName`/`deptMappedFrom`、`topicName`、`docKind`、`policyNo`、`issuedOn`、`sourceUrl`、`sourceUrlWarning`、确认列与 `publishGateBlocker`。
 - `form-manifest.csv`：明确空白表单模板（`docKind=form`），仅供下载与全文搜索，不计 ≥30 主指标。
 - `deferred-or-excluded.csv`：其余全部候选及 `bucket`/具体 `reason`（废止旧版、扫描件、隐私/人事名单、待 D5 格式转换、过旧、手机号备选、年度时效、2021 年前成文、扩容备选等）。
 - `summary.json` 与 `README.md`：由脚本一键重算统计与口径说明，CSV 均为 UTF-8 无 BOM、LF。
