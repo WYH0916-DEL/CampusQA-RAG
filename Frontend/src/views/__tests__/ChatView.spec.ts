@@ -7,7 +7,7 @@ import ChatView from '@/views/user/ChatView.vue'
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { sessionId: '101' }, query: {} }),
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }))
 
 vi.mock('element-plus', () => ({

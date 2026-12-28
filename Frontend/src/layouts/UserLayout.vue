@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 
 import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import { PREVIEW_BANNER } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
+import { recentSessionGroups, refreshRecentSessions } from '@/stores/recentSessions'
 import { notifyApiError, notifyWarning } from '@/utils/feedback'
 
 const auth = useAuthStore()
@@ -25,17 +26,23 @@ const secondaryNav = [
   { to: '/profile', label: '个人资料', icon: 'user' },
 ]
 
+const activeSessionId = computed(() => {
+  const value = route.params.sessionId
+  return typeof value === 'string' && value ? value : null
+})
+
 function closeDrawer(): void {
   drawerOpen.value = false
 }
 
 function startNewChat(): void {
   closeDrawer()
+  // 已在空白会话页时无需跳转，只需清掉未发送的草稿。
   if (route.name === 'chat' && !route.params.sessionId) {
-    void router.replace({ name: 'chat', query: { new: String(Date.now()) } })
-  } else {
-    void router.push({ name: 'chat' })
+    auth.setChatDraft('', '')
+    return
   }
+  void router.push({ name: 'chat' })
 }
 
 async function logout(): Promise<void> {
@@ -64,7 +71,10 @@ watch(
   },
   { immediate: true },
 )
-onMounted(() => globalThis.addEventListener('keydown', handleKeydown))
+onMounted(() => {
+  globalThis.addEventListener('keydown', handleKeydown)
+  void refreshRecentSessions()
+})
 onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
 </script>
 
@@ -110,6 +120,33 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
         >
           <AppIcon :name="item.icon" :size="18" />
           <span>{{ item.label }}</span>
+        </RouterLink>
+      </nav>
+
+      <nav class="recent-nav" aria-label="最近会话">
+        <p class="recent-nav__label">最近会话</p>
+        <div v-if="recentSessionGroups.length" class="recent-nav__list">
+          <section v-for="group in recentSessionGroups" :key="group.label" class="recent-group">
+            <p class="recent-group__label">{{ group.label }}</p>
+            <RouterLink
+              v-for="item in group.items"
+              :key="item.id"
+              :to="{ name: 'chat', params: { sessionId: item.id } }"
+              class="recent-item"
+              :class="{ 'is-active': item.id === activeSessionId }"
+              :title="item.title"
+              @click="closeDrawer"
+            >
+              <AppIcon name="chat" :size="14" />
+              <span class="recent-item__title">{{ item.title }}</span>
+              <AppIcon v-if="item.isPinned" name="pin" :size="12" class="recent-item__pin" />
+            </RouterLink>
+          </section>
+        </div>
+        <p v-else class="recent-nav__empty">提出第一个问题，会话会出现在这里</p>
+        <RouterLink to="/history" class="recent-nav__all" @click="closeDrawer">
+          全部历史
+          <AppIcon name="arrow-right" :size="12" />
         </RouterLink>
       </nav>
 
@@ -278,6 +315,102 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   display: grid;
   gap: 0.18rem;
   margin-top: 1rem;
+}
+
+.recent-nav {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 4rem;
+  margin-top: 0.9rem;
+}
+
+.recent-nav__label {
+  margin: 0 0 0.35rem;
+  padding: 0 0.68rem;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.recent-nav__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.recent-group__label {
+  margin: 0.5rem 0 0.2rem;
+  padding: 0 0.68rem;
+  color: var(--muted);
+  font-size: 0.66rem;
+}
+
+.recent-group:first-child .recent-group__label {
+  margin-top: 0;
+}
+
+.recent-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.15rem;
+  padding: 0 0.68rem;
+  border-radius: 8px;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.recent-item:hover {
+  color: var(--ink);
+  background: var(--surface-soft);
+}
+
+.recent-item.is-active {
+  color: var(--forest-deep);
+  background: var(--forest-soft);
+  font-weight: 600;
+}
+
+.recent-item__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-item__pin {
+  flex: none;
+  color: var(--gold-deep);
+}
+
+.recent-nav__empty {
+  margin: 0;
+  padding: 0.4rem 0.68rem;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.6;
+}
+
+.recent-nav__all {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.35rem;
+  padding: 0.4rem 0.68rem;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.recent-nav__all:hover {
+  color: var(--forest-deep);
+  background: var(--surface-soft);
 }
 
 .nav-item {
@@ -467,12 +600,17 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
 }
 
 .topbar-user {
-  display: flex;
+  display: none;
   align-items: center;
   gap: 0.45rem;
   color: var(--ink);
   font-size: 0.8rem;
   font-weight: 600;
+}
+
+/* 桌面端侧栏常驻个人信息与运营入口，顶栏不再重复展示；窄屏侧栏收起后才显示。 */
+.topbar-admin {
+  display: none;
 }
 
 .topbar-user__name {
@@ -495,6 +633,14 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
 }
 
 @media (max-width: 1024px) {
+  .topbar-user {
+    display: flex;
+  }
+
+  .topbar-admin {
+    display: inline-flex;
+  }
+
   .user-sidebar {
     width: min(84vw, 264px);
     transform: translateX(-102%);
