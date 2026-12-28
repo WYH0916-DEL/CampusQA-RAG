@@ -57,3 +57,9 @@ G1-C 维持 **进行中**，全部 84 项接口仍为 **TODO**。关闭至少需
 4. ~~PR #6 合并入主干~~（已完成，合并提交 `d30b3c4`）；后续由负责人与复核人按证据记录签字（含上述实测测试数回填）；在此之前所有接口保持 TODO，FR-C01 `未执行`，FR-C02、FR-A08 `阻塞`。
 
 证据入口：[交付任务表](Api/delivery-plan.csv) · [需求追踪](Api/requirements-traceability.csv) · [API TODO 登记表](Api/api-todo.csv) · [基线附录 C](CampusQA-RAG-企业级软件开发基线-v1.0.md) · [第四册](../archive/main-baseline/Markdown/04%20前后端接口契约.md) · [第五册](../archive/main-baseline/Markdown/05%20数据库设计与数据字典.md)
+
+## 2026-12-28 现状刷新（main `a84011c`）
+> 仅刷新现状与证据索引；G1-C 仍为**进行中**，FR-C01/C02 与接口状态不变。
+- 主干后续已合入：模型端口与向量空间（PR #62 `d434d70`、PR #64 `26e2d7b`）、CD 运维手册/部署器（PR #63 `4643510`）、演示修复/轻量云组件（PR #65 `e5c8f69`）、API-010 台账收口（PR #66 `a84011c`）、冷启动/退出本机凭证修复（PR #68 `14b55e2`）。
+- 本任务交付（数据库迁移、初始化账号、资源隔离）的当前主干状态：迁移链已扩展至 `0013_embedding_space_switch` 单 head（应用 `campusqa_app`/迁移 `campusqa_migrate` 角色分离）；演示种子含 `--demo` 账号选择与单测；跨账号/资源隔离已有实验不污染（`test_g4ux_experiment_isolation_postgres.py`）、向量空间切换（`test_vector_space_switch_postgres.py`）及治理/收藏/纠错相关真实 PG 回归随主干合入。
+- 仍未关闭：正式 U02 端到端人工验收、真实授权备用模型资源、G1 阶段门禁、以及负责人与复核人按 8.4 对本任务的签收。本轮不将 G1-C 改为已完成或待复核，也不解除任何接口 TODO。
