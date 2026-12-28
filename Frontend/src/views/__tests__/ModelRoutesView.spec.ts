@@ -170,3 +170,118 @@ test('路由编辑窗口约束键盘焦点，Escape 关闭后恢复焦点', asyn
     wrapper.unmount()
   }
 })
+
+function seedAdmin(pinia: ReturnType<typeof createPinia>): void {
+  useAuthStore(pinia).setSession({
+    accessToken: 'admin-fixture',
+    expiresIn: 28800,
+    tokenType: 'Bearer',
+    user: { id: '7', username: 'admin', nickname: '管理员', role: 'admin' },
+  })
+}
+
+function routeItem(revision: string | null = '2') {
+  return {
+    id: '31', name: '备用甲', provider: 'openai-compatible', modelName: 'model-a',
+    apiKeyRef: 'ROUTE_KEY', baseUrl: 'https://example.com/v1', priority: 20,
+    enabled: false, healthStatus: 'unknown', revision,
+  }
+}
+
+test('G4-UI 权限/版本守卫：缺失 revision 的路由禁用编辑与启停，绝不发出缺少 If-Match 的请求', async () => {
+  const pinia = createPinia()
+  seedAdmin(pinia)
+  const patchCalls: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, options: RequestInit) => {
+    if ((options?.method ?? 'GET') === 'PATCH') patchCalls.push(options.body)
+    return Response.json({ items: [routeItem(null)] })
+  }))
+  const wrapper = mount(AdminModelRoutesView, { global: { plugins: [pinia] } })
+  try {
+    await flushPromises()
+    const editBtn = wrapper.findAll('tbody button').find((b) => b.text().includes('编辑'))
+    const toggleBtn = wrapper.findAll('tbody button').find((b) => b.text().includes('启用'))
+    expect(editBtn?.attributes('disabled')).toBeDefined()
+    expect(toggleBtn?.attributes('disabled')).toBeDefined()
+    expect(patchCalls).toHaveLength(0)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('G4-UI 409 冲突：编辑保留输入并同步最新 revision（不自动重发），人工再保存用新 If-Match 成功', async () => {
+  const pinia = createPinia()
+  seedAdmin(pinia)
+  const patches: Array<{ body: Record<string, unknown>; ifMatch: string | null }> = []
+  let currentRevision = '2'
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    const method = options?.method ?? 'GET'
+    const headers = new Headers(options?.headers)
+    if (method === 'GET') return Response.json({ items: [routeItem(currentRevision)] })
+    if (method === 'PATCH' && url.includes('/admin/model-routes/31')) {
+      patches.push({ body: JSON.parse(String(options?.body)), ifMatch: headers.get('If-Match') })
+      if (patches.length === 1) {
+        currentRevision = '3'
+        return Response.json({ code: 'REVISION_CONFLICT', message: '版本冲突' }, { status: 409 })
+      }
+      currentRevision = '4'
+      return Response.json(routeItem('4'))
+    }
+    throw new Error(`unexpected ${method} ${url}`)
+  }))
+  const wrapper = mount(AdminModelRoutesView, { global: { plugins: [pinia] } })
+  try {
+    await flushPromises()
+    await wrapper.findAll('tbody button').find((b) => b.text().includes('编辑'))?.trigger('click')
+    await flushPromises()
+    const nameInput = wrapper.get('[role="dialog"]').findAll('input')[0]
+    await nameInput.setValue('我修改后的名称')
+    const saveBtn = () => wrapper.get('[role="dialog"]').findAll('button').find((b) => b.text().includes('保存路由'))!
+
+    await saveBtn().trigger('click')
+    await flushPromises()
+    // 409 后不自动重发、不关闭弹窗，用户输入保留，最新 revision 已同步为 3。
+    expect(patches).toHaveLength(1)
+    expect(patches[0]?.ifMatch).toBe('2')
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+    expect((nameInput.element as HTMLInputElement).value).toBe('我修改后的名称')
+
+    await saveBtn().trigger('click')
+    await flushPromises()
+    expect(patches).toHaveLength(2)
+    expect(patches[1]?.ifMatch).toBe('3')
+    expect(patches[1]?.body.name).toBe('我修改后的名称')
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('G4-UI 启停 409 时刷新最新列表状态且不重复提交旧请求', async () => {
+  const pinia = createPinia()
+  seedAdmin(pinia)
+  let enabled = false
+  let patchCount = 0
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, options: RequestInit) => {
+    const method = options?.method ?? 'GET'
+    if (method === 'GET') return Response.json({ items: [{ ...routeItem('5'), enabled }] })
+    if (method === 'PATCH') {
+      patchCount += 1
+      enabled = true
+      return Response.json({ code: 'REVISION_CONFLICT', message: '版本冲突' }, { status: 409 })
+    }
+    throw new Error(`unexpected ${method}`)
+  }))
+  const wrapper = mount(AdminModelRoutesView, { global: { plugins: [pinia] } })
+  try {
+    await flushPromises()
+    const toggleBtn = () => wrapper.findAll('tbody button').find((b) => b.text().includes('启用'))!
+    await toggleBtn().trigger('click')
+    await flushPromises()
+    expect(patchCount).toBe(1)
+    // 列表已重载为服务端最新 enabled=true 状态。
+    expect(wrapper.findAll('tbody button').some((b) => b.text().trim() === '停用')).toBe(true)
+  } finally {
+    wrapper.unmount()
+  }
+})
