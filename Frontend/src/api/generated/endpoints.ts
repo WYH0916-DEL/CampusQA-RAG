@@ -286,8 +286,8 @@ export const API_ENDPOINTS = [
     "priority": "P1",
     "stage": "G4",
     "owner": "廖沅恒",
-    "status": "TODO",
-    "notes": ""
+    "status": "已实现",
+    "notes": "已合并主干（PR #39，合并提交 45bb85b）：multipart JPG/PNG/WebP 头像上传（≤2MB）、换扩展名清理旧文件、24h 幂等回放与防串图鉴权媒体读取；证据 tests/test_profile_avatar_api.py、tests/test_profile_avatar_postgres.py；解除 TODO 签署（基线 8.4）：负责人 廖沅恒（incc-11），复核人 曾谞炫（AEngr-Koria，与负责人不同人）于 2026-12-28 在 Issue #91 出具正式 8.4 复核签署 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/91 （签署正文创建/更新于 2026-12-28T05:16:19Z，无后续更正评论），逐项明确“同意解除 TODO（→已实现）”；复核基点 origin/main=025d279，复核人独立复跑离线相关测试 198 passed/0 failed、全新隔离 PG16 库 campusqa_g4d_sign_test（迁移至单 head、campusqa_app 运行角色，测后已 DROP 且核验残留 0）22 passed/0 skipped/0 failed（RC=0）、前端 ProfileView/KbView/DocumentDetailApi028 共 3 files 33 passed；另核对已合入主干 #72/#74 严格全量回归 1349 passed/0 skipped/0 failed 与前端 234 passed 覆盖相关 FR 边界；本收口 PR 另请复核人 Review Approve 核对转写后合并"
   },
   {
     "id": "API-022",
@@ -312,8 +312,8 @@ export const API_ENDPOINTS = [
     "priority": "P1",
     "stage": "G4",
     "owner": "廖沅恒",
-    "status": "TODO",
-    "notes": "G4-D 通知消费端本 PR：0010_notifications 迁移建表与 campusqa_app 列级权限（SELECT、UPDATE(read_at)、限定列 INSERT，无 DELETE/TRUNCATE，(user_id,event_key) 唯一）；unreadOnly 严格布尔、page/pageSize 分页按 created_at DESC/id DESC、仅本人可见、未知/重复查询参数 422、Cache-Control no-store；ProfileView 改按 summary/readAt/correctionId 渲染并支持仅看未读；触发源 API-056 不在本切片，仍为 TODO 待复核签署；详见 docs/G4-D-站内通知消费端实施记录.md"
+    "status": "已实现",
+    "notes": "G4-D 通知消费端已合并主干（PR #31，合并提交 5420993）：0010_notifications 迁移建表与 campusqa_app 列级权限（SELECT、UPDATE(read_at)、限定列 INSERT，无 DELETE/TRUNCATE，(user_id,event_key) 唯一）；unreadOnly 严格布尔、page/pageSize 分页按 created_at DESC/id DESC、仅本人可见、未知/重复查询参数 422、Cache-Control no-store；ProfileView 改按 summary/readAt/correctionId 渲染并支持仅看未读；触发源 API-056 与本切片解耦且已另行交付；详见 docs/G4-D-站内通知消费端实施记录.md；解除 TODO 签署（基线 8.4）：负责人 廖沅恒（incc-11），复核人 曾谞炫（AEngr-Koria，与负责人不同人）于 2026-12-28 在 Issue #91 出具正式 8.4 复核签署 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/91 （签署正文创建/更新于 2026-12-28T05:16:19Z，无后续更正评论），逐项明确“同意解除 TODO（→已实现）”；复核基点 origin/main=025d279，复核人独立复跑离线相关测试 198 passed/0 failed、全新隔离 PG16 库 campusqa_g4d_sign_test（迁移至单 head、campusqa_app 运行角色，测后已 DROP 且核验残留 0）22 passed/0 skipped/0 failed（RC=0）、前端 ProfileView/KbView/DocumentDetailApi028 共 3 files 33 passed；另核对已合入主干 #72/#74 严格全量回归 1349 passed/0 skipped/0 failed 与前端 234 passed 覆盖相关 FR 边界；本收口 PR 另请复核人 Review Approve 核对转写后合并"
   },
   {
     "id": "API-024",
@@ -325,8 +325,8 @@ export const API_ENDPOINTS = [
     "priority": "P1",
     "stage": "G4",
     "owner": "廖沅恒",
-    "status": "TODO",
-    "notes": "G4-D 通知消费端本 PR：严格只收 {\"read\": true}（read=false/1/字符串或多余字段均 422）；notifications 无 revision 列且依 G1-D ISO-17 不要求 If-Match 或 Idempotency-Key，SQL COALESCE(read_at,...) 保留首次 readAt（ISO-17）；非本人/不存在/非法 ID 统一 404（AC-U10-08/ISO-13），notifyEnabled=false 不影响查询与已读；前端点击在本人纠错区定位不跳管理端（AC-U10-09）；仍 TODO"
+    "status": "已实现",
+    "notes": "G4-D 通知消费端已合并主干（PR #31，合并提交 5420993）：严格只收 {\"read\": true}（read=false/1/字符串或多余字段均 422）；notifications 无 revision 列且依 G1-D ISO-17 不要求 If-Match 或 Idempotency-Key，SQL COALESCE(read_at,...) 保留首次 readAt（ISO-17）；非本人/不存在/非法 ID 统一 404（AC-U10-08/ISO-13），notifyEnabled=false 不影响查询与已读；前端点击在本人纠错区定位不跳管理端（AC-U10-09）；解除 TODO 签署（基线 8.4）：负责人 廖沅恒（incc-11），复核人 曾谞炫（AEngr-Koria，与负责人不同人）于 2026-12-28 在 Issue #91 出具正式 8.4 复核签署 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/91 （签署正文创建/更新于 2026-12-28T05:16:19Z，无后续更正评论），逐项明确“同意解除 TODO（→已实现）”；复核基点 origin/main=025d279，复核人独立复跑离线相关测试 198 passed/0 failed、全新隔离 PG16 库 campusqa_g4d_sign_test（迁移至单 head、campusqa_app 运行角色，测后已 DROP 且核验残留 0）22 passed/0 skipped/0 failed（RC=0）、前端 ProfileView/KbView/DocumentDetailApi028 共 3 files 33 passed；另核对已合入主干 #72/#74 严格全量回归 1349 passed/0 skipped/0 failed 与前端 234 passed 覆盖相关 FR 边界；本收口 PR 另请复核人 Review Approve 核对转写后合并"
   },
   {
     "id": "API-025",
@@ -338,8 +338,8 @@ export const API_ENDPOINTS = [
     "priority": "P1",
     "stage": "G4",
     "owner": "廖沅恒",
-    "status": "TODO",
-    "notes": "按FR-U11定P1（D-11）；G2-D仅做查询服务准备，正式接口验收归G4；裸数组，仅启用项按 sortOrder、id 升序；不接受任何查询参数，未知/重复参数 422；PR #7；G2-C 已接真实 PostgreSQL 仓储，仅数据库未配置或连接失败返回 503；证据 tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py"
+    "status": "已实现",
+    "notes": "按FR-U11定P1（D-11）；G2-D仅做查询服务准备，正式接口验收归G4；裸数组，仅启用项按 sortOrder、id 升序；不接受任何查询参数，未知/重复参数 422；PR #7；G2-C 已接真实 PostgreSQL 仓储，仅数据库未配置或连接失败返回 503；证据 tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py；解除 TODO 签署（基线 8.4）：负责人 廖沅恒（incc-11），复核人 曾谞炫（AEngr-Koria，与负责人不同人）于 2026-12-28 在 Issue #91 出具正式 8.4 复核签署 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/91 （签署正文创建/更新于 2026-12-28T05:16:19Z，无后续更正评论），逐项明确“同意解除 TODO（→已实现）”；复核基点 origin/main=025d279，复核人独立复跑离线相关测试 198 passed/0 failed、全新隔离 PG16 库 campusqa_g4d_sign_test（迁移至单 head、campusqa_app 运行角色，测后已 DROP 且核验残留 0）22 passed/0 skipped/0 failed（RC=0）、前端 ProfileView/KbView/DocumentDetailApi028 共 3 files 33 passed；另核对已合入主干 #72/#74 严格全量回归 1349 passed/0 skipped/0 failed 与前端 234 passed 覆盖相关 FR 边界；本收口 PR 另请复核人 Review Approve 核对转写后合并"
   },
   {
     "id": "API-026",
@@ -364,8 +364,8 @@ export const API_ENDPOINTS = [
     "priority": "P1",
     "stage": "G4",
     "owner": "廖沅恒",
-    "status": "TODO",
-    "notes": "P1/G4 正式验收（D-11）；G2-D 可提前实现查询服务但不计入 G2 的 15 项接口验收；deptId/topicId 交集；未知/重复参数 422；按可见性规则读取当前发布且 ready、有块、有效期覆盖的文档（不读 documents.status）；PR #7；G2-C 已接真实 PostgreSQL 仓储，仅未配置或连接失败返回 503；证据 tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py"
+    "status": "已实现",
+    "notes": "P1/G4 正式验收（D-11）；G2-D 可提前实现查询服务但不计入 G2 的 15 项接口验收；deptId/topicId 交集；未知/重复参数 422；按可见性规则读取当前发布且 ready、有块、有效期覆盖的文档（不读 documents.status）；PR #7；G2-C 已接真实 PostgreSQL 仓储，仅未配置或连接失败返回 503；证据 tests/test_kb_navigation.py、tests/test_knowledge_repository_postgres.py；解除 TODO 签署（基线 8.4）：负责人 廖沅恒（incc-11），复核人 曾谞炫（AEngr-Koria，与负责人不同人）于 2026-12-28 在 Issue #91 出具正式 8.4 复核签署 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/91 （签署正文创建/更新于 2026-12-28T05:16:19Z，无后续更正评论），逐项明确“同意解除 TODO（→已实现）”；复核基点 origin/main=025d279，复核人独立复跑离线相关测试 198 passed/0 failed、全新隔离 PG16 库 campusqa_g4d_sign_test（迁移至单 head、campusqa_app 运行角色，测后已 DROP 且核验残留 0）22 passed/0 skipped/0 failed（RC=0）、前端 ProfileView/KbView/DocumentDetailApi028 共 3 files 33 passed；另核对已合入主干 #72/#74 严格全量回归 1349 passed/0 skipped/0 failed 与前端 234 passed 覆盖相关 FR 边界；本收口 PR 另请复核人 Review Approve 核对转写后合并"
   },
   {
     "id": "API-028",
@@ -377,8 +377,8 @@ export const API_ENDPOINTS = [
     "priority": "P1",
     "stage": "G4",
     "owner": "廖沅恒",
-    "status": "TODO",
-    "notes": ""
+    "status": "已实现",
+    "notes": "已合并主干（PR #26，合并提交 61f07aa）：文档详情摘要、policy、版本、可预览性与章节元数据读取，按可见性规则对不可见或停用后旧地址返回 404；证据 tests/test_kb_document_detail.py、tests/test_kb_document_detail_postgres.py；解除 TODO 签署（基线 8.4）：负责人 廖沅恒（incc-11），复核人 曾谞炫（AEngr-Koria，与负责人不同人）于 2026-12-28 在 Issue #91 出具正式 8.4 复核签署 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/91 （签署正文创建/更新于 2026-12-28T05:16:19Z，无后续更正评论），逐项明确“同意解除 TODO（→已实现）”；复核基点 origin/main=025d279，复核人独立复跑离线相关测试 198 passed/0 failed、全新隔离 PG16 库 campusqa_g4d_sign_test（迁移至单 head、campusqa_app 运行角色，测后已 DROP 且核验残留 0）22 passed/0 skipped/0 failed（RC=0）、前端 ProfileView/KbView/DocumentDetailApi028 共 3 files 33 passed；另核对已合入主干 #72/#74 严格全量回归 1349 passed/0 skipped/0 failed 与前端 234 passed 覆盖相关 FR 边界；本收口 PR 另请复核人 Review Approve 核对转写后合并"
   },
   {
     "id": "API-029",
