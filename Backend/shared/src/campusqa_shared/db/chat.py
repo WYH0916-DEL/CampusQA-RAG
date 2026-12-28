@@ -275,6 +275,14 @@ class MessageCitation(Base):
             "score IS NULL OR (score > '-Infinity'::float8 AND score < 'Infinity'::float8)",
             name="ck_message_citations_score_finite",
         ),
+        CheckConstraint(
+            "doc_kind IS NULL OR doc_kind IN ('policy', 'guide', 'reference')",
+            name="ck_message_citations_doc_kind",
+        ),
+        CheckConstraint(
+            "issuer IS NULL OR (btrim(issuer) <> '' AND char_length(issuer) <= 200)",
+            name="ck_message_citations_issuer",
+        ),
         Index(
             "ix_message_citations_chunk_id",
             "chunk_id",
@@ -295,6 +303,8 @@ class MessageCitation(Base):
     excerpt: Mapped[str] = mapped_column(Text, nullable=False)
     rank: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     score: Mapped[float | None] = mapped_column(Float(precision=53), nullable=True)
+    doc_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    issuer: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
