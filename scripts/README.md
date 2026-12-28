@@ -119,7 +119,9 @@ python scripts/pg_sandbox.py run --keep -- uv run --locked --python 3.13 pytest
 
 ## 4. 运行本目录纯单元测试
 
-`scripts/tests/` 只放无 Docker 依赖的纯单测（junction 测试全部在 pytest `tmp_path` 内闭环），运行快且 0 skip；放在根 `scripts/tests` 是为了不被三个后端服务各自的默认 `testpaths` 收集。用 platform 的 uv 环境执行：
+本目录另有 `g5a_eval_core.py`（纯标准库 G5-A 离线 A～F 指标、盲测技术锁、双人盲评 κ/Wilson 与 Markdown 报告工具，对应跑批器在 `Backend/ctr-client/app/modules/experiments/offline_eval.py`），直接用系统 Python 3.12 即可运行 `python scripts/g5a_eval_core.py --help`，用法见 [G5-A 离线评测工具使用说明](../docs/G5-A-离线评测工具使用说明.md)。
+
+`scripts/tests/` 只放无 Docker 依赖的纯单测（junction 测试全部在 pytest `tmp_path` 内闭环），运行快且 0 skip；放在根 `scripts/tests` 是为了不被三个后端服务各自的默认 `testpaths` 收集。用 platform 的 uv 环境执行（也可直接用系统 Python 3.12 的 pytest 执行 `python -m pytest scripts/tests -q`）：
 
 ```bash
 cd Backend/platform
