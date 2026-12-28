@@ -68,6 +68,8 @@ def _to_document_item(row: DocumentRow) -> KbDocumentItem:
         topic_id=str(row.topic_id),
         topic_name=row.topic_name,
         version_no=row.version_no,
+        issuer=getattr(row, "issuer", None),
+        doc_kind=getattr(row, "doc_kind", None) or "policy",
     )
 
 
@@ -179,6 +181,8 @@ class KnowledgeService:
             updated_at=row.updated_at,
             source=row.source_url,
             file_type=row.file_type,
+            issuer=getattr(row, "issuer", None),
+            doc_kind=getattr(row, "doc_kind", None) or "policy",
         )
 
     async def get_chunk_detail(
@@ -288,6 +292,7 @@ class KnowledgeService:
                     page_end=row.page_end,
                     snippet=snippet.snippet,
                     highlights=[[start, end] for start, end in snippet.highlights],
+                    doc_kind=getattr(row, "doc_kind", None) or "policy",
                 )
             )
         return KbSearchPage(

@@ -468,6 +468,8 @@ def test_document_list_only_returns_currently_visible_documents(kb_client: TestC
         "topicId",
         "topicName",
         "versionNo",
+        "issuer",
+        "docKind",
     }
     assert first == {
         "id": "103",
@@ -477,6 +479,8 @@ def test_document_list_only_returns_currently_visible_documents(kb_client: TestC
         "topicId": "1",
         "topicName": "学籍与考务",
         "versionNo": 1,
+        "issuer": None,
+        "docKind": "policy",
     }
     assert isinstance(first["versionNo"], int)
 

@@ -32,10 +32,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G2',
   'owner': '梁展榕',
   'status': 'TODO',
-  'notes': 'multipart; 仅文本 PDF/DOCX/PPTX，不 OCR；D-28 契约备注（字段实现归 PR-D3/D4）：Form 计划新增可选 issuer（trim 非空 1～200 '
-           '字）与 docKind（默认 policy，取值 policy/guide/reference/form），deptId/topicId 仍必填且 deptId 校验 departments '
-           '启用行（含新增 4 个字典部门）；非法 docKind 或超长/纯空白 issuer 返回 422（field 分别为 docKind/issuer）；幂等 fingerprint 按规范化后 '
-           'docKind=policy 默认值与 issuer（null 或 trim 后值）计算；响应 DTO 同步返回 issuer/docKind'},
+  'notes': 'multipart; 仅文本 PDF/DOCX/PPTX，不 OCR；D-28 契约备注（D3 后端已落地，前端表单归 PR-D4）：Form 新增可选 issuer（trim 非空 '
+           '1～200 字）与 docKind（默认 policy，取值 policy/guide/reference/form），deptId/topicId 仍必填且 deptId 校验 '
+           'departments 启用行（含新增 4 个字典部门）；非法 docKind 或超长/纯空白 issuer 返回 422（field 分别为 docKind/issuer）；幂等 '
+           'fingerprint 按规范化后 docKind=policy 默认值与 issuer（null 或 trim 后值）计算；响应 DTO 同步返回 issuer/docKind'},
  {'id': 'API-033',
   'group': '管理端·文档与知识块',
   'method': 'GET',
@@ -46,7 +46,8 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G2',
   'owner': '梁展榕',
   'status': 'TODO',
-  'notes': 'D-28 契约备注（字段实现归 PR-D3/D4）：管理筛选计划可选新增 docKind 查询参数（默认不过滤，非法值 422）；列表项计划新增 issuer 与 docKind'},
+  'notes': 'D-28 契约备注（D3 后端已落地，前端筛选归 PR-D4）：管理筛选新增可选 docKind 查询参数（默认不过滤，非法值 422 且 '
+           'details[].field=docKind）；列表项新增 issuer 与 docKind'},
  {'id': 'API-034',
   'group': '管理端·文档与知识块',
   'method': 'GET',
@@ -58,7 +59,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'owner': '梁展榕',
   'status': 'TODO',
   'notes': 'versionNo 为当前处理/候选稿版本号，publishedVersionNo 为线上发布版本号（未发布为 null），publishStatus 为主表发布状态（D-10）；D-28 '
-           '契约备注（字段实现归 PR-D3/D4）：详情当前/候选版本对象均计划返回 issuer 与 docKind'},
+           '契约备注（D3 后端已落地，前端展示归 PR-D4）：详情及版本对象返回 issuer 与 docKind'},
  {'id': 'API-035',
   'group': '管理端·文档与知识块',
   'method': 'PATCH',
@@ -69,7 +70,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G2',
   'owner': '梁展榕',
   'status': 'TODO',
-  'notes': 'D-28 契约备注（字段实现归 PR-D3/D4）：草稿/候选版本元数据计划可改 issuer 与 docKind（沿用 If-Match 乐观锁，冲突 409 '
+  'notes': 'D-28 契约备注（D3 后端已落地，前端表单归 PR-D4）：草稿/候选版本元数据可改 issuer 与 docKind（沿用 If-Match 乐观锁，冲突 409 '
            'REVISION_CONFLICT，非法值 422）；已发布定稿版本不可原地改 docKind（返回 409），变更须走新版本流程；审计 detail 记录 issuer/docKind '
            '变更前后值'},
  {'id': 'API-036',
@@ -94,11 +95,12 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'owner': '梁展榕',
   'status': 'TODO',
   'notes': '受影响块向量在发布事务外重算齐备后才可发布；发布事务只复核完整性并原子切指针（见基线 B.3 发布事务）；本切片已将发布收敛为只复核向量完整性、非空正文与 DB 激活 '
-           'embedding_model 一致并原子切指针（G3-A 切量切片，实测证据待独立测试模型回填）；D-28 契约备注（发布门禁实现归 PR-D3）：Body 计划新增可选布尔 '
-           'longTermValidConfirmed 与 scopeVerified（默认均 false）；严格档 policy/guide/reference 发布门禁要求合法 http(s) '
-           'sourceUrl、非空 issuedOn、validTo 与 longTermValidConfirmed=true 二选一、scopeVerified=true，缺失返回 422 '
-           'VALIDATION_ERROR（field 为 sourceUrl/issuedOn/validTo/scopeVerified）且事务回滚不动指针；form 档必填合法 sourceUrl '
-           '与 scopeVerified=true、豁免 issuedOn/validTo；无跳过门禁参数，发布事务同步 documents 的 issuer/docKind'},
+           'embedding_model 一致并原子切指针（G3-A 切量切片，实测证据待独立测试模型回填）；D-28 契约备注（发布门禁 D3 后端已实现，前端确认弹窗归 PR-D4）：Body '
+           '新增可选布尔 longTermValidConfirmed 与 scopeVerified（默认均 false）；严格档 policy/guide/reference 发布门禁要求合法 '
+           'http(s) sourceUrl、非空 issuedOn、validTo 与 longTermValidConfirmed=true 二选一、scopeVerified=true，缺失返回 '
+           '422 VALIDATION_ERROR（details[].field 为 sourceUrl/issuedOn/validTo/scopeVerified）且事务回滚不动指针；form '
+           '档必填合法 sourceUrl 与 scopeVerified=true、豁免 issuedOn/validTo；无跳过门禁参数，发布事务同步 documents 的 '
+           'issuer/docKind'},
  {'id': 'API-038',
   'group': '管理端·文档与知识块',
   'method': 'POST',

@@ -51,6 +51,10 @@ class KbDocumentItem(Schema):
     topic_id: IdStr = Field(alias="topicId")
     topic_name: str = Field(alias="topicName")
     version_no: int = Field(alias="versionNo", ge=1)
+    issuer: str | None = None
+    doc_kind: Literal["policy", "guide", "reference", "form"] = Field(
+        default="policy", alias="docKind"
+    )
 
 
 class KbDocumentPage(Page[KbDocumentItem]):
@@ -66,6 +70,9 @@ class KbSearchItem(Schema):
     page_end: int | None = Field(default=None, alias="pageEnd", ge=1)
     snippet: str
     highlights: list[list[int]] = Field(default_factory=list)
+    doc_kind: Literal["policy", "guide", "reference", "form"] = Field(
+        default="policy", alias="docKind"
+    )
 
 
 class KbSearchPage(Page[KbSearchItem]):
@@ -122,6 +129,10 @@ class KbDocumentDetail(Schema):
     updated_at: Timestamp = Field(alias="updatedAt")
     source: str | None = None
     file_type: str = Field(alias="fileType")
+    issuer: str | None = None
+    doc_kind: Literal["policy", "guide", "reference", "form"] = Field(
+        default="policy", alias="docKind"
+    )
 
 
 class ChunkDetail(Schema):

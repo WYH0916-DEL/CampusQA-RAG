@@ -28,12 +28,13 @@ _BASE_FILTERS = (
     "v.status = 'ready'",
     "v.chunk_count > 0",
     "NOT c.is_deleted",
+    "v.doc_kind IN ('policy', 'guide', 'reference')",
 )
 
 _SELECT_COLUMNS = """
     c.id AS chunk_id, c.document_id, v.version_no, v.title AS doc_title,
     c.section_title, c.page_no, c.page_end, c.content, v.policy_no,
-    v.audiences, v.grades, v.campuses, v.topic_id
+    v.audiences, v.grades, v.campuses, v.topic_id, v.doc_kind, v.issuer
 """
 
 

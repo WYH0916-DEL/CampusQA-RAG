@@ -207,10 +207,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'docRecallAt5=1.0 与原始 logit 单次 sigmoid 误差 0.0 及 D-12 故障 error/UNAVAILABLE 零新增缺口；生产最新 main e5c8f69 '
            '真实全链冒烟 API-010 SSE HTTP 200 done/answered、真实外部 LLM deepseek-flash llmCalled=true、BGE '
            'embeddingModelId=BAAI/bge-m3 vectorCount=7、rerankModelId=BAAI/bge-reranker-v2-m3 '
-           'scoreSource=rerank_sigmoid、落库引用 2 条，临时冒烟会话/消息/令牌已清理且冒烟用户已物理删除零残留；D-28 契约备注（PR-D2 仅登记契约，字段实现归后续 '
-           'PR，本备注不改实现状态）：CitationOut 计划新增可选只读 docKind（policy/guide/reference，存量 message_citations.doc_kind '
-           '为 NULL 时回退 policy）与 issuer（可空 string，默认 null）；SSE citation 事件与历史消息查询共用同一序列化；AI 主检索排除 '
-           'doc_kind=form 的表单模板'},
+           'scoreSource=rerank_sigmoid、落库引用 2 条，临时冒烟会话/消息/令牌已清理且冒烟用户已物理删除零残留；D-28 契约备注（D3 后端已落地，前端展示归 '
+           'PR-D4；本备注不改实现状态）：CitationOut 新增可选只读 docKind（policy/guide/reference，存量 message_citations.doc_kind '
+           '为 NULL 时回退 policy）与 issuer（可空 string，默认 null）；SSE citation 事件与历史消息查询共用同一序列化；RAG 向量与全文双路已过滤排除 '
+           'doc_kind=form 表单模板'},
  {'id': 'API-011',
   'group': '会话与流式问答',
   'method': 'POST',
@@ -520,9 +520,10 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'passed/0 failed、全新隔离 PG16 库 campusqa_g4d_sign_test（迁移至单 head、campusqa_app 运行角色，测后已 DROP 且核验残留 '
            '0）22 passed/0 skipped/0 failed（RC=0）、前端 ProfileView/KbView/DocumentDetailApi028 共 3 files 33 '
            'passed；另核对已合入主干 #72/#74 严格全量回归 1349 passed/0 skipped/0 failed 与前端 234 passed 覆盖相关 FR 边界；本收口 PR '
-           '另请复核人 Review Approve 核对转写后合并；D-28 契约备注（字段实现归 PR-D3/D4，不改动既有实现状态与签署）：列表项计划新增可选只读 issuer（string 或 '
-           'null）与 docKind（policy/guide/reference/form）；查询参数不变（deptId/topicId/page/pageSize），deptId '
-           '支持开放字典新增部门 ID；form 在知识库列表正常可见并标表单模板'},
+           '另请复核人 Review Approve 核对转写后合并；D-28 契约备注（D3 后端字段已落地，前端展示归 PR-D4，不改动既有实现状态与签署）：列表项新增可选只读 '
+           'issuer（string 或 null）与 '
+           'docKind（policy/guide/reference/form）；查询参数不变（deptId/topicId/page/pageSize），deptId 支持开放字典新增部门 '
+           'ID；form 在知识库列表正常可见并标表单模板'},
  {'id': 'API-028',
   'group': '知识库只读',
   'method': 'GET',
@@ -541,7 +542,7 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'passed/0 failed、全新隔离 PG16 库 campusqa_g4d_sign_test（迁移至单 head、campusqa_app 运行角色，测后已 DROP 且核验残留 '
            '0）22 passed/0 skipped/0 failed（RC=0）、前端 ProfileView/KbView/DocumentDetailApi028 共 3 files 33 '
            'passed；另核对已合入主干 #72/#74 严格全量回归 1349 passed/0 skipped/0 failed 与前端 234 passed 覆盖相关 FR 边界；本收口 PR '
-           '另请复核人 Review Approve 核对转写后合并；D-28 契约备注（字段实现归 PR-D3/D4）：详情计划新增 issuer 与 '
+           '另请复核人 Review Approve 核对转写后合并；D-28 契约备注（D3 后端字段已落地，前端展示归 PR-D4）：详情新增 issuer 与 '
            'docKind（取当前发布版本快照值）；其余查询参数与可见性口径不变'},
  {'id': 'API-029',
   'group': '知识库只读',
@@ -612,6 +613,6 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-001',
            'TODO（→已实现）”；复核基点 origin/main=025d279，复核人在全新隔离 PG16（迁移至 0014_faqs 单 head、campusqa_app '
            '运行角色、CAMPUSQA_REQUIRE_DB_TESTS=1）独立复跑 '
            'test_kb_document_preview.py、test_kb_search.py、test_kb_navigation.py、test_knowledge_repository_postgres.py '
-           '共 135 passed/0 skipped/0 failed/0 error；本收口 PR 另请复核人 Review Approve 核对转写后合并；D-28 契约备注（字段实现归 '
-           'PR-D3/D4）：命中项计划新增只读 docKind（policy/guide/reference/form，form 命中时前端提示表单模板）；全文搜索 SQL 不排除 '
+           '共 135 passed/0 skipped/0 failed/0 error；本收口 PR 另请复核人 Review Approve 核对转写后合并；D-28 契约备注（D3 '
+           '后端字段已落地，前端提示归 PR-D4）：命中项新增只读 docKind（policy/guide/reference/form，form 命中时前端提示表单模板）；全文搜索 SQL 不排除 '
            'form，仅排除非当前发布/不可见/过期不可见文档'})

@@ -58,6 +58,9 @@ class Policy(Schema):
         return self
 
 
+DocKind = Literal["policy", "guide", "reference", "form"]
+
+
 class DocumentPatch(Schema):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     dept_id: IdStr | None = Field(default=None, alias="deptId")
@@ -66,6 +69,8 @@ class DocumentPatch(Schema):
     policy_no: str | None = Field(default=None, alias="policyNo", max_length=100)
     source_url: str | None = Field(default=None, alias="sourceUrl", max_length=2048)
     issued_on: date | None = Field(default=None, alias="issuedOn")
+    issuer: str | None = Field(default=None, alias="issuer")
+    doc_kind: str | None = Field(default=None, alias="docKind")
 
     @model_validator(mode="after")
     def non_empty(self) -> Self:
@@ -77,6 +82,8 @@ class DocumentPatch(Schema):
 class PublishRequest(Schema):
     version_no: int = Field(alias="versionNo", ge=1)
     reason: str | None = Field(default=None, max_length=500)
+    long_term_valid_confirmed: bool = Field(default=False, alias="longTermValidConfirmed")
+    scope_verified: bool = Field(default=False, alias="scopeVerified")
 
 
 class DisableRequest(Schema):
@@ -156,6 +163,8 @@ class DocumentSummary(Schema):
     revision: int
     created_at: datetime = Field(alias="createdAt")
     updated_at: datetime = Field(alias="updatedAt")
+    issuer: str | None = None
+    doc_kind: DocKind = Field(default="policy", alias="docKind")
 
 
 class DocumentDetail(DocumentSummary):
@@ -210,6 +219,8 @@ class PublishOut(Schema):
     version_no: int = Field(alias="versionNo")
     publish_status: str = Field(alias="publishStatus")
     revision: int
+    issuer: str | None = None
+    doc_kind: DocKind = Field(default="policy", alias="docKind")
 
 
 class VersionOut(Schema):
@@ -227,6 +238,8 @@ class VersionOut(Schema):
     file_size: int = Field(alias="fileSize")
     created_at: datetime = Field(alias="createdAt")
     published_at: datetime | None = Field(default=None, alias="publishedAt")
+    issuer: str | None = None
+    doc_kind: DocKind = Field(default="policy", alias="docKind")
 
 
 class VersionPage(Page[VersionOut]):
