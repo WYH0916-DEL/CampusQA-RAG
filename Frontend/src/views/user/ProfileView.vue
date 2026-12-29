@@ -115,7 +115,7 @@ const { state, data, reload } = profileData
 
 const correctionsData = useApiData<CorrectionRecord[]>(async () => {
   if (auth.isPreview) return previewCorrections
-  await profileActivity.ensureCorrections()
+  await profileActivity.ensureCorrections(true)
   return profileActivity.corrections.map((item) => ({
     ...item,
     updatedAt: formatMinute(item.updatedAt),

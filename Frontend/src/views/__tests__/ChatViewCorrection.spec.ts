@@ -169,10 +169,19 @@ test('只在已完成助手消息显示纠错入口，supplement 按 kind 契约
 })
 
 test('已审核纠错按 messageId 显示已回复，未匹配消息不显示假状态', async () => {
+  const posts: CapturedPost[] = []
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if ((init?.method ?? 'GET') === 'POST' && url.includes('/correction')) {
+        posts.push({
+          url,
+          key: new Headers(init?.headers).get('Idempotency-Key'),
+          body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+        })
+        return Response.json({ id: '79', status: 'pending' }, { status: 201 })
+      }
       if (url.includes('/profile/corrections')) {
         return Response.json({
           items: [
@@ -203,6 +212,17 @@ test('已审核纠错按 messageId 显示已回复，未匹配消息不显示假
     expect(rowOf(wrapper, '生成中的答案乙').find('.message-receipt').exists()).toBe(false)
     expect(rowOf(wrapper, '用户提问丙').find('.message-receipt').exists()).toBe(false)
     expect(useProfileActivityStore().receiptFor('9002')).toBeNull()
+
+    await openCorrectionFor(wrapper, '答案正文甲')
+    await wrapper.get('input[type="radio"][value="correction"]').setValue(true)
+    await textareaOf(wrapper).setValue('原引用版本已过期')
+    await dialogOf(wrapper).trigger('submit')
+    await flushPromises()
+
+    expect(posts).toHaveLength(1)
+    expect(rowOf(wrapper, '答案正文甲').find('[data-test="correction-receipt-9001"]').text()).toContain(
+      '已提交 · 待审核',
+    )
   } finally {
     wrapper.unmount()
   }

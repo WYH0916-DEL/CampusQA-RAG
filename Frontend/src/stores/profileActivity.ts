@@ -129,8 +129,9 @@ export const useProfileActivityStore = defineStore('profileActivity', () => {
 
   function receiptFor(messageId: string): string | null {
     return (
+      (pendingOverrides.value[messageId] ? PENDING_RECEIPT_LABEL : null) ??
       receiptsByMessageId.value[messageId] ??
-      (pendingOverrides.value[messageId] ? PENDING_RECEIPT_LABEL : null)
+      null
     )
   }
 
