@@ -90,6 +90,9 @@ logger = logging.getLogger(__name__)
 NO_EVIDENCE_REPLY = (
     "未在现行已发布的政策资料中找到足以支撑该问题的依据，建议补充对象或事项条件后再咨询。"
 )
+TRUNCATED_NOTICE_REPLY = (
+    "本次回答因长度上限被截断，未形成可核验的完整结论，请缩短问题范围后重新提问。"
+)
 
 
 class EmbeddingSpaceChangedDuringTurn(RuntimeError):
@@ -177,6 +180,8 @@ class _StreamState:
     stage_timings_ms: dict[str, int] = field(default_factory=dict)
     verify_elapsed_ms: float = 0.0
     policy_filter: dict[str, Any] | None = None
+    truncated: bool = False
+    truncated_tail_chars: int = 0
 
     def citation_rank(self, chunk: EvidenceCandidate) -> int:
         if chunk.chunk_id not in self.chunk_rank_map:
@@ -1109,7 +1114,13 @@ class ChatAskService:
                 ev: LlmStreamEvent = payload
                 if ev.type is LlmStreamEventType.FINISHED:
                     state.finished_event = ev
-                    units = buffer.flush()
+                    if ev.finish_reason == "length":
+                        # 截断：未闭合尾句不得当作结论输出，直接丢弃并记账。
+                        state.truncated = True
+                        state.truncated_tail_chars = buffer.discard_tail()
+                        units = []
+                    else:
+                        units = buffer.flush()
                 else:
                     units = buffer.feed(ev.delta)
 
@@ -1171,15 +1182,25 @@ class ChatAskService:
                 yield frame
             return
 
-        outcome = decide_final_outcome(
-            emitted_sentence_count=state.sent_unit_count,
-            used_citation_count=len(state.ordered_chunks),
-            blocked_sentence_count=state.blocked_count,
-        )
-        if outcome is Outcome.REFUSED and not state.verified_parts:
-            async for frame in self._emit_controlled_token(state, NO_EVIDENCE_REPLY):
-                yield frame
-            outcome = Outcome.REFUSED
+        if state.truncated:
+            # 截断结果绝不落 answered：有已核验整句时为部分回答，0 整句时连引用都没有，
+            # 只能走 refused + 固定受控提示，避免伪造证据或把半句当结论。
+            if state.verified_parts:
+                outcome = Outcome.PARTIAL
+            else:
+                async for frame in self._emit_controlled_token(state, TRUNCATED_NOTICE_REPLY):
+                    yield frame
+                outcome = Outcome.REFUSED
+        else:
+            outcome = decide_final_outcome(
+                emitted_sentence_count=state.sent_unit_count,
+                used_citation_count=len(state.ordered_chunks),
+                blocked_sentence_count=state.blocked_count,
+            )
+            if outcome is Outcome.REFUSED and not state.verified_parts:
+                async for frame in self._emit_controlled_token(state, NO_EVIDENCE_REPLY):
+                    yield frame
+                outcome = Outcome.REFUSED
 
         async for frame in self._finalize_done_frames(
             reg, state, outcome=outcome, choices=None, frame=effective_frame
@@ -1359,6 +1380,9 @@ class ChatAskService:
                 "blockedReasons": dict(state.blocked_reasons),
             },
             "upstreamUsage": upstream_usage,
+            "finishReason": finish.finish_reason if finish is not None else None,
+            "truncated": state.truncated,
+            "truncatedTailChars": state.truncated_tail_chars,
         }
         trace.update(state.trace_parts)
         for key, val in extra.items():
@@ -1469,6 +1493,14 @@ class ChatAskService:
         }
         if outcome is Outcome.CLARIFY and choices:
             done_payload["choices"] = list(choices)
+        if state.truncated:
+            # 仅截断时下发增量字段；非截断 done 载荷与改造前逐字段一致。
+            done_payload["truncated"] = True
+            done_payload["finishReason"] = (
+                state.finished_event.finish_reason
+                if state.finished_event is not None
+                else "length"
+            )
         yield encode_sse_event("done", done_payload)
 
     async def _finalize_error_frames(

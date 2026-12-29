@@ -34,6 +34,14 @@ class SentenceBuffer:
     def flush(self) -> list[str]:
         return self._drain(final=True)
 
+    def discard_tail(self) -> int:
+        """丢弃未闭合尾句（上游截断时使用），返回被丢弃的字符数。"""
+
+        dropped = len(self._buf) + len(self._pending_prefix)
+        self._buf = ""
+        self._pending_prefix = ""
+        return dropped
+
     def _drain(self, *, final: bool) -> list[str]:
         units: list[str] = []
         while self._buf:
