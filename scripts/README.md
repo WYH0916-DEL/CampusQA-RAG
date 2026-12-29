@@ -173,3 +173,9 @@ python scripts/batch_ingest_corpus.py \
 - 凭据：支持 `--token`/`CAMPUSQA_ADMIN_TOKEN` 或 `--username` 配 `--password`/`CAMPUSQA_ADMIN_PASSWORD`，绝不打印密码或 Authorization 头；HTTP 错误解析 `code`/`message`/`details` 并脱敏。
 - 默认跳过 `longTermValidConfirmed` 与 `validTo` 均未确认的非 form 行（`--only-ready` 为显式同义开关；`--include-unconfirmed` 才会尝试上传并交由服务端发布门禁校验）。`scopeVerified=true` 仅在人工传 `--scope-verified`（或在 CSV 显式填 `scopeVerified=true`）时发送。
 - `--resume-file` 记录 `documentId/versionNo/revision/stage/fileSha256`：已上传未 ready 的条目重跑只轮询不再上传；已 `published` 的同 SHA 条目直接跳过；resume 绑定 `baseUrl` 防跨环境串用。单行 409/422 记录字段级错误后继续后续行，最终有失败行时退出码为 1。
+
+## 7. 重排本地对比工具（`benchmark_tools/` 与 `rerank_benchmark_metrics.py`）
+
+- `rerank_benchmark_metrics.py`：纯标准库指标汇总模块（复用 `g5a_eval_core.py` 的最近秩 P50/P95，失败记 `+∞`），直接 `python scripts/rerank_benchmark_metrics.py --runs-dir <目录>` 运行；单测位于 `scripts/tests/test_rerank_benchmark_metrics.py`。
+- `benchmark_tools/run_rerank_models_local.py`：模型下载（顶层仅标准库 urllib + zipfile，支持 ModelScope/HF 兜底与 `.part` 断点续传）+ 5 个重排臂各自独立子进程串行运行 + 报告调度。`numpy`/`onnxruntime`/`tokenizers` 全部函数内懒加载，不写入任何 `pyproject.toml` 或 lockfile；单测 `scripts/tests/test_rerank_models_local_helpers.py` 在无第三方包环境下可直接跑。
+- 数据集、候选池、完整运行命令与臂定义见 [`docs/rerank-benchmark-inputs/README.md`](../docs/rerank-benchmark-inputs/README.md)。

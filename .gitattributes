@@ -8,3 +8,5 @@
 /scripts/corpus_preflight.py text eol=lf
 /scripts/batch_ingest_corpus.py text eol=lf
 /scripts/tests/test_corpus_batch_tools.py text eol=lf
+
+docs/rerank-benchmark-inputs/*.jsonl text eol=lf
