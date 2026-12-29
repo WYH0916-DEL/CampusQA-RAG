@@ -548,6 +548,26 @@ describe('ChatView 取消与断流恢复联调', () => {
   })
 })
 
+test('问答消息渲染为用户右气泡与带头像的 AI 左侧正文结构', async () => {
+  const { wrapper } = mountChat({
+    initialItems: [
+      serverMsg({ id: '900', role: 'user', status: 'done', content: '怎么申请退学？' }),
+      serverMsg({ id: '901', status: 'done', content: '回答内容', outcome: 'answered' }),
+    ],
+  })
+  try {
+    for (let index = 0; index < 5; index += 1) await flushPromises()
+    const userRow = wrapper.get('.message-row--user')
+    expect(userRow.get('.user-bubble').text()).toContain('怎么申请退学？')
+    expect(userRow.get('.user-bubble .user-time').exists()).toBe(true)
+    const assistantRow = wrapper.get('.message-row--assistant')
+    expect(assistantRow.get('.assistant-mark').exists()).toBe(true)
+    expect(assistantRow.get('.assistant-body').text()).toContain('回答内容')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 test('首次提问创建成功后将真实 ID 写进路由并开始一次生成', async () => {
   navigation.sessionId = ''
   const { wrapper, h } = mountChat({})

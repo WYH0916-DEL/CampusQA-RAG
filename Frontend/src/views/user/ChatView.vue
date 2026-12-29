@@ -2102,30 +2102,34 @@ onBeforeUnmount(() => {
 }
 
 .message-row--user {
-  align-items: baseline;
-  padding-top: 1.4rem;
-  border-top: 1px solid var(--line);
-}
-.message-row--user:first-child {
-  padding-top: 0.55rem;
-  border: none;
+  justify-content: flex-end;
+  align-items: flex-start;
 }
 
 .user-bubble {
   min-width: 0;
-  width: 100%;
+  width: fit-content;
+  max-width: min(85%, 34rem);
+  padding: 0.7rem 0.95rem;
+  border-radius: 1rem;
+  border-bottom-right-radius: 0.35rem;
+  background: var(--accent-soft);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--ink);
-  font: 690 clamp(1.25rem, 2vw, 1.8rem)/1.55 var(--font-display);
-  letter-spacing: -0.025em;
+  font-family: var(--font-body);
+  font-size: 0.95rem;
+  font-weight: 400;
+  line-height: 1.65;
 }
 .user-time {
-  display: inline-block;
+  display: block;
+  margin-top: 0.25rem;
   color: var(--muted);
-  margin-left: 0.75rem;
-  font: 0.72rem var(--font-mono);
-  vertical-align: middle;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  line-height: 1.2;
+  text-align: right;
 }
 
 .assistant-mark {
