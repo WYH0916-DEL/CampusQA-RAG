@@ -328,8 +328,61 @@ def _content_offsets(raw: str, base: int) -> tuple[int, int, str]:
     return base + leading, base + leading + len(stripped), stripped
 
 
+_SENTENCE_SPAN_RE = re.compile(r"[^。；！？\n]+[。；！？]*|\n+")
+
+
+def _sentence_spans(text: str, global_offset: int) -> list[tuple[int, int]]:
+    """按句末标点/换行切出非空句子的块内码点区间（去掉首尾空白，保留句末标点）。"""
+
+    spans: list[tuple[int, int]] = []
+    for m in _SENTENCE_SPAN_RE.finditer(text):
+        start_abs, end_abs, content = _content_offsets(
+            text[m.start() : m.end()], global_offset + m.start()
+        )
+        if content:
+            spans.append((start_abs - global_offset, end_abs - global_offset))
+    return spans
+
+
+def _chunk_sentence_block(
+    text: str, global_offset: int, block: ParsedBlock
+) -> list[ChunkDraft]:
+    """整句打包到约 CHUNK_TARGET 软目标，重叠仅取尾部完整相邻句且总长不超过 CHUNK_OVERLAP。"""
+
+    spans = _sentence_spans(text, global_offset)
+    out: list[ChunkDraft] = []
+    n = len(spans)
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and spans[j][1] - spans[i][0] <= CHUNK_TARGET:
+            j += 1
+        start_abs, end_abs, content = _content_offsets(
+            text[spans[i][0] : spans[j - 1][1]], global_offset + spans[i][0]
+        )
+        if content:
+            out.append(
+                ChunkDraft(
+                    chunk_index=len(out) + 1,
+                    page_start=block.page_no,
+                    page_end=block.page_no,
+                    char_start=start_abs,
+                    char_end=end_abs,
+                    content=content,
+                )
+            )
+        if j >= n:
+            break
+        k = j
+        while k - 1 > i and spans[j - 1][1] - spans[k - 1][0] <= CHUNK_OVERLAP:
+            k -= 1
+        # k 恒满足 i+1 <= k <= j，保证下一块起点严格右移且不产生空块。
+        i = k
+    return out
+
+
 def chunk_document(parsed: ParsedDocument) -> list[ChunkDraft]:
-    """按约 500 字符切分，保留最多 80 字符重叠、全局码点坐标与页码。"""
+    """按句边界切分约 500 字符软目标块，重叠仅完整相邻句且不超过 80 字（D-13）。"""
 
     drafts: list[ChunkDraft] = []
     global_offset = 0
@@ -352,30 +405,17 @@ def chunk_document(parsed: ParsedDocument) -> list[ChunkDraft]:
                 )
             global_offset += length
             continue
-        cursor = 0
-        while cursor < length:
-            end = min(length, cursor + CHUNK_TARGET)
-            if end < length:
-                boundary = block.text.rfind("\n", cursor + CHUNK_TARGET // 2, end)
-                if boundary > cursor:
-                    end = boundary
-            start_abs, end_abs, content = _content_offsets(
-                block.text[cursor:end], global_offset + cursor
-            )
-            if content:
-                drafts.append(
-                    ChunkDraft(
-                        chunk_index=len(drafts) + 1,
-                        page_start=block.page_no,
-                        page_end=block.page_no,
-                        char_start=start_abs,
-                        char_end=end_abs,
-                        content=content,
-                    )
+        for draft in _chunk_sentence_block(block.text, global_offset, block):
+            drafts.append(
+                ChunkDraft(
+                    chunk_index=len(drafts) + 1,
+                    page_start=draft.page_start,
+                    page_end=draft.page_end,
+                    char_start=draft.char_start,
+                    char_end=draft.char_end,
+                    content=draft.content,
                 )
-            if end >= length:
-                break
-            cursor = max(cursor + 1, end - CHUNK_OVERLAP)
+            )
         global_offset += length
     return drafts
 
