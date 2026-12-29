@@ -742,4 +742,85 @@ describe('ChatView UI-2 输入草稿与首页分流', () => {
       wrapper.unmount()
     }
   })
+
+  test('#140 Top 1：done 帧 truncated=true 显示截断提示且可整轮重问', async () => {
+    const { wrapper, h } = mountChat({
+      onAsk: () => {
+        const { response, handle } = makeSseStream()
+        currentFetchSignal?.addEventListener('abort', () => handle.close(), { once: true })
+        setTimeout(() => {
+          handle.push(sse('stage', { stage: 'verify', ts: 1 }))
+          handle.push(sse('token', { delta: '蓝桥奖申请绩点不低于 3.0 可申请。[1]' }))
+          handle.push(
+            sse('done', {
+              messageId: '910',
+              outcome: 'partial',
+              latencyMs: 12,
+              tokenCount: 9,
+              truncated: true,
+              finishReason: 'length',
+            }),
+          )
+          handle.close()
+        }, 5)
+        return response
+      },
+    })
+    try {
+      await flushPromises()
+      await startQuestion(wrapper)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      await flushPromises()
+
+      expect(h.askBodies).toHaveLength(1)
+      expect(wrapper.text()).toContain('蓝桥奖申请绩点不低于 3.0 可申请。')
+
+      // done 帧的 truncated 必须真正写进响应式消息状态，否则徽标不显示。
+      const note = wrapper.get('[data-test="answer-truncated-note"]')
+      expect(note.text()).toContain('回答被截断')
+      expect(note.get('button').text()).toBe('重新回答')
+      // 截断属于“有结论但不完整”，不得落入 error/cancelled 的“本次未完成”分支。
+      expect(wrapper.findAll('.answer-error-note')).toHaveLength(0)
+      expect(wrapper.text()).not.toContain('本次未完成')
+
+      await note.get('button').trigger('click')
+      await flushPromises()
+      expect(h.askBodies).toHaveLength(2)
+      expect(h.askBodies[1]?.content).toBe('蓝桥奖怎么申请')
+      expect(h.askBodies[1]?.clientRequestId).not.toBe(h.askBodies[0]?.clientRequestId)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test('#140 Top 1：done 帧无 truncated 时不出截断提示，渲染与改造前一致', async () => {
+    const { wrapper, h } = mountChat({
+      onAsk: () => {
+        const { response, handle } = makeSseStream()
+        currentFetchSignal?.addEventListener('abort', () => handle.close(), { once: true })
+        setTimeout(() => {
+          handle.push(sse('token', { delta: '蓝桥奖申请绩点不低于 3.0 可申请。[1]' }))
+          handle.push(
+            sse('done', { messageId: '911', outcome: 'answered', latencyMs: 10, tokenCount: 9 }),
+          )
+          handle.close()
+        }, 5)
+        return response
+      },
+    })
+    try {
+      await flushPromises()
+      await startQuestion(wrapper)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      await flushPromises()
+
+      expect(h.askBodies).toHaveLength(1)
+      expect(wrapper.find('[data-test="answer-truncated-note"]').exists()).toBe(false)
+      expect(wrapper.find('.message-actions').exists()).toBe(true)
+      expect(wrapper.text()).toContain('蓝桥奖申请绩点不低于 3.0 可申请。')
+    } finally {
+      wrapper.unmount()
+    }
+  })
 })
