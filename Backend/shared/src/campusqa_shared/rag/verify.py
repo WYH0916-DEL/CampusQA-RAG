@@ -34,18 +34,31 @@ class ClaimAtom:
     subject: str
     value: float
     unit: str
-    comparator: str = ""
-    condition: str = ""
-    scope: str = ""
 
 
 _CLAIM_UNIT_RE = re.compile(
-    r"\s*(万元|个月|小时|分钟|学时|学分|绩点|元|天|日|月|年|本|册|人|名|个|项|门|次|周|%|％)"
+    r"\s*(个工作日|工作日|万元|个月|小时|分钟|学时|学分|绩点|元|天|日|月|年|本|册|人|名|个|项|门|次|周|%|％)"
 )
 _CLAIM_CLAUSE_SPLIT_RE = re.compile(r"[，,。；;！!？?\n]")
-_UNIT_CANONICAL = {"日": "天", "个月": "月", "册": "本", "％": "%", "名": "人"}
+_UNIT_CANONICAL = {"个工作日": "工作日", "个月": "月", "册": "本", "％": "%", "名": "人"}
+_DATE_RE = re.compile(
+    r"(?:\d{4}\s*年(?:\s*\d{1,2}\s*月)?(?:\s*\d{1,2}\s*[日号])?"
+    r"|\d{1,2}\s*月\s*\d{1,2}\s*[日号]|\d{1,2}\s*月)"
+)
+_PRE_GPA_RE = re.compile(
+    r"((?:平均学分)?绩点)\s*"
+    r"(?:不低于|不高于|不少于|不超过|需达到|应达到|要求|达到|需|须|应|为|是|≥|≤|:|：)?\s*$"
+)
 _QUESTION_PREFIX_RE = re.compile(r"^(?:请问|问|该|此|这|那)+")
+_SUBJECT_MODIFIER_RE = re.compile(r"最多|最少|至少|至多|上限|下限|要求|标准|需达到|达到|需|须|应")
 _TRAILING_FUNCTION_RE = re.compile(r"(?:达到|达|有|需|须|应|要|为|是)$")
+_SUBJECT_GENERIC = frozenset(
+    {"学分", "学分要求", "金额", "费用", "期限", "要求", "标准", "上限", "下限", "时间", "数量", "总学分", "成绩", "绩点"}
+)
+_SUBJECT_STRIPPABLE_UNITS = (
+    "万元", "个月", "小时", "分钟", "学时", "学分", "绩点", "元", "天", "日", "月", "年",
+    "本", "册", "人", "名", "个", "项", "门", "次", "周",
+)
 
 
 def _canonical_unit(unit: str) -> str:
@@ -56,6 +69,7 @@ def _claim_subject(prefix: str) -> str:
     """规范化数值前的宾语/动作片段；去掉方向词、疑问前缀与末尾系动词。"""
 
     text = _DIRECTION_RE.sub("", prefix)
+    text = _SUBJECT_MODIFIER_RE.sub("", text)
     text = re.sub(r"\s+", "", text)
     text = text.rstrip("为是")
     text = _QUESTION_PREFIX_RE.sub("", text)
@@ -66,18 +80,38 @@ def _claim_subject(prefix: str) -> str:
             if tail:
                 text = tail
     text = _TRAILING_FUNCTION_RE.sub("", text)
-    return text
+    return text.strip("：:，,的")
+
+
+def _subject_variants(subject: str) -> set[str]:
+    variants = {subject}
+    for unit in _SUBJECT_STRIPPABLE_UNITS:
+        if subject.endswith(unit) and len(subject) - len(unit) >= 2:
+            variants.add(subject[: -len(unit)])
+    return variants
 
 
 def _subjects_match(claim_subject: str, evidence_subject: str) -> bool:
-    if not claim_subject or not evidence_subject:
+    claim = re.sub(r"[：:，,（）()\s]", "", claim_subject)
+    evidence = re.sub(r"[：:，,（）()\s]", "", evidence_subject)
+    if not claim or not evidence:
         return False
-    if claim_subject == evidence_subject:
+    if claim == evidence:
         return True
-    # 允许引用原句带有更长的限定前缀/中心语（如“学业奖学金申请绩点”与“绩点”）。
-    if len(claim_subject) >= 2 and evidence_subject.endswith(claim_subject):
-        return True
-    return len(evidence_subject) >= 2 and claim_subject.endswith(evidence_subject)
+    if claim in _SUBJECT_GENERIC or evidence in _SUBJECT_GENERIC:
+        return False
+    # 允许更长的限定主语/中心语或末尾单位出现在证据中；泛词只能精确匹配。
+    for left in _subject_variants(claim):
+        for right in _subject_variants(evidence):
+            if left == right:
+                return True
+            if left in _SUBJECT_GENERIC or right in _SUBJECT_GENERIC:
+                continue
+            if len(left) >= 2 and right.endswith(left):
+                return True
+            if len(right) >= 2 and left.endswith(right):
+                return True
+    return False
 
 
 class ClaimBinder:
@@ -85,36 +119,36 @@ class ClaimBinder:
 
     def extract(self, text: str) -> list[ClaimAtom]:
         atoms: list[ClaimAtom] = []
-        for clause in _CLAIM_CLAUSE_SPLIT_RE.split(text):
+        for raw_clause in _CLAIM_CLAUSE_SPLIT_RE.split(text):
+            # 掩蔽日期/年度等时间点（保持原字符下标），避免把 9 月 1 日拆成数量+单位。
+            clause = _DATE_RE.sub(lambda match: " " * len(match.group(0)), raw_clause)
             for match in _NUMBER_RE.finditer(clause):
                 raw_number = match.group(0)
                 unit_match = _CLAIM_UNIT_RE.match(clause, match.end())
-                if unit_match is None:
-                    continue
-                unit = _canonical_unit(unit_match.group(1))
                 value = float(raw_number)
-                # 四位年份/年度是时间点，不是可互换的业务数量主张。
-                if unit == "年" and len(raw_number) == 4 and 1900 <= value <= 2100:
+                subject = ""
+                unit = ""
+                if unit_match is not None:
+                    candidate_unit = _canonical_unit(unit_match.group(1))
+                    if not (
+                        candidate_unit == "年"
+                        and len(raw_number) == 4
+                        and 1900 <= value <= 2100
+                    ):
+                        subject = _claim_subject(clause[: match.start()])
+                        if subject:
+                            unit = candidate_unit
+                if not unit:
+                    # 细粒度绩点常写作“绩点达到 4.0/绩点要求4.0”，单位在数字前。
+                    prefix = clause[: match.start()]
+                    pre_gpa = _PRE_GPA_RE.search(prefix)
+                    if pre_gpa is not None:
+                        subject = _claim_subject(prefix[: pre_gpa.start()])
+                        if subject:
+                            unit = "绩点"
+                if not subject or not unit:
                     continue
-                prefix = clause[: match.start()]
-                subject = _claim_subject(prefix)
-                if not subject:
-                    continue
-                comparator_match = list(_DIRECTION_RE.finditer(prefix[-12:]))
-                comparator = ""
-                if comparator_match:
-                    word = comparator_match[-1].group(0)
-                    comparator = "ge" if word in _GE_WORDS else "le"
-                atoms.append(
-                    ClaimAtom(
-                        subject=subject,
-                        value=value,
-                        unit=unit,
-                        comparator=comparator,
-                        condition="",
-                        scope="",
-                    )
-                )
+                atoms.append(ClaimAtom(subject=subject, value=value, unit=unit))
         return atoms
 
     def bind(self, claim_text: str, evidence_text: str) -> str | None:

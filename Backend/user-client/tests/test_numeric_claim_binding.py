@@ -103,3 +103,58 @@ def test_claim_binder_skips_number_without_clear_business_unit() -> None:
 def test_claim_binding_does_not_weaken_existing_direction_check() -> None:
     result = _verify("绩点不高于 3.0 可申请。[1]", "学业奖学金申请绩点不低于 3.0。")
     assert result.ok is False and result.reason == "direction_mismatch"
+
+
+def test_claim_binding_covers_prefix_gpa_units_and_blocks_cross_award_swap() -> None:
+    binder = ClaimBinder()
+    atoms = binder.extract("蓝桥奖绩点需达到4.0")
+    assert [(a.subject, a.value, a.unit) for a in atoms] == [("蓝桥奖", 4.0, "绩点")]
+    result = _verify(
+        "蓝桥奖绩点需达到4.0[1][2]",
+        "蓝桥奖要求绩点达到3.5。",
+        "国家励志奖学金要求绩点达到4.0。",
+    )
+    assert result.ok is False and result.reason == "unsupported_number"
+
+    average_atoms = binder.extract("蓝桥奖平均学分绩点要求4.0")
+    assert [(a.subject, a.value, a.unit) for a in average_atoms] == [
+        ("蓝桥奖", 4.0, "绩点")
+    ]
+    assert _verify(
+        "蓝桥奖平均学分绩点要求4.0[1][2]",
+        "蓝桥奖要求平均学分绩点达到3.5。",
+        "国家励志奖学金要求平均学分绩点达到4.0。",
+    ).ok is False
+    assert _verify(
+        "蓝桥奖平均学分绩点要求3.5[1]",
+        "蓝桥奖要求平均学分绩点达到3.5。",
+    ).ok is True
+
+
+def test_claim_binding_normalizes_subject_modifiers_without_false_reject() -> None:
+    result = _verify("每学期最多修读25学分。[1]", "学生每学期修读学分上限为25学分。")
+    assert result.ok is True and result.reason == "ok"
+
+
+def test_claim_binding_rejects_generic_subject_suffix_collision() -> None:
+    source = "总学分要求为160学分。公共选修课学分要求为8学分。"
+    assert ClaimBinder().bind("学分要求为160学分", source) == "unsupported_number"
+    result = _verify("学分要求为160学分。[1]", source)
+    assert result.ok is False and result.reason == "unsupported_number"
+    # 完全相同的泛化表述（证据本身也是同一泛词句）允许；只禁止靠后缀绑定到更具体事项。
+    assert _verify("学分要求为160学分。[1]", "学分要求为160学分。").ok is True
+
+
+def test_claim_binding_units_workday_and_date_duration_are_distinct() -> None:
+    binder = ClaimBinder()
+    workday_atoms = binder.extract("办理周期为5个工作日")
+    assert [(a.subject, a.value, a.unit) for a in workday_atoms] == [
+        ("办理周期", 5.0, "工作日")
+    ]
+    assert _verify("办理周期为5个工作日。[1]", "办理周期为5个工作日。").ok is True
+    # 工作日与自然日/天不擅自等同，避免把工作日承诺误判为自然日承诺。
+    assert _verify("办理周期为5个工作日。[1]", "办理周期为5天。").ok is False
+    # 日期/年度不是数量主张，不应被抽成 9 月或 1 天。
+    assert binder.extract("报到日期为9月1日，2026 年度安排。") == []
+    assert binder.extract("报到期限最长1日。")[0].unit == "日"
+    assert _verify("报到期限最长1日。[1]", "报到期限最长1天。").ok is False
