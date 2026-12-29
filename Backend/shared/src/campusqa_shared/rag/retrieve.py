@@ -12,7 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from campusqa_shared.rag.contracts import EvidenceCandidate
-from campusqa_shared.rag.embeddings import tokenize_lexical
+from campusqa_shared.rag.embeddings import build_phrase_tsquery, tokenize_lexical
 
 VECTOR_TOP_K = 50
 FULLTEXT_TOP_K = 50
@@ -154,10 +154,12 @@ def _build_fulltext_query(
     campus: str | None = None,
     limit: int = FULLTEXT_TOP_K,
 ) -> tuple[str, dict[str, Any]] | None:
-    tokens = tokenize_query(query_text)
-    if not tokens:
+    raw_tokens = [
+        tok for tok in tokenize_lexical(query_text) if _TOKEN_SAFE_RE.fullmatch(tok)
+    ][:64]
+    tsq = build_phrase_tsquery(raw_tokens)
+    if not tsq:
         return None
-    tsq = " | ".join(f"'{tok}'" for tok in tokens)
     params = _NamedParams([tsq])
     where_sql = _hard_filter_sql(
         params,
@@ -171,17 +173,29 @@ def _build_fulltext_query(
     sql = f"""
         WITH q AS (
             SELECT to_tsquery('simple', CAST(:p1 AS text)) AS query
+        ),
+        base AS (
+            SELECT {_SELECT_COLUMNS},
+                   NULL AS vector_score,
+                   ts_rank_cd(c.search_vector, q.query, 32) AS fulltext_score
+            FROM public.chunks AS c
+            JOIN public.document_versions AS v
+              ON v.document_id = c.document_id AND v.version_no = c.version_no
+            JOIN public.documents AS d ON d.id = c.document_id
+            CROSS JOIN q
+            WHERE {where_sql} AND c.search_vector @@ q.query
+        ),
+        ranked AS (
+            SELECT b.*,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY document_id
+                       ORDER BY fulltext_score DESC, chunk_id ASC
+                   ) AS doc_rn
+            FROM base AS b
         )
-        SELECT {_SELECT_COLUMNS},
-               NULL AS vector_score,
-               ts_rank_cd(c.search_vector, q.query, 32) AS fulltext_score
-        FROM public.chunks AS c
-        JOIN public.document_versions AS v
-          ON v.document_id = c.document_id AND v.version_no = c.version_no
-        JOIN public.documents AS d ON d.id = c.document_id
-        CROSS JOIN q
-        WHERE {where_sql} AND c.search_vector @@ q.query
-        ORDER BY fulltext_score DESC, c.id ASC
+        SELECT * FROM ranked
+        ORDER BY CASE WHEN doc_rn <= 3 THEN 0 ELSE 1 END ASC,
+                 fulltext_score DESC, doc_rn ASC, chunk_id ASC
         LIMIT CAST({p_limit} AS integer)
     """
     return sql, params.as_dict()

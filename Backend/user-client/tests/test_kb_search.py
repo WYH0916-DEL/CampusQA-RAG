@@ -377,9 +377,10 @@ def test_postgres_search_sql_filters_visibility_and_maps_rows(
         assert "d.dept_id = $3::bigint" in sql
         assert "d.topic_id = $4::bigint" in sql
         assert "c.search_vector @@ q.query" in sql
-    assert connection.queries[0][2] == ("'转专' | '专业'", TODAY, 10, None)
-    assert connection.queries[1][2] == ("'转专' | '专业'", TODAY, 10, None, 5, 5)
-    assert "ORDER BY rank DESC, c.id ASC" in rows_sql
+    assert connection.queries[0][2] == ("('转专' <-> '专业')", TODAY, 10, None)
+    assert connection.queries[1][2] == ("('转专' <-> '专业')", TODAY, 10, None, 5, 5)
+    assert "CASE WHEN doc_rn <= 3 THEN 0 ELSE 1 END" in rows_sql
+    assert "ROW_NUMBER() OVER" in rows_sql
 
 
 def test_postgres_search_beyond_result_cap_returns_empty_without_row_query(

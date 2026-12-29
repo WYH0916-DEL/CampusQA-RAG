@@ -13,6 +13,7 @@ from typing import Protocol
 
 import asyncpg
 from campusqa_platform.db import normalize_database_url
+from campusqa_shared.rag.embeddings import build_phrase_tsquery
 
 from app.core.config import get_settings
 from app.modules.knowledge.chunk_policy import CITATION_RETENTION_DAYS
@@ -532,7 +533,9 @@ class PostgresKnowledgeRepository:
     ) -> tuple[Sequence[SearchChunkRow], int]:
         if not tokens or max_results <= 0:
             return [], 0
-        tsquery = " | ".join(f"'{token}'" for token in tokens)
+        tsquery = build_phrase_tsquery(tokens)
+        if not tsquery:
+            return [], 0
         offset = (page - 1) * page_size
         limit = min(page_size, max(0, max_results - offset))
         filters = """
@@ -554,17 +557,32 @@ class PostgresKnowledgeRepository:
               AND c.search_vector @@ q.query
         """
         count_sql = f"""
-            WITH q AS (SELECT to_tsquery('simple', $1::text) AS query)
-            SELECT count(*) {filters}
+            WITH q AS (SELECT to_tsquery('simple', $1::text) AS query),
+            base AS (
+                SELECT c.id AS chunk_id {filters}
+            )
+            SELECT count(*) FROM base
         """
         rows_sql = f"""
-            WITH q AS (SELECT to_tsquery('simple', $1::text) AS query)
-            SELECT c.id AS chunk_id, c.document_id, v.title,
-                   COALESCE(NULLIF(btrim(c.section_title), ''), v.title) AS section,
-                   c.page_no, c.page_end, c.content, v.doc_kind,
-                   ts_rank_cd(c.search_vector, q.query, 32) AS rank
-            {filters}
-            ORDER BY rank DESC, c.id ASC
+            WITH q AS (SELECT to_tsquery('simple', $1::text) AS query),
+            base AS (
+                SELECT c.id AS chunk_id, c.document_id, v.title,
+                       COALESCE(NULLIF(btrim(c.section_title), ''), v.title) AS section,
+                       c.page_no, c.page_end, c.content, v.doc_kind,
+                       ts_rank_cd(c.search_vector, q.query, 32) AS rank
+                {filters}
+            ),
+            ranked AS (
+                SELECT b.*,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY document_id ORDER BY rank DESC, chunk_id ASC
+                       ) AS doc_rn
+                FROM base AS b
+            )
+            SELECT chunk_id, document_id, title, section, page_no, page_end, content, doc_kind, rank
+            FROM ranked
+            ORDER BY CASE WHEN doc_rn <= 3 THEN 0 ELSE 1 END ASC,
+                     rank DESC, doc_rn ASC, chunk_id ASC
             LIMIT $5 OFFSET $6
         """
         try:
