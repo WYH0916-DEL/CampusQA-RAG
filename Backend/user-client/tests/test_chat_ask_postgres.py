@@ -495,6 +495,16 @@ async def ask_env(
                     )
                     if env.doc_ids:
                         await owner.execute(
+                            "DELETE FROM public.audit_logs WHERE target_type='faq' "
+                            "AND target_id IN (SELECT id FROM public.faqs "
+                            "WHERE document_id = ANY($1::bigint[]))",
+                            env.doc_ids,
+                        )
+                        await owner.execute(
+                            "DELETE FROM public.faqs WHERE document_id = ANY($1::bigint[])",
+                            env.doc_ids,
+                        )
+                        await owner.execute(
                             "UPDATE public.documents "
                             "SET current_version = NULL, candidate_version = NULL "
                             "WHERE id = ANY($1::bigint[])",

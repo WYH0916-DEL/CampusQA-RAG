@@ -157,3 +157,60 @@ def test_faq_guard_falls_back_when_number_is_not_in_evidence() -> None:
     assert service._faq_allowed(result, state) is False
     assert state.trace_parts["faqMatch"]["status"] == "fallback"
     assert state.trace_parts["faqMatch"]["guard"] == "unsupported_number"
+
+async def test_ambiguous_exact_match_must_not_select_by_update_time() -> None:
+    result = await faq_matcher.find_faq_match(
+        _FakeConn([FAQ_ROW, {**FAQ_ROW, "id": 8}], []),
+        question=FAQ_ROW["question"],
+        topic_id=2,
+        frame=SemanticFrame(topic_id=2),
+        today=TODAY,
+        threshold=0.92,
+        embedder=_FakeEmbedder(),
+    )
+    assert result is None
+
+
+async def test_semantic_tie_must_not_select_by_id() -> None:
+    result = await faq_matcher.find_faq_match(
+        _FakeConn([], [FAQ_ROW, {**FAQ_ROW, "id": 8}]),
+        question="考试前怎么申请缓考",
+        topic_id=2,
+        frame=SemanticFrame(topic_id=2),
+        today=TODAY,
+        threshold=0.92,
+        embedder=_FakeEmbedder(),
+    )
+    assert result is None
+
+
+def test_faq_cannot_borrow_another_sentence_citation() -> None:
+    service = ChatAskService(Settings())
+    state = _StreamState(start_monotonic=time.monotonic(), last_touch_monotonic=time.monotonic())
+    result = faq_matcher.FaqMatchResult(
+        faq_id=7,
+        answer="申请费用为 100 元。[2]申请费用为 200 元。[1]",
+        candidates=[
+            EvidenceCandidate(
+                chunk_id=101 + index,
+                document_id=10,
+                version_no=1,
+                doc_title="测试",
+                section_title=None,
+                page_no=1,
+                page_end=1,
+                content=f"申请费用为 {amount} 元。",
+            )
+            for index, amount in enumerate((100, 200))
+        ],
+        match_type="exact",
+        score=1.0,
+        trace={"status": "hit"},
+    )
+    assert not service._faq_allowed(result, state)
+    assert state.trace_parts["faqMatch"]["guard"] == "unsupported_number"
+    result.answer = "申请费用为 100 元。申请费用为 200 元。[1][2]"
+    assert not service._faq_allowed(result, state)
+    assert state.trace_parts["faqMatch"]["guard"] == "missing_label"
+    result.answer = "申请费用为 100 元。[1]申请费用为 200 元。[2]"
+    assert service._faq_allowed(result, state)
