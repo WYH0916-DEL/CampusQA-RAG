@@ -994,13 +994,36 @@ class ChatAskService:
         pool_trace_extra = {"rerankPoolLimit": pool_limit} if pool_limit > 0 else {}
         try:
             limit_kwargs = {"candidate_limit": pool_limit} if pool_limit > 0 else {}
-            rr = await apply_rerank(
-                rewritten_query,
-                fused,
-                config=config,
-                reranker=self._reranker,
-                **limit_kwargs,
+            rerank_task = asyncio.create_task(
+                apply_rerank(
+                    rewritten_query,
+                    fused,
+                    config=config,
+                    reranker=self._reranker,
+                    **limit_kwargs,
+                )
             )
+            cancel_wait_task = asyncio.create_task(cancel_event.wait())
+            try:
+                done_tasks, _ = await asyncio.wait(
+                    {rerank_task, cancel_wait_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if cancel_wait_task in done_tasks and not rerank_task.done():
+                    rerank_task.cancel()
+                    await asyncio.gather(rerank_task, return_exceptions=True)
+                    if config.rerank_enabled:
+                        state.stage_timings_ms["rerank"] = max(
+                            0, int((time.monotonic() - t_rerank_start) * 1000)
+                        )
+                    await self._commit_cancelled(reg, state, reason="user_cancel")
+                    return
+                rr = rerank_task.result()
+            finally:
+                for task in (rerank_task, cancel_wait_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(rerank_task, cancel_wait_task, return_exceptions=True)
         except RerankDegradedFailure as exc:
             if config.rerank_enabled:
                 state.stage_timings_ms["rerank"] = max(
@@ -1075,6 +1098,19 @@ class ChatAskService:
                 reg, state, outcome=Outcome.PARTIAL, choices=None, frame=effective_frame
             ):
                 yield frame
+            return
+
+        # 模型启动前最后取消闸门：本地信号 + DB 状态双查，覆盖跨进程取消已落 DB cancelled 的情况。
+        async with repository._chat_db(self._settings) as conn:
+            pre_llm_status = await ask_repository.get_message_status(
+                conn, message_id=reg.assistant_id, session_id=reg.session_id
+            )
+        if cancel_event.is_set():
+            await self._commit_cancelled(reg, state, reason="user_cancel")
+            return
+        if pre_llm_status != "streaming":
+            # DB 已被取消等终态收敛（本进程无内存取消信号）：绝不调用模型，也不覆盖既有终态。
+            state.terminal_db_written = True
             return
 
         yield encode_sse_event("stage", {"stage": "generate", "ts": int(time.time())})
