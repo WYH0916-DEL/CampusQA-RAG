@@ -137,10 +137,15 @@ def _pptx_package() -> bytes:
             "<p:cSld><p:spTree>"
             '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
             "<p:grpSpPr/>"
-            '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
-            "<p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r>"
-            "<a:t>CampusQA 幻灯片预览</a:t></a:r></a:p></p:txBody></p:sp>"
-            "</p:spTree></p:cSld></p:sld>",
+            '<p:sp><p:nvSpPr><p:cNvPr id="2" name="TextBox 1"/>'
+            '<p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'
+            '<p:spPr><a:xfrm><a:off x="914400" y="914400"/>'
+            '<a:ext cx="7315200" cy="1828800"/></a:xfrm>'
+            '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>'
+            '<p:txBody><a:bodyPr wrap="square"/><a:lstStyle/><a:p>'
+            '<a:r><a:rPr lang="zh-CN" sz="2400"/><a:t>CampusQA 幻灯片预览</a:t></a:r>'
+            "</a:p></p:txBody></p:sp></p:spTree></p:cSld>"
+            "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>",
         )
     return buffer.getvalue()
 
@@ -215,6 +220,20 @@ def test_converter_timeout_invalid_output_and_size_limit(
     assert size_error.value.code == "PREVIEW_TOO_LARGE"
 
 
+def test_converter_nonzero_exit_maps_failed_pptx_to_preview_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(preview, "resolve_libreoffice_binary", lambda _: "/opt/soffice")
+
+    def failed_run(command: list[str], **_kwargs):
+        return subprocess.CompletedProcess(command, 1, "", "Error: source file could not be loaded")
+
+    monkeypatch.setattr(preview.subprocess, "run", failed_run)
+    with pytest.raises(DocumentParseError) as error:
+        preview.convert_office_to_pdf("pptx", b"PK\x03\x04damaged", settings=_settings())
+    assert error.value.code == "PREVIEW_CONVERSION_FAILED"
+
+
 def _libreoffice_installed() -> bool:
     try:
         preview.resolve_libreoffice_binary()
@@ -242,5 +261,4 @@ def test_real_libreoffice_converts_office_files_to_readable_pdf(
     reader = PdfReader(io.BytesIO(output))
     assert len(reader.pages) >= 1
     extracted = "\n".join(page.extract_text() or "" for page in reader.pages)
-    if file_type == "docx":
-        assert "CampusQA" in extracted
+    assert "CampusQA" in extracted

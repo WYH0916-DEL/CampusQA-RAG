@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 from app.core.config import get_settings
 from app.main import create_app
 from app.modules.documents import backfill, service
+from app.modules.documents.parsing import DocumentParseError
 
 _SECRET = "documents-test-secret-" + "x" * 40
 _ADMIN = User(id=900001, username="documents_admin", role="admin", nickname="文档测试管理员")
@@ -349,6 +350,41 @@ def test_office_upload_worker_generates_private_preview_file(
     stored = (Path(get_settings().file_root) / preview_path).resolve()
     assert stored.is_file()
     assert stored.read_bytes().startswith(b"%PDF-")
+
+
+def test_office_preview_failure_marks_failed_and_persists_no_preview_path(
+    documents_client: tuple[TestClient, dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, auth = documents_client
+
+    def fail_conversion(file_type: str, data: bytes, *, settings=None) -> bytes:
+        del file_type, data, settings
+        raise DocumentParseError(
+            "PREVIEW_CONVERSION_FAILED", "文档预览转换失败，请检查文件结构后重试"
+        )
+
+    monkeypatch.setattr(service.document_preview, "convert_office_to_pdf", fail_conversion)
+    uploaded = _post(
+        client,
+        "/api/v1/admin/documents/upload",
+        auth,
+        files=[("files", ("broken-preview.docx", _docx("预览失败"), _MIME))],
+        data={"deptId": "1", "topicId": "1"},
+    )
+    assert uploaded.status_code == 202, uploaded.text
+    document_id = str(uploaded.json()["items"][0]["documentId"])
+    detail = _ready_detail(client, document_id, auth)
+    assert detail["status"] == "failed", detail
+    assert detail["errorCode"] == "PREVIEW_CONVERSION_FAILED"
+    rows = _owner_fetch(
+        "SELECT preview_path, status, error_code FROM public.document_versions "
+        "WHERE document_id=$1 AND version_no=1",
+        int(document_id),
+    )
+    assert rows[0]["preview_path"] is None
+    assert rows[0]["status"] == "failed"
+    assert rows[0]["error_code"] == "PREVIEW_CONVERSION_FAILED"
 
 
 def test_g2c_state_pointer_lock_idempotency_and_candidate_isolation(
