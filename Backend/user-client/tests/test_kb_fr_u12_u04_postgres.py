@@ -36,7 +36,7 @@ async def kb_fr_env(
     owner = await asyncpg.connect(normalize_database_url(suite.migration_url), timeout=10)
     runtime = await asyncpg.connect(normalize_database_url(suite.runtime_url), timeout=10)
     suffix = uuid4().hex[:8]
-    ctx: dict[str, Any] = {"owner": owner}
+    ctx: dict[str, Any] = {"owner": owner, "runtime": runtime}
     ctx["runtime_url"] = suite.runtime_url
     try:
         assert await runtime.fetchval("SELECT current_user") == "campusqa_app"
@@ -212,6 +212,47 @@ async def test_fr_u12_ac_real_pg_search_highlight_dept_filter_and_removal(
         q="转专业", dept_id=None, topic_id=None, page=1, page_size=20
     )
     assert doc_a not in {int(item.document_id) for item in after_delete.items}
+
+
+async def test_fr_u12_ac04_document_deleted_exits_search_real_pg(
+    kb_fr_env: dict[str, Any],
+) -> None:
+    repo = PostgresKnowledgeRepository(kb_fr_env["runtime_url"])
+    service = KnowledgeService(repo)
+    target_ids = {int(d) for d in kb_fr_env["doc_ids"].values()}
+    doc_a = int(kb_fr_env["doc_ids"]["a"])
+    runtime: asyncpg.Connection = kb_fr_env["runtime"]
+
+    before = await service.search_documents(
+        q="转专业", dept_id=None, topic_id=None, page=1, page_size=20
+    )
+    assert target_ids <= {int(item.document_id) for item in before.items}
+
+    deleted = await runtime.fetchrow(
+        "UPDATE public.documents SET publish_status='deleted', deleted_at=now(), "
+        "revision=revision+1 WHERE id=$1 AND publish_status='published' "
+        "RETURNING publish_status, is_deleted, deleted_at",
+        doc_a,
+    )
+    assert deleted is not None
+    assert deleted["publish_status"] == "deleted"
+    assert deleted["is_deleted"] is True
+    assert deleted["deleted_at"] is not None
+    assert (
+        await runtime.fetchval(
+            "SELECT count(*) FROM public.chunks "
+            "WHERE document_id=$1 AND NOT is_deleted",
+            doc_a,
+        )
+        == 1
+    )
+
+    after_delete = await service.search_documents(
+        q="转专业", dept_id=None, topic_id=None, page=1, page_size=20
+    )
+    remaining = {int(item.document_id) for item in after_delete.items} & target_ids
+    assert doc_a not in remaining
+    assert remaining == target_ids - {doc_a}
 
 
 async def test_fr_u04_ac01_topic_enabled_visibility_real_pg(
