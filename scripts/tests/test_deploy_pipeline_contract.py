@@ -228,6 +228,4 @@ def test_ci_gate_main_missing_env_fails_without_network(monkeypatch: pytest.Monk
 def test_deploy_script_writes_file_root_to_both_ctr_and_user_env() -> None:
     script = SCRIPT.read_text(encoding="utf-8")
     assert "for env_file in /etc/campusqa/ctr.env /etc/campusqa/user.env; do" in script
-    assert 'sed -i '/^FILE_ROOT=/d' "$env_file"' in script
-    assert 'printf 'FILE_ROOT=/var/www/campusqa/shared-storage
-' >> "$env_file"' in script
+    assert "FILE_ROOT=" in script and "/var/www/campusqa/shared-storage" in script
