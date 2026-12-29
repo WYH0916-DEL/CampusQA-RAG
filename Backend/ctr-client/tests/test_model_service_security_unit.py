@@ -98,3 +98,29 @@ def test_settings_fail_fast_on_bad_urls_and_secret_masking() -> None:
     assert isinstance(build_embedding_port(local_s), LocalHashEmbedding)
     assert isinstance(build_rerank_port(local_s), UnavailableReranker)
     assert configured_embedding_model_id(local_s) == "local-hash-v1"
+
+
+def test_build_rerank_port_timeout_fallback_and_override() -> None:
+    s_default = _settings(
+        reranker_base_url="http://127.0.0.1:8082", model_service_timeout_seconds=17.0
+    )
+    rr_default = build_rerank_port(s_default)
+    assert isinstance(rr_default, HttpReranker)
+    assert rr_default.timeout_seconds == 17.0
+
+    s_override = _settings(
+        reranker_base_url="http://127.0.0.1:8082",
+        model_service_timeout_seconds=20.0,
+        rerank_timeout_seconds=9.0,
+        rerank_micro_batch_size=4,
+        rerank_max_concurrency=2,
+        rerank_max_passage_chars=300,
+    )
+    rr_override = build_rerank_port(s_override)
+    assert isinstance(rr_override, HttpReranker)
+    assert rr_override.timeout_seconds == 9.0
+    assert (
+        rr_override.micro_batch_size == 4
+        and rr_override.max_concurrency == 2
+        and rr_override.max_passage_chars == 300
+    )

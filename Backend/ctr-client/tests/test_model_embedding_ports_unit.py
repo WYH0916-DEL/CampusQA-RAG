@@ -8,7 +8,11 @@ import traceback
 import httpx
 import pytest
 from campusqa_shared.rag.embeddings import BgeM3Embedding, EmbeddingUnavailableError
-from campusqa_shared.rag.rerank import HttpReranker, RerankUnavailableError
+from campusqa_shared.rag.rerank import (
+    HttpReranker,
+    RerankCircuitBreaker,
+    RerankUnavailableError,
+)
 
 from app.core.config import Settings
 from app.modules.documents.parsing import (
@@ -121,7 +125,11 @@ async def test_http_reranker_failures_raise_clean_error() -> None:
             return httpx.Response(200, json=body)
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            rr = HttpReranker(base_url="http://r:8082", client=client)
+            rr = HttpReranker(
+                base_url="http://r:8082",
+                client=client,
+                breaker=RerankCircuitBreaker(failure_threshold=100),
+            )
             with pytest.raises(RerankUnavailableError):
                 await rr.score_pairs("q", ["a"])
 
@@ -129,7 +137,11 @@ async def test_http_reranker_failures_raise_clean_error() -> None:
         return httpx.Response(503, text="password=supersecret")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(err_handler)) as client:
-        rr = HttpReranker(base_url="http://r:8082", client=client)
+        rr = HttpReranker(
+            base_url="http://r:8082",
+            client=client,
+            breaker=RerankCircuitBreaker(failure_threshold=100),
+        )
         with pytest.raises(RerankUnavailableError) as ei:
             await rr.score_pairs("q", ["a"])
         assert "supersecret" not in str(ei.value)

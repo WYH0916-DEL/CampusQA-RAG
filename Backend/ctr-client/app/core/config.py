@@ -53,6 +53,11 @@ class Settings(ModelRouteKeySettings):
     reranker_base_url: str = ""
     model_service_api_key: SecretStr = SecretStr("")
     model_service_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
+    rerank_timeout_seconds: float | None = Field(default=None, gt=0, le=120)
+    rerank_candidate_limit: int = Field(default=0, ge=0)
+    rerank_micro_batch_size: int = Field(default=4, gt=0)
+    rerank_max_concurrency: int = Field(default=2, gt=0)
+    rerank_max_passage_chars: int = Field(default=300, ge=0)
     model_service_insecure_hosts: str = ""
     deepseek_api_key: SecretStr = SecretStr("")
     deepseek_model: str = ""

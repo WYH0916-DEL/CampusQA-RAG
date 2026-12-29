@@ -14,6 +14,7 @@ from campusqa_shared.rag.contracts import EvidenceCandidate
 from campusqa_shared.rag.embeddings import BgeM3Embedding, LocalHashEmbedding
 from campusqa_shared.rag.rerank import (
     HttpReranker,
+    RerankCircuitBreaker,
     RerankDegradedFailure,
     RerankUnavailableError,
     UnavailableReranker,
@@ -120,7 +121,12 @@ async def test_http_reranker_bad_payload_obeys_d12_no_leak(body: bytes) -> None:
         return httpx.Response(200, content=body)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        rr = HttpReranker(base_url="http://r.test", api_key="secret-token", client=client)
+        rr = HttpReranker(
+            base_url="http://r.test",
+            api_key="secret-token",
+            client=client,
+            breaker=RerankCircuitBreaker(),
+        )
         with pytest.raises(RerankUnavailableError) as unavailable:
             await rr.score_pairs("第五条", ["第五条 学籍管理", "其他条款"])
         assert "canary" not in "".join(traceback.format_exception(unavailable.value))
@@ -149,7 +155,9 @@ async def test_http_reranker_no_redirect_even_with_injected_follow_client() -> N
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(redirect), follow_redirects=True
     ) as client:
-        rr = HttpReranker(base_url="http://r.test", client=client)
+        rr = HttpReranker(
+            base_url="http://r.test", client=client, breaker=RerankCircuitBreaker()
+        )
         with pytest.raises(RerankUnavailableError) as err:
             await rr.score_pairs("第五条", ["第五条 学籍管理"])
         assert len(requests) == 1

@@ -68,6 +68,13 @@ def _cit(cid: int, rank: int, chunk_id: int | None, score: float | None = 0.7) -
     }
 
 
+def test_internal_rerank_pool_limit_not_projected_into_api052_whitelist() -> None:
+    trace = _full_trace()
+    trace["rerank"]["rerankPoolLimit"] = 10
+    out = build_trace_response(_row(trace), [])
+    assert "rerankPoolLimit" not in out.rerank.model_dump()
+
+
 def _stage_map(out: Any) -> dict[str, Any]:
     return {item.stage: item for item in out.stages}
 
