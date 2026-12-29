@@ -30,6 +30,7 @@ import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
 import { HOT_QUESTIONS, PREVIEW_SESSIONS, TOPICS, topicName } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
+import { useProfileActivityStore } from '@/stores/profileActivity'
 import { previewSessions } from '@/stores/previewChat'
 import { useRecentSessionsStore } from '@/stores/recentSessions'
 import type {
@@ -59,6 +60,7 @@ const ALL_STAGES: StageKey[] = ['rewrite', 'retrieve', 'rerank', 'generate', 've
 
 const auth = useAuthStore()
 const recents = useRecentSessionsStore()
+const profileActivity = useProfileActivityStore()
 const route = useRoute()
 const router = useRouter()
 
@@ -111,6 +113,10 @@ const recoveryMeta = new WeakMap<
 let sessionRequestKey: string | null = null
 let correctionGeneration = 0
 let correctionAttemptSignature: string | null = null
+
+function correctionReceipt(messageId: string): string | null {
+  return profileActivity.receiptFor(messageId)
+}
 
 const routeSessionId = computed(() => {
   const value = route.params.sessionId
@@ -165,6 +171,14 @@ function handleRelogin(): void {
 watch(data, (value) => {
   if (routeSessionId.value && value?.id === routeSessionId.value) session.value = value
 })
+
+watch(
+  [() => auth.user?.id, () => auth.isPreview],
+  () => {
+    void profileActivity.ensureCorrections().catch(() => undefined)
+  },
+  { immediate: true },
+)
 
 watch(routeSessionId, (id) => {
   // 会话创建后 URL 才同步过来：内存中已是该会话且可能正在流式生成，不能中断或重载。
@@ -1114,6 +1128,7 @@ async function submitCorrection(): Promise<void> {
   correctionError.value = ''
   try {
     await submitMessageCorrection(message.id, kind, content, key)
+    profileActivity.markPending(message.id)
     ElMessage.success('已提交审核，可在个人中心「我的纠错」查看进度')
     if (generation === correctionGeneration) {
       correctionBusy.value = false
@@ -1481,6 +1496,15 @@ onBeforeUnmount(() => {
                   </div>
 
                   <div v-if="message.status === 'done'" class="message-actions">
+                    <span
+                      v-if="correctionReceipt(message.id)"
+                      class="message-receipt"
+                      role="status"
+                      :data-test="`correction-receipt-${message.id}`"
+                    >
+                      <AppIcon name="flag" :size="14" />
+                      {{ correctionReceipt(message.id) }}
+                    </span>
                     <button
                       type="button"
                       class="message-action"
@@ -2606,6 +2630,21 @@ onBeforeUnmount(() => {
   margin-top: 0.65rem;
   padding-top: 0.5rem;
   border-top: 1px solid #eee6d8;
+}
+
+.message-receipt {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-right: auto;
+  padding: 0.25rem 0.45rem;
+  border: 1px solid #d9e5d7;
+  border-radius: 999px;
+  color: var(--forest-deep, #315b45);
+  background: var(--forest-soft, #e8f0e6);
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.3;
 }
 
 .message-action {

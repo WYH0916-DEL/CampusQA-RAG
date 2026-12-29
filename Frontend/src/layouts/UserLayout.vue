@@ -6,11 +6,13 @@ import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import { PREVIEW_BANNER } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
+import { useProfileActivityStore } from '@/stores/profileActivity'
 import { useRecentSessionsStore } from '@/stores/recentSessions'
 import { notifyApiError, notifyWarning } from '@/utils/feedback'
 
 const auth = useAuthStore()
 const recents = useRecentSessionsStore()
+const profileActivity = useProfileActivityStore()
 const route = useRoute()
 const router = useRouter()
 const drawerOpen = ref(false)
@@ -87,6 +89,7 @@ watch(
   [() => auth.user?.id, () => auth.token, () => auth.isPreview],
   () => {
     void recents.refreshRecentSessions()
+    void profileActivity.ensureUnread().catch(() => undefined)
   },
   { immediate: true },
 )
@@ -203,6 +206,13 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
         >
           <AppIcon :name="item.icon" :size="17" />
           <span>{{ item.label }}</span>
+          <span
+            v-if="item.to === '/profile' && profileActivity.unreadTotal > 0"
+            class="nav-badge"
+            :aria-label="`${profileActivity.unreadTotal} 条未读通知`"
+          >
+            {{ profileActivity.unreadTotal > 99 ? '99+' : profileActivity.unreadTotal }}
+          </span>
         </RouterLink>
       </nav>
 
@@ -523,6 +533,19 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
 .nav-item--secondary {
   min-height: 2.2rem;
   font-size: 0.8rem;
+}
+
+.nav-badge {
+  min-width: 1.35rem;
+  margin-left: auto;
+  padding: 0.05rem 0.38rem;
+  border-radius: 999px;
+  color: #fff;
+  background: var(--danger, #c2413b);
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
 }
 
 .user-sidebar__foot {

@@ -6,6 +6,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 
 import { setActiveToken } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
+import { useProfileActivityStore } from '@/stores/profileActivity'
 import ChatView from '@/views/user/ChatView.vue'
 
 const mockRoute = reactive({
@@ -130,6 +131,9 @@ test('只在已完成助手消息显示纠错入口，supplement 按 kind 契约
     if (url.includes('/chat/sessions/55/messages')) {
       return Response.json(messagesPayload(defaultMessages))
     }
+    if (url.includes('/profile/corrections')) {
+      return Response.json({ items: [], page: 1, pageSize: 100, total: 0 })
+    }
     return Response.json({ items: [] })
   }))
 
@@ -153,9 +157,52 @@ test('只在已完成助手消息显示纠错入口，supplement 按 kind 契约
     expect(posts[0]!.key).toMatch(UUID_RE)
     expect(wrapper.find('form.correction-dialog').exists()).toBe(false)
     expect(ElMessage.success).toHaveBeenCalled()
+    expect(rowOf(wrapper, '答案正文甲').find('[data-test="correction-receipt-9001"]').text()).toContain(
+      '已提交 · 待审核',
+    )
     // AC-U07-02：提交待审不改写本地原回答
     expect(rowOf(wrapper, '答案正文甲').text()).toContain('答案正文甲')
     expect(rowOf(wrapper, '答案正文甲').text()).not.toContain('依据在学院通知第 3 条')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('已审核纠错按 messageId 显示已回复，未匹配消息不显示假状态', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/profile/corrections')) {
+        return Response.json({
+          items: [
+            {
+              id: '78',
+              messageId: '9001',
+              status: 'accepted',
+              updatedAt: '2026-12-29T10:00:00+08:00',
+              reply: '已核实并更新',
+            },
+          ],
+          page: 1,
+          pageSize: 100,
+          total: 1,
+        })
+      }
+      if (url.includes('/chat/sessions/55/messages')) {
+        return Response.json(messagesPayload(defaultMessages))
+      }
+      return Response.json({ items: [] })
+    }),
+  )
+
+  const wrapper = mountChat()
+  try {
+    await flushPromises()
+    expect(rowOf(wrapper, '答案正文甲').find('[data-test="correction-receipt-9001"]').text()).toContain('已回复')
+    expect(rowOf(wrapper, '生成中的答案乙').find('.message-receipt').exists()).toBe(false)
+    expect(rowOf(wrapper, '用户提问丙').find('.message-receipt').exists()).toBe(false)
+    expect(useProfileActivityStore().receiptFor('9002')).toBeNull()
   } finally {
     wrapper.unmount()
   }

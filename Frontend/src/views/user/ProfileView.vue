@@ -11,6 +11,7 @@ import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
 import { PREVIEW_PROFILE } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
+import { useProfileActivityStore } from '@/stores/profileActivity'
 import type { PreviewProfile } from '@/types/domain'
 import { notifyApiError } from '@/utils/feedback'
 import { createUuid } from '@/utils/uuid'
@@ -49,12 +50,6 @@ const IDENTITY_LABELS: Record<ProfileIdentity, string> = {
 const identityOptions: Array<{ value: ProfileIdentity; label: string }> = (
   ['undergraduate', 'graduate', 'staff', 'unset'] as const
 ).map((value) => ({ value, label: IDENTITY_LABELS[value] }))
-const CORRECTION_STATUS_LABELS: Record<string, string> = {
-  pending: '待审核',
-  accepted: '已采纳',
-  rejected: '已驳回',
-}
-
 function normalizeIdentity(raw: unknown): ProfileIdentity {
   return raw === 'undergraduate' || raw === 'graduate' || raw === 'staff' || raw === 'unset'
     ? raw
@@ -68,6 +63,7 @@ function formatMinute(iso: string): string {
 }
 
 const auth = useAuthStore()
+const profileActivity = useProfileActivityStore()
 const fileInput = ref<HTMLInputElement | null>(null)
 const saving = ref(false)
 const uploading = ref(false)
@@ -119,20 +115,11 @@ const { state, data, reload } = profileData
 
 const correctionsData = useApiData<CorrectionRecord[]>(async () => {
   if (auth.isPreview) return previewCorrections
-  const rawItems = extractItems<Record<string, unknown>>(
-    await apiGet('/profile/corrections?page=1&pageSize=100'),
-  )
-  return rawItems.map((item) => {
-    const statusRaw = typeof item.status === 'string' ? item.status : 'pending'
-    return {
-      id: String(item.id ?? ''),
-      messageId: String(item.messageId ?? ''),
-      statusRaw,
-      statusLabel: CORRECTION_STATUS_LABELS[statusRaw] ?? statusRaw,
-      updatedAt: formatMinute(String(item.updatedAt ?? '')),
-      reply: typeof item.reply === 'string' && item.reply.trim() ? item.reply : null,
-    }
-  })
+  await profileActivity.ensureCorrections()
+  return profileActivity.corrections.map((item) => ({
+    ...item,
+    updatedAt: formatMinute(item.updatedAt),
+  }))
 })
 
 const notificationsData = useApiData<NotificationItem[]>(async () => {
@@ -142,9 +129,12 @@ const notificationsData = useApiData<NotificationItem[]>(async () => {
       .map((item) => ({ ...item }))
   }
   const query = unreadOnly.value ? 'unreadOnly=true&' : ''
-  const items = extractItems<Record<string, unknown>>(
-    await apiGet(`/notifications?${query}page=1&pageSize=100`),
-  )
+  const payload = await apiGet<unknown>(`/notifications?${query}page=1&pageSize=100`)
+  if (unreadOnly.value && payload && typeof payload === 'object') {
+    const total = (payload as Record<string, unknown>).total
+    if (typeof total === 'number') profileActivity.setUnreadTotal(total)
+  }
+  const items = extractItems<Record<string, unknown>>(payload)
   return items.map((item) => ({
     id: String(item.id ?? ''),
     kind: 'correction_result' as const,
@@ -156,6 +146,10 @@ const notificationsData = useApiData<NotificationItem[]>(async () => {
     createdAt: formatMinute(String(item.createdAt ?? '')),
     readAt: typeof item.readAt === 'string' && item.readAt ? item.readAt : null,
   }))
+})
+
+const unreadCount = computed(() => {
+  return (notificationsData.data.value ?? []).filter((item) => item.readAt === null).length
 })
 
 const form = reactive<{
@@ -434,6 +428,8 @@ async function markRead(item: NotificationItem): Promise<void> {
     notificationsData.data.value = [...(notificationsData.data.value ?? [])]
     if (unreadOnly.value) {
       await notificationsData.reload()
+    } else {
+      void profileActivity.refreshUnread().catch(() => undefined)
     }
   } catch (error) {
     notifyApiError(error, '标记通知已读')
@@ -620,8 +616,8 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
                 <h2>站内通知</h2>
               </div>
               <StatusChip
-                v-if="notificationsData.data.value?.some((item) => item.readAt === null)"
-                :label="`${notificationsData.data.value?.filter((item) => item.readAt === null).length} 条未读`"
+                v-if="unreadCount > 0"
+                :label="`${unreadCount} 条未读`"
                 tone="gold"
               />
             </div>
