@@ -2605,3 +2605,91 @@ async def test_service_stream_slice_b_blocks_unsupported_qualifier(
     else:
         assert token_text == ask_mod.NO_EVIDENCE_REPLY
         assert len([e for e, _ in events if e == "citation"]) == 0
+
+
+@pytest.mark.parametrize(
+    ("case_name", "deltas", "leaked_fragment", "expected_outcome"),
+    [
+        (
+            "partial_keep_first_sentence",
+            ["图书馆各楼层工作日开放自习。[1]", "图书馆所有楼层均开放自习。[1]"],
+            "图书馆所有楼层均开放自习",
+            "partial",
+        ),
+        (
+            "all_blocked_refused",
+            ["图书馆所有楼层均开放自习。[1]"],
+            "图书馆所有楼层均开放自习",
+            "refused",
+        ),
+    ],
+)
+async def test_service_stream_slice_c_blocks_exception_omission(
+    monkeypatch,
+    case_name: str,
+    deltas: list[str],
+    leaked_fragment: str,
+    expected_outcome: str,
+) -> None:
+    from campusqa_shared.llm.llm_types import LlmAttemptRecord, LlmUsage
+
+    evidence_text = "图书馆各楼层工作日开放自习，但考试周封闭楼层除外。"
+    mocks = _patch_service_db(monkeypatch)
+    ev_cand = _candidate(1, evidence_text)
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=[ev_cand])
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=[ev_cand])
+    )
+    finish = ask_mod.LlmStreamEvent(
+        type=ask_mod.LlmStreamEventType.FINISHED,
+        attempts=(
+            LlmAttemptRecord(
+                attempt_no=1,
+                route_name="r1",
+                model="m1",
+                ok=True,
+                category="ok",
+                latency_ms=50,
+                usage=LlmUsage(completion_tokens=16),
+            ),
+        ),
+        usage=LlmUsage(completion_tokens=16),
+    )
+    fake_router = FakeRouter(
+        [ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.DELTA, delta=d) for d in deltas]
+        + [finish]
+    )
+
+    class FakeRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [4.0]
+
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(fake_router),
+        rerank_port=FakeRR(),
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    raw = [
+        chunk
+        async for chunk in service.stream_turn(reg, request_id=f"req-slice-c-{case_name[:4]}")
+    ]
+    events, _ = _parse_sse(raw)
+    names = [e for e, _ in events]
+    assert "error" not in names and names[-1] == "done"
+    token_text = "".join(d["delta"] for e, d in events if e == "token")
+    assert leaked_fragment not in token_text
+    assert leaked_fragment not in b"".join(raw).decode("utf-8")
+    done_payload = events[-1][1]
+    assert done_payload["outcome"] == expected_outcome
+    trace = mocks["done"].await_args.kwargs["trace"]
+    assert trace["verify"]["blockedReasons"]["unsupported_text"] == 1
+    assert trace["verify"]["blockedCount"] == 1
+    if expected_outcome == "partial":
+        assert token_text == "图书馆各楼层工作日开放自习。[1]"
+        assert len([e for e, _ in events if e == "citation"]) == 1
+    else:
+        assert token_text == ask_mod.NO_EVIDENCE_REPLY
+        assert len([e for e, _ in events if e == "citation"]) == 0
