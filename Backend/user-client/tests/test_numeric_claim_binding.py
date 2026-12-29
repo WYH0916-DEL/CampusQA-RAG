@@ -245,3 +245,17 @@ def test_dev_sample_aligned_pairs_false_reject_baseline() -> None:
     assert rejected == [], (
         f"false rejects={len(rejected)}/{len(DEV_ALIGNED_SAMPLE_PAIRS)}: {rejected}"
     )
+
+
+def test_permission_parenthetical_restrictions_are_not_stripped() -> None:
+    # 仅说明/包含型括号可剥离；限制/排除型括号必须保留并 fail-closed。
+    restricted = _verify("学生（仅限贫困生）可以申领补贴。[1]", "学生可以申领补贴。")
+    assert restricted.ok is False and restricted.reason == "permission_mismatch"
+    excluded = _verify("学生（不含专升本）可以借书。[1]", "学生可以借书。")
+    assert excluded.ok is False and excluded.reason == "permission_mismatch"
+    inclusive = _verify("本科生（含专升本）可以借书。[1]", "本科生可以借书。")
+    assert inclusive.ok is True
+    restricted_number = _verify(
+        "本科生（仅限专升本）最多可借 10 本。[1]", "本科生最多可借 10 本。"
+    )
+    assert restricted_number.ok is False

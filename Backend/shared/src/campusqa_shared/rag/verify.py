@@ -58,7 +58,7 @@ _PRE_GPA_RE = re.compile(
 )
 _QUESTION_PREFIX_RE = re.compile(r"^(?:请问|问|该|此|这|那)+")
 _UNIVERSAL_QUANTIFIER_RE = re.compile(r"^(?:每位|每人|每个|所有|全体)")
-_PAREN_RE = re.compile(r"[（(][^（）()]*[）)]")
+_EXPLANATORY_PAREN_RE = re.compile(r"[（(]\s*(?:含|包括|即)[^（）()]*[）)]")
 _SUBJECT_MODIFIER_RE = re.compile(
     r"最多|最少|至少|至多|上限|下限|要求|标准|需达到|达到|需|须|应|申请"
 )
@@ -73,9 +73,9 @@ _SUBJECT_STRIPPABLE_UNITS = (
 )
 
 
-def _strip_parenthetical(text: str) -> str:
-    while _PAREN_RE.search(text):
-        text = _PAREN_RE.sub("", text)
+def _strip_explanatory_parenthetical(text: str) -> str:
+    while _EXPLANATORY_PAREN_RE.search(text):
+        text = _EXPLANATORY_PAREN_RE.sub("", text)
     return text
 
 
@@ -86,7 +86,7 @@ def _canonical_unit(unit: str) -> str:
 def _claim_subject(prefix: str) -> str:
     """规范化数值前的宾语/动作片段；去掉方向词、疑问前缀与末尾系动词。"""
 
-    text = _strip_parenthetical(prefix)
+    text = _strip_explanatory_parenthetical(prefix)
     text = _ORDINAL_PREFIX_RE.sub("", text)
     text = _DIRECTION_RE.sub("", text)
     text = _SUBJECT_MODIFIER_RE.sub("", text)
@@ -212,11 +212,12 @@ def _check_policy_text(claim: str, sources: Sequence[str]) -> str | None:
     cited_rules: dict[str, set[bool]] = {}
     for source in sources:
         for key, allowed in permissions(source):
-            cited_rules.setdefault(_strip_parenthetical(key), set()).add(allowed)
+            cited_rules.setdefault(_strip_explanatory_parenthetical(key), set()).add(allowed)
 
     for clause in clauses(claim):
         rules = [
-            (_strip_parenthetical(key), allowed) for key, allowed in permissions(clause)
+            (_strip_explanatory_parenthetical(key), allowed)
+            for key, allowed in permissions(clause)
         ]
         for key, allowed in rules:
             polarities = cited_rules.get(key)
@@ -238,7 +239,7 @@ def _check_policy_text(claim: str, sources: Sequence[str]) -> str | None:
                     continue
             return "permission_mismatch"
         if not rules and not _NUMBER_RE.search(clause):
-            if False in cited_rules.get(_strip_parenthetical(clause), set()):
+            if False in cited_rules.get(_strip_explanatory_parenthetical(clause), set()):
                 return "permission_mismatch"
             # 无数值、无许可词时，至少应有一处可定位的词汇交集。
             terms = set(tokenize_lexical(clause))
