@@ -168,13 +168,48 @@ def _docx_blocks(root: ElementTree.Element) -> list[ParsedBlock]:
         return []
     blocks: list[ParsedBlock] = []
     paragraph_lines: list[str] = []
+    last_table_index: int | None = None
 
-    def flush_paragraphs() -> None:
-        if paragraph_lines:
+    def append_to_previous_table(lines: list[str]) -> None:
+        if last_table_index is None or not lines:
+            return
+        previous = blocks[last_table_index]
+        blocks[last_table_index] = ParsedBlock(
+            page_no=previous.page_no,
+            text=f"{previous.text}\n" + "\n".join(lines),
+            row_group=True,
+        )
+
+    def flush_before_table() -> list[str]:
+        if not paragraph_lines:
+            return []
+        text = "\n".join(paragraph_lines).strip()
+        if len(text) < 30:
+            if last_table_index is not None:
+                note_lines: list[str] = []
+                while paragraph_lines and paragraph_lines[0].lstrip().startswith(
+                    ("注", "备注", "说明")
+                ):
+                    note_lines.append(paragraph_lines.pop(0))
+                if note_lines:
+                    append_to_previous_table(note_lines)
+            return [line for line in paragraph_lines if line]
+        blocks.append(ParsedBlock(page_no=None, text="\n".join(paragraph_lines)))
+        paragraph_lines.clear()
+        return []
+
+    def flush_tail() -> None:
+        if not paragraph_lines:
+            return
+        text = "\n".join(paragraph_lines).strip()
+        if last_table_index is not None and len(text) < 30:
+            append_to_previous_table(list(paragraph_lines))
+        else:
             blocks.append(ParsedBlock(page_no=None, text="\n".join(paragraph_lines)))
-            paragraph_lines.clear()
+        paragraph_lines.clear()
 
     def visit(container: ElementTree.Element) -> None:
+        nonlocal last_table_index
         for child in container:
             tag = child.tag.rsplit("}", 1)[-1]
             if tag == "p":
@@ -182,13 +217,24 @@ def _docx_blocks(root: ElementTree.Element) -> list[ParsedBlock]:
                 if value:
                     paragraph_lines.append(value)
             elif tag == "tbl":
-                flush_paragraphs()
-                blocks.extend(_docx_table_blocks(child, namespace, ns))
+                table_prefix = flush_before_table()
+                paragraph_lines.clear()
+                table_blocks = _docx_table_blocks(child, namespace, ns)
+                if table_blocks and table_prefix:
+                    first = table_blocks[0]
+                    table_blocks[0] = ParsedBlock(
+                        page_no=first.page_no,
+                        text="\n".join(table_prefix) + "\n" + first.text,
+                        row_group=True,
+                    )
+                if table_blocks:
+                    blocks.extend(table_blocks)
+                    last_table_index = len(blocks) - 1
             elif tag in {"sdt", "sdtContent", "customXml", "ins", "smartTag"}:
                 visit(child)
 
     visit(body)
-    flush_paragraphs()
+    flush_tail()
     return blocks
 
 

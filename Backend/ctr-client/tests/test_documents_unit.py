@@ -145,15 +145,51 @@ def test_docx_table_preserves_empty_cells_repeats_header_and_packs_rows() -> Non
     chunks = [
         item
         for item in chunk_document(parsed)
-        if item.content.startswith("项目 | 是否允许 | 金额")
+        if "项目 | 是否允许 | 金额" in item.content
     ]
     assert len(chunks) >= 2
     for chunk in chunks:
         assert parsed.text[chunk.char_start : chunk.char_end] == chunk.content
-        lines = chunk.content.splitlines()
-        assert lines[0] == "项目 | 是否允许 | 金额"
-        assert all(" | " in line for line in lines)
+        assert "项目 | 是否允许 | 金额" in chunk.content
+        assert any(" | " in line for line in chunk.content.splitlines())
     assert any(" | 否 | 3000元" in chunk.content for chunk in chunks)
+
+
+def test_docx_multi_tables_keep_captions_and_notes_with_table_rows() -> None:
+    buffer = io.BytesIO()
+    body_parts: list[str] = []
+    for index in range(1, 6):
+        body_parts.append(
+            f"<w:p><w:r><w:t>表{index} 奖助等级标准</w:t></w:r></w:p>"
+            "<w:tbl><w:tr>"
+            "<w:tc><w:p><w:r><w:t>等级</w:t></w:r></w:p></w:tc>"
+            "<w:tc><w:p><w:r><w:t>金额</w:t></w:r></w:p></w:tc>"
+            "</w:tr><w:tr>"
+            f"<w:tc><w:p><w:r><w:t>A{index}</w:t></w:r></w:p></w:tc>"
+            f"<w:tc><w:p><w:r><w:t>{index}000元</w:t></w:r></w:p></w:tc>"
+            "</w:tr></w:tbl>"
+            f"<w:p><w:r><w:t>注{index}：以上不含专项。</w:t></w:r></w:p>"
+        )
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            (
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                f"<w:body>{''.join(body_parts)}</w:body></w:document>"
+            ),
+        )
+    parsed = parse_document("docx", buffer.getvalue())
+    chunks = chunk_document(parsed)
+    assert len(chunks) == 5
+    for index, chunk in enumerate(chunks, start=1):
+        assert f"表{index} 奖助等级标准" in chunk.content
+        assert f"注{index}：以上不含专项。" in chunk.content
+        assert f"A{index} | {index}000元" in chunk.content
+        assert "等级 | 金额" in chunk.content
+        assert parsed.text[chunk.char_start : chunk.char_end] == chunk.content
+    assert [
+        chunk.chunk_index for chunk in chunks
+    ] == list(range(1, 6))
 
 
 def test_long_document_chunks_are_bounded_with_overlap() -> None:
