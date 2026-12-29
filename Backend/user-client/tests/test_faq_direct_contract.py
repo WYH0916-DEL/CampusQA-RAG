@@ -254,3 +254,86 @@ def test_text_facts_require_their_own_citation() -> None:
     assert not state.verified_parts and not state.ordered_chunks
     result.answer = f"{facts[0]}[1]{facts[1]}[2]"
     assert service._faq_allowed(result, state)
+
+
+async def test_tc37_semantic_boundary_0920_hit_0919_miss() -> None:
+    hit_trace: dict[str, Any] = {}
+    hit = await faq_matcher.find_faq_match(
+        lambda: _FakeDb(_FakeConn([], [{**FAQ_ROW, "similarity": 0.920}])),
+        question="考试前怎么申请缓考",
+        topic_id=2,
+        frame=SemanticFrame(topic_id=2),
+        today=TODAY,
+        threshold=0.92,
+        embedder=_FakeEmbedder(),
+        trace=hit_trace,
+    )
+    assert hit is not None and hit.match_type == "semantic"
+    assert hit.score == 0.92
+    assert hit_trace["semantic"] == "hit" and hit_trace["status"] == "hit"
+
+    miss_trace: dict[str, Any] = {}
+    miss = await faq_matcher.find_faq_match(
+        lambda: _FakeDb(_FakeConn([], [{**FAQ_ROW, "similarity": 0.919}])),
+        question="考试前怎么申请缓考",
+        topic_id=2,
+        frame=SemanticFrame(topic_id=2),
+        today=TODAY,
+        threshold=0.92,
+        embedder=_FakeEmbedder(),
+        trace=miss_trace,
+    )
+    assert miss is None
+    assert miss_trace["semantic"] == "miss" and miss_trace["status"] == "miss"
+
+
+async def test_tc38_graduate_audience_cannot_direct_hit_undergraduate_faq() -> None:
+    ug_faq = {**FAQ_ROW, "audiences": ("undergraduate",), "similarity": 0.99}
+    ug_chunk = {**CHUNK_ROW, "audiences": ("undergraduate",)}
+
+    class _ScopedConn(_FakeConn):
+        async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+            if "FROM public.chunks" in sql:
+                return [ug_chunk]
+            return await super().fetch(sql, *args)
+
+    exact_trace: dict[str, Any] = {}
+    exact_miss = await faq_matcher.find_faq_match(
+        lambda: _FakeDb(_ScopedConn([ug_faq], [])),
+        question="缓考怎么申请？",
+        topic_id=2,
+        frame=SemanticFrame(topic_id=2, audience="graduate"),
+        today=TODAY,
+        threshold=0.92,
+        embedder=_FakeEmbedder(),
+        trace=exact_trace,
+    )
+    assert exact_miss is None
+    assert exact_trace["exact"] == "policy_filtered" and exact_trace["status"] == "miss"
+
+    sem_trace: dict[str, Any] = {}
+    sem_miss = await faq_matcher.find_faq_match(
+        lambda: _FakeDb(_ScopedConn([], [ug_faq])),
+        question="研究生换种说法咨询缓考申请",
+        topic_id=2,
+        frame=SemanticFrame(topic_id=2, audience="graduate"),
+        today=TODAY,
+        threshold=0.92,
+        embedder=_FakeEmbedder(),
+        trace=sem_trace,
+    )
+    assert sem_miss is None
+    assert sem_trace["semantic"] == "policy_filtered"
+
+    ug_hit_trace: dict[str, Any] = {}
+    ug_hit = await faq_matcher.find_faq_match(
+        lambda: _FakeDb(_ScopedConn([ug_faq], [])),
+        question="缓考怎么申请？",
+        topic_id=2,
+        frame=SemanticFrame(topic_id=2, audience="undergraduate"),
+        today=TODAY,
+        threshold=0.92,
+        embedder=_FakeEmbedder(),
+        trace=ug_hit_trace,
+    )
+    assert ug_hit is not None and ug_hit.faq_id == FAQ_ROW["id"]
