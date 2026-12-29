@@ -223,3 +223,9 @@ def test_ci_gate_main_missing_env_fails_without_network(monkeypatch: pytest.Monk
     for key in ("RELEASE_SHA", "GH_TOKEN", "GITHUB_TOKEN", "GITHUB_REPOSITORY"):
         monkeypatch.delenv(key, raising=False)
     assert gate.main() == 2
+
+
+def test_deploy_script_writes_file_root_to_both_ctr_and_user_env() -> None:
+    script = SCRIPT.read_text(encoding="utf-8")
+    assert "for env_file in /etc/campusqa/ctr.env /etc/campusqa/user.env; do" in script
+    assert "FILE_ROOT=" in script and "/var/www/campusqa/shared-storage" in script

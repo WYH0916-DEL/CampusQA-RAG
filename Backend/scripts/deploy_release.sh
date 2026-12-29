@@ -276,12 +276,14 @@ BUILD_EOF
   if [ -d "$PREV_RELEASE_ROOT/ctr-client/storage" ]; then
     cp -rn "$PREV_RELEASE_ROOT/ctr-client/storage/." /var/www/campusqa/shared-storage/ 2>/dev/null || true
   fi
-  if [ -f /etc/campusqa/ctr.env ]; then
-    sed -i '/^FILE_ROOT=/d' /etc/campusqa/ctr.env
-    printf 'FILE_ROOT=/var/www/campusqa/shared-storage\n' >> /etc/campusqa/ctr.env
-    chown root:campusqa /etc/campusqa/ctr.env
-    chmod 0640 /etc/campusqa/ctr.env
-  fi
+  for env_file in /etc/campusqa/ctr.env /etc/campusqa/user.env; do
+    if [ -f "$env_file" ]; then
+      sed -i '/^FILE_ROOT=/d' "$env_file"
+      printf 'FILE_ROOT=/var/www/campusqa/shared-storage\n' >> "$env_file"
+      chown root:campusqa "$env_file"
+      chmod 0640 "$env_file"
+    fi
+  done
 
   # 预迁移备份是管理员显式配置的 root 策略钩子（与归档代码无关），执行后才进入降权迁移。
   if [ -f /etc/campusqa/deploy-policy.env ]; then
