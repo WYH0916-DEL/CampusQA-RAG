@@ -1299,6 +1299,133 @@ async def test_service_stream_full_success_and_terminal_order(monkeypatch) -> No
     assert mocks["touch_turn"].await_args.kwargs["auto_title"] is not None
 
 
+async def test_service_stream_claim_binding_blocks_swapped_value_and_partials(
+    monkeypatch,
+) -> None:
+    from campusqa_shared.llm.llm_types import LlmAttemptRecord, LlmUsage
+
+    mocks = _patch_service_db(monkeypatch)
+    ev_cand = _candidate(1, "办理周期 5 天，最多借 10 本。")
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=[ev_cand])
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=[ev_cand])
+    )
+    finish = ask_mod.LlmStreamEvent(
+        type=ask_mod.LlmStreamEventType.FINISHED,
+        attempts=(
+            LlmAttemptRecord(
+                attempt_no=1,
+                route_name="r1",
+                model="m1",
+                ok=True,
+                category="ok",
+                latency_ms=50,
+                usage=LlmUsage(completion_tokens=16),
+            ),
+        ),
+        usage=LlmUsage(completion_tokens=16),
+    )
+    fake_router = FakeRouter(
+        [
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA, delta="办理周期 5 天。[1]"
+            ),
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA, delta="最多借 5 本。[1]"
+            ),
+            finish,
+        ]
+    )
+
+    class FakeRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [4.0]
+
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(fake_router),
+        rerank_port=FakeRR(),
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    raw = [chunk async for chunk in service.stream_turn(reg, request_id="req-claim-1")]
+    events, _ = _parse_sse(raw)
+    names = [e for e, _ in events]
+    assert "error" not in names and names[-1] == "done"
+    token_text = "".join(d["delta"] for e, d in events if e == "token")
+    assert token_text == "办理周期 5 天。[1]"
+    assert "最多借 5 本" not in b"".join(raw).decode("utf-8")
+    done_payload = events[-1][1]
+    assert done_payload["outcome"] == "partial"
+    assert mocks["done"].await_args.kwargs["content"] == token_text
+    trace = mocks["done"].await_args.kwargs["trace"]
+    assert trace["verify"]["blockedCount"] == 1
+    assert trace["verify"]["blockedReasons"]["unsupported_number"] == 1
+    assert len([e for e, _ in events if e == "citation"]) == 1
+
+
+async def test_service_stream_claim_binding_keeps_aligned_values_answered(
+    monkeypatch,
+) -> None:
+    from campusqa_shared.llm.llm_types import LlmAttemptRecord, LlmUsage
+
+    mocks = _patch_service_db(monkeypatch)
+    ev_cand = _candidate(1, "办理周期 5 天，最多借 10 本。")
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=[ev_cand])
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=[ev_cand])
+    )
+    finish = ask_mod.LlmStreamEvent(
+        type=ask_mod.LlmStreamEventType.FINISHED,
+        attempts=(
+            LlmAttemptRecord(
+                attempt_no=1,
+                route_name="r1",
+                model="m1",
+                ok=True,
+                category="ok",
+                latency_ms=50,
+                usage=LlmUsage(completion_tokens=18),
+            ),
+        ),
+        usage=LlmUsage(completion_tokens=18),
+    )
+    fake_router = FakeRouter(
+        [
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA,
+                delta="办理周期 5 天，最多借 10 本。[1]",
+            ),
+            finish,
+        ]
+    )
+
+    class FakeRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [4.0]
+
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(fake_router),
+        rerank_port=FakeRR(),
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    raw = [chunk async for chunk in service.stream_turn(reg, request_id="req-claim-2")]
+    events, _ = _parse_sse(raw)
+    names = [e for e, _ in events]
+    assert "error" not in names and names[-1] == "done"
+    token_text = "".join(d["delta"] for e, d in events if e == "token")
+    assert token_text == "办理周期 5 天，最多借 10 本。[1]"
+    assert events[-1][1]["outcome"] == "answered"
+    trace = mocks["done"].await_args.kwargs["trace"]
+    assert trace["verify"]["blockedCount"] == 0
+    assert mocks["err"].await_count == 0
+    assert len([e for e, _ in events if e == "citation"]) == 1
+
+
 @pytest.mark.parametrize("after_heartbeat", ["resume", "cancel", "close"])
 async def test_service_stream_preserves_pending_read_across_heartbeats(
     monkeypatch, after_heartbeat: str
