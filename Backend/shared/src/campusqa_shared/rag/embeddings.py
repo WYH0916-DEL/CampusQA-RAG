@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from collections.abc import Sequence
 
 import httpx
 
@@ -32,6 +33,32 @@ def tokenize_lexical(text: str) -> list[str]:
         else:
             features.extend(token[i : i + 2] for i in range(len(token) - 1))
     return features
+
+
+_PHRASE_TOKEN_SAFE_RE = re.compile(r"^[A-Za-z0-9_\u4e00-\u9fff]{1,20}$")
+
+
+def build_phrase_tsquery(tokens: Sequence[str], max_tokens: int = 64) -> str:
+    """有序安全词元转 tsquery：1 词元不变、2 词元用 `<->` 绑相邻短语、≥3 词元保 OR 召回。"""
+
+    safe: list[str] = []
+    seen: set[str] = set()
+    for tok in tokens:
+        if not isinstance(tok, str) or not _PHRASE_TOKEN_SAFE_RE.fullmatch(tok):
+            continue
+        if tok in seen:
+            continue
+        seen.add(tok)
+        safe.append(tok)
+        if len(safe) >= max(1, int(max_tokens)):
+            break
+    if not safe:
+        return ""
+    if len(safe) == 1:
+        return f"'{safe[0]}'"
+    if len(safe) == 2:
+        return f"('{safe[0]}' <-> '{safe[1]}')"
+    return " | ".join(f"'{t}'" for t in safe)
 
 
 def hash_embed_text(text: str) -> list[float]:
