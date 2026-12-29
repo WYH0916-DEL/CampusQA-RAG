@@ -490,6 +490,109 @@ def _qualifier_restriction_conflict(claim_without_labels: str, cited_texts: list
     return False
 
 
+_C_ABS_RE = re.compile(r"一律|所有|任何|均|全部")
+_C_EXC_RE = re.compile(
+    r"(?<!不)(?:但是|但)(?:(?P<excl>[^但，,。；;！!？?（）()]{1,40}?)除外"
+    r"|(?P<prov>(?:必须|须|应当|应|需)[^但，,。；;！!？?]{1,40}))"
+    r"|(?<=，)(?P<bare>[^但，,。；;！!？?（）()]{2,25}?)除外"
+)
+_C_PROV_PREFIX_RE = re.compile(r"^(?:必须|须|应当|应|需)+")
+_C_CLAIM_PRESERVE_RE = re.compile(r"除外|例外|除[^，,。]{1,20}外|(?:但是|但)")
+_C_SENT_SPLIT_RE = re.compile(r"[。；;！!？?\n]+")
+_C_CL_SPLIT_RE = re.compile(r"[，,。；;！!？?\n]+")
+
+
+def _clean_exc_core(raw: str) -> str:
+    s = _WS_RE.sub("", raw)
+    s = _C_PROV_PREFIX_RE.sub("", s)
+    if s.endswith(("者", "的")):
+        s = s[:-1]
+    return s.strip("的了，,：:")
+
+
+def _extract_trailing_exceptions(sentence: str) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    for m in _C_EXC_RE.finditer(sentence):
+        raw_body = m.group("excl") or m.group("prov") or m.group("bare")
+        core = _clean_exc_core(raw_body)
+        main_part = _WS_RE.sub("", sentence[: m.start()]).rstrip("，,")
+        if len(core) >= 2 and len(main_part) >= 4:
+            out.append((main_part, core))
+    return out
+
+
+def _c_bigrams(text: str) -> set[str]:
+    return set(tokenize_lexical(_WS_RE.sub("", text)))
+
+
+def _c_lcp_len(a: str, b: str) -> int:
+    n = min(len(a), len(b))
+    i = 0
+    while i < n and a[i] == b[i]:
+        i += 1
+    return i
+
+
+def _c_lcs_substr_len(a: str, b: str) -> int:
+    if not a or not b:
+        return 0
+    prev = [0] * (len(b) + 1)
+    best = 0
+    for i in range(1, len(a) + 1):
+        cur = [0] * (len(b) + 1)
+        ca = a[i - 1]
+        for j in range(1, len(b) + 1):
+            if ca == b[j - 1]:
+                v = prev[j - 1] + 1
+                cur[j] = v
+                best = max(best, v)
+        prev = cur
+    return best
+
+
+def _rule_link_match(main_part: str, cl: str) -> bool:
+    m = _WS_RE.sub("", main_part)
+    c = _WS_RE.sub("", cl)
+    k = _c_lcp_len(m, c)
+    mr, cr = m[k:], c[k:]
+    if _c_lcs_substr_len(mr, cr) >= 3:
+        return True
+    return k >= 4 and _c_lcs_substr_len(mr, cr) >= 2
+
+
+def _exception_proviso_conflict(claim_without_labels: str, cited_texts: list[str]) -> bool:
+    if _C_ABS_RE.search(claim_without_labels) is None:
+        return False
+    abs_clauses = [c for c in _C_CL_SPLIT_RE.split(claim_without_labels) if _C_ABS_RE.search(c)]
+    if not abs_clauses:
+        return False
+    preserve_checked = False
+    claim_preserve_all = False
+    claim_bg_all: set[str] = set()
+
+    for raw_chunk in cited_texts:
+        if "除外" not in raw_chunk and "但" not in raw_chunk:
+            continue
+        for sent in _C_SENT_SPLIT_RE.split(raw_chunk):
+            if not sent:
+                continue
+            for main_part, exc_core in _extract_trailing_exceptions(sent):
+                for cl in abs_clauses:
+                    if not _rule_link_match(main_part, cl):
+                        continue
+                    if not preserve_checked:
+                        claim_preserve_all = bool(_C_CLAIM_PRESERVE_RE.search(claim_without_labels))
+                        claim_bg_all = _c_bigrams(claim_without_labels)
+                        preserve_checked = True
+                    if claim_preserve_all:
+                        continue
+                    exc_bg = _c_bigrams(exc_core)
+                    if exc_bg and len(exc_bg & claim_bg_all) >= max(2, int(len(exc_bg) * 0.4)):
+                        continue
+                    return True
+    return False
+
+
 class GroundingVerifier:
     """按标签限定证据来源，逐句复核数值、方向和政策表述。"""
 
@@ -535,6 +638,9 @@ class GroundingVerifier:
             return UnitVerification(False, reason)
         # #139 切片乙：在原 _check_policy_text 之后、返回 ok 之前挂载，不覆盖既有归因。
         if _qualifier_restriction_conflict(without_labels, [c.content for c in cited]):
+            return UnitVerification(False, "unsupported_text")
+        # #139 切片丙：切片乙之后、返回 ok 之前挂载，上游非 ok 已返回，不覆盖既有归因。
+        if _exception_proviso_conflict(without_labels, [c.content for c in cited]):
             return UnitVerification(False, "unsupported_text")
 
         return UnitVerification(True, "ok", unique_indices)
