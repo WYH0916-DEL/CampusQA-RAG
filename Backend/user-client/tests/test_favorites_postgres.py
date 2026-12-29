@@ -395,7 +395,7 @@ def test_migration_version_and_runtime_role_privileges(
         owner = await asyncpg.connect(dsn, timeout=10)
         try:
             version = await owner.fetchval("SELECT version_num FROM public.alembic_version")
-            assert version == "0016_faq_hit_count_grant"
+            assert version == "0017_faq_embedding_model"
         finally:
             await owner.close()
 

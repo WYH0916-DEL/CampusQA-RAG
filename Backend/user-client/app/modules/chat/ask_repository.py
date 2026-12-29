@@ -78,7 +78,8 @@ BASE_FRAME_BY_TARGET_SQL = """
 """
 
 BASE_FRAME_LATEST_SQL = """
-    SELECT id, CAST(frame_effective AS text) AS frame_effective FROM public.chat_messages
+    SELECT id, faq_id, CAST(frame_effective AS text) AS frame_effective
+    FROM public.chat_messages
     WHERE session_id = $1 AND role = 'assistant' AND status = 'done'
       AND outcome IN ('answered', 'partial', 'clarify')
       AND frame_effective IS NOT NULL

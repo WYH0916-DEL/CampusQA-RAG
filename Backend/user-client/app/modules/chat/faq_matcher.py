@@ -3,19 +3,21 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
 import asyncpg
 from campusqa_platform.questions import normalize_question_key
+from campusqa_shared.rag.embeddings import LocalHashEmbedding
 
 from app.rag.turn.contracts import EvidenceCandidate, SemanticFrame
 from app.rag.turn.policy import BasicPolicyJudge
 
 _FAQ_BASE = """
-    SELECT f.id, f.question, f.answer, f.topic_id, f.document_id, f.version_no,
-           f.chunk_ids, f.normalized_key, f.embedding IS NOT NULL AS has_embedding,
+    SELECT f.id, f.revision, f.answer, f.document_id, f.version_no, f.chunk_ids,
            v.title, v.policy_no, v.audiences, v.grades, v.campuses,
            v.valid_from, v.valid_to, v.doc_kind, v.issuer
     FROM public.faqs AS f
@@ -23,10 +25,13 @@ _FAQ_BASE = """
     JOIN public.document_versions AS v
       ON v.document_id = f.document_id AND v.version_no = f.version_no
     WHERE f.status = 'published' AND f.enabled = true AND f.deleted_at IS NULL
+      AND f.reviewed_by IS NOT NULL AND f.reviewed_at IS NOT NULL
       AND d.publish_status = 'published' AND d.current_version = f.version_no
       AND v.status = 'ready' AND v.chunk_count > 0
       AND (v.valid_from IS NULL OR v.valid_from <= $1::date)
       AND (v.valid_to IS NULL OR v.valid_to >= $1::date)
+      AND (v.valid_from IS NULL OR v.valid_from <= (now() AT TIME ZONE 'Asia/Shanghai')::date)
+      AND (v.valid_to IS NULL OR v.valid_to >= (now() AT TIME ZONE 'Asia/Shanghai')::date)
       AND ($2::bigint IS NULL OR f.topic_id = $2::bigint)
 """
 
@@ -39,6 +44,7 @@ class FaqMatchResult:
     match_type: str
     score: float | None
     trace: dict[str, Any]
+    revision: int = 0
 
 
 def _policy_allows(row: Any, frame: SemanticFrame, today: date) -> bool:
@@ -62,6 +68,7 @@ async def _load_candidates(
     row: Any,
     frame: SemanticFrame,
     today: date,
+    lock: bool = False,
 ) -> list[EvidenceCandidate] | None:
     chunk_ids = [int(value) for value in (row["chunk_ids"] or ())]
     if not chunk_ids:
@@ -77,7 +84,7 @@ async def _load_candidates(
           ON v.document_id = c.document_id AND v.version_no = c.version_no
         WHERE c.id = ANY($1::bigint[]) AND c.document_id = $2
           AND c.version_no = $3 AND c.is_deleted = false
-        """,
+        """ + (" FOR SHARE OF c" if lock else ""),
         chunk_ids,
         int(row["document_id"]),
         int(row["version_no"]),
@@ -114,8 +121,53 @@ async def _load_candidates(
     return candidates
 
 
-async def find_faq_match(
+async def _select_match(
     conn: asyncpg.Connection,
+    *,
+    rows: list[asyncpg.Record],
+    frame: SemanticFrame,
+    today: date,
+    match_type: str,
+    trace: dict[str, Any],
+) -> FaqMatchResult | None:
+    allowed = [row for row in rows if _policy_allows(row, frame, today)]
+    if not allowed:
+        if rows:
+            trace[match_type] = "policy_filtered"
+        return None
+    chosen = allowed[0]
+    exact = match_type == "exact"
+    score = 1.0 if exact else float(chosen["similarity"])
+    if len(allowed) > 1 and (exact or float(allowed[1]["similarity"]) == score):
+        reason = "ambiguous_exact" if exact else "ambiguous_semantic"
+        trace.update(status="miss", reason=reason)
+        trace[match_type] = "ambiguous"
+        return None
+    candidates = await _load_candidates(conn, row=chosen, frame=frame, today=today)
+    if not candidates:
+        trace.update(status="stale", reason="stale_chunks")
+        return None
+    trace[match_type] = "hit"
+    trace.update(
+        status="hit",
+        matchType=match_type,
+        score=score,
+        faqId=str(chosen["id"]),
+        sourceVersionNo=int(chosen["version_no"]),
+    )
+    return FaqMatchResult(
+        faq_id=int(chosen["id"]),
+        revision=int(chosen["revision"]),
+        answer=str(chosen["answer"]),
+        candidates=candidates,
+        match_type=match_type,
+        score=score,
+        trace=trace,
+    )
+
+
+async def find_faq_match(
+    db: Callable[[], AbstractAsyncContextManager[asyncpg.Connection]],
     *,
     question: str,
     topic_id: int | None,
@@ -123,99 +175,72 @@ async def find_faq_match(
     today: date,
     threshold: float,
     embedder: Any,
+    trace: dict[str, Any],
+    active_model_id: str | None = None,
 ) -> FaqMatchResult | None:
-    trace: dict[str, Any] = {
-        "status": "miss",
-        "exact": "miss",
-        "semantic": "skipped",
-    }
+    trace.update(status="miss", exact="miss", semantic="skipped")
     try:
         key = normalize_question_key(question)
     except ValueError:
         return None
 
-    exact_rows = await conn.fetch(
-        f"{_FAQ_BASE} AND f.normalized_key = $3 "
-        "ORDER BY f.updated_at DESC, f.id ASC LIMIT 10",
-        today,
-        topic_id,
-        key,
-    )
-    chosen: Any | None = None
-    match_type = "exact"
-    score: float | None = 1.0
-    for row in exact_rows:
-        if _policy_allows(row, frame, today):
-            chosen = row
-            break
-    if chosen is not None:
-        trace["exact"] = "hit"
-    else:
-        if exact_rows:
-            trace["exact"] = "policy_filtered"
-        try:
-            query_vec = await embedder.embed_query(question)
-        except Exception:  # noqa: BLE001 - FAQ 故障不得拖垮主链
-            trace["semantic"] = "skipped_embedding_unavailable"
-            trace["status"] = "miss"
-            return None
-        vector_literal = json.dumps([float(v) for v in query_vec], separators=(",", ":"))
-        semantic_rows = await conn.fetch(
-            """
-            SELECT f.id, f.question, f.answer, f.topic_id, f.document_id, f.version_no,
-                   f.chunk_ids, f.normalized_key, f.embedding IS NOT NULL AS has_embedding,
-                   v.title, v.policy_no, v.audiences, v.grades, v.campuses,
-                   v.valid_from, v.valid_to, v.doc_kind, v.issuer,
-                   (1 - (f.embedding <=> $3::text::vector)) AS similarity
-            FROM public.faqs AS f
-            JOIN public.documents AS d ON d.id = f.document_id
-            JOIN public.document_versions AS v
-              ON v.document_id = f.document_id AND v.version_no = f.version_no
-            WHERE f.status = 'published' AND f.enabled = true AND f.deleted_at IS NULL
-              AND d.publish_status = 'published' AND d.current_version = f.version_no
-              AND v.status = 'ready' AND v.chunk_count > 0
-              AND (v.valid_from IS NULL OR v.valid_from <= $1::date)
-              AND (v.valid_to IS NULL OR v.valid_to >= $1::date)
-              AND ($2::bigint IS NULL OR f.topic_id = $2::bigint)
-              AND f.embedding IS NOT NULL
-              AND (1 - (f.embedding <=> $3::text::vector)) >= $4
-            ORDER BY f.embedding <=> $3::text::vector ASC, f.id ASC
-            LIMIT 10
-            """,
-            today,
-            topic_id,
-            vector_literal,
-            threshold,
+    async with db() as conn:
+        rows = await conn.fetch(
+            f"{_FAQ_BASE} AND f.normalized_key = $3", today, topic_id, key
         )
-        match_type = "semantic"
-        score = None
-        for row in semantic_rows:
-            if _policy_allows(row, frame, today):
-                chosen = row
-                score = float(row["similarity"])
-                break
-        if chosen is not None:
-            trace["semantic"] = "hit"
-        elif semantic_rows:
-            trace["semantic"] = "policy_filtered"
-        else:
-            trace["semantic"] = "below_threshold_or_miss"
-    if chosen is None:
+        if rows:
+            return await _select_match(
+                conn, rows=rows, frame=frame, today=today, match_type="exact", trace=trace
+            )
+
+    if embedder is None or embedder.model_id == LocalHashEmbedding.model_id:
+        trace.update(status="skipped", reason="embedding_unavailable")
         return None
-    candidates = await _load_candidates(conn, row=chosen, frame=frame, today=today)
-    if not candidates:
-        trace["status"] = "stale_chunks"
+    model_id = embedder.model_id
+    if active_model_id is not None and model_id != active_model_id:
+        trace.update(status="skipped", reason="model_mismatch")
         return None
-    trace["status"] = "hit"
-    trace["matchType"] = match_type
-    trace["score"] = score
-    trace["faqId"] = str(chosen["id"])
-    trace["sourceVersionNo"] = int(chosen["version_no"])
-    return FaqMatchResult(
-        faq_id=int(chosen["id"]),
-        answer=str(chosen["answer"]),
-        candidates=candidates,
-        match_type=match_type,
-        score=score,
-        trace=trace,
+    # 精确查询事务已结束，推理期间不占用数据库连接。
+    try:
+        vector = await embedder.embed_query(question)
+        literal = json.dumps(vector, allow_nan=False, separators=(",", ":"))
+    except Exception:  # noqa: BLE001 - 嵌入失败仅跳过 FAQ 近似匹配
+        trace.update(status="skipped", reason="embedding_unavailable")
+        return None
+
+    async with db() as conn:
+        rows = await conn.fetch(
+            f"""
+            SELECT scored.* FROM (
+                SELECT eligible.*, 1 - (f.embedding <=> $3::text::vector) AS similarity
+                FROM ({_FAQ_BASE}) AS eligible
+                JOIN public.faqs AS f ON f.id = eligible.id
+                WHERE f.embedding IS NOT NULL AND f.embedding_model = $5
+                  AND (NOT $6::boolean OR EXISTS (
+                    SELECT 1 FROM public.embedding_space_state
+                    WHERE id=1 AND active_model_id=$5
+                  ))
+            ) AS scored
+            WHERE similarity >= $4
+            ORDER BY similarity DESC, id
+            """,
+            today, topic_id, literal, threshold, model_id, active_model_id is not None,
+        )
+        trace["semantic"] = "miss"
+        return await _select_match(
+            conn, rows=rows, frame=frame, today=today, match_type="semantic", trace=trace
+        )
+
+
+async def is_current(
+    conn: asyncpg.Connection, result: FaqMatchResult, frame: SemanticFrame, today: date
+) -> bool:
+    """终态事务内锁定待提交的审核修订与来源，重新比较引用快照。"""
+    row = await conn.fetchrow(
+        f"{_FAQ_BASE} AND f.id=$3 AND f.revision=$4 FOR SHARE OF d, v, f",
+        today, frame.topic_id, result.faq_id, result.revision,
     )
+    if row is None or row["answer"] != result.answer or not _policy_allows(row, frame, today):
+        return False
+    candidates = await _load_candidates(conn, row=row, frame=frame, today=today, lock=True)
+    return candidates == result.candidates

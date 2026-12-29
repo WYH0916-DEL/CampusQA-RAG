@@ -487,3 +487,51 @@ async def test_archived_faq_keeps_terminal_message_and_citation(
     )
     await owner.execute("DELETE FROM public.chat_sessions WHERE id=$1", session_id)
     await owner.execute("DELETE FROM public.users WHERE id=$1", user_id)
+
+@pytest.mark.parametrize("available", [True, False])
+async def test_publish_embeds_reviewed_question_outside_db(
+    faq_pg: dict[str, Any], monkeypatch: pytest.MonkeyPatch, available: bool
+) -> None:
+    body = _create_body(
+        topic_id=faq_pg["topic_id"], doc_id=faq_pg["doc_id"], chunk_ids=faq_pg["chunk_ids"]
+    )
+    _, raw = await service.create_faq(
+        body=body, actor_id=faq_pg["admin_id"], request_id="faq-create",
+        path="/api/v1/admin/faqs", idempotency_key=str(uuid4())
+    )
+    faq = FaqOut.model_validate(raw)
+    calls = []
+
+    class Embedding:
+        model_id = "BAAI/bge-m3"
+
+        async def embed_query(self, text: str) -> list[float]:
+            calls.append(text)
+            # 独立会话应可立刻锁定该草稿，发布流程不能跨推理持锁。
+            async with faq_pg["owner"].transaction():
+                await faq_pg["owner"].fetchval(
+                    "SELECT id FROM public.faqs WHERE id=$1 FOR UPDATE NOWAIT", int(faq.id)
+                )
+            if not available:
+                raise TimeoutError
+            return [1.0] + [0.0] * 1023
+
+    monkeypatch.setattr(service, "build_embedding_port", lambda settings: Embedding())
+    published = await service.patch_faq(
+        raw_id=faq.id, body=FaqPatch.model_validate({"status": "published"}),
+        if_match="1", actor_id=faq_pg["admin_id"], request_id="faq-publish"
+    )
+    assert calls == [body.question]
+    assert published.status == "published"
+    vector = await faq_pg["owner"].fetchrow(
+        "SELECT vector_dims(embedding),embedding_model FROM public.faqs WHERE id=$1", int(faq.id)
+    )
+    assert tuple(vector) == ((1024, Embedding.model_id) if available else (None, None))
+    await service.patch_faq(
+        raw_id=faq.id, body=FaqPatch.model_validate({"question": "修订后的测试问题"}),
+        if_match="2", actor_id=faq_pg["admin_id"], request_id="faq-edit"
+    )
+    assert await faq_pg["owner"].fetchval(
+        "SELECT embedding IS NULL AND embedding_model IS NULL FROM public.faqs WHERE id=$1",
+        int(faq.id),
+    )

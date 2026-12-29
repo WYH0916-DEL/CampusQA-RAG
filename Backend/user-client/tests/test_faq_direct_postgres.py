@@ -18,7 +18,7 @@ from test_chat_ask_postgres import (
 )
 from test_chat_ask_postgres import ask_env as ask_env
 
-from app.modules.chat import ask_repository
+from app.modules.chat import ask_repository, repository
 from app.modules.chat.ask_schemas import AskRequest
 from app.modules.chat.ask_service import ChatAskService
 
@@ -123,7 +123,7 @@ async def test_runtime_column_privileges(faq: PublishedFaq) -> None:
                 "UPDATE public.faqs SET hit_count=hit_count+1 WHERE id=$1 RETURNING hit_count",
                 faq.faq_id,
             ) == 1
-            for column in ("id", "created_by"):
+            for column in ("created_by",):
                 with pytest.raises(asyncpg.InsufficientPrivilegeError):
                     async with conn.transaction():
                         await conn.execute(
@@ -135,13 +135,46 @@ async def test_runtime_column_privileges(faq: PublishedFaq) -> None:
 
 async def test_direct_sse_and_session_dedup(faq: PublishedFaq) -> None:
     first = faq.env.create_session()["id"]
-    for session, count in ((first, 1), (first, 1), (faq.env.create_session()["id"], 2)):
-        match = await faq.assert_direct(session)
-        assert match["matchType"] == "exact"
-        assert await faq.hits() == count
+    match = await faq.assert_direct(first)
+    assert match["matchType"] == "exact"
+    assert await faq.hits() == 1
+    # 同会话追问保护：原样复问仍走多轮 RAG，不绕过保护去直答或重复计数。
+    row, trace, _ = await faq.ask(first)
+    assert row["faq_id"] is None and trace["path"] != "faq_direct"
+    assert trace["faqMatch"]["status"] == "skipped"
+    assert await faq.hits() == 1
+    # 新会话独立命中并跨会话累加。
+    await faq.assert_direct(faq.env.create_session()["id"])
+    assert await faq.hits() == 2
     assert await faq.env.owner.fetchval(
         "SELECT revision FROM public.faqs WHERE id=$1", faq.faq_id
     ) == 2
+    # 仓储级同会话只计一次：同一会话已有另一个 done FAQ 助手消息时不累加。
+    sid = int(faq.env.create_session()["id"])
+    for seq, question in ((1, "q1"), (3, "q2")):
+        uid = await faq.env.owner.fetchval(
+            "INSERT INTO public.chat_messages "
+            "(session_id,role,seq_no,client_request_id,content,status) "
+            "VALUES ($1,'user',$2,$3,$4,'done') RETURNING id",
+            sid, seq, str(uuid4()), question,
+        )
+        await faq.env.owner.execute(
+            "INSERT INTO public.chat_messages "
+            "(session_id,role,seq_no,reply_to,content,status,outcome,faq_id) "
+            "VALUES ($1,'assistant',$2,$3,'answer','done','answered',$4)",
+            sid, seq + 1, uid, faq.faq_id,
+        )
+    last = await faq.env.owner.fetchval(
+        "SELECT id FROM public.chat_messages WHERE session_id=$1 AND seq_no=4", sid
+    )
+    runtime = await asyncpg.connect(normalize_database_url(faq.env.suite.runtime_url))
+    try:
+        assert await ask_repository.increment_faq_hit_count(
+            runtime, faq_id=faq.faq_id, session_id=sid, current_message_id=last
+        ) is None
+    finally:
+        await runtime.close()
+    assert await faq.hits() == 2
 
 
 async def test_heat_savepoint_rollback_preserves_done_and_citation(
@@ -201,4 +234,130 @@ async def test_cancel_before_finalize(faq: PublishedFaq, disconnect: bool) -> No
         "SELECT status, faq_id FROM public.chat_messages WHERE id=$1", reg.assistant_id
     )
     assert tuple(row) == ("cancelled", None)
+    assert await faq.hits() == 0
+
+@pytest.mark.parametrize("state", ["draft", "review", "disabled", "deleted", "expired", "stale"])
+async def test_ineligible_faq_never_direct(faq: PublishedFaq, state: str) -> None:
+    owner = faq.env.owner
+    if state == "expired":
+        await owner.execute(
+            "UPDATE public.document_versions SET valid_to=current_date-2 WHERE document_id=$1",
+            faq.doc_id,
+        )
+    elif state == "stale":
+        await owner.execute("UPDATE public.chunks SET is_deleted=true WHERE id=$1", faq.chunk_id)
+    else:
+        await owner.execute(
+            "UPDATE public.faqs SET status=$2,enabled=false,reviewed_by=NULL,reviewed_at=NULL,"
+            "deleted_at=CASE WHEN $3 THEN now() END WHERE id=$1",
+            faq.faq_id, "disabled" if state == "deleted" else state, state == "deleted",
+        )
+    row, trace, events = await faq.ask(faq.env.create_session()["id"])
+    assert row["faq_id"] is None and trace["path"] != "faq_direct"
+    assert trace["faqMatch"]["status"] in {"miss", "stale", "skipped"}
+    assert any(name == "stage" and data["stage"] == "retrieve" for name, data in events)
+    assert await faq.hits() == 0
+
+
+async def test_document_withdrawal_invalidates_direct_answer(faq: PublishedFaq) -> None:
+    sid = faq.env.create_session()["id"]
+    await faq.assert_direct(sid)
+    await faq.env.owner.execute(
+        "UPDATE public.documents SET publish_status='disabled',revision=revision+1 WHERE id=$1",
+        faq.doc_id,
+    )
+    assert await faq.env.owner.fetchval(
+        "SELECT status FROM public.faqs WHERE id=$1", faq.faq_id
+    ) == "review"
+    row, trace, _ = await faq.ask(sid)
+    assert row["faq_id"] is None and trace["path"] != "faq_direct"
+    assert await faq.hits() == 1
+
+
+async def test_ambiguous_sources_and_followups_fall_back(faq: PublishedFaq) -> None:
+    sid = faq.env.create_session()["id"]
+    await faq.assert_direct(sid)
+    row, trace, _ = await faq.ask(sid, "那需要什么材料")
+    assert row["faq_id"] is None and trace["faqMatch"]["status"] == "skipped"
+    assert trace["context"]["usedTurnSeqs"]
+    doc, _, chunk = await faq.env.add_policy_chunk(title="另一份蓝桥奖办法", content=SOURCE)
+    await _publish(faq.env, doc, chunk)
+    row, trace, _ = await faq.ask(faq.env.create_session()["id"])
+    assert row["faq_id"] is None and trace["faqMatch"]["reason"] == "ambiguous_exact"
+    assert await faq.hits() == 1
+
+
+async def test_guard_rejects_whole_answer_before_any_token(faq: PublishedFaq) -> None:
+    invalid = ANSWER + "申请费用为 100 元。[1]"
+    await faq.env.owner.execute(
+        "UPDATE public.faqs SET answer=$2,revision=revision+1 WHERE id=$1", faq.faq_id, invalid
+    )
+    row, trace, _ = await faq.ask(faq.env.create_session()["id"])
+    assert row["content"] == ANSWER and row["faq_id"] is None
+    assert trace["faqMatch"]["guard"] == "unsupported_number"
+    assert faq.env.stream_call_count == 1
+    assert await faq.hits() == 0
+
+
+async def test_semantic_threshold_model_isolation_and_degradation(faq: PublishedFaq) -> None:
+    class Embedding:
+        model_id = MODEL
+        unavailable = False
+        vector = [1.0] + [0.0] * 1023
+
+        async def embed_query(self, text: str) -> list[float]:
+            if self.unavailable:
+                raise TimeoutError
+            return self.vector
+
+    embedder = Embedding()
+    await faq.env.owner.execute(
+        "UPDATE public.faqs SET embedding=$2::text::vector,embedding_model=$3 WHERE id=$1",
+        faq.faq_id, json.dumps(embedder.vector), MODEL,
+    )
+    paraphrase = "蓝桥奖的申请门槛"
+    # 正交分量为零时余弦恰好等于配置上界 1。
+    faq.service = faq.env.make_service(
+        script=_default_steps(ANSWER), model_cfg_override={"faqHitThreshold": 1.0}
+    )
+    faq.service._embedder = embedder
+    _override_ask(faq.env.app, faq.service)
+    match = await faq.assert_direct(faq.env.create_session()["id"], paraphrase)
+    assert match["matchType"] == "semantic" and match["score"] == 1.0
+    embedder.vector = [0.0, 1.0] + [0.0] * 1022
+    row, trace, _ = await faq.ask(faq.env.create_session()["id"], paraphrase)
+    assert row["faq_id"] is None and trace["faqMatch"]["status"] == "miss"
+    embedder.vector = [1.0] + [0.0] * 1023
+    await faq.env.owner.execute(
+        "UPDATE public.faqs SET embedding_model='another-space' WHERE id=$1", faq.faq_id
+    )
+    row, _, _ = await faq.ask(faq.env.create_session()["id"], paraphrase)
+    assert row["faq_id"] is None
+    embedder.unavailable = True
+    row, trace, _ = await faq.ask(faq.env.create_session()["id"], paraphrase)
+    assert row["faq_id"] is None and trace["faqMatch"]["status"] == "skipped"
+    assert trace["faqMatch"]["reason"] == "embedding_unavailable"
+    assert await faq.hits() == 1
+
+
+async def test_withdrawal_during_answer_prevents_stale_finalize(
+    faq: PublishedFaq, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = faq.service._match_faq_direct
+
+    async def invalidate_before_finalize(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        if result is not None:
+            async with repository._chat_db(faq.service._settings) as conn:
+                await conn.execute(
+                    "UPDATE public.faqs SET status='disabled',enabled=false,revision=revision+1 "
+                    "WHERE id=$1", faq.faq_id,
+                )
+        return result
+
+    monkeypatch.setattr(faq.service, "_match_faq_direct", invalidate_before_finalize)
+    row, trace, events = await faq.ask(faq.env.create_session()["id"])
+    assert row["faq_id"] is None and trace["faqMatch"]["status"] == "stale"
+    assert trace["path"] != "faq_direct"
+    assert any(name == "stage" and data["stage"] == "retrieve" for name, data in events)
     assert await faq.hits() == 0

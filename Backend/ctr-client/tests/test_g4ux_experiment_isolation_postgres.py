@@ -652,7 +652,7 @@ async def g4ux_pg(
                 == 0
             )
         assert await owner.fetchval("SELECT version_num FROM public.alembic_version") == (
-            "0016_faq_hit_count_grant"
+            "0017_faq_embedding_model"
         )
 
         await runtime_factory.kw["bind"].dispose()

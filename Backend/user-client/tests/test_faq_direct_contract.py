@@ -14,6 +14,7 @@ from app.rag.turn.contracts import EvidenceCandidate, SemanticFrame
 TODAY = date(2026, 12, 29)
 FAQ_ROW = {
     "id": 7,
+    "revision": 1,
     "question": "缓考怎么申请？",
     "answer": "学生须在考试前提出申请并提交证明。[1]",
     "topic_id": 2,
@@ -70,6 +71,21 @@ class _FakeConn:
         return []
 
 
+class _FakeDb:
+    def __init__(self, conn: _FakeConn) -> None:
+        self._conn = conn
+
+    async def __aenter__(self) -> _FakeConn:
+        return self._conn
+
+    async def __aexit__(self, *_args: Any) -> None:
+        return None
+
+
+def _find(conn: _FakeConn, **kwargs: Any):
+    return faq_matcher.find_faq_match(lambda: _FakeDb(conn), trace={}, **kwargs)
+
+
 class _FakeEmbedder:
     model_id = "BAAI/bge-m3"
 
@@ -85,7 +101,7 @@ class _BrokenEmbedder:
 
 
 async def test_faq_exact_match_returns_citations_and_trace() -> None:
-    result = await faq_matcher.find_faq_match(
+    result = await _find(
         _FakeConn([FAQ_ROW], []),
         question="缓考怎么申请？",
         topic_id=2,
@@ -103,7 +119,7 @@ async def test_faq_exact_match_returns_citations_and_trace() -> None:
 
 
 async def test_faq_semantic_match_consumes_threshold() -> None:
-    result = await faq_matcher.find_faq_match(
+    result = await _find(
         _FakeConn([], [FAQ_ROW]),
         question="考试前怎么申请缓考",
         topic_id=2,
@@ -119,7 +135,7 @@ async def test_faq_semantic_match_consumes_threshold() -> None:
 
 
 async def test_faq_semantic_embedding_failure_falls_back_without_raising() -> None:
-    result = await faq_matcher.find_faq_match(
+    result = await _find(
         _FakeConn([], [FAQ_ROW]),
         question="在吗",
         topic_id=None,
@@ -159,7 +175,7 @@ def test_faq_guard_falls_back_when_number_is_not_in_evidence() -> None:
     assert state.trace_parts["faqMatch"]["guard"] == "unsupported_number"
 
 async def test_ambiguous_exact_match_must_not_select_by_update_time() -> None:
-    result = await faq_matcher.find_faq_match(
+    result = await _find(
         _FakeConn([FAQ_ROW, {**FAQ_ROW, "id": 8}], []),
         question=FAQ_ROW["question"],
         topic_id=2,
@@ -172,7 +188,7 @@ async def test_ambiguous_exact_match_must_not_select_by_update_time() -> None:
 
 
 async def test_semantic_tie_must_not_select_by_id() -> None:
-    result = await faq_matcher.find_faq_match(
+    result = await _find(
         _FakeConn([], [FAQ_ROW, {**FAQ_ROW, "id": 8}]),
         question="考试前怎么申请缓考",
         topic_id=2,
@@ -213,4 +229,28 @@ def test_faq_cannot_borrow_another_sentence_citation() -> None:
     assert not service._faq_allowed(result, state)
     assert state.trace_parts["faqMatch"]["guard"] == "missing_label"
     result.answer = "申请费用为 100 元。[1]申请费用为 200 元。[2]"
+    assert service._faq_allowed(result, state)
+
+def test_text_facts_require_their_own_citation() -> None:
+    service = ChatAskService(Settings())
+    state = _StreamState(start_monotonic=time.monotonic(), last_touch_monotonic=time.monotonic())
+    facts = ("材料交到教务处。", "证件由图书馆发放。")
+    result = faq_matcher.FaqMatchResult(
+        faq_id=7,
+        answer=f"{facts[0]}[2]{facts[1]}[1]",
+        candidates=[
+            EvidenceCandidate(
+                chunk_id=101 + index, document_id=10, version_no=1, doc_title="测试",
+                section_title=None, page_no=1, page_end=1, content=fact,
+            )
+            for index, fact in enumerate(facts)
+        ],
+        match_type="exact",
+        score=1.0,
+        trace={"status": "hit"},
+    )
+    assert not service._faq_allowed(result, state)
+    assert state.trace_parts["faqMatch"]["guard"] == "unsupported_text"
+    assert not state.verified_parts and not state.ordered_chunks
+    result.answer = f"{facts[0]}[1]{facts[1]}[2]"
     assert service._faq_allowed(result, state)
