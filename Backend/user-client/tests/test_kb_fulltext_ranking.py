@@ -15,7 +15,8 @@ def test_phrase_tsquery_two_bigrams_bind_adjacent_positions() -> None:
 
 
 def test_phrase_tsquery_long_query_keeps_or_recall() -> None:
-    # 多词中文串滑动二元组含跨词拼接词元，长查询保留 OR 召回底数，由 ts_rank_cd 与每文档窗口排序治理噪音
+    # 多词中文串滑动二元组含跨词拼接词元；长查询保留 OR 召回底数，
+    # 由 ts_rank_cd 与每文档窗口排序治理噪音
     tsq = build_phrase_tsquery(["奖学", "学金", "金的", "的申", "申请", "请条", "条件"])
     assert "<->" not in tsq
     assert tsq == "'奖学' | '学金' | '金的' | '的申' | '申请' | '请条' | '条件'"
