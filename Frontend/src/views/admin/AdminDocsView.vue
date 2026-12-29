@@ -86,6 +86,24 @@ function parseDepartments(payload: unknown): DepartmentOption[] {
   return options
 }
 
+function parseTopics(payload: unknown): DepartmentOption[] {
+  const options: DepartmentOption[] = []
+  const seen = new Set<string>()
+  for (const raw of extractItems<Record<string, unknown>>(payload)) {
+    const id = String(raw.id ?? '').trim()
+    const name = typeof raw.name === 'string' ? raw.name.trim() : ''
+    if (!isPositiveId(id) || !name || seen.has(id)) continue
+    seen.add(id)
+    options.push({ id, name })
+  }
+  return options
+}
+
+const PREVIEW_TOPICS: DepartmentOption[] = [
+  { id: '1', name: '教务（预览）' },
+  { id: '2', name: '学工（预览）' },
+]
+
 function textValue(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
@@ -161,6 +179,9 @@ const uploadResults = ref<UploadOutcome[]>([])
 const departments = ref<DepartmentOption[]>([])
 const departmentState = ref<DepartmentState>('idle')
 const departmentError = ref('')
+const topics = ref<DepartmentOption[]>([])
+const topicState = ref<DepartmentState>('idle')
+const topicError = ref('')
 let uploadAttempt: { signature: string; key: string } | undefined
 const keyword = ref('')
 const appliedKeyword = ref('')
@@ -208,8 +229,42 @@ async function loadDepartments(): Promise<void> {
   }
 }
 
+async function loadTopics(): Promise<void> {
+  if (auth.isPreview) {
+    topics.value = PREVIEW_TOPICS
+    topicState.value = 'ready'
+    topicError.value = ''
+    if (uploadTopicId.value && !topics.value.some((item) => item.id === uploadTopicId.value)) {
+      uploadTopicId.value = ''
+    }
+    return
+  }
+  topicState.value = 'loading'
+  topicError.value = ''
+  try {
+    const payload = await apiGet<unknown>('/kb/topics')
+    const options = parseTopics(payload)
+    if (!options.length) throw new Error('主题字典为空或格式异常')
+    topics.value = options
+    topicState.value = 'ready'
+    if (uploadTopicId.value && !options.some((item) => item.id === uploadTopicId.value)) {
+      uploadTopicId.value = ''
+    }
+  } catch (error) {
+    topics.value = []
+    topicState.value = 'error'
+    topicError.value =
+      error instanceof ApiError
+        ? `主题字典加载失败（${error.code}：${error.message}）`
+        : error instanceof Error
+          ? `主题字典加载失败：${error.message}`
+          : '主题字典加载失败'
+  }
+}
+
 onMounted(() => {
   void loadDepartments()
+  void loadTopics()
 })
 
 function departmentLabel(deptId: string): string {
@@ -343,8 +398,16 @@ function uploadTarget(): UploadMetaTarget | null {
     ElMessage.warning('责任部门 ID 必须为正整数')
     return null
   }
+  if (
+    !topicId ||
+    topicState.value !== 'ready' ||
+    !topics.value.some((item) => item.id === topicId)
+  ) {
+    ElMessage.warning('请先选择有效的上传主题（需等待主题字典加载完成）')
+    return null
+  }
   if (!isPositiveId(topicId)) {
-    ElMessage.warning('主题 ID 必须为正整数，请填写数据库中已启用的真实主题 ID')
+    ElMessage.warning('主题 ID 必须为正整数')
     return null
   }
   const normalizedKind = parseDocKind(uploadDocKind.value)
@@ -526,7 +589,7 @@ async function uploadFiles(event: Event): Promise<void> {
     if (error instanceof ApiError && error.status === 422) {
       const fieldErrors: Record<string, string> = {}
       for (const issue of normalizeApiError(error, '上传文档').fieldIssues) {
-        if (['docKind', 'issuer', 'deptId'].includes(issue.field) && issue.message) {
+        if (['docKind', 'issuer', 'deptId', 'topicId'].includes(issue.field) && issue.message) {
           fieldErrors[issue.field] = issue.message
         }
       }
@@ -642,21 +705,33 @@ async function uploadFiles(event: Event): Promise<void> {
           >{{ uploadFieldErrors.deptId }}</small>
         </label>
         <label class="field docs-upload-topic">
-          <span>上传主题 ID（正整数）</span>
-          <input
+          <span>上传主题</span>
+          <select
             v-model="uploadTopicId"
-            class="input"
-            type="text"
-            inputmode="numeric"
-            maxlength="19"
-            aria-label="上传主题 ID"
-            placeholder="填写已启用主题的数字 ID"
-            :disabled="uploading"
-          />
-          <small
-            >主题字典接口暂未提供，请填写数据库中已启用的真实主题
-            ID（正整数），不会使用示例主题编号。</small
+            class="select"
+            aria-label="上传主题"
+            :disabled="topicState !== 'ready' || uploading"
           >
+            <option value="">
+              {{
+                topicState === 'ready'
+                  ? '请选择上传主题'
+                  : topicState === 'loading'
+                    ? '主题字典加载中…'
+                    : '主题字典不可用'
+              }}
+            </option>
+            <option v-for="item in topics" :key="item.id" :value="item.id">
+              {{ item.name }}
+            </option>
+          </select>
+          <small>选项来自已启用主题字典（GET /kb/topics），无需手填数字 ID。</small>
+          <small
+            v-if="uploadFieldErrors.topicId"
+            class="field-error"
+            role="alert"
+            data-testid="upload-error-topicId"
+          >{{ uploadFieldErrors.topicId }}</small>
         </label>
         <label class="field docs-upload-kind">
           <span>内容类型（docKind）</span>
@@ -731,6 +806,23 @@ async function uploadFiles(event: Event): Promise<void> {
         >
         <template v-else-if="departmentState === 'ready'"
           >部门字典已从 API-025 加载，共 {{ departments.length }} 项。</template
+        >
+      </div>
+      <div class="docs-dict-status" role="status" data-testid="topic-dict-status">
+        <template v-if="topicState === 'loading'"
+          >主题字典加载中（GET /kb/topics）…</template
+        >
+        <template v-else-if="topicState === 'error'">
+          <span>{{ topicError }}</span>
+          <button type="button" class="btn btn-ghost btn-sm" data-testid="retry-topics" @click="loadTopics">
+            重试加载主题字典
+          </button>
+        </template>
+        <template v-else-if="topicState === 'ready' && auth.isPreview"
+          >预览模式：主题选项为本地预览主题。</template
+        >
+        <template v-else-if="topicState === 'ready'"
+          >主题字典已从 API-026 加载，共 {{ topics.length }} 项。</template
         >
       </div>
       <div

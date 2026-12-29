@@ -14,6 +14,11 @@ const DEPARTMENTS = [
   { id: '9', name: '图书馆', sortOrder: 2 },
 ]
 
+const TOPICS = [
+  { id: '2', name: '教务', sortOrder: 2 },
+  { id: '3', name: '学工', sortOrder: 3 },
+]
+
 afterEach(() => {
   clearStoredAuth()
   vi.restoreAllMocks()
@@ -53,6 +58,7 @@ test('文档列表使用 API-025 真实字典与 DocumentSummary 字段并保留
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input)
     if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json(TOPICS)
     if (url.pathname === '/api/v1/admin/documents' && (init?.method ?? 'GET') === 'GET') {
       listCalls.push(`${url.pathname}${url.search}`)
       return Response.json({
@@ -128,6 +134,7 @@ test('部门字典失败时显示明确 API 状态且不伪造部门名称', asy
     if (url.pathname === '/api/v1/kb/departments') {
       return Response.json({ code: 'UNAVAILABLE', message: '部门服务不可用' }, { status: 503 })
     }
+    if (url.pathname === '/api/v1/kb/topics') return Response.json(TOPICS)
     if (url.pathname === '/api/v1/admin/documents') {
       return Response.json({
         items: [{
@@ -164,6 +171,7 @@ test('上传使用真实 deptId/topicId 表单字段并按 202 逐件显示成�
     const url = requestUrl(input)
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json(TOPICS)
     if (url.pathname === '/api/v1/admin/documents' && method === 'GET') {
       return Response.json({ items: [], total: 0 })
     }
@@ -187,7 +195,7 @@ test('上传使用真实 deptId/topicId 表单字段并按 202 逐件显示成�
     await flushPromises()
     expect(wrapper.get('input[type="file"]').attributes('accept')).toBe('.pdf,.docx,.pptx')
     await wrapper.get('select[aria-label="上传责任部门"]').setValue('7')
-    await wrapper.get('input[aria-label="上传主题 ID"]').setValue('3')
+    await wrapper.get('select[aria-label="上传主题"]').setValue('3')
     const good = new File(['%PDF-1.4 policy'], 'policy.pdf', { type: 'application/pdf' })
     const bad = new File(['plain text'], 'notes.txt', { type: 'text/plain' })
     const fileInput = wrapper.get('input[type="file"]')
@@ -237,6 +245,7 @@ test('保存元数据保留真实 policy 数组并发送真实 deptId/topicId', 
     const url = requestUrl(input)
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json(TOPICS)
     if (url.pathname === '/api/v1/admin/documents/101/chunks') return Response.json({ items: [] })
     if (url.pathname === '/api/v1/admin/documents/101/versions') return Response.json({ items: [] })
     if (url.pathname === '/api/v1/admin/documents/101' && method === 'GET') return Response.json(detail)
@@ -315,6 +324,7 @@ test('已发布文档存在未上线新候选版本时允许调用发布接口�
     const url = requestUrl(input)
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json(TOPICS)
     if (url.pathname === '/api/v1/admin/documents/101/chunks') return Response.json({ items: [] })
     if (url.pathname === '/api/v1/admin/documents/101/versions') return Response.json({ items: [] })
     if (url.pathname === '/api/v1/admin/documents/101' && method === 'GET') return Response.json(detail)
@@ -391,6 +401,7 @@ test('表单编辑 grades/campuses/audiences 校验后提交真实数组并在�
     const url = requestUrl(input)
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json(TOPICS)
     if (url.pathname === '/api/v1/admin/documents/101/chunks') return Response.json({ items: [] })
     if (url.pathname === '/api/v1/admin/documents/101/versions') return Response.json({ items: [] })
     if (url.pathname === '/api/v1/admin/documents/101' && method === 'GET') return Response.json(detail)
@@ -547,6 +558,7 @@ test('真实版本列表区分解析状态，点击对比请求正确 from/to �
     const url = requestUrl(input)
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json(TOPICS)
     if (url.pathname === '/api/v1/admin/documents/101/chunks') return Response.json({ items: [] })
     if (url.pathname === '/api/v1/admin/documents/101/versions' && method === 'GET') {
       return Response.json({
@@ -679,6 +691,7 @@ test('真实版本回滚仅 ready 可用，携带 If-Match 与重试复用幂等
     const url = requestUrl(input)
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json(TOPICS)
     if (url.pathname === '/api/v1/admin/documents/101/versions/diff' && method === 'GET') {
       diffCalls.push(`${url.pathname}${url.search}`)
       return Response.json(rollbackDiffPayload())
@@ -842,6 +855,7 @@ test('真实版本回滚 409 REVISION_CONFLICT 作废旧 diff 禁用确认，重
     const url = requestUrl(input)
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json(TOPICS)
     if (url.pathname === '/api/v1/admin/documents/101/versions/diff' && method === 'GET') {
       diffCalls += 1
       if (diffCalls === 1) return Response.json(rollbackDiffPayload())
@@ -980,6 +994,7 @@ test('回滚弹窗差异加载中/失败如实提示不伪造 0，重载后可�
     const url = requestUrl(input)
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json(TOPICS)
     if (url.pathname === '/api/v1/admin/documents/101/chunks') return Response.json({ items: [] })
     if (url.pathname === '/api/v1/admin/documents/101/versions' && method === 'GET') {
       return Response.json({
@@ -1062,6 +1077,7 @@ test('回滚 409 NOT_READY 与 500 失败保留原因并弹窗内提示，修改
     const url = requestUrl(input)
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json(TOPICS)
     if (url.pathname === '/api/v1/admin/documents/101/chunks') return Response.json({ items: [] })
     if (url.pathname === '/api/v1/admin/documents/101/versions' && method === 'GET') {
       return Response.json({
@@ -1140,6 +1156,84 @@ test('回滚 409 NOT_READY 与 500 失败保留原因并弹窗内提示，修改
     expect(rollbackCalls[2]?.body).toEqual({ reason: '已核实原件恢复情况，更换恢复原因' })
     expect(wrapper.find('[data-testid="rollback-dialog"]').exists()).toBe(false)
     expect(document.body.textContent).toContain('task-not-ready-retry')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('上传主题改为字典下拉框只列启用正整数主题且未选主题拦截上传', async () => {
+  let uploadCalls = 0
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') {
+      return Response.json([...TOPICS, { id: '0', name: '非法零' }, { id: 'abc', name: '非法文本' }])
+    }
+    if (url.pathname === '/api/v1/admin/documents/upload' && method === 'POST') {
+      uploadCalls += 1
+      return Response.json({ items: [{ index: 0, documentId: '201', status: 'pending', publishStatus: 'draft' }] }, { status: 202 })
+    }
+    if (url.pathname === '/api/v1/admin/documents' && method === 'GET') return Response.json({ items: [], total: 0 })
+    throw new Error(`unexpected request ${method} ${url.pathname}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const router = makeRouter()
+  await router.push('/admin/docs')
+  const wrapper = mount(AdminDocsView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    expect(wrapper.find('input[aria-label="上传主题"]').exists()).toBe(false)
+    const topicSelect = wrapper.get('select[aria-label="上传主题"]')
+    expect(topicSelect.attributes('disabled')).toBeUndefined()
+    expect(topicSelect.findAll('option').map((o) => o.attributes('value'))).toEqual(['', '2', '3'])
+    expect(topicSelect.findAll('option').map((o) => o.text())).toEqual(['请选择上传主题', '教务', '学工'])
+
+    await wrapper.get('select[aria-label="上传责任部门"]').setValue('7')
+    const fileInput = wrapper.get('input[type="file"]')
+    Object.defineProperty(fileInput.element, 'files', {
+      value: [new File(['%PDF-1.4'], 'a.pdf', { type: 'application/pdf' })],
+      configurable: true,
+    })
+    await fileInput.trigger('change')
+    await flushPromises()
+    expect(uploadCalls).toBe(0)
+
+    await topicSelect.setValue('2')
+    await fileInput.trigger('change')
+    await flushPromises()
+    expect(uploadCalls).toBe(1)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('主题字典加载失败禁用主题下拉并提供重试恢复', async () => {
+  let topicOk = false
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = requestUrl(input)
+    if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') {
+      if (!topicOk) return Response.json({ code: 'UNAVAILABLE', message: '主题服务不可用' }, { status: 503 })
+      return Response.json(TOPICS)
+    }
+    if (url.pathname === '/api/v1/admin/documents') return Response.json({ items: [], total: 0 })
+    throw new Error(`unexpected request ${url.pathname}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const router = makeRouter()
+  await router.push('/admin/docs')
+  const wrapper = mount(AdminDocsView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    const select = wrapper.get('select[aria-label="上传主题"]')
+    expect(select.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="topic-dict-status"]').text()).toContain('UNAVAILABLE')
+    topicOk = true
+    await wrapper.get('[data-testid="retry-topics"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('select[aria-label="上传主题"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('select[aria-label="上传主题"]').findAll('option')).toHaveLength(3)
   } finally {
     wrapper.unmount()
   }
