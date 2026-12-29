@@ -2607,6 +2607,146 @@ async def test_service_stream_slice_b_blocks_unsupported_qualifier(
         assert len([e for e, _ in events if e == "citation"]) == 0
 
 
+# ---------- #140 Top 1：finish_reason=length 截断不得冒充完整答案 ----------
+
+_TRUNC_EVIDENCE = "蓝桥奖申请绩点不低于 3.0。办理周期为 5 天。"
+_TRUNC_FIRST = "蓝桥奖申请绩点不低于 3.0 可申请。[1]"
+
+
+def test_sentence_buffer_discard_tail_drops_unclosed_and_reports_chars() -> None:
+    buf = SentenceBuffer()
+    assert buf.feed("第一句。[1]") == ["第一句。[1]"]
+    assert buf.feed("未闭合的尾句") == []
+    assert buf.discard_tail() == len("未闭合的尾句")
+    # 丢弃后缓冲区为空，后续 flush 不得再吐出被丢弃的半句。
+    assert buf.flush() == []
+
+
+def _trunc_router(deltas: list[str], finish_reason: str | None) -> FakeRouter:
+    from campusqa_shared.llm.llm_types import LlmAttemptRecord, LlmUsage
+
+    finish = ask_mod.LlmStreamEvent(
+        type=ask_mod.LlmStreamEventType.FINISHED,
+        finish_reason=finish_reason,
+        attempts=(
+            LlmAttemptRecord(
+                attempt_no=1,
+                route_name="r1",
+                model="m1",
+                ok=True,
+                category="ok",
+                latency_ms=50,
+                usage=LlmUsage(completion_tokens=12),
+            ),
+        ),
+        usage=LlmUsage(completion_tokens=12),
+    )
+    return FakeRouter(
+        [ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.DELTA, delta=d) for d in deltas]
+        + [finish]
+    )
+
+
+def _trunc_service(monkeypatch, router: FakeRouter) -> tuple[dict[str, AsyncMock], Any]:
+    mocks = _patch_service_db(monkeypatch)
+    ev_cand = _candidate(1, _TRUNC_EVIDENCE)
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=[ev_cand])
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=[ev_cand])
+    )
+
+    class FakeRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [4.0]
+
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(router),
+        rerank_port=FakeRR(),
+    )
+    return mocks, service
+
+
+async def test_service_stream_finish_length_drops_tail_and_marks_partial(monkeypatch) -> None:
+    tail = "办理周期为 5 天[1]"
+    router = _trunc_router([_TRUNC_FIRST, tail], "length")
+    mocks, service = _trunc_service(monkeypatch, router)
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    raw = [chunk async for chunk in service.stream_turn(reg, request_id="req-trunc-partial")]
+    events, _ = _parse_sse(raw)
+    names = [e for e, _ in events]
+    assert "error" not in names and names[-1] == "done"
+
+    token_text = "".join(d["delta"] for e, d in events if e == "token")
+    # 未闭合尾句必须被丢弃，绝不作为结论发给学生、也不落库。
+    assert tail not in token_text
+    assert token_text == _TRUNC_FIRST
+
+    done_payload = events[-1][1]
+    assert done_payload["outcome"] == "partial"
+    assert done_payload["truncated"] is True
+    assert done_payload["finishReason"] == "length"
+
+    assert mocks["done"].await_args.kwargs["content"] == _TRUNC_FIRST
+    assert mocks["done"].await_args.kwargs["outcome"] == "partial"
+    trace = mocks["done"].await_args.kwargs["trace"]
+    assert trace["finishReason"] == "length"
+    assert trace["truncated"] is True
+    assert trace["truncatedTailChars"] == len(tail)
+
+
+async def test_service_stream_finish_length_without_complete_sentence_uses_notice(
+    monkeypatch,
+) -> None:
+    router = _trunc_router(["蓝桥奖申请绩点不低于 3.0 可申请"], "length")
+    mocks, service = _trunc_service(monkeypatch, router)
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    raw = [chunk async for chunk in service.stream_turn(reg, request_id="req-trunc-refused")]
+    events, _ = _parse_sse(raw)
+    names = [e for e, _ in events]
+    assert "error" not in names and names[-1] == "done"
+
+    token_text = "".join(d["delta"] for e, d in events if e == "token")
+    # 0 个已闭合整句时既不能给 partial（会缺引用），也不能把半句当答案。
+    assert token_text == ask_mod.TRUNCATED_NOTICE_REPLY
+    assert len([e for e, _ in events if e == "citation"]) == 0
+
+    done_payload = events[-1][1]
+    assert done_payload["outcome"] == "refused"
+    assert done_payload["truncated"] is True
+    assert done_payload["finishReason"] == "length"
+    trace = mocks["done"].await_args.kwargs["trace"]
+    assert trace["truncated"] is True
+    assert trace["truncatedTailChars"] == len("蓝桥奖申请绩点不低于 3.0 可申请")
+
+
+async def test_service_stream_finish_stop_keeps_legacy_done_payload(monkeypatch) -> None:
+    tail = "办理周期为 5 天[1]"
+    router = _trunc_router([_TRUNC_FIRST, tail], "stop")
+    mocks, service = _trunc_service(monkeypatch, router)
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    raw = [chunk async for chunk in service.stream_turn(reg, request_id="req-trunc-stop")]
+    events, _ = _parse_sse(raw)
+    names = [e for e, _ in events]
+    assert "error" not in names and names[-1] == "done"
+
+    token_text = "".join(d["delta"] for e, d in events if e == "token")
+    # 非截断路径行为与改造前完全一致：尾句照旧 flush 输出。
+    assert token_text == _TRUNC_FIRST + tail
+
+    done_payload = events[-1][1]
+    assert done_payload["outcome"] == "answered"
+    # 非截断时 done 载荷不得新增任何键，保持与现状逐字段一致。
+    assert "truncated" not in done_payload
+    assert "finishReason" not in done_payload
+    trace = mocks["done"].await_args.kwargs["trace"]
+    assert trace["truncated"] is False
+    assert trace["truncatedTailChars"] == 0
+    assert trace["finishReason"] == "stop"
+
+
 @pytest.mark.parametrize(
     ("case_name", "deltas", "leaked_fragment", "expected_outcome"),
     [
