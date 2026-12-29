@@ -31,6 +31,7 @@ class DocumentParseError(Exception):
 class ParsedBlock:
     page_no: int | None
     text: str
+    row_group: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,40 +117,125 @@ def _docx_text(element: ElementTree.Element, namespace: str) -> str:
     return _normalize_text("".join(parts))
 
 
-def _docx_lines(root: ElementTree.Element) -> list[str]:
-    """按文档顺序提取段落与表格；表格每行用 `` | `` 连接单元格，避免逐格断行。"""
+def _docx_table_rows(table: ElementTree.Element, namespace: str, ns: dict[str, str]) -> list[str]:
+    rows: list[str] = []
+    for row in table.findall("w:tr", ns):
+        cells: list[str] = []
+        for cell in row.findall("w:tc", ns):
+            cell_text = " ".join(
+                text
+                for paragraph in cell.findall(".//w:p", ns)
+                if (text := _docx_text(paragraph, namespace))
+            )
+            cells.append(cell_text)
+        if any(cells):
+            rows.append(" | ".join(cells))
+    return rows
+
+
+def _docx_table_blocks(
+    table: ElementTree.Element, namespace: str, ns: dict[str, str]
+) -> list[ParsedBlock]:
+    rows = _docx_table_rows(table, namespace, ns)
+    if not rows:
+        return []
+    header = rows[0]
+    data_rows = rows[1:]
+    if not data_rows:
+        return [ParsedBlock(page_no=None, text=header, row_group=True)]
+    blocks: list[ParsedBlock] = []
+    current = [header]
+    current_length = len(header)
+    for row in data_rows:
+        added = len(row) + 1
+        if len(current) > 1 and current_length + added > CHUNK_TARGET:
+            blocks.append(ParsedBlock(page_no=None, text="\n".join(current), row_group=True))
+            current = [header, row]
+            current_length = len(header) + added
+        else:
+            current.append(row)
+            current_length += added
+    blocks.append(ParsedBlock(page_no=None, text="\n".join(current), row_group=True))
+    return blocks
+
+
+def _docx_blocks(root: ElementTree.Element) -> list[ParsedBlock]:
+    """按文档顺序提取段落与表格；表格保留空单元格、重复表头并按整行分组。"""
     namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     ns = {"w": namespace}
     body = root.find("w:body", ns)
     if body is None:
         return []
-    lines: list[str] = []
+    blocks: list[ParsedBlock] = []
+    paragraph_lines: list[str] = []
+    last_table_index: int | None = None
+
+    def append_to_previous_table(lines: list[str]) -> None:
+        if last_table_index is None or not lines:
+            return
+        previous = blocks[last_table_index]
+        blocks[last_table_index] = ParsedBlock(
+            page_no=previous.page_no,
+            text=f"{previous.text}\n" + "\n".join(lines),
+            row_group=True,
+        )
+
+    def flush_before_table() -> list[str]:
+        if not paragraph_lines:
+            return []
+        text = "\n".join(paragraph_lines).strip()
+        if len(text) < 30:
+            if last_table_index is not None:
+                note_lines: list[str] = []
+                while paragraph_lines and paragraph_lines[0].lstrip().startswith(
+                    ("注", "备注", "说明")
+                ):
+                    note_lines.append(paragraph_lines.pop(0))
+                if note_lines:
+                    append_to_previous_table(note_lines)
+            return [line for line in paragraph_lines if line]
+        blocks.append(ParsedBlock(page_no=None, text="\n".join(paragraph_lines)))
+        paragraph_lines.clear()
+        return []
+
+    def flush_tail() -> None:
+        if not paragraph_lines:
+            return
+        text = "\n".join(paragraph_lines).strip()
+        if last_table_index is not None and len(text) < 30:
+            append_to_previous_table(list(paragraph_lines))
+        else:
+            blocks.append(ParsedBlock(page_no=None, text="\n".join(paragraph_lines)))
+        paragraph_lines.clear()
 
     def visit(container: ElementTree.Element) -> None:
+        nonlocal last_table_index
         for child in container:
             tag = child.tag.rsplit("}", 1)[-1]
             if tag == "p":
                 value = _docx_text(child, namespace)
                 if value:
-                    lines.append(value)
+                    paragraph_lines.append(value)
             elif tag == "tbl":
-                for row in child.findall("w:tr", ns):
-                    cells: list[str] = []
-                    for cell in row.findall("w:tc", ns):
-                        cell_text = " ".join(
-                            text
-                            for paragraph in cell.findall(".//w:p", ns)
-                            if (text := _docx_text(paragraph, namespace))
-                        )
-                        if cell_text:
-                            cells.append(cell_text)
-                    if cells:
-                        lines.append(" | ".join(cells))
+                table_prefix = flush_before_table()
+                paragraph_lines.clear()
+                table_blocks = _docx_table_blocks(child, namespace, ns)
+                if table_blocks and table_prefix:
+                    first = table_blocks[0]
+                    table_blocks[0] = ParsedBlock(
+                        page_no=first.page_no,
+                        text="\n".join(table_prefix) + "\n" + first.text,
+                        row_group=True,
+                    )
+                if table_blocks:
+                    blocks.extend(table_blocks)
+                    last_table_index = len(blocks) - 1
             elif tag in {"sdt", "sdtContent", "customXml", "ins", "smartTag"}:
                 visit(child)
 
     visit(body)
-    return lines
+    flush_tail()
+    return blocks
 
 
 def _parse_docx(data: bytes) -> list[ParsedBlock]:
@@ -162,10 +248,10 @@ def _parse_docx(data: bytes) -> list[ParsedBlock]:
         root = ElementTree.fromstring(xml_data)
     except ElementTree.ParseError as exc:
         raise DocumentParseError("UNSUPPORTED_TYPE", "文档 XML 结构损坏") from exc
-    paragraphs = _docx_lines(root)
-    if not paragraphs:
+    blocks = _docx_blocks(root)
+    if not blocks:
         raise DocumentParseError("NO_TEXT", "DOCX 未提取到有效文本")
-    return [ParsedBlock(page_no=None, text="\n".join(paragraphs))]
+    return blocks
 
 
 def _parse_pptx(data: bytes) -> list[ParsedBlock]:
@@ -251,6 +337,21 @@ def chunk_document(parsed: ParsedDocument) -> list[ChunkDraft]:
         if block_index:
             global_offset += 2
         length = len(block.text)
+        if block.row_group:
+            start_abs, end_abs, content = _content_offsets(block.text, global_offset)
+            if content:
+                drafts.append(
+                    ChunkDraft(
+                        chunk_index=len(drafts) + 1,
+                        page_start=block.page_no,
+                        page_end=block.page_no,
+                        char_start=start_abs,
+                        char_end=end_abs,
+                        content=content,
+                    )
+                )
+            global_offset += length
+            continue
         cursor = 0
         while cursor < length:
             end = min(length, cursor + CHUNK_TARGET)
