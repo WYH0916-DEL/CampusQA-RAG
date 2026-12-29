@@ -34,15 +34,15 @@ def _verify(sentence: str, *sources: str):
         (
             "办理周期 5 天，最多借 5 本。[1]",
             "办理周期 5 天，最多借 10 本。",
-            "semantic_binding_failed",
+            "unsupported_number",
         ),
         (
             "修业年限为 6 年，最长学习年限为 4 年。[1]",
             "修业年限为 4 年，最长学习年限为 6 年。",
-            "semantic_binding_failed",
+            "unsupported_number",
         ),
         ("最多可借 5 本。[1]", "本科生最多可借 10 本。", "unsupported_number"),
-        ("办理周期为 5 个月。[1]", "办理周期为 5 天。", "semantic_binding_failed"),
+        ("办理周期为 5 个月。[1]", "办理周期为 5 天。", "unsupported_number"),
         ("最多可借 10 本。[1]", "办理周期 5 天，最多借 5 本。", "unsupported_number"),
     ],
 )
@@ -81,7 +81,7 @@ def test_claim_binding_does_not_use_uncited_chunk_for_value() -> None:
     result = _verify(
         "办理周期 5 天，最多借 5 本。[1]", "办理周期 5 天。", "最多借 5 本。"
     )
-    assert result.ok is False and result.reason == "semantic_binding_failed"
+    assert result.ok is False and result.reason == "unsupported_number"
 
 
 def test_claim_binder_excludes_dates_doc_numbers_years_and_ordinals() -> None:

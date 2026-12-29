@@ -130,7 +130,8 @@ class ClaimBinder:
                 for candidate in evidence_atoms
             )
             if not matched:
-                return "semantic_binding_failed"
+                # 复用既有公开失败语义，避免在未同步契约的情况下新增 reason 枚举。
+                return "unsupported_number"
         return None
 
 
