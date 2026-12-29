@@ -189,8 +189,12 @@ class AdminEnv:
 
 @pytest.fixture
 def d28_admin(
-    migrated_database, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    migrated_database,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    fake_office_preview,
 ) -> Iterator[AdminEnv]:
+    del fake_office_preview
     monkeypatch.setenv("DATABASE_URL", os.environ["A08_CTR_RUNTIME_DATABASE_URL"])
     monkeypatch.setenv("JWT_SECRET", _JWT_SECRET)
     monkeypatch.setenv("FILE_ROOT", str(tmp_path / "storage"))

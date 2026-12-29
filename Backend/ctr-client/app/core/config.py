@@ -45,6 +45,11 @@ class Settings(ModelRouteKeySettings):
     index_worker_poll_seconds: int = 2
     max_upload_bytes: int = 52428800
     max_upload_files: int = 10
+    libreoffice_binary: str = "soffice"
+    office_preview_timeout_seconds: float = Field(default=60.0, gt=0, le=300)
+    office_preview_max_bytes: int = Field(
+        default=50 * 1024 * 1024, gt=0, le=100 * 1024 * 1024
+    )
 
     embedding_model: str = "BAAI/bge-m3"
     embedding_dimension: int = 1024
