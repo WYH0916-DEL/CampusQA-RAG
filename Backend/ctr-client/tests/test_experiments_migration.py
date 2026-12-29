@@ -26,7 +26,7 @@ from app.modules.experiments.freeze import (
 _EXP_TABLES = {"experiment_runs", "experiment_items", "experiment_ratings"}
 _RAG_REVISION = "0011_rag_configs"
 _EXP_REVISION = "0012_experiment_tables"
-_HEAD_REVISION = "0015_kb_domain_admission"
+_HEAD_REVISION = "0017_faq_embedding_model"
 
 
 def _sample_frozen_spec() -> str:

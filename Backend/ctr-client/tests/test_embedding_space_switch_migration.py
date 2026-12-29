@@ -15,7 +15,7 @@ from campusqa_platform.db import (
 )
 from conftest import run_alembic
 
-_HEAD = "0015_kb_domain_admission"
+_HEAD = "0017_faq_embedding_model"
 _PREV = "0012_experiment_tables"
 
 

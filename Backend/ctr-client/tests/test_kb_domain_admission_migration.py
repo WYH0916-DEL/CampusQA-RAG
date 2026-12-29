@@ -19,7 +19,7 @@ from campusqa_platform.db import (
 from conftest import run_alembic
 
 _PREV_REVISION = "0014_faqs"
-_HEAD_REVISION = "0015_kb_domain_admission"
+_HEAD_REVISION = "0017_faq_embedding_model"
 _NEW_DEPARTMENTS = (
     ("研究生院", 5),
     ("国际交流处", 6),
@@ -528,3 +528,37 @@ async def test_d2_migration_downgrade_upgrade_roundtrip(d28_db) -> None:
         "SELECT has_column_privilege(current_user, $1, 'doc_kind', 'INSERT')",
         "public.message_citations",
     )
+
+async def test_faq_hit_count_grant_round_trip(d28_db) -> None:
+    owner, runtime = d28_db
+    suite = load_test_database_suite("migration")
+
+    async def grants() -> set[str]:
+        assert not await runtime.fetchval(
+            "SELECT has_table_privilege(current_user, 'public.faqs', 'UPDATE')"
+        )
+        rows = await runtime.fetch(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema='public' AND table_name='faqs' "
+            "AND has_column_privilege(current_user,'public.faqs',column_name,'UPDATE')"
+        )
+        return {row["column_name"] for row in rows}
+
+    await _alembic(suite.migration_url, "downgrade", "0016_faq_hit_count_grant")
+    upgraded = await grants()
+    assert {"question", "answer", "hit_count"} <= upgraded
+    assert not {"id", "created_by"} & upgraded
+    await _alembic(suite.migration_url, "downgrade", "0015_kb_domain_admission")
+    assert await owner.fetchval("SELECT version_num FROM public.alembic_version") == (
+        "0015_kb_domain_admission"
+    )
+    assert await grants() == upgraded - {"hit_count"}
+    await _expect_pg_error(
+        runtime, asyncpg.InsufficientPrivilegeError,
+        "UPDATE public.faqs SET hit_count=hit_count+1 WHERE false"
+    )
+    await _alembic(suite.migration_url, "upgrade", "0016_faq_hit_count_grant")
+    assert await grants() == upgraded
+    assert await runtime.execute(
+        "UPDATE public.faqs SET hit_count=hit_count+1 WHERE false"
+    ) == "UPDATE 0"

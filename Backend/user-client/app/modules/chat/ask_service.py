@@ -19,6 +19,7 @@ from campusqa_platform.gap_events import record_auto_gap_event_safe
 from campusqa_shared.llm.llm_errors import LlmConfigurationError, LlmError
 from campusqa_shared.llm.llm_router import LlmRouter
 from campusqa_shared.llm.llm_types import LlmStreamEvent, LlmStreamEventType
+from campusqa_shared.llm.outbound_pii import redact_pii
 from campusqa_shared.rag.embeddings import EmbeddingUnavailableError
 from campusqa_shared.rag.model_ports import (
     build_embedder_resolver,
@@ -38,7 +39,7 @@ from app.integrations.route_resolver import (
     resolve_runtime_routes,
     serialize_model_attempts,
 )
-from app.modules.chat import ask_repository, repository
+from app.modules.chat import ask_repository, faq_matcher, repository
 from app.modules.chat.ask_schemas import (
     SSE_DB_HEARTBEAT_TOUCH_SECONDS,
     SSE_HEARTBEAT_INTERVAL_SECONDS,
@@ -711,7 +712,6 @@ class ChatAskService:
             base_frame=base_frame,
         )
 
-        # 只保留当前主题的连续追问，避免下一轮又把切题前的回答带回提示词。
         window_limit = config.context_turns
         if effective_frame.topic_id is not None:
             for index, row in enumerate(reversed(context_rows)):
@@ -740,12 +740,58 @@ class ChatAskService:
                 yield frame
             return
 
-        yield encode_sse_event("stage", {"stage": "retrieve", "ts": int(time.time())})
         effective_date = (
             date.fromisoformat(effective_frame.as_of)
             if effective_frame.as_of is not None
             else datetime.now(BEIJING_TZ).date()
         )
+        if (
+            base_row is None
+            and not context_window.used_turn_seqs
+            and reg.clarifies_message_id is None
+            and not effective_frame.pending
+        ):
+            faq_result = await self._match_faq_direct(
+                reg,
+                effective_frame=effective_frame,
+                effective_date=effective_date,
+                config=config,
+                state=state,
+            )
+            if faq_result is not None and not await self._faq_still_current(
+                faq_result, effective_frame=effective_frame,
+                effective_date=effective_date, state=state,
+            ):
+                faq_result = None
+            if faq_result is not None and self._faq_allowed(faq_result, state):
+                state.path = "faq_direct"
+                state.candidate_snapshots = []
+                for candidate in faq_result.candidates:
+                    state.citation_rank(candidate)
+                if cancel_event.is_set():
+                    await self._commit_cancelled(reg, state, reason="user_cancel")
+                    return
+                async for frame in self._emit_controlled_token(state, faq_result.answer):
+                    yield frame
+                if cancel_event.is_set():
+                    await self._commit_cancelled(reg, state, reason="user_cancel")
+                    return
+                async for frame in self._finalize_done_frames(
+                    reg,
+                    state,
+                    outcome=Outcome.ANSWERED,
+                    choices=None,
+                    frame=effective_frame,
+                    faq_id=faq_result.faq_id,
+                ):
+                    yield frame
+                return
+        else:
+            state.trace_parts["faqMatch"] = {
+                "status": "skipped",
+                "reason": "multi_turn",
+            }
+        yield encode_sse_event("stage", {"stage": "retrieve", "ts": int(time.time())})
 
         expected_embedding_model_id = (
             active_model_id_snapshot
@@ -1147,6 +1193,103 @@ class ChatAskService:
         state.verified_parts.append(text)
         yield encode_sse_event("token", {"delta": text})
 
+    async def _match_faq_direct(
+        self,
+        reg: RegisteredTurn,
+        *,
+        effective_frame: Any,
+        effective_date: date,
+        config: Any,
+        state: _StreamState,
+    ) -> faq_matcher.FaqMatchResult | None:
+        trace: dict[str, Any] = {}
+        active_model_id = await self._active_model_for_faq()
+        try:
+            result = await faq_matcher.find_faq_match(
+                lambda: repository._chat_db(
+                    self._settings, isolation="repeatable read", readonly=True
+                ),
+                question=reg.content,
+                topic_id=effective_frame.topic_id,
+                frame=effective_frame,
+                today=effective_date,
+                threshold=float(config.faq_hit_threshold),
+                embedder=self._embedder,
+                trace=trace,
+                active_model_id=active_model_id,
+            )
+        except Exception as exc:  # noqa: BLE001 - FAQ 故障不得拖垮 RAG 主链
+            logger.warning("faq match skipped type=%s", type(exc).__name__)
+            state.trace_parts["faqMatch"] = {
+                "status": "skipped",
+                "reason": "lookup_error",
+            }
+            return None
+        if result is None:
+            state.trace_parts["faqMatch"] = dict(trace or {"status": "miss"})
+            return None
+        state.trace_parts["faqMatch"] = dict(result.trace)
+        return result
+
+    async def _active_model_for_faq(self) -> str | None:
+        if self._embedder_resolver is None:
+            return None
+        try:
+            async with repository._chat_db(
+                self._settings, isolation="repeatable read", readonly=True
+            ) as conn:
+                return await ask_repository.load_active_embedding_model_id(conn)
+        except Exception:  # noqa: BLE001 - 状态读取失败按跳过近似匹配处理
+            return None
+
+    async def _faq_still_current(
+        self,
+        result: faq_matcher.FaqMatchResult,
+        *,
+        effective_frame: Any,
+        effective_date: date,
+        state: _StreamState,
+    ) -> bool:
+        try:
+            async with repository._chat_db(
+                self._settings, isolation="repeatable read", readonly=False
+            ) as conn:
+                current = await faq_matcher.is_current(
+                    conn, result, effective_frame, effective_date
+                )
+        except Exception:  # noqa: BLE001 - 复核失败按 stale 回退普通链路
+            current = False
+        if not current:
+            state.trace_parts["faqMatch"] = {**result.trace, "status": "stale"}
+        return current
+
+    def _faq_allowed(
+        self, result: faq_matcher.FaqMatchResult, state: _StreamState
+    ) -> bool:
+        # 整份答案预检通过后才允许输出。每句只能使用该句标注的证据。
+        buffer = SentenceBuffer()
+        units = buffer.feed(result.answer) + buffer.flush()
+        if not units:
+            state.trace_parts["faqMatch"] = {**result.trace, "status": "fallback", "guard": "empty"}
+            return False
+        for unit in units:
+            verification = self._verifier.verify_unit(unit, result.candidates)
+            if not verification.ok:
+                state.trace_parts["faqMatch"] = {
+                    **result.trace,
+                    "status": "fallback",
+                    "guard": verification.reason,
+                }
+                return False
+        if redact_pii(result.answer, preserve_public_phones=True) != result.answer:
+            state.trace_parts["faqMatch"] = {
+                **state.trace_parts.get("faqMatch", {}),
+                "status": "fallback",
+                "guard": "pii",
+            }
+            return False
+        return True
+
     def _verify_one_unit(
         self,
         state: _StreamState,
@@ -1241,6 +1384,7 @@ class ChatAskService:
         outcome: Outcome,
         choices: list[str] | None,
         frame: SemanticFrame,
+        faq_id: int | None = None,
     ) -> AsyncIterator[bytes]:
         content = "".join(state.verified_parts)
         if outcome in (Outcome.ANSWERED, Outcome.PARTIAL) and (
@@ -1268,7 +1412,20 @@ class ChatAskService:
                 first_token_ms=state.first_token_ms,
                 trace=trace,
                 frame_effective=frame_effective,
+                faq_id=faq_id,
             )
+            if done_row is not None and faq_id is not None:
+                # 触发器或锁异常仅回滚热度，外层仍原子提交消息与引用。
+                try:
+                    async with conn.transaction():
+                        await ask_repository.increment_faq_hit_count(
+                            conn,
+                            faq_id=faq_id,
+                            session_id=reg.session_id,
+                            current_message_id=reg.assistant_id,
+                        )
+                except Exception as exc:  # noqa: BLE001 - 热度统计不影响已完成的回答
+                    logger.warning("faq hit_count increment failed type=%s", type(exc).__name__)
             if done_row is not None and outcome in (Outcome.REFUSED, Outcome.PARTIAL):
                 await record_auto_gap_event_safe(
                     conn,

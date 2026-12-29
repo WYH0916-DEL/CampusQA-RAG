@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -11,10 +12,13 @@ from typing import Any
 import asyncpg
 from campusqa_platform.db import DatabaseUnavailable, normalize_database_url
 from campusqa_platform.questions import normalize_question_key
+from campusqa_shared.rag.embeddings import LocalHashEmbedding
+from campusqa_shared.rag.model_ports import build_embedding_port
 
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.modules.documents.idempotency import run_idempotent
+from app.modules.documents.parsing import vector_literal
 from app.modules.faqs.schemas import (
     FaqCreate,
     FaqOut,
@@ -23,6 +27,8 @@ from app.modules.faqs.schemas import (
     FaqStatus,
     validate_citation_mapping,
 )
+
+logger = logging.getLogger(__name__)
 
 _MAX_INT32 = 2**31 - 1
 _BEIJING = timezone(timedelta(hours=8), name="Asia/Shanghai")
@@ -420,6 +426,25 @@ async def get_faq(raw_id: str) -> FaqOut:
         return await _fetch_out(conn, faq_id)
 
 
+async def _publication_vector(faq_id: int, revision: int) -> tuple[str | None, str | None]:
+    """读取待审问题后释放连接。发布事务仍以 If-Match 复核同一修订。"""
+    async with _db() as conn:
+        question = await conn.fetchval(
+            "SELECT question FROM public.faqs WHERE id=$1 AND revision=$2 "
+            "AND deleted_at IS NULL AND status IN ('draft','review')",
+            faq_id,
+            revision,
+        )
+    if question is not None:
+        try:
+            embedder = build_embedding_port(get_settings())
+            if embedder.model_id != LocalHashEmbedding.model_id:
+                return vector_literal(await embedder.embed_query(question)), embedder.model_id
+        except Exception as exc:  # noqa: BLE001 - 推理不可用时仍可审核发布并精确匹配
+            logger.warning("faq embedding unavailable type=%s", type(exc).__name__)
+    return None, None
+
+
 async def patch_faq(
     *,
     raw_id: str,
@@ -432,6 +457,12 @@ async def patch_faq(
     expected_revision = parse_if_match(if_match)
     fields = set(body.model_fields_set)
     content_changed = bool(fields & _CONTENT_FIELDS)
+    vector, model_id = None, None
+    vector_mode = 2 if content_changed else 0
+    if vector_mode == 0 and body.status == "published":
+        vector, model_id = await _publication_vector(faq_id, expected_revision)
+        if vector is not None:
+            vector_mode = 1
     async with _db() as conn, conn.transaction():
         row = await conn.fetchrow(
             "SELECT * FROM public.faqs WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
@@ -592,6 +623,16 @@ async def patch_faq(
                 reviewed_by = $11,
                 reviewed_at = $12,
                 status = $13,
+                embedding = CASE
+                    WHEN $15::int = 1 THEN $16::text::vector
+                    WHEN $15::int = 2 THEN NULL
+                    ELSE embedding
+                END,
+                embedding_model = CASE
+                    WHEN $15::int = 1 THEN $17
+                    WHEN $15::int = 2 THEN NULL
+                    ELSE embedding_model
+                END,
                 revision = revision + 1
             WHERE id = $1 AND revision = $14
             RETURNING id, revision
@@ -610,6 +651,9 @@ async def patch_faq(
             reviewed_at,
             new_status,
             expected_revision,
+            vector_mode,
+            vector,
+            model_id,
         )
         if updated is None:
             latest = await conn.fetchval(
