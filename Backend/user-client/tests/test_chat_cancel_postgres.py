@@ -896,3 +896,72 @@ async def test_pg14_cancel_writes_no_audit_logs_and_compat_delegate(cenv: Cancel
         session_id=int(s["id"]), user_id=uid, client_request_id=crid2
     )
     assert res["status"] == "cancelled" and res["messageId"].isdigit()
+
+
+async def test_pg15_cancel_during_rerank_never_calls_model(cenv: CancelEnv) -> None:
+    import threading
+
+    await cenv.seed_policy_chunk()
+    s = cenv.create_session("jia")
+    sid = int(s["id"])
+    crid = str(uuid4())
+
+    class _SlowRR:
+        model_id = "slow-rerank-pg"
+
+        def __init__(self) -> None:
+            self.started = threading.Event()
+
+        async def score_pairs(self, query: str, passages: list[str]) -> list[float]:
+            self.started.set()
+            await asyncio.sleep(0.8)
+            return [4.0] * len(passages)
+
+    slow_rr = _SlowRR()
+    service = cenv.make_service(script=[_chunk(GOOD_ANSWER), _chunk("", True), END_FRAME])
+    service._reranker = slow_rr
+    cenv.use_service(service)
+
+    events_received: list[tuple[str, dict[str, Any]]] = []
+
+    def _stream_reader() -> None:
+        with cenv.client.stream(
+            "POST",
+            f"{API}/chat/sessions/{sid}/messages",
+            json={"clientRequestId": crid, "content": "蓝桥奖申请条件是什么"},
+            headers=cenv.headers(),
+        ) as resp:
+            assert resp.status_code == 200
+            buffer = b""
+            for chunk in resp.iter_bytes():
+                buffer += chunk
+                while b"\n\n" in buffer:
+                    block, buffer = buffer.split(b"\n\n", 1)
+                    events_received.extend(_sse_events(block + b"\n\n"))
+            if buffer.strip():
+                events_received.extend(_sse_events(buffer + b"\n\n"))
+
+    reader_task = asyncio.create_task(asyncio.to_thread(_stream_reader))
+    started_ok = await asyncio.wait_for(
+        asyncio.to_thread(slow_rr.started.wait), timeout=10.0
+    )
+    assert started_ok
+
+    t0 = time.monotonic()
+    resp = cenv.cancel(sid, crid)
+    elapsed = time.monotonic() - t0
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "cancelled"
+    assert elapsed < 2.5
+
+    await asyncio.wait_for(reader_task, timeout=10.0)
+    assert cenv.stream_calls == 0, f"取消后仍发起了 {cenv.stream_calls} 次模型流请求"
+    names = [e for e, _ in events_received]
+    assert "token" not in names and "done" not in names and "error" not in names
+    row = await cenv.owner.fetchrow(
+        "SELECT status, outcome, error_code, trace FROM public.chat_messages "
+        "WHERE session_id=$1 AND role='assistant'",
+        sid,
+    )
+    assert row is not None and row["status"] == "cancelled"
+    assert row["outcome"] is None and row["error_code"] is None

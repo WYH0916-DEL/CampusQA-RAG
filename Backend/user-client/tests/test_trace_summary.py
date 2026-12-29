@@ -215,6 +215,7 @@ def _patch_db(
         "cancel": AsyncMock(return_value=True),
         "ins_cit": AsyncMock(side_effect=_fake_citation_row),
         "touch_hb": AsyncMock(return_value=None),
+        "msg_status": AsyncMock(return_value="streaming"),
     }
     monkeypatch.setattr(repository, "lock_owned_session", mocks["lock_session"])
     monkeypatch.setattr(repository, "touch_session_for_turn", mocks["touch_turn"])
@@ -238,6 +239,7 @@ def _patch_db(
         "finalize_cancelled": mocks["cancel"],
         "insert_citation": mocks["ins_cit"],
         "touch_streaming_latency": mocks["touch_hb"],
+        "get_message_status": mocks["msg_status"],
     }
     for attr, mock_obj in mapping.items():
         monkeypatch.setattr(ask_repository, attr, mock_obj)
