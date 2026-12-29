@@ -752,6 +752,7 @@ class ChatAskService:
             if effective_frame.as_of is not None
             else datetime.now(BEIJING_TZ).date()
         )
+        state.trace_parts["effectiveDate"] = effective_date.isoformat()
         if (
             base_row is None
             and not context_window.used_turn_seqs

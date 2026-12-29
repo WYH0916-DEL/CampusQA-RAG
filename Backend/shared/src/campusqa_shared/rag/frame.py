@@ -59,6 +59,7 @@ _GENERIC_CAMPUS = {
     "那个",
 }
 _UNRESOLVED_RE = re.compile(r"不知道|不清楚|没法提供|无法提供|提供不了|不确定")
+_CURRENT_DATE_CUE_RE = re.compile(r"现在|目前|当前")
 _CAMPUS_COMPARE_RE = re.compile(
     r"(?:区别|对比|比较|差别|差异|分别|不同).{0,8}校区"
     r"|校区.{0,8}(?:区别|对比|比较|差别|差异|分别|不同)"
@@ -336,6 +337,10 @@ class FrameResolver:
         if explicit_as_of is not None:
             base.as_of = explicit_as_of.isoformat()
             base.confirmed["asOf"] = base.as_of
+        elif _CURRENT_DATE_CUE_RE.search(content) and base.as_of is not None:
+            # 当前性问句（现在/目前/当前）且本轮未显式传 asOf 时，不沿用历史继承的旧生效日期。
+            base.as_of = None
+            base.confirmed.pop("asOf", None)
 
         if topic_id is not None:
             base.topic_id = topic_id
