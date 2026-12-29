@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -19,6 +20,7 @@ from campusqa_platform.db import DatabaseUnavailable, normalize_database_url
 
 from app.core.config import get_settings
 from app.core.errors import AppError
+from app.modules.documents import preview as document_preview
 from app.modules.documents.parsing import (
     DocumentParseError,
     chunk_document,
@@ -313,6 +315,29 @@ def _write_original(rel_path: str, data: bytes) -> None:
     target.write_bytes(data)
 
 
+def _write_preview(rel_path: str, data: bytes) -> Path:
+    target = (_storage_root() / rel_path).resolve()
+    root = _storage_root().resolve()
+    if root not in target.parents:
+        raise DocumentParseError("PREVIEW_CONVERSION_FAILED", "预览文件路径非法")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp_target = target.with_name(f"{target.name}.tmp-{uuid4().hex}")
+    try:
+        temp_target.write_bytes(data)
+        os.replace(temp_target, target)
+    finally:
+        temp_target.unlink(missing_ok=True)
+    return target
+
+
+def _preview_file_exists(rel_path: str | None) -> bool:
+    if not isinstance(rel_path, str) or not rel_path.strip():
+        return False
+    target = (_storage_root() / rel_path.strip()).resolve()
+    root = _storage_root().resolve()
+    return root in target.parents and target.is_file() and not target.is_symlink()
+
+
 def _row_detail(row: asyncpg.Record) -> DocumentDetail:
     policy_raw = row["audiences"] or []
     policy = Policy(
@@ -451,7 +476,11 @@ async def _create_version_row(
             file_size,
             file_hash,
             rel_path,
-            (source["preview_path"] if source is not None else None),
+            (
+                source["preview_path"]
+                if source is not None and reuse and change_type == "rollback"
+                else None
+            ),
             (source["policy_no"] if source is not None else None),
             (source["source_url"] if source is not None else None),
             (source["issued_on"] if source is not None else None),
@@ -897,6 +926,9 @@ async def process_pending_document(document_id: int) -> bool:
         )
     version_id = int(claimed["id"])
     version_no = int(claimed["version_no"])
+    preview_rel_path: str | None = None
+    preview_abs_path: Path | None = None
+    committed = False
     try:
         if claimed["change_type"] == "rollback":
             return await _finalize_rollback_snapshot(
@@ -913,6 +945,14 @@ async def process_pending_document(document_id: int) -> bool:
         drafts = chunk_document(parsed)
         if not drafts:
             raise DocumentParseError("NO_TEXT", "未生成有效知识块")
+        if str(claimed["file_type"]) in document_preview.OFFICE_PREVIEW_TYPES:
+            preview_bytes = document_preview.convert_office_to_pdf(
+                str(claimed["file_type"]), data, settings=get_settings()
+            )
+            preview_rel_path = (
+                f"previews/{document_id}/{version_no}/{uuid4().hex}.pdf"
+            )
+            preview_abs_path = _write_preview(preview_rel_path, preview_bytes)
         async with _db() as ro_conn:
             active_model = await load_active_model_id(ro_conn)
         vectors = await embed_texts_async(
@@ -971,6 +1011,7 @@ async def process_pending_document(document_id: int) -> bool:
                 await conn.execute(
                     "UPDATE public.document_versions SET status = 'ready', stage = 'ready', "
                     "progress = 100, chunk_count = $2, extracted_text = $3, embedding_model = $4, "
+                    "preview_path = $6, "
                     "error_code = NULL, error_msg = NULL, lease_until = NULL, updated_at = now() "
                     "WHERE id = $1 AND run_id = $5",
                     version_id,
@@ -978,6 +1019,7 @@ async def process_pending_document(document_id: int) -> bool:
                     parsed.text,
                     active_model,
                     run_id,
+                    preview_rel_path,
                 )
                 await conn.execute(
                     "UPDATE public.documents SET status = 'ready', error_msg = NULL, "
@@ -985,6 +1027,7 @@ async def process_pending_document(document_id: int) -> bool:
                     document_id,
                     version_no,
                 )
+        committed = True
         return True
     except DocumentParseError as exc:
         await _mark_failed(document_id, version_id, version_no, run_id, exc.code, exc.message)
@@ -1000,6 +1043,9 @@ async def process_pending_document(document_id: int) -> bool:
             "处理任务失败，请重试或重新解析",
         )
         return True
+    finally:
+        if preview_abs_path is not None and not committed:
+            preview_abs_path.unlink(missing_ok=True)
 
 
 async def process_next_pending_document() -> bool:
@@ -1313,6 +1359,10 @@ async def publish_document(
                 raise AppError(409, "REVISION_CONFLICT", "候选稿版本已变化，请刷新后重试")
             if version_row["status"] != "ready" or version_row["chunk_count"] <= 0:
                 raise AppError(409, "NOT_READY", "仅 ready 且存在有效知识块的修订可发布")
+            if version_row["file_type"] in document_preview.OFFICE_PREVIEW_TYPES and not (
+                _preview_file_exists(version_row["preview_path"])
+            ):
+                raise AppError(409, "NOT_READY", "文档预览尚未生成，禁止发布")
             validate_publish_metadata(
                 doc_kind=str(version_row["doc_kind"]),
                 source_url=version_row["source_url"],

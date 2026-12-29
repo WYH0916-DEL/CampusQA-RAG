@@ -65,6 +65,8 @@ EMBEDDING_BASE_URL=
 
 若改用公网直连备选，把主机端口换成 `<云服务器IP>:5432` 和 `<云服务器IP>:8000`，并在 `.env` 额外加 `MODEL_SERVICE_INSECURE_HOSTS=<云服务器IP>`。`EMBEDDING_BASE_URL` 留空时沿用 `local-hash-v1`（注意切到 BGE 嵌入需配合 `embedding_space_state` 向量空间一致）；`RERANKER_BASE_URL` 只写到主机端口，`HttpReranker` 自动追加 `/rerank`。本地两端 `JWT_SECRET` 必须一致；`FILE_ROOT` 指向本地两端可访问的同一受控目录。
 
+管理端 Worker 处理 DOCX/PPTX 时需要隔离的 LibreOffice headless 转换器；本机需安装 LibreOffice（含 Writer 与 Impress），并在 `Backend/ctr-client/.env` 配置 `LIBREOFFICE_BINARY`（默认 `soffice`，Windows 也会查找标准安装目录）。凭据与预览文件仍只保存在本机受控目录，不写入本仓库。
+
 ## 卸载之前的完整部署
 
 之前部署过 `db + user-client + ctr-client + frontend` 的服务器，先运行：

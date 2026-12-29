@@ -63,6 +63,11 @@ jobs:
           python-version: "3.13"
       - name: 安装锁定版本的 uv
         run: python -m pip install --disable-pip-version-check uv==0.11.7
+      - name: 安装 DOCX/PPTX 预览转换依赖（LibreOffice headless）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libreoffice-writer libreoffice-impress fonts-noto-cjk
       - name: 预拉取 pgvector 测试镜像
         run: docker pull pgvector/pgvector:0.8.2-pg16-bookworm
       - name: 隔离 PG 沙箱严格真库回归（要求 0 skipped）

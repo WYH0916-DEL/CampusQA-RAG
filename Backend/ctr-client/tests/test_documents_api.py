@@ -265,8 +265,12 @@ def _publish_ready_version(
 
 @pytest.fixture
 def documents_client(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, migrated_database
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    migrated_database,
+    fake_office_preview,
 ) -> Iterator[tuple[TestClient, dict[str, str]]]:
+    del fake_office_preview
     _prepare_database()
     monkeypatch.setenv("DATABASE_URL", os.environ["A08_CTR_RUNTIME_DATABASE_URL"])
     monkeypatch.setenv("JWT_SECRET", _SECRET)
@@ -316,6 +320,35 @@ def _ready_detail(client: TestClient, document_id: str, auth: dict[str, str]) ->
         if body["status"] not in {"pending", "processing"} or time.monotonic() >= deadline:
             return body
         time.sleep(0.1)
+
+
+def test_office_upload_worker_generates_private_preview_file(
+    documents_client: tuple[TestClient, dict[str, str]],
+) -> None:
+    client, auth = documents_client
+    uploaded = _post(
+        client,
+        "/api/v1/admin/documents/upload",
+        auth,
+        files=[("files", ("preview.docx", _docx("预览转换"), _MIME))],
+        data={"deptId": "1", "topicId": "1"},
+    )
+    assert uploaded.status_code == 202, uploaded.text
+    document_id = str(uploaded.json()["items"][0]["documentId"])
+    detail = _ready_detail(client, document_id, auth)
+    assert detail["status"] == "ready", detail
+    rows = _owner_fetch(
+        "SELECT preview_path FROM public.document_versions "
+        "WHERE document_id=$1 AND version_no=1",
+        int(document_id),
+    )
+    preview_path = rows[0]["preview_path"]
+    assert isinstance(preview_path, str)
+    assert preview_path.startswith(f"previews/{document_id}/1/")
+    assert preview_path.endswith(".pdf")
+    stored = (Path(get_settings().file_root) / preview_path).resolve()
+    assert stored.is_file()
+    assert stored.read_bytes().startswith(b"%PDF-")
 
 
 def test_g2c_state_pointer_lock_idempotency_and_candidate_isolation(
