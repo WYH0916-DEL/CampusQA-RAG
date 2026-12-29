@@ -233,7 +233,6 @@ async def test_fr_u05_ac01_cold_start_and_ac02_private_text_not_exposed(
             questions_fr_env["user_id"],
         )
     )
-    questions_fr_env.setdefault("session_ids", []).append(phone_session)
     await _insert_turn(
         owner,
         session_id=phone_session,
@@ -249,7 +248,8 @@ async def test_fr_u05_ac01_cold_start_and_ac02_private_text_not_exposed(
     )
     all_items = [*hot.items, *recommended.items]
     assert all("13800138000" not in item.question for item in all_items)
-    hot_rows = await repo.list_hot_candidates(limit=10)
+    # 取全量启用标准问，避免未来同库存在更多热榜项时只取 Top10 造成 KeyError。
+    hot_rows = await repo.list_hot_candidates(limit=10000)
     by_id = {row.id: row for row in hot_rows}
     for key in ("q_award", "q_library", "q_repair"):
         assert by_id[questions_fr_env[key]].match_count == 0
@@ -279,9 +279,6 @@ async def test_fr_u05_ac03_merge_counts_and_ac04_delete_only_its_contribution(
             "VALUES($1,'待软删会话') RETURNING id",
             user_id,
         )
-    )
-    questions_fr_env.setdefault("session_ids", []).extend(
-        [session_valid, session_deleted]
     )
     await _insert_turn(
         owner,
