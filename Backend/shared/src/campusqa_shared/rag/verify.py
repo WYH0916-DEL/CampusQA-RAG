@@ -27,6 +27,113 @@ class UnitVerification:
     evidence_indices: tuple[int, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class ClaimAtom:
+    """带明确业务单位/量纲的数值主张；条款序号/文号/年份不进入原子事实。"""
+
+    subject: str
+    value: float
+    unit: str
+    comparator: str = ""
+    condition: str = ""
+    scope: str = ""
+
+
+_CLAIM_UNIT_RE = re.compile(
+    r"\s*(万元|个月|小时|分钟|学时|学分|绩点|元|天|日|月|年|本|册|人|名|个|项|门|次|周|%|％)"
+)
+_CLAIM_CLAUSE_SPLIT_RE = re.compile(r"[，,。；;！!？?\n]")
+_UNIT_CANONICAL = {"日": "天", "个月": "月", "册": "本", "％": "%", "名": "人"}
+_QUESTION_PREFIX_RE = re.compile(r"^(?:请问|问|该|此|这|那)+")
+_TRAILING_FUNCTION_RE = re.compile(r"(?:达到|达|有|需|须|应|要|为|是)$")
+
+
+def _canonical_unit(unit: str) -> str:
+    return _UNIT_CANONICAL.get(unit, unit)
+
+
+def _claim_subject(prefix: str) -> str:
+    """规范化数值前的宾语/动作片段；去掉方向词、疑问前缀与末尾系动词。"""
+
+    text = _DIRECTION_RE.sub("", prefix)
+    text = re.sub(r"\s+", "", text)
+    text = text.rstrip("为是")
+    text = _QUESTION_PREFIX_RE.sub("", text)
+    # “申请条件为绩点”取最后一个“为/是”后的中心语；“修业年限为”先 rstrip 已保留“修业年限”。
+    for separator in ("为", "是"):
+        if separator in text:
+            tail = text.rsplit(separator, 1)[1]
+            if tail:
+                text = tail
+    text = _TRAILING_FUNCTION_RE.sub("", text)
+    return text
+
+
+def _subjects_match(claim_subject: str, evidence_subject: str) -> bool:
+    if not claim_subject or not evidence_subject:
+        return False
+    if claim_subject == evidence_subject:
+        return True
+    # 允许引用原句带有更长的限定前缀/中心语（如“学业奖学金申请绩点”与“绩点”）。
+    if len(claim_subject) >= 2 and evidence_subject.endswith(claim_subject):
+        return True
+    return len(evidence_subject) >= 2 and claim_subject.endswith(evidence_subject)
+
+
+class ClaimBinder:
+    """纯函数主张—证据槽位绑定：按对象、值、单位三元组对齐，不跨事项借用数字。"""
+
+    def extract(self, text: str) -> list[ClaimAtom]:
+        atoms: list[ClaimAtom] = []
+        for clause in _CLAIM_CLAUSE_SPLIT_RE.split(text):
+            for match in _NUMBER_RE.finditer(clause):
+                raw_number = match.group(0)
+                unit_match = _CLAIM_UNIT_RE.match(clause, match.end())
+                if unit_match is None:
+                    continue
+                unit = _canonical_unit(unit_match.group(1))
+                value = float(raw_number)
+                # 四位年份/年度是时间点，不是可互换的业务数量主张。
+                if unit == "年" and len(raw_number) == 4 and 1900 <= value <= 2100:
+                    continue
+                prefix = clause[: match.start()]
+                subject = _claim_subject(prefix)
+                if not subject:
+                    continue
+                comparator_match = list(_DIRECTION_RE.finditer(prefix[-12:]))
+                comparator = ""
+                if comparator_match:
+                    word = comparator_match[-1].group(0)
+                    comparator = "ge" if word in _GE_WORDS else "le"
+                atoms.append(
+                    ClaimAtom(
+                        subject=subject,
+                        value=value,
+                        unit=unit,
+                        comparator=comparator,
+                        condition="",
+                        scope="",
+                    )
+                )
+        return atoms
+
+    def bind(self, claim_text: str, evidence_text: str) -> str | None:
+        claim_atoms = self.extract(claim_text)
+        if not claim_atoms:
+            return None
+        evidence_atoms = self.extract(evidence_text)
+        for atom in claim_atoms:
+            matched = any(
+                abs(atom.value - candidate.value) < 1e-6
+                and atom.unit == candidate.unit
+                and _subjects_match(atom.subject, candidate.subject)
+                for candidate in evidence_atoms
+            )
+            if not matched:
+                return "semantic_binding_failed"
+        return None
+
+
 def _extract_number_pairs(text: str) -> dict[float, set[str]]:
     pairs: dict[float, set[str]] = {}
     for m in _NUMBER_RE.finditer(text):
@@ -114,6 +221,9 @@ class GroundingVerifier:
                     for ed in e_dirs:
                         if sd != ed:
                             return UnitVerification(False, "direction_mismatch")
+
+        if reason := ClaimBinder().bind(without_labels, evidence_text):
+            return UnitVerification(False, reason)
 
         sources = [source for chunk in cited for source in clauses(chunk.content)]
         if reason := _check_policy_text(without_labels, sources):
