@@ -535,3 +535,39 @@ async def test_publish_embeds_reviewed_question_outside_db(
         "SELECT embedding IS NULL AND embedding_model IS NULL FROM public.faqs WHERE id=$1",
         int(faq.id),
     )
+
+
+@pytest.mark.parametrize("target_status", ["disabled", "review"])
+async def test_status_only_transition_preserves_embedding(
+    faq_pg: dict[str, Any], monkeypatch: pytest.MonkeyPatch, target_status: str
+) -> None:
+    body = _create_body(
+        topic_id=faq_pg["topic_id"], doc_id=faq_pg["doc_id"], chunk_ids=faq_pg["chunk_ids"]
+    )
+    body = body.model_copy(update={"question": f"{body.question}（状态流转{target_status}）"})
+    _, raw = await service.create_faq(
+        body=body, actor_id=faq_pg["admin_id"], request_id="faq-create-vec",
+        path="/api/v1/admin/faqs", idempotency_key=str(uuid4())
+    )
+    faq = FaqOut.model_validate(raw)
+
+    class Embedding:
+        model_id = "BAAI/bge-m3"
+
+        async def embed_query(self, text: str) -> list[float]:
+            return [1.0] + [0.0] * 1023
+
+    monkeypatch.setattr(service, "build_embedding_port", lambda settings: Embedding())
+    await service.patch_faq(
+        raw_id=faq.id, body=FaqPatch.model_validate({"status": "published"}),
+        if_match="1", actor_id=faq_pg["admin_id"], request_id="faq-publish-vec"
+    )
+    await service.patch_faq(
+        raw_id=faq.id, body=FaqPatch.model_validate({"status": target_status}),
+        if_match="2", actor_id=faq_pg["admin_id"], request_id=f"faq-{target_status}"
+    )
+    kept = await faq_pg["owner"].fetchrow(
+        "SELECT vector_dims(embedding), embedding_model FROM public.faqs WHERE id=$1",
+        int(faq.id),
+    )
+    assert tuple(kept) == (1024, Embedding.model_id)

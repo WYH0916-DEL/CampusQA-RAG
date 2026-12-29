@@ -62,6 +62,7 @@ class PublishedFaq:
         return row, json.loads(row["trace"]), events
 
     async def assert_direct(self, session: str, text: str = QUESTION, **extra):
+        calls_before = self.env.stream_call_count
         row, trace, events = await self.ask(session, text, **extra)
         assert row["outcome"] == "answered"
         assert row["content"] == ANSWER
@@ -70,7 +71,7 @@ class PublishedFaq:
         assert trace["faqMatch"]["status"] == "hit"
         assert trace["faqMatch"]["faqId"] == str(self.faq_id)
         assert trace["llmCalled"] is False
-        assert self.env.stream_call_count == 0
+        assert self.env.stream_call_count == calls_before
         citations = [data for name, data in events if name == "citation"]
         assert len(citations) == 1
         assert citations[0]["chunkId"] == str(self.chunk_id)
@@ -149,32 +150,27 @@ async def test_direct_sse_and_session_dedup(faq: PublishedFaq) -> None:
     assert await faq.env.owner.fetchval(
         "SELECT revision FROM public.faqs WHERE id=$1", faq.faq_id
     ) == 2
-    # 仓储级同会话只计一次：同一会话已有另一个 done FAQ 助手消息时不累加。
-    sid = int(faq.env.create_session()["id"])
-    for seq, question in ((1, "q1"), (3, "q2")):
-        uid = await faq.env.owner.fetchval(
-            "INSERT INTO public.chat_messages "
-            "(session_id,role,seq_no,client_request_id,content,status) "
-            "VALUES ($1,'user',$2,$3,$4,'done') RETURNING id",
-            sid, seq, str(uuid4()), question,
-        )
-        await faq.env.owner.execute(
-            "INSERT INTO public.chat_messages "
-            "(session_id,role,seq_no,reply_to,content,status,outcome,faq_id) "
-            "VALUES ($1,'assistant',$2,$3,'answer','done','answered',$4)",
-            sid, seq + 1, uid, faq.faq_id,
-        )
-    last = await faq.env.owner.fetchval(
-        "SELECT id FROM public.chat_messages WHERE session_id=$1 AND seq_no=4", sid
-    )
+    # 仓储级：用 first 会话真实落库的 FAQ done 助手消息验证 m.id <> $3 自排除与同会话去重。
+    sid = int(first)
+    msg_id = int(await faq.env.owner.fetchval(
+        "SELECT id FROM public.chat_messages "
+        "WHERE session_id=$1 AND role='assistant' AND faq_id=$2",
+        sid, faq.faq_id,
+    ))
     runtime = await asyncpg.connect(normalize_database_url(faq.env.suite.runtime_url))
     try:
         assert await ask_repository.increment_faq_hit_count(
-            runtime, faq_id=faq.faq_id, session_id=sid, current_message_id=last
+            runtime, faq_id=faq.faq_id, session_id=sid, current_message_id=msg_id
+        ) == 3
+        assert await ask_repository.increment_faq_hit_count(
+            runtime, faq_id=faq.faq_id, session_id=sid, current_message_id=msg_id + 999999
         ) is None
     finally:
         await runtime.close()
-    assert await faq.hits() == 2
+    assert await faq.hits() == 3
+    assert await faq.env.owner.fetchval(
+        "SELECT revision FROM public.faqs WHERE id=$1", faq.faq_id
+    ) == 2
 
 
 async def test_heat_savepoint_rollback_preserves_done_and_citation(

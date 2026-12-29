@@ -1252,7 +1252,7 @@ class ChatAskService:
     ) -> bool:
         try:
             async with repository._chat_db(
-                self._settings, isolation="repeatable read", readonly=True
+                self._settings, isolation="repeatable read", readonly=False
             ) as conn:
                 current = await faq_matcher.is_current(
                     conn, result, effective_frame, effective_date
