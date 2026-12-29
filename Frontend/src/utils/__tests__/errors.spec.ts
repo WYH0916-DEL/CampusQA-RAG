@@ -102,11 +102,11 @@ test('上传限制、503 与网络错误分支', () => {
   expect(network.message).toContain('无法连接后端服务')
 })
 
-test('501/TODO 保持脚手架提示，普通异常回退到操作名', () => {
+test('501/TODO 展示可读提示，普通异常回退到操作名', () => {
   const todo = new ApiError(501, 'NOT_IMPLEMENTED', 'API-019 已登记契约但尚未实现（TODO）。')
   const info = normalizeApiError(todo, '读取个人资料')
   expect(info.kind).toBe('todo')
-  expect(info.message).toBe('「读取个人资料」的后端接口尚未实现（TODO），请查看接口契约。')
+  expect(info.message).toBe('「读取个人资料」暂不可用，请稍后再试。')
   expect(info.retryable).toBe(false)
   expect(formatApiErrorForToast(todo, '读取个人资料')).not.toContain('requestId')
 

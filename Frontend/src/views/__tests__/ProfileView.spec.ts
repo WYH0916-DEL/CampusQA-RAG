@@ -1,4 +1,4 @@
-﻿import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { ElMessage } from 'element-plus'
 import { createPinia } from 'pinia'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -104,7 +104,7 @@ test('真实资料与纠错 DTO 直接渲染，不展示 undefined 且通知 501
     expect(text).toContain('已核对原文并修订引用版本。')
     expect(text).toContain('2026-12-10 10:00')
     expect(text).toContain('正在等待工作人员核对')
-    expect(text).toContain('通知接口尚未接入')
+    expect(text).toContain('通知暂时无法加载')
   } finally {
     wrapper.unmount()
   }
@@ -518,7 +518,7 @@ test('通知按 summary/readAt/correctionId DTO 渲染，点击在本人纠错�
     expect(wrapper.text()).toContain('关联纠错清理后的历史摘要')
     expect(wrapper.text()).toContain('2 条未读')
     expect(wrapper.text()).not.toContain('undefined')
-    expect(wrapper.text()).not.toContain('通知接口尚未接入')
+    expect(wrapper.text()).not.toContain('通知暂时无法加载')
     expect(wrapper.findAll('.mark-read-btn')).toHaveLength(2)
 
     const openBtn = wrapper.get('[data-test="open-notification-701"]')

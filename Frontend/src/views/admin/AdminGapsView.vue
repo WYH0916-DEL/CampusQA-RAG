@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { campusTime } from '@/utils/campusTime'
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
@@ -10,7 +11,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
 import { PREVIEW_GAPS, type AdminGap } from '@/data/adminFixtures'
-import { TOPICS, topicName } from '@/data/fixtures'
+import { useDocumentTopics } from '@/composables/useDocumentTopics'
 import { useAuthStore } from '@/stores/auth'
 import { notifyApiError } from '@/utils/feedback'
 import { createUuid } from '@/utils/uuid'
@@ -65,6 +66,7 @@ interface GapPage {
 }
 
 const auth = useAuthStore()
+const { topics, topicLabel: findTopic, topicError, loadTopics } = useDocumentTopics(auth.isPreview)
 const keyword = ref('')
 const appliedKeyword = ref('')
 const status = ref('')
@@ -253,7 +255,7 @@ const selectedGap = computed<GapRow | GapDetail | null>(() => {
 
 function topicLabel(value: string): string {
   if (!value) return '—'
-  return auth.isPreview ? topicName(value) : `主题 #${value}`
+  return findTopic(value) ?? '—'
 }
 
 function ownerLabel(item: GapRow): string {
@@ -445,8 +447,8 @@ async function createGap(): Promise<void> {
     ElMessage.warning('来源回答消息 ID 必须为正整数字符串')
     return
   }
-  if (!isPositiveId(topicId)) {
-    ElMessage.warning('咨询主题 ID 必须为正整数字符串')
+  if (!findTopic(topicId)) {
+    ElMessage.warning('请选择咨询主题')
     return
   }
   const payload = { messageId, title, topicId }
@@ -610,16 +612,11 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
         />
       </form>
       <template v-if="!auth.isPreview">
-        <input
-          v-model="filterTopicId"
-          class="input gap-filter-input"
-          type="text"
-          inputmode="numeric"
-          maxlength="19"
-          placeholder="主题数字 ID"
-          aria-label="筛选主题 ID"
-          @change="onFilterChange"
-        />
+        <select v-model="filterTopicId" class="select" aria-label="筛选主题" @change="onFilterChange">
+          <option value="">全部主题</option>
+          <option v-for="topic in topics" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
+        </select>
+        <button v-if="topicError" type="button" class="btn btn-ghost btn-sm" @click="loadTopics">重新加载主题</button>
         <input
           v-model="fromDate"
           class="input gap-filter-date"
@@ -654,8 +651,7 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
           <span class="eyebrow">Gap workflow</span>
           <h2>{{ selectedGap.title }}</h2>
           <p class="ap-muted">
-            {{ topicLabel(selectedGap.topicId) }} · 缺口 #{{ selectedGap.id }} · 修订号
-            {{ selectedGap.revision ?? '—' }}
+            {{ topicLabel(selectedGap.topicId) }} · 缺口 #{{ selectedGap.id }}
           </p>
         </div>
         <StatusChip
@@ -685,8 +681,8 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
       <dl class="gap-detail-meta">
         <div><dt>出现次数</dt><dd>{{ selectedGap.count ?? '—' }}</dd></div>
         <div><dt>负责人</dt><dd>{{ ownerLabel(selectedGap) }}</dd></div>
-        <div><dt>最近出现</dt><dd>{{ selectedGap.lastSeenAt || '—' }}</dd></div>
-        <div><dt>创建 / 更新</dt><dd>{{ selectedGap.createdAt || '—' }} / {{ selectedGap.updatedAt || '—' }}</dd></div>
+        <div><dt>最近出现</dt><dd>{{ campusTime(selectedGap.lastSeenAt) }}</dd></div>
+        <div><dt>创建 / 更新</dt><dd>{{ campusTime(selectedGap.createdAt) }} / {{ campusTime(selectedGap.updatedAt) }}</dd></div>
       </dl>
       <p v-if="selectedGap.resolution" class="gap-resolution">当前处置结论：{{ selectedGap.resolution }}</p>
       <p v-if="selectedGap.messageIds?.length" class="gap-resolution">
@@ -697,10 +693,10 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
       </p>
       <p v-if="selectedGap.verifiedBy" class="gap-resolution">
         验证人：管理员 #{{ selectedGap.verifiedBy }}
-        <template v-if="selectedGap.verifiedAt"> · {{ selectedGap.verifiedAt }}</template>
+        <template v-if="selectedGap.verifiedAt"> · {{ campusTime(selectedGap.verifiedAt) }}</template>
       </p>
       <p v-if="selectedGap.closedAt" class="gap-resolution">
-        关闭时间：{{ selectedGap.closedAt }}
+        关闭时间：{{ campusTime(selectedGap.closedAt) }}
       </p>
 
       <div class="gap-action-form">
@@ -796,7 +792,7 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
         <ul>
           <li v-for="(entry, index) in selectedGap.history" :key="`${entry.createdAt}-${index}`">
             <strong>{{ entry.action }}</strong>
-            <span>{{ entry.createdAt }} · {{ entry.actorId ? `管理员 #${entry.actorId}` : '系统' }}</span>
+            <span>{{ campusTime(entry.createdAt) }} · {{ entry.actorId ? `管理员 #${entry.actorId}` : '系统' }}</span>
             <p>{{ historySummary(entry) }}</p>
           </li>
         </ul>
@@ -805,7 +801,7 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
     </section>
 
     <section class="ap-panel">
-      <ApiState :state="result.state" :api-ids="['API-058', 'API-059', 'API-060', 'API-061']" hint="知识缺口接口尚未接入。" :rows="4" @retry="result.reload">
+      <ApiState :state="result.state" :api-ids="['API-058', 'API-059', 'API-060', 'API-061']" hint="知识缺口加载失败，请重试。" :rows="4" @retry="result.reload">
         <div v-if="gaps.length" class="gap-grid">
           <article
             v-for="item in gaps"
@@ -828,13 +824,13 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
             <dl>
               <div><dt>出现次数</dt><dd>{{ item.count ?? '—' }}</dd></div>
               <div><dt>负责人</dt><dd>{{ ownerLabel(item) }}</dd></div>
-              <div><dt>最近出现</dt><dd>{{ item.lastSeenAt || '—' }}</dd></div>
-              <div v-if="auth.isPreview"><dt>更新时间</dt><dd>{{ item.updatedAt || '—' }}</dd></div>
+              <div><dt>最近出现</dt><dd>{{ campusTime(item.lastSeenAt) }}</dd></div>
+              <div v-if="auth.isPreview"><dt>更新时间</dt><dd>{{ campusTime(item.updatedAt) }}</dd></div>
               <div v-else><dt>修订号</dt><dd>r{{ item.revision ?? '—' }}</dd></div>
             </dl>
             <footer>
               <span v-if="auth.isPreview" class="ap-muted">关联消息 <span class="ap-mono">{{ item.relatedMessageId || '—' }}</span></span>
-              <span v-else class="ap-muted">创建 {{ item.createdAt || '—' }}</span>
+              <span v-else class="ap-muted">创建 {{ campusTime(item.createdAt) }}</span>
               <label v-if="auth.isPreview" class="gap-status">
                 <span class="sr-only">更新缺口状态</span>
                 <select class="select" :value="item.status" :disabled="updatingId === item.id" @change="changeStatus(item, $event)">
@@ -890,23 +886,13 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
           <span>缺口标题 <em class="ap-required">*</em></span>
           <input v-model="form.title" class="input" type="text" maxlength="500" placeholder="概括反复出现但缺少依据的问题" />
         </label>
-        <label v-if="auth.isPreview" class="field">
-          <span>咨询主题</span>
-          <select v-model="form.topicId" class="select">
-            <option v-for="topic in TOPICS" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
+        <label class="field">
+          <span>咨询主题 <em class="ap-required">*</em></span>
+          <select v-model="form.topicId" class="select" aria-label="咨询主题">
+            <option disabled value="">请选择主题</option>
+            <option v-for="topic in topics" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
           </select>
-        </label>
-        <label v-else class="field">
-          <span>咨询主题 ID <em class="ap-required">*</em></span>
-          <input
-            v-model="form.topicId"
-            class="input"
-            type="text"
-            inputmode="numeric"
-            maxlength="19"
-            aria-label="咨询主题 ID"
-            placeholder="启用主题的数字 ID"
-          />
+          <small v-if="topicError" role="alert">{{ topicError }} <button type="button" @click="loadTopics">重试</button></small>
         </label>
         <label v-if="auth.isPreview" class="field">
           <span>问题说明 <em class="ap-required">*</em></span>

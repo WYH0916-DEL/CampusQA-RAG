@@ -127,6 +127,7 @@ test('知识缺口真实列表映射与选中详情加载：loading、API-060 hi
   })
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json([{ id: '7', name: '学工' }])
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/admin/gaps' && method === 'GET') {
       return Response.json({
@@ -155,7 +156,7 @@ test('知识缺口真实列表映射与选中详情加载：loading、API-060 hi
     const cards = wrapper.findAll('.gap-card')
     expect(cards).toHaveLength(2)
     expect(cards[0]!.text()).toContain('缺口甲')
-    expect(cards[0]!.text()).toContain('主题 #7')
+    expect(cards[0]!.text()).toContain('学工')
     expect(cards[0]!.text()).not.toContain('综合咨询')
     expect(cards[0]!.text()).toContain('出现次数5')
     expect(cards[0]!.text()).toContain('未指派')
@@ -198,6 +199,7 @@ test('真实模式关键词仅本地过滤当前页标题，不向后端发送 k
   const listCalls: string[] = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json([{ id: '7', name: '学工' }])
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/admin/gaps' && method === 'GET') {
       listCalls.push(`${url.pathname}${url.search}`)
@@ -257,6 +259,7 @@ test('创建缺口带幂等键、合法 PATCH 带 If-Match，并均通过 API-06
   }> = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json([{ id: '7', name: '学工' }])
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/admin/gaps' && method === 'GET') {
       return Response.json({ items: gaps, page: 1, pageSize: 100, total: gaps.length })
@@ -340,7 +343,7 @@ test('创建缺口带幂等键、合法 PATCH 带 If-Match，并均通过 API-06
     await flushPromises()
     await wrapper.get('input[aria-label="来源回答消息 ID"]').setValue('9001')
     await wrapper.get('input[placeholder*="概括反复出现"]').setValue('新缺口')
-    await wrapper.get('input[aria-label="咨询主题 ID"]').setValue('7')
+    await wrapper.get('select[aria-label="咨询主题"]').setValue('7')
     await wrapper.findAll('button').find((button) => button.text() === '确认登记')?.trigger('click')
     await flushPromises()
 
@@ -381,6 +384,7 @@ test('缺口详情加载失败显示 role=alert 与重试按钮，重试后恢�
   let detailAttempts = 0
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json([{ id: '7', name: '学工' }])
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/admin/gaps' && method === 'GET') {
       return Response.json({
@@ -430,6 +434,7 @@ test('AdminReviewView 真实 mark 请求携带 Idempotency-Key 且 reason 为白
   }
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json([{ id: '7', name: '学工' }])
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/admin/qa-records' && method === 'GET') {
       return Response.json({ items: [record], page: 1, pageSize: 8, total: 1 })

@@ -119,6 +119,7 @@ function mountChat(overrides: {
   onCancel?: (body: Record<string, unknown>) => Response
   onKeyHistory?: (crid: string) => unknown
   initialItems?: unknown[]
+  historyPage?: (page: number) => unknown
   discovery?: { topics?: unknown[]; hot?: unknown[]; recommended?: unknown[] }
   recentSessions?: unknown[]
 }) {
@@ -180,6 +181,7 @@ function mountChat(overrides: {
         const payload = overrides.onKeyHistory ? overrides.onKeyHistory(crid) : { items: [] }
         return Response.json(payload)
       }
+      if (overrides.historyPage) return Response.json(overrides.historyPage(Number(url.searchParams.get('page'))))
       return Response.json({
         items: overrides.initialItems ?? [],
         page: 1,
@@ -245,6 +247,24 @@ afterEach(() => {
   vi.restoreAllMocks()
   setActiveToken(null)
   localStorage.clear()
+})
+
+test('长会话先显示最新回答，再向前加载并保持顺序', async () => {
+  const { wrapper } = mountChat({ historyPage: page => ({
+    items: [serverMsg({ id: String(page), status: 'done', content: `第${page}页内容` })],
+    page, pageSize: 20, total: 42,
+  }) })
+  try {
+    await vi.waitFor(() => expect(wrapper.text()).toContain('第3页内容'))
+    for (const page of [2, 1]) {
+      await wrapper.findAll('button').find(b => b.text() === '查看更早的消息')!.trigger('click')
+      await vi.waitFor(() => expect(wrapper.text()).toContain(`第${page}页内容`))
+    }
+    expect(wrapper.findAll('.answer-content').map(el => el.text())).toEqual(['第1页内容', '第2页内容', '第3页内容'])
+    expect(wrapper.text()).not.toContain('查看更早的消息')
+  } finally {
+    wrapper.unmount()
+  }
 })
 
 describe('ChatView 取消与断流恢复联调', () => {
@@ -577,6 +597,26 @@ test('问答消息渲染为用户右气泡与带头像的 AI 左侧正文结构'
     const assistantRow = wrapper.get('.message-row--assistant')
     expect(assistantRow.get('.assistant-mark').exists()).toBe(true)
     expect(assistantRow.get('.assistant-body').text()).toContain('回答内容')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('首问发生非主动 AbortError 时查询已保存回答，不取消或重发', async () => {
+  navigation.sessionId = ''
+  const { wrapper, h } = mountChat({
+    onAsk: () => { throw new DOMException('stream interrupted', 'AbortError') },
+    onKeyHistory: (clientRequestId) => ({ items: [
+      serverMsg({ id: '600', role: 'user', status: 'done', content: '你好', clientRequestId }),
+      serverMsg({ id: '601', status: 'done', content: '你好！我是校园助手', outcome: 'clarify', clientRequestId }),
+    ] }),
+  })
+  try {
+    await startQuestion(wrapper)
+    await vi.waitFor(() => expect(wrapper.text()).toContain('你好！我是校园助手'))
+    expect(wrapper.text()).not.toContain('已停止生成')
+    expect(h.askBodies).toHaveLength(1)
+    expect(h.cancelBodies).toHaveLength(0)
   } finally {
     wrapper.unmount()
   }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { campusTime } from '@/utils/campusTime'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -438,7 +439,7 @@ async function createExperiment(): Promise<void> {
     createAttempt.fingerprint = ''
     await result.reload()
     if (accepted.replayed) {
-      ElMessage.success(`命中相同请求幂等回放，返回原批次 #${accepted.runId}`)
+      ElMessage.success(`该实验已提交，已打开批次 #${accepted.runId}`)
     } else {
       ElMessage.success(`已受理批次 #${accepted.runId}（202），转入后台执行`)
     }
@@ -461,7 +462,7 @@ async function createExperiment(): Promise<void> {
           fieldMap[key] = item.message || error.message
         }
         createErrors.value = fieldMap
-        createWarning.value = error.message || '请求参数校验失败（422），请按字段提示修改。'
+        createWarning.value = error.message || '请求参数校验失败，请按字段提示修改。'
         return
       }
       if (error.status === 429) {
@@ -957,7 +958,7 @@ async function submitRating(item: ExperimentItem): Promise<void> {
     draft.baseRevision = resultRating.revision
     draft.dirty = false
     if (resultRating.revision === submittedBaseRevision) {
-      ElMessage.success('相同评分已提交，未重复新增（幂等返回原记录）')
+      ElMessage.success('相同评分已保存，未重复新增')
     } else if (submittedBaseRevision === 1 && resultRating.revision === 1) {
       ElMessage.success('评分已创建（revision=1）')
     } else {
@@ -1014,7 +1015,7 @@ async function submitRating(item: ExperimentItem): Promise<void> {
         const msgs = extractFieldErrors(error.details)
           .map((entry) => entry.message)
           .filter(Boolean)
-        ratingErrors[item.itemId] = `评分参数校验失败（422）：${msgs.join('；') || error.message}`
+        ratingErrors[item.itemId] = `评分参数校验失败：${msgs.join('；') || error.message}`
         return
       }
       if (error.status === 503 || error.status === 0) {
@@ -1121,7 +1122,7 @@ onUnmounted(() => {
         </div>
         <span class="ap-count">{{ totalCount }} 个批次</span>
       </div>
-      <ApiState :state="result.state" :api-ids="['API-081', 'API-082', 'API-083', 'API-084', 'API-085']" hint="仅展示当前账号获授权的实验批次；接口失败请点击重试，不以示例数据填充。" :rows="5" @retry="result.reload">
+      <ApiState :state="result.state" :api-ids="['API-081', 'API-082', 'API-083', 'API-084', 'API-085']" hint="实验批次加载失败，请重试。" :rows="5" @retry="result.reload">
         <div v-if="experiments.length" class="table-scroll">
           <table class="data-table ex-table">
             <thead>
@@ -1140,8 +1141,8 @@ onUnmounted(() => {
                 </td>
                 <td>{{ item.createdByName }}</td>
                 <td>
-                  {{ item.createdAt }}
-                  <small>完成：{{ item.finishedAt || '—' }}</small>
+                  {{ campusTime(item.createdAt) }}
+                  <small>完成：{{ campusTime(item.finishedAt) }}</small>
                 </td>
                 <td>
                   <div class="ex-progress" :aria-label="`进度 ${item.progress}%`"><i :style="{ width: `${item.progress}%` }"></i></div>
@@ -1372,7 +1373,7 @@ onUnmounted(() => {
                 <p v-if="detail.groupMasked && item.needsArbitration" class="ex-verify-warn">当前存在分歧提示，待第三人仲裁（盲测期间不展示他人结论值）。</p>
                 <p v-if="item.ratings.length" class="ex-rating-list">
                   <span v-for="r in item.ratings" :key="r.id" class="ex-rating-row">
-                    {{ VERDICT_LABELS[r.verdict] }}（复核人 {{ r.reviewerId }} · {{ formatScoresText(r.scores) }} · {{ r.createdAt }} · rev {{ r.revision }}）：{{ r.reason }}
+                    {{ VERDICT_LABELS[r.verdict] }}（复核人 {{ r.reviewerId }} · {{ formatScoresText(r.scores) }} · {{ campusTime(r.createdAt) }} · rev {{ r.revision }}）：{{ r.reason }}
                   </span>
                 </p>
 

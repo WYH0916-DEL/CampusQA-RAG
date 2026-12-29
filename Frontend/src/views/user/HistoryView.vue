@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { campusTime } from '@/utils/campusTime'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -286,7 +287,7 @@ function openSession(session: HistorySession): void {
                 >
               </template>
               <span class="meta-item"
-                ><AppIcon name="clock" :size="14" /> {{ session.updatedAt }}</span
+                ><AppIcon name="clock" :size="14" /> {{ campusTime(session.updatedAt) }}</span
               >
             </span>
           </button>

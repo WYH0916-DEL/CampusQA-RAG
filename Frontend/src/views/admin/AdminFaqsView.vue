@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { campusTime } from '@/utils/campusTime'
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -571,20 +572,19 @@ async function removeFaq(item: FaqDraft): Promise<void> {
       <div class="ap-head">
         <div>
           <h2>标准问题</h2>
-          <p>标准问是经人工确认的代表问法。启用状态只影响后续匹配，不会改写历史提问，也不会绕过主 RAG 的引用要求。</p>
+          <p>标准问是经人工确认的代表问法。启用或停用只影响后续提问。</p>
         </div>
       </div>
-      <ApiState :state="standardResult.state" :api-ids="['API-062', 'API-063', 'API-064']" hint="标准问题接口尚未接入。" :rows="4" @retry="standardResult.reload">
+      <ApiState :state="standardResult.state" :api-ids="['API-062', 'API-063', 'API-064']" hint="标准问题加载失败，请重试。" :rows="4" @retry="standardResult.reload">
         <div v-if="standardQuestions.length" class="table-scroll">
           <table class="data-table faq-table">
             <thead>
-              <tr><th>标准问题</th><th>主题</th><th>修订号</th><th>状态</th><th><span class="sr-only">操作</span></th></tr>
+              <tr><th>标准问题</th><th>主题</th><th>状态</th><th><span class="sr-only">操作</span></th></tr>
             </thead>
             <tbody>
               <tr v-for="item in standardQuestions" :key="item.id">
-                <td><strong>{{ item.question }}</strong><small class="cell-sub ap-mono">{{ item.id }}</small></td>
+                <td><strong>{{ item.question }}</strong></td>
                 <td><span class="chip">{{ displayTopicName(item.topicId) }}</span></td>
-                <td class="ap-mono">{{ item.revision || '—' }}</td>
                 <td><StatusChip :label="item.enabled ? '已启用' : '未启用'" :tone="item.enabled ? 'ok' : 'neutral'" /></td>
                 <td>
                   <button type="button" class="btn btn-ghost btn-sm" :disabled="busyId === item.id" @click="toggleStandard(item)">
@@ -611,7 +611,7 @@ async function removeFaq(item: FaqDraft): Promise<void> {
           <p>只有经过审核并关联有效依据的 FAQ 才能发布。草稿、待审核、已停用记录均不参与用户问答命中。</p>
         </div>
       </div>
-      <ApiState :state="faqResult.state" :api-ids="['API-065', 'API-066', 'API-067', 'API-068', 'API-069']" hint="FAQ 接口尚未接入。" :rows="3" @retry="faqResult.reload">
+      <ApiState :state="faqResult.state" :api-ids="['API-065', 'API-066', 'API-067', 'API-068', 'API-069']" hint="FAQ 加载失败，请重试。" :rows="3" @retry="faqResult.reload">
         <div v-if="faqs.length" class="faq-list">
           <article v-for="item in faqs" :key="item.id" class="faq-card">
             <header>
@@ -620,7 +620,7 @@ async function removeFaq(item: FaqDraft): Promise<void> {
                 <span class="chip">{{ displayTopicName(item.topicId) }}</span>
                 <span class="ap-mono">{{ item.id }}</span>
               </div>
-              <span class="ap-muted">{{ item.updatedAt }} · {{ item.owner }}</span>
+              <span class="ap-muted">{{ campusTime(item.updatedAt) }} · {{ item.owner }}</span>
             </header>
             <h3>{{ item.question }}</h3>
             <p>{{ item.answer }}</p>

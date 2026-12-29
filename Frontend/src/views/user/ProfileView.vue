@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { campusTime } from '@/utils/campusTime'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
@@ -448,7 +449,7 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
 <template>
   <div class="profile-page">
     <PageHeader
-      eyebrow="Your CampusQ account"
+      eyebrow="Your CampusQA account"
       title="个人中心"
       description="管理你的称呼与咨询偏好，查看纠错处理进度和站内通知。"
     />
@@ -522,7 +523,7 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
         <ApiState
           :state="state"
           :api-ids="['API-019']"
-          hint="个人资料接口尚未接入。"
+          hint="个人资料暂时无法加载，请重试。"
           @retry="reload"
         >
           <section class="panel panel-pad">
@@ -644,7 +645,7 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
             <ApiState
               :state="notificationsData.state"
               :api-ids="['API-023']"
-              hint="通知接口尚未接入。"
+              hint="通知暂时无法加载，请重试。"
               @retry="notificationsData.reload"
             >
               <ul v-if="notificationsData.data.value?.length" class="record-list">
@@ -666,7 +667,7 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
                       <p v-if="item.correctionId" class="notification-locate-note">
                         纠错处理结果 · 点击定位下方对应记录
                       </p>
-                      <time>{{ item.createdAt }}</time>
+                      <time>{{ campusTime(item.createdAt) }}</time>
                     </button>
                   </div>
                   <button
@@ -697,7 +698,7 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
             <ApiState
               :state="correctionsData.state"
               :api-ids="['API-022']"
-              hint="纠错记录接口尚未接入。"
+              hint="纠错记录暂时无法加载，请重试。"
               @retry="correctionsData.reload"
             >
               <p v-if="locateHint" class="locate-hint" role="status">{{ locateHint }}</p>
@@ -718,7 +719,7 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
                       :label="item.statusLabel"
                       :tone="correctionTone(item.statusLabel)"
                     />
-                    <time>{{ item.updatedAt }}</time>
+                    <time>{{ campusTime(item.updatedAt) }}</time>
                   </div>
                   <p v-if="!item.reply" class="correction-pending-note">
                     正在等待工作人员核对，处理回复会更新在这里。

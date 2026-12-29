@@ -288,12 +288,12 @@ function resultLink(item: KbSearchItem): string {
 const departmentLabel = computed(
   () =>
     departmentOptions.value.find((item) => item.id === departmentId.value)?.name ??
-    (departmentId.value ? `部门 #${departmentId.value}` : ''),
+    (departmentId.value ? '已选部门' : ''),
 )
 const topicLabel = computed(
   () =>
     topicOptions.value.find((item) => item.id === topicId.value)?.name ??
-    (topicId.value ? `主题 #${topicId.value}` : ''),
+    (topicId.value ? '已选主题' : ''),
 )
 
 const topicOptionsNotice = computed(() => {

@@ -311,7 +311,6 @@ function refresh(): void {
           <h2>满意度</h2>
           <p>赞 / 踩 / 未评；满意率 = 赞 ÷（赞 + 踩），未评不计入分母，改票与撤票实时反映。</p>
         </div>
-        <span class="ap-count">API-074</span>
       </div>
       <ApiState :state="satisfactionResult.state" :api-ids="['API-074']" hint="满意度统计加载失败，请重试。" :rows="3" @retry="satisfactionResult.reload">
         <div v-if="satisfaction" class="st-sat" data-testid="satisfaction-panel">

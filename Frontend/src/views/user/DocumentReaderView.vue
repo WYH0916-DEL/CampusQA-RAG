@@ -413,7 +413,7 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
             </div>
             <header class="paper__masthead">
               <div class="paper__brandline">
-                <span>CampusQ 校园知识库</span>
+                <span>CampusQA 校园知识库</span>
             <span>PUBLIC DOCUMENT · {{ currentDocument.fileType || 'FILE' }}</span>
               </div>
               <div class="paper__labels">
@@ -461,9 +461,9 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
                   <template v-if="page.paragraphs.length">
                     <p v-for="(paragraph, paragraphIndex) in page.paragraphs" :key="paragraphIndex">{{ paragraph }}</p>
                   </template>
-                  <p v-else class="paper-page__blank">本页正文尚未由预览接口返回。</p>
+                  <p v-else class="paper-page__blank">本页暂无可预览的文字。</p>
                   <div class="paper-page__foot">
-              <span>CampusQ · {{ currentDocument.title }}</span>
+              <span>CampusQA · {{ currentDocument.title }}</span>
                     <span>{{ page.page }}</span>
                   </div>
                 </section>
@@ -504,7 +504,7 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
             </ApiState>
 
             <footer class="paper__footer">
-              <p>本文档为 CampusQ 知识库已发布内容的阅读视图。正式使用请以责任部门发布的最新版本为准。</p>
+              <p>本文档为 CampusQA 知识库已发布内容的阅读视图。正式使用请以责任部门发布的最新版本为准。</p>
               <button type="button" class="btn btn-soft btn-sm" @click="router.push('/chat')">
                 <AppIcon name="chat" :size="15" />
                 去智能咨询

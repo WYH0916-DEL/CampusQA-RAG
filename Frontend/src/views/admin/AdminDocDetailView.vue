@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useDocumentTopics } from '@/composables/useDocumentTopics'
+import { campusTime } from '@/utils/campusTime'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
@@ -282,6 +284,7 @@ const editingChunkId = ref('')
 const editingChunkRevision = ref(0)
 const chunkEditContent = ref('')
 const chunkEditReason = ref('')
+const { topics, topicLabel, topicLoading, topicError, loadTopics } = useDocumentTopics(auth.isPreview)
 const departments = ref<DepartmentOption[]>([])
 const departmentState = ref<DepartmentState>('idle')
 const departmentError = ref('')
@@ -354,18 +357,13 @@ async function loadDepartments(): Promise<void> {
   try {
     const payload = await apiGet<unknown>('/kb/departments')
     const options = parseDepartments(payload)
-    if (!options.length) throw new Error('部门字典为空或格式异常')
+    if (!options.length) throw new Error('部门为空或格式异常')
     departments.value = options
     departmentState.value = 'ready'
-  } catch (error) {
+  } catch {
     departments.value = []
     departmentState.value = 'error'
-    departmentError.value =
-      error instanceof ApiError
-        ? `部门字典加载失败（${error.code}：${error.message}）`
-        : error instanceof Error
-          ? `部门字典加载失败：${error.message}`
-          : '部门字典加载失败'
+    departmentError.value = '加载部门失败，请重试。'
   }
 }
 
@@ -377,9 +375,9 @@ function departmentLabel(deptId: string): string {
   const name = departmentById.value.get(deptId)
   if (name) return name
   if (!deptId) return '—'
-  if (departmentState.value === 'error') return `部门 #${deptId}（部门字典不可用）`
+  if (departmentState.value === 'error') return '部门暂不可用'
   if (departmentState.value === 'loading' || departmentState.value === 'idle') {
-    return `部门 #${deptId}（部门字典加载中）`
+    return '正在加载…'
   }
   return `部门 #${deptId}`
 }
@@ -1094,8 +1092,7 @@ function checkRequired(): string | null {
   if (!form.title.trim()) return '请填写文档标题'
   if (!form.deptId.trim()) return '请选择责任部门'
   if (!auth.isPreview && !isPositiveId(form.deptId.trim())) return '责任部门 ID 必须为正整数'
-  if (!form.topicId.trim()) return '请填写咨询主题 ID'
-  if (!auth.isPreview && !isPositiveId(form.topicId.trim())) return '咨询主题 ID 必须为正整数'
+  if (!topicLabel(form.topicId)) return '请选择可用的咨询主题'
   if (!auth.isPreview) {
     if (!form.issuedOn) return '请填写发布日期'
     if (!form.sourceUrl.trim()) return '请填写原文来源地址'
@@ -1108,10 +1105,10 @@ function checkRequired(): string | null {
   const campusesResult = parseCampuses(form.campuses)
   if (campusesResult.error) return campusesResult.error
   if (!auth.isPreview && !gradesResult.values.length) {
-    return '真实模式适用年级（grades）至少填写 1 个四位年份（如 2024）'
+    return '适用年级至少填写 1 个四位年份（如 2024）'
   }
   if (!auth.isPreview && !campusesResult.values.length) {
-    return '真实模式适用校区（campuses）至少填写 1 个规范校区名称'
+    return '适用校区至少填写 1 个规范校区名称'
   }
   if (form.audiences.some((item) => !AUDIENCE_OPTIONS.some((option) => option.value === item))) {
     return '适用对象仅支持本科生（undergraduate）、研究生（graduate）或教职工（staff）'
@@ -1350,7 +1347,7 @@ async function confirmPublish(): Promise<void> {
     }
     publishFieldErrors.value = fieldErrors
     if (Object.keys(fieldErrors).length) {
-      publishErrorSummary.value = `发布门禁未通过（后端校验 422）：${Object.values(fieldErrors).join('；')}`
+      publishErrorSummary.value = `发布前请检查：${Object.values(fieldErrors).join('；')}`
     } else {
       publishErrorSummary.value = `${info.title}：${info.message}`
       notifyApiError(error, '发布文档')
@@ -1520,7 +1517,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
       back-label="返回文档工作台"
       eyebrow="Document review"
       :title="document?.title || '文档详情'"
-      :description="document ? `${departmentLabel(document.deptId)} · 主题 #${document.topicId || '—'} · ${candidateVersionLabel(document)} · ${publishedVersionLabel(document)}` : '查看处理稿状态、分块候选与版本记录。'"
+      :description="document ? `${departmentLabel(document.deptId)} · ${topicLabel(document.topicId) || '—'} · ${candidateVersionLabel(document)} · ${publishedVersionLabel(document)}` : '查看处理稿状态、分块候选与版本记录。'"
     >
       <template #actions>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="actionBusy === 'reprocess'" @click="reprocessDocument">
@@ -1537,7 +1534,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
       </template>
     </PageHeader>
 
-    <ApiState :state="documentResult.state" :api-ids="['API-034']" :hint="'文档详情接口尚未接入。'" @retry="documentResult.reload">
+    <ApiState :state="documentResult.state" :api-ids="['API-034']" :hint="'文档详情加载失败，请重试。'" @retry="documentResult.reload">
       <template v-if="document">
         <section class="doc-status-strip panel">
           <div class="doc-status-strip__main">
@@ -1609,21 +1606,17 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                     <button type="button" class="btn btn-ghost btn-sm" @click="loadDepartments">重试</button>
                   </small>
                   <small v-else-if="departmentState === 'loading'" role="status">
-                    部门字典加载中（GET /kb/departments）…
+                    正在加载部门…
                   </small>
                 </label>
                 <label class="field">
-                  <span>咨询主题 ID</span>
-                  <input
-                    v-model="form.topicId"
-                    class="input"
-                    type="text"
-                    inputmode="numeric"
-                    maxlength="19"
-                    aria-label="咨询主题 ID"
-                    placeholder="请输入启用主题的数字 ID"
-                  />
-                  <small>主题字典接口暂未提供，请填写数据库中已启用的真实主题 ID（正整数）。</small>
+                  <span>咨询主题</span>
+                  <select v-model="form.topicId" class="select" aria-label="咨询主题" :disabled="topicLoading || !topics.length">
+                    <option disabled value="">{{ topicLoading ? '正在加载主题…' : '请选择主题' }}</option>
+                    <option v-if="form.topicId && !topicLabel(form.topicId)" disabled :value="form.topicId">当前主题不可用</option>
+                    <option v-for="topic in topics" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
+                  </select>
+                  <small v-if="topicError" role="alert">{{ topicError }} <button type="button" class="btn btn-ghost btn-sm" @click="loadTopics">重试</button></small>
                 </label>
                 <label class="field">
                   <span>发布日期</span>
@@ -1641,7 +1634,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                   />
                 </label>
                 <label class="field">
-                  <span>内容类型（docKind）</span>
+                  <span>内容类型</span>
                   <select v-model="form.docKind" class="select" aria-label="编辑内容类型">
                     <option v-for="option in DOC_KIND_OPTIONS" :key="option.value" :value="option.value">
                       {{ option.label }}
@@ -1650,15 +1643,15 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                   <small v-if="metadataFieldErrors.docKind" class="field-error" role="alert" data-testid="metadata-error-docKind">{{ metadataFieldErrors.docKind }}</small>
                 </label>
                 <label class="field">
-                  <span>发文机构（issuer）</span>
+                  <span>发文机构（选填）</span>
                   <input
                     v-model="form.issuer"
                     class="input"
                     type="text"
                     aria-label="发文机构"
-                    placeholder="研究生院（可留空，联合发文用顿号分隔）"
+                    placeholder="联合发文用顿号分隔"
                   />
-                  <small>留空保存时会清空发文机构（传 null）；改完需重新发布生效线上快照。</small>
+                  <small>留空会清除原发文机构，重新发布后生效。</small>
                   <small v-if="metadataFieldErrors.issuer" class="field-error" role="alert" data-testid="metadata-error-issuer">{{ metadataFieldErrors.issuer }}</small>
                 </label>
                 <label class="field">
@@ -1671,7 +1664,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                   <small>留空表示长期有效；是否适用仍以政策原文与咨询日期为准。</small>
                 </label>
                 <label class="field">
-                  <span>适用年级（grades）</span>
+                  <span>适用年级</span>
                   <input
                     v-model="form.grades"
                     class="input"
@@ -1679,10 +1672,10 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                     aria-label="适用年级"
                     placeholder="四位年份，逗号或空格分隔，如 2024, 2025"
                   />
-                  <small>每项须为 1000–9999 的四位年份，逗号或空格分隔并自动去重；真实模式至少填写 1 项，预览模式可留空。</small>
+                  <small>填写入学年份，多个年份用逗号或空格分隔。</small>
                 </label>
                 <label class="field">
-                  <span>适用校区（campuses）</span>
+                  <span>适用校区</span>
                   <input
                     v-model="form.campuses"
                     class="input"
@@ -1690,11 +1683,11 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                     aria-label="适用校区"
                     placeholder="逗号分隔规范校区名，如 松山湖,莞城"
                   />
-                  <small>逗号分隔，自动去除首尾空白与重复项；真实模式至少填写 1 项。</small>
+                  <small>多个校区用逗号分隔。</small>
                 </label>
               </div>
               <div class="field field--full policy-audiences">
-                <span>适用对象（audiences）</span>
+                <span>适用对象</span>
                 <div class="policy-audience-options" role="group" aria-label="适用对象">
                   <label
                     v-for="option in AUDIENCE_OPTIONS"
@@ -1702,20 +1695,19 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                     class="policy-audience-option"
                   >
                     <input v-model="form.audiences" type="checkbox" :value="option.value" />
-                    <span>{{ option.label }}（{{ option.value }}）</span>
+                    <span>{{ option.label }}</span>
                   </label>
                 </div>
-                <small>可不选（表示不限适用对象）；可选本科生（undergraduate）、研究生（graduate）、教职工（staff）。</small>
+                <small>不选表示适用于所有人。</small>
               </div>
               <p class="field field--full detail-version-summary">
                 <span>版本信息</span>
                 <strong>
-                  {{ candidateVersionLabel(document) }} · {{ publishedVersionLabel(document) }} · 修订号
-                  {{ document.revision ?? '—' }}
+                  {{ candidateVersionLabel(document) }} · {{ publishedVersionLabel(document) }}
                 </strong>
               </p>
               <div class="form-actions">
-                <RouterLink :to="`/kb/${document.id}`" class="btn btn-ghost btn-sm" target="_blank">
+                <RouterLink v-if="document.publishStatus === 'published'" :to="`/kb/${document.id}`" class="btn btn-ghost btn-sm" target="_blank">
                   <AppIcon name="external" :size="15" />
                   查看用户端阅读页
                 </RouterLink>
@@ -1744,7 +1736,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                     <div><strong>原子发布</strong><small>当前：{{ publishLabel(document.publishStatus) }}</small></div>
                   </li>
                 </ul>
-                <p class="side-note">真实发布接口还会校验版本号、索引完备性与证据；仅前端状态就绪不代表服务端允许发布。</p>
+                <p class="side-note">发布前请核对原文、适用范围和有效期。</p>
               </section>
               <section class="panel panel-pad source-panel">
                 <span class="eyebrow">Source & ownership</span>
@@ -1771,7 +1763,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
             </div>
             <StatusChip :label="`${chunksResult.data.value?.length ?? 0} 个候选块`" tone="neutral" />
           </div>
-          <ApiState :state="chunksResult.state" :api-ids="['API-040']" :hint="'文档分块接口尚未接入。'" @retry="chunksResult.reload">
+          <ApiState :state="chunksResult.state" :api-ids="['API-040']" :hint="'文档分块加载失败，请重试。'" @retry="chunksResult.reload">
             <div v-if="chunksResult.data.value?.length" class="chunk-list">
               <article v-for="chunk in chunksResult.data.value" :key="chunk.id" class="chunk-item">
                 <div class="chunk-item__index">{{ String(chunk.chunkIndex).padStart(2, '0') }}</div>
@@ -1798,13 +1790,9 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
             <div v-else class="empty-block">
               <AppIcon name="layers" :size="30" class="empty-block__icon" />
               <h3>暂无可查看的候选分块</h3>
-              <p>文档完成解析后，分块候选会按 chunkIndex 升序出现在这里。</p>
+              <p>解析完成后，可在这里按原文顺序核对内容。</p>
             </div>
           </ApiState>
-          <p class="chunks-note">
-            <AppIcon name="info" :size="15" />
-            新增原文块（API-041）、合并（API-044）、拆分（API-045）等精细操作沿用同一分块接口组，页面骨架暂以只读列表 + 编辑/移除为例；未接入前真实模式下由 API-040 的统一 TODO 状态提示。
-          </p>
         </section>
 
         <section v-else class="panel versions-panel">
@@ -1837,7 +1825,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
               {{ diffLoading ? '差异加载中…' : '加载差异' }}
             </button>
           </div>
-          <ApiState :state="versionsResult.state" :api-ids="['API-046']" :hint="'文档版本列表接口尚未接入。'" @retry="versionsResult.reload">
+          <ApiState :state="versionsResult.state" :api-ids="['API-046']" :hint="'文档版本列表加载失败，请重试。'" @retry="versionsResult.reload">
             <div class="table-scroll">
               <table v-if="versionsResult.data.value?.length" class="data-table">
                 <thead>
@@ -1854,7 +1842,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                   <tr v-for="version in versionsResult.data.value" :key="version.id">
                     <td>
                       <strong>{{ version.label }}</strong>
-                      <small v-if="version.publishedAt" class="cell-sub">已发布记录：{{ version.publishedAt }}</small>
+                      <small v-if="version.publishedAt" class="cell-sub">已发布记录：{{ campusTime(version.publishedAt) }}</small>
                     </td>
                     <td>
                       <template v-if="auth.isPreview">
@@ -1870,7 +1858,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                         </small>
                       </template>
                     </td>
-                    <td class="cell-muted">{{ version.createdAt }}</td>
+                    <td class="cell-muted">{{ campusTime(version.createdAt) }}</td>
                     <td>{{ version.note || '—' }}</td>
                     <td class="mono">v{{ version.versionNo }}</td>
                     <td v-if="!auth.isPreview">

@@ -28,7 +28,8 @@ import ErrorNotice from '@/components/ErrorNotice.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
-import { HOT_QUESTIONS, PREVIEW_SESSIONS, TOPICS, topicName } from '@/data/fixtures'
+import { HOT_QUESTIONS, PREVIEW_SESSIONS, TOPICS } from '@/data/fixtures'
+import { campusTime } from '@/utils/campusTime'
 import { useAuthStore } from '@/stores/auth'
 import { useProfileActivityStore } from '@/stores/profileActivity'
 import { previewSessions } from '@/stores/previewChat'
@@ -127,7 +128,41 @@ const draft = computed({
   set: (value: string) => auth.setChatDraft(routeSessionId.value ?? '', value),
 })
 
-async function loadSession(): Promise<ChatSession | null> {
+type LoadedSession = ChatSession & { firstPage?: number }
+const loadingEarlier = ref(false)
+const firstPage = ref(1)
+const historySize = 20
+
+async function historyPage(id: string, page: number) {
+  const path = `/chat/sessions/${encodeURIComponent(id)}/messages?page=${page}&pageSize=${historySize}`
+  const payload = await apiGet<{ messages?: ChatMessage[]; total?: number; title?: string; topicId?: string; isPinned?: boolean }>(path)
+  const items = Array.isArray(payload?.messages) ? payload.messages : extractItems<ChatMessage>(payload)
+  const total = typeof payload?.total === 'number' ? payload.total : items.length
+  return { items, total, title: payload?.title, topicId: payload?.topicId, isPinned: payload?.isPinned }
+}
+
+async function showEarlier() {
+  const current = session.value
+  if (!current || loadingEarlier.value || firstPage.value <= 1) return
+  loadingEarlier.value = true
+  try {
+    const { items } = await historyPage(current.id, firstPage.value - 1)
+    if (session.value !== current) return
+    const scroller = messagesEl.value
+    const height = scroller?.scrollHeight ?? 0
+    const top = scroller?.scrollTop ?? 0
+    current.messages.unshift(...items)
+    firstPage.value--
+    await nextTick()
+    if (scroller) scroller.scrollTop = top + scroller.scrollHeight - height
+  } catch (error) {
+    if (session.value === current) notifyApiError(error, '加载更早的消息')
+  } finally {
+    loadingEarlier.value = false
+  }
+}
+
+async function loadSession(): Promise<LoadedSession | null> {
   const requestedId = routeSessionId.value
   if (!requestedId) return null
   if (auth.isPreview) {
@@ -136,40 +171,38 @@ async function loadSession(): Promise<ChatSession | null> {
       throw new ApiError(404, 'SESSION_NOT_FOUND', '未找到该预览会话，可能已在本地被删除。')
     return found
   }
-  const payload = await apiGet<unknown>(`/chat/sessions/${requestedId}/messages`)
-  const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
-  const rawMessages = Array.isArray(record.messages)
-    ? record.messages
-    : extractItems<ChatMessage>(payload)
-  const messages = rawMessages.map((item) => ({
-    ...(item as ChatMessage),
-    role: item.role ?? 'assistant',
-  }))
-  messages.forEach((message) => {
-    if (message.role === 'assistant' && message.status === 'done' && !message.outcome) {
-      message.outcome = 'answered'
-    }
-  })
+  // 服务端按时间升序分页。先取总数，长会话直接定位到最新页。
+  const first = await historyPage(requestedId, 1)
+  const lastPage = Math.max(1, Math.ceil(first.total / historySize))
+  const latest = lastPage === 1 ? first : await historyPage(requestedId, lastPage)
   return {
     id: requestedId,
-    title: typeof record.title === 'string' ? record.title : '历史会话',
-    isPinned: Boolean(record.isPinned),
-    topicId: typeof record.topicId === 'string' ? record.topicId : null,
+    title: first.title || '历史会话',
+    isPinned: Boolean(first.isPinned),
+    topicId: first.topicId,
+    firstPage: lastPage,
     createdAt: '',
     updatedAt: '',
     preview: '',
-    messages,
+    messages: latest.items,
   }
 }
 
-const { state, data, reload } = useApiData<ChatSession | null>(loadSession)
+const { state, data, reload } = useApiData<LoadedSession | null>(loadSession)
+const sessionTitle = computed(() =>
+  recents.recentSessions.find(item => item.id === session.value?.id)?.title || session.value?.title,
+)
+const sessionTopic = computed(() => topics.value.find(item => item.id === session.value?.topicId)?.name)
 
 function handleRelogin(): void {
   globalThis.dispatchEvent(new CustomEvent('campusqa:unauthorized'))
 }
 
 watch(data, (value) => {
-  if (routeSessionId.value && value?.id === routeSessionId.value) session.value = value
+  if (!routeSessionId.value || value?.id !== routeSessionId.value) return
+  session.value = value
+  firstPage.value = value.firstPage ?? 1
+  scrollToBottom('auto')
 })
 
 watch(
@@ -196,6 +229,7 @@ watch(routeSessionId, (id) => {
   resetCorrectionState()
   resetDraftInteraction()
   session.value = null
+  firstPage.value = 1
   if (!id) return
   if (auth.isPreview) {
     const found = previewSessions.value.find((item) => item.id === id) ?? null
@@ -259,9 +293,7 @@ const canSubmitCorrection = computed(
 )
 
 function formatNow(): string {
-  const now = new Date()
-  const pad = (value: number) => String(value).padStart(2, '0')
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
+  return campusTime(new Date().toISOString())
 }
 
 interface ActiveTurnContext {
@@ -356,7 +388,7 @@ async function recoverInterruptedTurn(
   ctx.assistant.outcome = null
   ctx.assistant.citations = []
   ctx.assistant.content =
-    '服务端未确认受理本轮提问，你的问题已保留，可手动点击重试（将使用新请求标识）。'
+    '未能确认问题是否发送成功，请稍后重试。'
   settleLocalStages(ctx.assistant)
   markRecoveryPending(ctx.assistant, false)
 }
@@ -388,7 +420,7 @@ function newRequestId(): string {
 function scrollToBottom(behavior: ScrollBehavior = 'smooth'): void {
   void nextTick(() => {
     if (messagesEl.value)
-      messagesEl.value.scrollTo({ top: messagesEl.value.scrollHeight, behavior })
+      messagesEl.value.scrollTo?.({ top: messagesEl.value.scrollHeight, behavior })
   })
 }
 
@@ -605,7 +637,7 @@ async function createRealSession(question: string, signal: AbortSignal): Promise
     throw new ApiError(
       502,
       'INVALID_RESPONSE',
-      '创建会话成功但响应缺少会话 ID，请核对 OpenAPI 契约。',
+      '无法打开新会话，请重试。',
     )
   }
   const now = formatNow()
@@ -803,13 +835,12 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
       } else if (terminal) {
         markRecoveryPending(assistant, false)
       }
-      if (wasNewSession && terminal) await reload()
+      // 首轮完成后只刷新侧栏。重新加载整段历史会丢掉流式阶段，也可能用旧快照覆盖回答。
+      if (wasNewSession && terminal && isCurrentTurnScope(ctx)) void recents.refreshRecentSessions()
     } catch (error) {
-      if (isAbortError(error) || controller.signal.aborted) {
-        assistant.status = 'cancelled'
-        assistant.errorCode = null
-        settleLocalStages(assistant)
-      } else if (isDuplicateRequestError(error)) {
+      // 传输层也可能抛出 AbortError。只有主动停止才走取消流程，其他断流按请求号查询。
+      if (terminal || ctx.userCancelled || controller.signal.aborted || !isCurrentTurnScope(ctx)) return
+      if (isDuplicateRequestError(error)) {
         try {
           await recoverInterruptedTurn(
             ctx,
@@ -818,6 +849,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
             DUPLICATE_POLL_MAX_ATTEMPTS,
           )
         } catch (recoveryError) {
+          if (isCurrentTurnScope(ctx)) markRecoveryPending(assistant, true)
           if (!isAbortError(recoveryError)) notifyApiError(recoveryError, '恢复提问状态')
         }
       } else if (error instanceof ApiError && error.status > 0) {
@@ -834,6 +866,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
         try {
           await recoverInterruptedTurn(ctx, beginRecoveryScope())
         } catch (recoveryError) {
+          if (isCurrentTurnScope(ctx)) markRecoveryPending(assistant, true)
           if (!isAbortError(recoveryError)) notifyApiError(recoveryError, '恢复提问状态')
         }
       }
@@ -1174,7 +1207,8 @@ function stageStateLabel(stage: StageStep): string {
 }
 
 function messageTime(value: string): string {
-  return value ? value.slice(11, 16) || value : ''
+  const formatted = campusTime(value)
+  return formatted.slice(11, 16) || formatted
 }
 
 const TOPIC_EXAMPLES: Record<string, string> = {
@@ -1305,7 +1339,6 @@ onBeforeUnmount(() => {
     <div v-else-if="routeSessionId && state.notImplemented" role="status">
       暂时无法读取这次咨询，请稍后重试。
       <button type="button" class="btn btn-soft btn-sm" @click="reload()">重试</button>
-      <details><summary>技术详情</summary>API-009、API-005</details>
     </div>
     <ErrorNotice
       v-else-if="routeSessionId && state.error"
@@ -1325,10 +1358,10 @@ onBeforeUnmount(() => {
       <section class="chat-card panel" :class="{ 'is-welcome': welcomeVisible }" aria-label="问答区域">
         <div v-if="!welcomeVisible && session" class="conversation-head">
           <div>
-            <h1>{{ session.title }}</h1>
+            <h1>{{ sessionTitle }}</h1>
           </div>
           <div class="conversation-head__meta">
-            <StatusChip :label="topicName(session.topicId)" tone="neutral" />
+            <StatusChip v-if="sessionTopic" :label="sessionTopic" tone="neutral" />
             <button
               type="button"
               class="btn btn-ghost btn-sm chat-insight-toggle"
@@ -1361,6 +1394,10 @@ onBeforeUnmount(() => {
         </div>
         <div v-else ref="messagesEl" class="conversation-scroll">
           <div class="message-list" aria-live="polite">
+            <button v-if="firstPage > 1" type="button" class="btn btn-ghost btn-sm"
+              :disabled="loadingEarlier || generating" @click="showEarlier">
+              {{ loadingEarlier ? '正在加载…' : '查看更早的消息' }}
+            </button>
             <article
               v-for="message in session?.messages"
               :key="message.id"
@@ -1389,7 +1426,7 @@ onBeforeUnmount(() => {
                 </button>
                 <div class="assistant-body">
                   <div class="assistant-meta">
-                    <strong>CampusQ 助手</strong>
+                    <strong>CampusQA 助手</strong>
                     <StatusChip
                       v-if="message.status === 'streaming'"
                       label="正在生成"
@@ -1407,7 +1444,7 @@ onBeforeUnmount(() => {
                       tone="danger"
                     />
                     <StatusChip
-                      v-else-if="message.outcome"
+                      v-else-if="message.outcome && message.outcome !== 'clarify'"
                       :label="OUTCOME_LABELS[message.outcome] ?? message.outcome"
                       :tone="OUTCOME_TONES[message.outcome] ?? 'neutral'"
                     />
@@ -1416,7 +1453,7 @@ onBeforeUnmount(() => {
 
                   <div v-if="message.status === 'streaming' && !message.content" class="thinking">
                     <span></span><span></span><span></span>
-                    <em>正在从知识库中寻找依据…</em>
+                    <em>正在准备回答…</em>
                   </div>
                   <template v-else-if="message.status === 'error' || message.status === 'cancelled'">
                     <p class="answer-error-note" role="alert">

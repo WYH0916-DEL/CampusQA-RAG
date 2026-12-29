@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { campusTime } from '@/utils/campusTime'
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
@@ -180,7 +181,7 @@ async function remove(item: FavoriteItem): Promise<void> {
           </div>
           <footer class="favorite-card__footer">
             <span class="saved-at"
-              ><AppIcon name="clock" :size="13" /> 收藏于 {{ item.savedAt }}</span
+              ><AppIcon name="clock" :size="13" /> 收藏于 {{ campusTime(item.savedAt) }}</span
             >
             <div class="favorite-actions">
               <RouterLink v-if="item.valid" :to="targetRoute(item)" class="btn btn-ghost btn-sm">
