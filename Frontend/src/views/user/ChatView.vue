@@ -775,6 +775,10 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
             terminal = true
             assistant.status = 'done'
             assistant.outcome = (payload.outcome as Outcome | undefined) ?? 'answered'
+            // #140 Top 1：后端仅在 finish_reason=length 时下发截断增量字段，必须真正写进响应式消息状态。
+            assistant.truncated = payload.truncated === true
+            assistant.finishReason =
+              typeof payload.finishReason === 'string' ? payload.finishReason : null
             if (typeof payload.messageId === 'string') assistant.id = payload.messageId
             assistant.stages?.forEach((stage) => {
               if (stage.state === 'active') stage.state = 'done'
@@ -1035,7 +1039,9 @@ async function cancelGeneration(): Promise<void> {
 
 async function retryAnswer(message: ChatMessage): Promise<void> {
   if (generating.value || !session.value) return
-  if (message.status !== 'cancelled' && message.status !== 'error') return
+  // #140 Top 1：截断回答（status=done && truncated）也允许整轮重问，不能只放行 error/cancelled。
+  const truncatedDone = message.status === 'done' && message.truncated === true
+  if (message.status !== 'cancelled' && message.status !== 'error' && !truncatedDone) return
   const index = session.value.messages.findIndex((item) => item.id === message.id)
   if (index < 0) return
   const question = session.value.messages
@@ -1436,6 +1442,23 @@ onBeforeUnmount(() => {
                     @click="followReference($event, message)"
                     v-html="renderMarkdown(message.content, message.status === 'done' ? message.citations : undefined)"
                   ></div>
+                  <p
+                    v-if="message.status === 'done' && message.truncated"
+                    class="answer-truncated-note"
+                    role="status"
+                    data-test="answer-truncated-note"
+                  >
+                    <AppIcon name="alert-circle" :size="15" />
+                    回答被截断，内容可能不完整，未完成部分不作为正式结论。
+                    <button
+                      type="button"
+                      class="text-button"
+                      :disabled="generating"
+                      @click="retryAnswer(message)"
+                    >
+                      重新回答
+                    </button>
+                  </p>
                   <p
                     v-if="message.status === 'streaming' && message.stages?.length"
                     class="live-stage-note"
@@ -2492,7 +2515,8 @@ onBeforeUnmount(() => {
   font-size: 0.74rem;
 }
 
-.answer-error-note {
+.answer-error-note,
+.answer-truncated-note {
   flex-wrap: wrap;
   margin-block: 0.75rem;
   padding: 0.6rem 0.8rem;

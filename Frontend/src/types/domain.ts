@@ -66,6 +66,9 @@ export interface ChatMessage {
   feedback?: FeedbackValue
   errorCode?: string | null
   requestId?: string | null
+  /** 上游 finish_reason=length 截断（#140 Top 1）：内容不完整，仅在实时流式 done 帧携带。 */
+  truncated?: boolean
+  finishReason?: string | null
 }
 
 export interface ChatSession {
