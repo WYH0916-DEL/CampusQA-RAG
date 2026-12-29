@@ -164,3 +164,70 @@ def test_claim_binding_accepts_ordinal_prefixed_and_application_subject() -> Non
     # 对应 test_pg09：多轮带“第N轮”序号的主体与证据“蓝桥奖申请绩点”应视为同一对象。
     assert _verify("第1轮蓝桥奖绩点不低于 3.0。[1]", "蓝桥奖申请绩点不低于 3.0。").ok is True
     assert _verify("第7轮蓝桥奖绩点不低于 3.0。[1]", "蓝桥奖申请绩点不低于 3.0。").ok is True
+
+
+def test_claim_binding_strips_parenthetical_qualifiers_in_subject() -> None:
+    assert _verify("本科生（含专升本）最多借5本。[1]", "本科生最多借5本。").ok is True
+    assert _verify("本科生最多借5本。[1]", "本科生（含专升本）最多借5本。").ok is True
+
+
+def test_claim_binding_recognizes_age_unit_not_week() -> None:
+    atoms = ClaimBinder().extract("年龄须满18周岁")
+    assert [(a.value, a.unit) for a in atoms] == [(18.0, "岁")]
+    assert _verify("年龄须满18周岁。[1]", "年龄须满18岁。").ok is True
+
+
+def test_claim_binding_rejects_composite_generic_amount_suffix_collision() -> None:
+    source = "蓝桥奖奖学金金额为2000元，国家励志奖学金金额为5000元。"
+    assert ClaimBinder().bind("奖学金金额为5000元", source) == "unsupported_number"
+    result = _verify("奖学金金额为5000元。[1]", source)
+    assert result.ok is False and result.reason == "unsupported_number"
+    assert _verify("蓝桥奖奖学金金额为2000元。[1]", source).ok is True
+    assert _verify("奖学金金额为5000元。[1]", "奖学金金额为5000元。").ok is True
+
+
+# 人工构造开发样本、非盲测金标（仅用于 A 切片误拒率基线，不得当作封存盲题结果）。
+DEV_ALIGNED_SAMPLE_PAIRS: list[tuple[str, str]] = [
+    ("办理周期 5 天。[1]", "办理周期为 5 天。"),
+    ("办理周期为 5 天。[1]", "办理周期 5 天。"),
+    ("该事项办理周期为 5 天。[1]", "办理周期为 5 天。"),
+    ("办理周期为 5 个工作日。[1]", "办理周期为 5 个工作日。"),
+    ("最多借 10 本。[1]", "每人最多借 10 本。"),
+    ("本科生最多可借 5 本。[1]", "本科生最多可借 5 本。"),
+    ("研究生最多借 10 本。[1]", "研究生最多借 10 本。"),
+    ("每学期最多修读 25 学分。[1]", "学生每学期修读学分上限为 25 学分。"),
+    ("每学期最多修读 25 学分。[1]", "每学期修读学分上限为 25 学分。"),
+    ("住宿费为 1200 元。[1]", "住宿费标准为 1200 元。"),
+    ("学费为 5000 元。[1]", "学费标准为 5000 元。"),
+    ("报到期限最长 1 天。[1]", "报到期限最长 1 天。"),
+    ("报到期限最长 1 日。[1]", "报到期限最长 1 日。"),
+    ("年龄须满 18 周岁。[1]", "年龄须满 18 岁。"),
+    ("本科生（含专升本）最多借 5 本。[1]", "本科生最多借 5 本。"),
+    ("本科生最多借 5 本。[1]", "本科生（含专升本）最多借 5 本。"),
+    ("蓝桥奖绩点需达到 3.5[1]", "蓝桥奖要求绩点达到 3.5。"),
+    ("蓝桥奖平均学分绩点要求 3.5[1]", "蓝桥奖要求平均学分绩点达到 3.5。"),
+    ("第1轮蓝桥奖绩点不低于 3.0。[1]", "蓝桥奖申请绩点不低于 3.0。"),
+    ("第7轮蓝桥奖绩点不低于 3.0。[1]", "蓝桥奖申请绩点不低于 3.0。"),
+    ("修业年限为 4 年，最长学习年限为 6 年。[1]", "修业年限为 4 年，最长学习年限为 6 年。"),
+    ("办理周期 5 天，最多借 10 本。[1]", "办理周期 5 天，最多借 10 本。"),
+    ("学分要求为 160 学分。[1]", "学分要求为 160 学分。"),
+    ("奖学金金额为 5000 元。[1]", "奖学金金额为 5000 元。"),
+    ("蓝桥奖奖学金金额为 2000 元。[1]", "蓝桥奖奖学金金额为 2000 元。"),
+    ("国家励志奖学金要求绩点达到 4.0[1]", "国家励志奖学金要求绩点达到 4.0。"),
+    ("学生每学期修读 25 学分。[1]", "学生每学期修读 25 学分。"),
+    ("每学期修读 25 学分。[1]", "学生每学期修读 25 学分。"),
+    ("办理周期为 5 个月。[1]", "办理周期为 5 个月。"),
+    ("借阅期限最长 30 天。[1]", "借阅期限最长 30 天。"),
+]
+
+
+def test_dev_sample_aligned_pairs_false_reject_baseline() -> None:
+    # 明确口径：人工构造开发集、非盲测金标；只用于 ClaimBinder 正样本误拒基线。
+    rejected = [
+        (claim, source)
+        for claim, source in DEV_ALIGNED_SAMPLE_PAIRS
+        if not _verify(claim, source).ok
+    ]
+    assert rejected == [], (
+        f"false rejects={len(rejected)}/{len(DEV_ALIGNED_SAMPLE_PAIRS)}: {rejected}"
+    )

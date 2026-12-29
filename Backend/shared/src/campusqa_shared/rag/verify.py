@@ -37,10 +37,17 @@ class ClaimAtom:
 
 
 _CLAIM_UNIT_RE = re.compile(
-    r"\s*(个工作日|工作日|万元|个月|小时|分钟|学时|学分|绩点|元|天|日|月|年|本|册|人|名|个|项|门|次|周|%|％)"
+    r"\s*(个工作日|工作日|万元|个月|小时|分钟|学时|学分|绩点|元|天|日|月|年|本|册|人|名|个|项|门|次|周岁|岁|周|%|％)"
 )
 _CLAIM_CLAUSE_SPLIT_RE = re.compile(r"[，,。；;！!？?\n]")
-_UNIT_CANONICAL = {"个工作日": "工作日", "个月": "月", "册": "本", "％": "%", "名": "人"}
+_UNIT_CANONICAL = {
+    "个工作日": "工作日",
+    "个月": "月",
+    "册": "本",
+    "％": "%",
+    "名": "人",
+    "周岁": "岁",
+}
 _DATE_RE = re.compile(
     r"(?:\d{4}\s*年(?:\s*\d{1,2}\s*月)?(?:\s*\d{1,2}\s*[日号])?"
     r"|\d{1,2}\s*月\s*\d{1,2}\s*[日号]|\d{1,2}\s*月)"
@@ -50,6 +57,8 @@ _PRE_GPA_RE = re.compile(
     r"(?:不低于|不高于|不少于|不超过|需达到|应达到|要求|达到|需|须|应|为|是|≥|≤|:|：)?\s*$"
 )
 _QUESTION_PREFIX_RE = re.compile(r"^(?:请问|问|该|此|这|那)+")
+_UNIVERSAL_QUANTIFIER_RE = re.compile(r"^(?:每位|每人|每个|所有|全体)")
+_PAREN_RE = re.compile(r"[（(][^（）()]*[）)]")
 _SUBJECT_MODIFIER_RE = re.compile(
     r"最多|最少|至少|至多|上限|下限|要求|标准|需达到|达到|需|须|应|申请"
 )
@@ -57,6 +66,7 @@ _TRAILING_FUNCTION_RE = re.compile(r"(?:达到|达|有|需|须|应|要|为|是)$
 _SUBJECT_GENERIC = frozenset(
     {"学分", "学分要求", "金额", "费用", "期限", "要求", "标准", "上限", "下限", "时间", "数量", "总学分", "成绩", "绩点"}
 )
+_GENERIC_SUFFIXES = ("金额", "费用", "期限", "要求", "标准", "上限", "下限", "数量", "时间")
 _SUBJECT_STRIPPABLE_UNITS = (
     "万元", "个月", "小时", "分钟", "学时", "学分", "绩点", "元", "天", "日", "月", "年",
     "本", "册", "人", "名", "个", "项", "门", "次", "周",
@@ -70,12 +80,16 @@ def _canonical_unit(unit: str) -> str:
 def _claim_subject(prefix: str) -> str:
     """规范化数值前的宾语/动作片段；去掉方向词、疑问前缀与末尾系动词。"""
 
-    text = _ORDINAL_PREFIX_RE.sub("", prefix)
+    text = prefix
+    while _PAREN_RE.search(text):
+        text = _PAREN_RE.sub("", text)
+    text = _ORDINAL_PREFIX_RE.sub("", text)
     text = _DIRECTION_RE.sub("", text)
     text = _SUBJECT_MODIFIER_RE.sub("", text)
     text = re.sub(r"\s+", "", text)
     text = text.rstrip("为是")
     text = _QUESTION_PREFIX_RE.sub("", text)
+    text = _UNIVERSAL_QUANTIFIER_RE.sub("", text)
     # “申请条件为绩点”取最后一个“为/是”后的中心语；“修业年限为”先 rstrip 已保留“修业年限”。
     for separator in ("为", "是"):
         if separator in text:
@@ -94,6 +108,14 @@ def _subject_variants(subject: str) -> set[str]:
     return variants
 
 
+def _is_generic_subject(subject: str) -> bool:
+    return (
+        not subject
+        or subject in _SUBJECT_GENERIC
+        or subject.endswith(_GENERIC_SUFFIXES)
+    )
+
+
 def _subjects_match(claim_subject: str, evidence_subject: str) -> bool:
     claim = re.sub(r"[：:，,（）()\s]", "", claim_subject)
     evidence = re.sub(r"[：:，,（）()\s]", "", evidence_subject)
@@ -101,14 +123,12 @@ def _subjects_match(claim_subject: str, evidence_subject: str) -> bool:
         return False
     if claim == evidence:
         return True
-    if claim in _SUBJECT_GENERIC or evidence in _SUBJECT_GENERIC:
-        return False
-    # 允许更长的限定主语/中心语或末尾单位出现在证据中；泛词只能精确匹配。
+    # 允许更长的限定主语/中心语或末尾单位出现在证据中；泛词/泛中心语只能精确匹配。
     for left in _subject_variants(claim):
         for right in _subject_variants(evidence):
             if left == right:
                 return True
-            if left in _SUBJECT_GENERIC or right in _SUBJECT_GENERIC:
+            if _is_generic_subject(left) or _is_generic_subject(right):
                 continue
             if len(left) >= 2 and right.endswith(left):
                 return True
