@@ -73,6 +73,12 @@ _SUBJECT_STRIPPABLE_UNITS = (
 )
 
 
+def _strip_parenthetical(text: str) -> str:
+    while _PAREN_RE.search(text):
+        text = _PAREN_RE.sub("", text)
+    return text
+
+
 def _canonical_unit(unit: str) -> str:
     return _UNIT_CANONICAL.get(unit, unit)
 
@@ -80,9 +86,7 @@ def _canonical_unit(unit: str) -> str:
 def _claim_subject(prefix: str) -> str:
     """规范化数值前的宾语/动作片段；去掉方向词、疑问前缀与末尾系动词。"""
 
-    text = prefix
-    while _PAREN_RE.search(text):
-        text = _PAREN_RE.sub("", text)
+    text = _strip_parenthetical(prefix)
     text = _ORDINAL_PREFIX_RE.sub("", text)
     text = _DIRECTION_RE.sub("", text)
     text = _SUBJECT_MODIFIER_RE.sub("", text)
@@ -208,10 +212,12 @@ def _check_policy_text(claim: str, sources: Sequence[str]) -> str | None:
     cited_rules: dict[str, set[bool]] = {}
     for source in sources:
         for key, allowed in permissions(source):
-            cited_rules.setdefault(key, set()).add(allowed)
+            cited_rules.setdefault(_strip_parenthetical(key), set()).add(allowed)
 
     for clause in clauses(claim):
-        rules = list(permissions(clause))
+        rules = [
+            (_strip_parenthetical(key), allowed) for key, allowed in permissions(clause)
+        ]
         for key, allowed in rules:
             polarities = cited_rules.get(key)
             if polarities == {allowed}:
@@ -232,7 +238,7 @@ def _check_policy_text(claim: str, sources: Sequence[str]) -> str | None:
                     continue
             return "permission_mismatch"
         if not rules and not _NUMBER_RE.search(clause):
-            if False in cited_rules.get(clause, set()):
+            if False in cited_rules.get(_strip_parenthetical(clause), set()):
                 return "permission_mismatch"
             # 无数值、无许可词时，至少应有一处可定位的词汇交集。
             terms = set(tokenize_lexical(clause))

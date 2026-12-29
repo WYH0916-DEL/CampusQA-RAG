@@ -1576,3 +1576,58 @@ async def test_pg17_continuous_stream_renews_updated_at_and_keeps_busy(
         "SELECT updated_at FROM public.chat_messages WHERE id = $1", reg.assistant_id
     )
     assert final_updated > initial_updated
+
+
+async def test_pg_claim_binding_route_blocks_swapped_value_and_aligned_control(
+    ask_env: AskPgEnv,
+) -> None:
+    """WYH 要求的真 PG API-010 路由用例：错配句不下发/落库，对齐对照 answered。"""
+    await ask_env.add_policy_chunk(
+        title="蓝桥奖申请条件细则",
+        content="蓝桥奖申请条件为绩点不低于 3.0。",
+    )
+    s = ask_env.create_session(title="A切片错配探针")
+    wrong_crid = str(uuid4())
+    wrong_service = ask_env.make_service(
+        script=_default_steps(
+            "蓝桥奖申请条件为绩点不低于 3.0。[1]国家励志奖学金要求绩点达到 3.0。[1]"
+        )
+    )
+    _override_ask(ask_env.app, wrong_service)
+    resp = ask_env.ask(s["id"], "蓝桥奖申请条件是什么", client_request_id=wrong_crid)
+    assert resp.status_code == 200
+    events, _ = _parse_sse_bytes(resp.content)
+    names = [e for e, _ in events]
+    assert "error" not in names and names[-1] == "done"
+    token_text = "".join(d["delta"] for e, d in events if e == "token")
+    assert "蓝桥奖申请条件为绩点不低于 3.0。[1]" == token_text
+    assert "国家励志奖学金" not in token_text
+    history = await ask_env.read_history_turn(s["id"], wrong_crid)
+    ans = history["items"][1]
+    assert ans["content"] == token_text and ans["outcome"] == "partial"
+    trace_raw = await ask_env.owner.fetchval(
+        "SELECT trace FROM public.chat_messages WHERE id=$1", int(ans["id"])
+    )
+    trace = json.loads(trace_raw) if isinstance(trace_raw, str) else trace_raw
+    assert trace["verify"]["blockedCount"] == 1
+    assert trace["verify"]["blockedReasons"]["unsupported_number"] == 1
+
+    s2 = ask_env.create_session(title="A切片对齐对照")
+    right_crid = str(uuid4())
+    right_service = ask_env.make_service(
+        script=_default_steps("蓝桥奖申请条件为绩点不低于 3.0。[1]")
+    )
+    _override_ask(ask_env.app, right_service)
+    resp2 = ask_env.ask(s2["id"], "蓝桥奖申请条件是什么", client_request_id=right_crid)
+    assert resp2.status_code == 200
+    events2, _ = _parse_sse_bytes(resp2.content)
+    token_text2 = "".join(d["delta"] for e, d in events2 if e == "token")
+    assert "蓝桥奖申请条件为绩点不低于 3.0。[1]" == token_text2
+    history2 = await ask_env.read_history_turn(s2["id"], right_crid)
+    ans2 = history2["items"][1]
+    assert ans2["content"] == token_text2 and ans2["outcome"] == "answered"
+    trace_raw2 = await ask_env.owner.fetchval(
+        "SELECT trace FROM public.chat_messages WHERE id=$1", int(ans2["id"])
+    )
+    trace2 = json.loads(trace_raw2) if isinstance(trace_raw2, str) else trace_raw2
+    assert trace2["verify"]["blockedCount"] == 0
