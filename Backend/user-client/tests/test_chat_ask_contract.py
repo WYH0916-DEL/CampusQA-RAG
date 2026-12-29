@@ -1096,6 +1096,28 @@ def _fake_citation_row(*args: Any, **call: Any) -> dict[str, Any]:
     }
 
 
+@pytest.mark.parametrize("question", ["你好", "您好！", "Hello!", "谢谢你", "你能做什么？"])
+async def test_greeting_without_model_or_retrieval(monkeypatch, question) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    service = ChatAskService(Settings(), model_provider=FakeModelProvider(None))
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content=question)
+    )
+    events, _ = _parse_sse([c async for c in service.stream_turn(reg, request_id="greeting")])
+    assert [name for name, _ in events] == ["token", "done"]
+    assert events[-1][1]["outcome"] == "clarify"
+    saved = mocks["done"].await_args.kwargs
+    assert saved["content"] == events[0][1]["delta"]
+    assert saved["trace"]["path"] == "conversation_prompt"
+    mocks["base_frame"].assert_not_awaited()
+    mocks["ins_cit"].assert_not_awaited()
+
+
+@pytest.mark.parametrize("question", ["你好，缓考如何申请？", "我的绩点是多少，谢谢", "hi 选课"])
+def test_greeting_with_question_keeps_policy_checks(question) -> None:
+    assert ask_mod.conversational_reply(question) is None
+
+
 async def test_service_register_duplicate_before_busy_and_conflict(monkeypatch) -> None:
     mocks = _patch_service_db(monkeypatch)
     data = _make_ask_data()

@@ -95,6 +95,17 @@ TRUNCATED_NOTICE_REPLY = (
 )
 
 
+def conversational_reply(content: str) -> str | None:
+    """只匹配整句寒暄，带具体问题的问候仍须经过政策检索与核验。"""
+    text = content.strip().rstrip("。.!！?？~～…，, ").casefold()
+    if text in {"你好", "您好", "你好呀", "你好啊", "嗨", "哈喽", "在吗", "在么", "hi", "hello",
+                "早上好", "下午好", "晚上好", "你是谁", "你能做什么", "你能帮我什么"}:
+        return "你好！我是 CampusQA 校园助手，可以帮你查学校制度和办事流程。你想了解什么？"
+    if text in {"谢谢", "谢谢你", "多谢", "感谢", "谢谢啦", "好的谢谢", "thanks", "thank you"}:
+        return "不客气！还有其他校园事务需要了解吗？"
+    return None
+
+
 class EmbeddingSpaceChangedDuringTurn(RuntimeError):
     """读取指针到向量查询之间发生空间切换，按本轮向量路降级处理。"""
 UNSUPPORTED_REPLY = (
@@ -154,7 +165,7 @@ class RegisteredTurn:
     as_of: date | None
     clarifies_message_id: int | None
     user_identity: str | None
-    router: LlmRouter
+    router: LlmRouter | None
     config_snapshot: RagConfigSnapshot
     resolved_topic_id: int | None = None
 
@@ -410,9 +421,11 @@ class ChatAskService:
             )
 
         # 模型预检放在 DB 事务外执行，避免持会话行锁做健康探测 HTTP 调用。
-        router, _reason = await self._models.acquire_router()
-        if router is None:
-            raise AppError(503, "LLM_UNAVAILABLE", MODEL_UNAVAILABLE_MESSAGE)
+        router = None
+        if conversational_reply(data.content) is None:
+            router, _reason = await self._models.acquire_router()
+            if router is None:
+                raise AppError(503, "LLM_UNAVAILABLE", MODEL_UNAVAILABLE_MESSAGE)
         try:
             async with repository._chat_db(self._settings) as conn:
                 rows = await self._register_checks_and_optional_insert(
@@ -681,6 +694,26 @@ class ChatAskService:
         request_id: str,
     ) -> AsyncGenerator[bytes]:
         config = reg.config_snapshot.config
+        reply = conversational_reply(reg.content)
+        if reply is not None:
+            # 引导用户提出具体问题，无政策结论、引用或知识缺口。
+            state.path = "conversation_prompt"
+            frame, _ = self._frame_resolver.resolve_turn(
+                content=reg.content, explicit_topic_id=reg.explicit_topic_id,
+                effective_topic_id=reg.resolved_topic_id, explicit_as_of=reg.as_of,
+                user_identity=reg.user_identity, base_frame=None,
+            )
+            if cancel_event.is_set():
+                await self._commit_cancelled(reg, state, reason="user_cancel")
+                return
+            async for chunk in self._emit_controlled_token(state, reply):
+                yield chunk
+            async for chunk in self._finalize_done_frames(
+                reg, state, outcome=Outcome.CLARIFY, choices=None, frame=frame
+            ):
+                yield chunk
+            return
+
         t_rewrite_start = time.monotonic()
         yield encode_sse_event("stage", {"stage": "rewrite", "ts": int(time.time())})
 
@@ -1128,6 +1161,7 @@ class ChatAskService:
             state.failover_count += 1
             state.failover_dropped_chars += dropped
 
+        assert reg.router is not None
         stream_gen = reg.router.stream_events(
             messages=messages,
             temperature=config.temperature,

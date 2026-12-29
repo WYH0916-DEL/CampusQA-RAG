@@ -832,6 +832,29 @@ async def test_pg07_clarify_then_supplement_audience(ask_env: AskPgEnv) -> None:
     assert fe["audience"] == "undergraduate" and fe["clarifyRuleVersion"] == "clarify-rules-v1"
 
 
+async def test_first_greeting_without_model(ask_env: AskPgEnv, monkeypatch) -> None:
+    service = ask_env.make_service()
+
+    async def unexpected_probe():
+        raise AssertionError("greeting must not require model admission")
+
+    monkeypatch.setattr(service._models, "acquire_router", unexpected_probe)
+    _override_ask(ask_env.app, service)
+    session = ask_env.create_session()
+    for question in ("你好！", "谢谢"):
+        response = ask_env.ask(session["id"], question)
+        assert response.status_code == 200
+        events, _ = _parse_sse_bytes(response.content)
+        assert [event for event, _ in events] == ["token", "done"]
+        assert events[-1][1]["outcome"] == "clarify"
+        saved = await ask_env.owner.fetchval(
+            "SELECT content FROM public.chat_messages WHERE id=$1 AND status='done' "
+            "AND trace->>'path'='conversation_prompt'",
+            int(events[-1][1]["messageId"]),
+        )
+        assert saved == events[0][1]["delta"]
+
+
 async def test_pg08_unsupported_refused_and_partial(ask_env: AskPgEnv) -> None:
     await ask_env.add_policy_chunk(title="蓝桥奖办法", content="蓝桥奖金额为 800 元。")
     s = ask_env.create_session()
