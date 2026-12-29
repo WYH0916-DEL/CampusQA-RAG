@@ -95,6 +95,7 @@ async function mountDetail(detail: Record<string, unknown>, overridesFetch?: (in
     const url = requestUrl(input)
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json([{ id: '3', name: '学工', sortOrder: 3 }])
     if (url.pathname === '/api/v1/admin/documents/101/chunks') return Response.json({ items: [] })
     if (url.pathname === '/api/v1/admin/documents/101/versions') return Response.json({ items: [] })
     const custom = await overridesFetch?.(init, method, url)
@@ -125,6 +126,7 @@ test('上传 FormData 携带 docKind 与 trim 后 issuer，空或纯空白 issue
     const url = requestUrl(input)
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json([{ id: '3', name: '学工', sortOrder: 3 }])
     if (url.pathname === '/api/v1/admin/documents/upload' && method === 'POST') {
       bodies.push(init?.body as FormData)
       return Response.json(
@@ -137,7 +139,7 @@ test('上传 FormData 携带 docKind 与 trim 后 issuer，空或纯空白 issue
   })
   try {
     await wrapper.get('select[aria-label="上传责任部门"]').setValue('5')
-    await wrapper.get('input[aria-label="上传主题 ID"]').setValue('3')
+    await wrapper.get('select[aria-label="上传主题"]').setValue('3')
     await wrapper.get('select[aria-label="上传内容类型"]').setValue('guide')
     await wrapper.get('input[aria-label="上传发文机构"]').setValue('  研究生院  ')
     const fileInput = wrapper.get('input[type="file"]')
@@ -172,6 +174,7 @@ test('上传 issuer 超长前端拦截不发请求，后端 422 field 映射到�
     const url = requestUrl(input)
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json([{ id: '3', name: '学工', sortOrder: 3 }])
     if (url.pathname === '/api/v1/admin/documents/upload' && method === 'POST') {
       uploadCalls += 1
       if (return422) {
@@ -194,7 +197,7 @@ test('上传 issuer 超长前端拦截不发请求，后端 422 field 映射到�
   })
   try {
     await wrapper.get('select[aria-label="上传责任部门"]').setValue('5')
-    await wrapper.get('input[aria-label="上传主题 ID"]').setValue('3')
+    await wrapper.get('select[aria-label="上传主题"]').setValue('3')
     await wrapper.get('input[aria-label="上传发文机构"]').setValue('长'.repeat(201))
     const fileInput = wrapper.get('input[type="file"]')
     Object.defineProperty(fileInput.element, 'files', {
@@ -223,6 +226,7 @@ test('管理列表显示中文类型标签并按 docKind 筛选传参、重置�
   const wrapper = await mountList(async (input) => {
     const url = requestUrl(input)
     if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json([{ id: '3', name: '学工', sortOrder: 3 }])
     if (url.pathname === '/api/v1/admin/documents') {
       listUrls.push(`${url.pathname}${url.search}`)
       return Response.json({
