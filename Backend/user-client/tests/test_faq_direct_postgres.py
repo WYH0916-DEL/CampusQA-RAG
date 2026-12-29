@@ -357,3 +357,83 @@ async def test_withdrawal_during_answer_prevents_stale_finalize(
     assert trace["path"] != "faq_direct"
     assert any(name == "stage" and data["stage"] == "retrieve" for name, data in events)
     assert await faq.hits() == 0
+
+
+async def test_tc38_audience_and_version_change_block_faq_direct(faq: PublishedFaq) -> None:
+    from datetime import date
+
+    from app.modules.chat import faq_matcher
+    from app.rag.turn.contracts import SemanticFrame
+
+    await faq.env.owner.execute(
+        "UPDATE public.document_versions SET audiences=$2 WHERE document_id=$1",
+        faq.doc_id, ["undergraduate"],
+    )
+    vec = [1.0] + [0.0] * 1023
+    await faq.env.owner.execute(
+        "UPDATE public.faqs SET embedding=$2::text::vector,embedding_model=$3 WHERE id=$1",
+        faq.faq_id, json.dumps(vec), MODEL,
+    )
+
+    class _Emb:
+        model_id = MODEL
+
+        async def embed_query(self, text: str) -> list[float]:
+            return vec
+
+    settings = faq.service._settings
+    db = lambda: repository._chat_db(settings, isolation="repeatable read", readonly=False)  # noqa: E731
+
+    ug_frame = SemanticFrame(topic_id=faq.topic_id, audience="undergraduate")
+    grad_frame = SemanticFrame(topic_id=faq.topic_id, audience="graduate")
+
+    grad_exact_trace: dict = {}
+    grad_exact = await faq_matcher.find_faq_match(
+        db, question=QUESTION, topic_id=faq.topic_id, frame=grad_frame, today=date.today(),
+        threshold=0.5, embedder=_Emb(), trace=grad_exact_trace, active_model_id=None,
+    )
+    assert grad_exact is None and grad_exact_trace["exact"] == "policy_filtered"
+
+    ug_trace: dict = {}
+    ug_hit = await faq_matcher.find_faq_match(
+        db, question=QUESTION, topic_id=faq.topic_id, frame=ug_frame, today=date.today(),
+        threshold=0.5, embedder=_Emb(), trace=ug_trace, active_model_id=None,
+    )
+    assert ug_hit is not None and ug_hit.faq_id == faq.faq_id
+
+    grad_sem_trace: dict = {}
+    grad_sem = await faq_matcher.find_faq_match(
+        db, question="研究生换种说法咨询缓考申请", topic_id=faq.topic_id, frame=grad_frame,
+        today=date.today(), threshold=0.5, embedder=_Emb(), trace=grad_sem_trace,
+        active_model_id=None,
+    )
+    assert grad_sem is None and grad_sem_trace["semantic"] == "policy_filtered"
+
+    async with repository._chat_db(settings, isolation="repeatable read", readonly=False) as conn:
+        assert not await faq_matcher.is_current(conn, ug_hit, grad_frame, date.today())
+        assert await faq_matcher.is_current(conn, ug_hit, ug_frame, date.today())
+
+    # 换版（新增 v2 发布版本行并前移 current_version）后旧 FAQ 不再命中
+    await faq.env.owner.execute(
+        """
+        INSERT INTO public.document_versions (
+            document_id, version_no, change_type, created_by, title, dept_id, topic_id,
+            file_name, file_type, file_size, file_hash, storage_path, status, stage,
+            progress, chunk_count, audiences, grades, campuses, policy_no, published_at
+        )
+        SELECT document_id, 2, 'upload', created_by, title, dept_id, topic_id,
+               file_name, file_type, file_size, file_hash, storage_path, 'ready', 'ready',
+               100, chunk_count, audiences, grades, campuses, policy_no, now()
+        FROM public.document_versions WHERE document_id=$1 AND version_no=1
+        """,
+        faq.doc_id,
+    )
+    await faq.env.owner.execute(
+        "UPDATE public.documents SET current_version=$2 WHERE id=$1", faq.doc_id, 2
+    )
+    after_version_trace: dict = {}
+    after_version = await faq_matcher.find_faq_match(
+        db, question=QUESTION, topic_id=faq.topic_id, frame=ug_frame, today=date.today(),
+        threshold=0.5, embedder=_Emb(), trace=after_version_trace, active_model_id=None,
+    )
+    assert after_version is None
