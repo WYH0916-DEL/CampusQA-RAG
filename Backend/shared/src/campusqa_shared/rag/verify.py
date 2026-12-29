@@ -50,7 +50,9 @@ _PRE_GPA_RE = re.compile(
     r"(?:不低于|不高于|不少于|不超过|需达到|应达到|要求|达到|需|须|应|为|是|≥|≤|:|：)?\s*$"
 )
 _QUESTION_PREFIX_RE = re.compile(r"^(?:请问|问|该|此|这|那)+")
-_SUBJECT_MODIFIER_RE = re.compile(r"最多|最少|至少|至多|上限|下限|要求|标准|需达到|达到|需|须|应")
+_SUBJECT_MODIFIER_RE = re.compile(
+    r"最多|最少|至少|至多|上限|下限|要求|标准|需达到|达到|需|须|应|申请"
+)
 _TRAILING_FUNCTION_RE = re.compile(r"(?:达到|达|有|需|须|应|要|为|是)$")
 _SUBJECT_GENERIC = frozenset(
     {"学分", "学分要求", "金额", "费用", "期限", "要求", "标准", "上限", "下限", "时间", "数量", "总学分", "成绩", "绩点"}
@@ -68,7 +70,8 @@ def _canonical_unit(unit: str) -> str:
 def _claim_subject(prefix: str) -> str:
     """规范化数值前的宾语/动作片段；去掉方向词、疑问前缀与末尾系动词。"""
 
-    text = _DIRECTION_RE.sub("", prefix)
+    text = _ORDINAL_PREFIX_RE.sub("", prefix)
+    text = _DIRECTION_RE.sub("", text)
     text = _SUBJECT_MODIFIER_RE.sub("", text)
     text = re.sub(r"\s+", "", text)
     text = text.rstrip("为是")

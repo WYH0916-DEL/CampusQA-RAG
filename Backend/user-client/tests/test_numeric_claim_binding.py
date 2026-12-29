@@ -158,3 +158,9 @@ def test_claim_binding_units_workday_and_date_duration_are_distinct() -> None:
     assert binder.extract("报到日期为9月1日，2026 年度安排。") == []
     assert binder.extract("报到期限最长1日。")[0].unit == "日"
     assert _verify("报到期限最长1日。[1]", "报到期限最长1天。").ok is False
+
+
+def test_claim_binding_accepts_ordinal_prefixed_and_application_subject() -> None:
+    # 对应 test_pg09：多轮带“第N轮”序号的主体与证据“蓝桥奖申请绩点”应视为同一对象。
+    assert _verify("第1轮蓝桥奖绩点不低于 3.0。[1]", "蓝桥奖申请绩点不低于 3.0。").ok is True
+    assert _verify("第7轮蓝桥奖绩点不低于 3.0。[1]", "蓝桥奖申请绩点不低于 3.0。").ok is True
