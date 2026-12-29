@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 import re
-from collections.abc import Sequence
+import threading
+import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import httpx
@@ -32,8 +35,146 @@ class UnavailableReranker:
         raise RerankUnavailableError("bge-reranker-v2-m3 推理服务未配置")
 
 
+class RerankCircuitBreaker:
+    """单进程异步熔断器：closed → open（冷却）→ half_open（单试探）→ closed。
+
+    状态只在单进程内共享，多 uvicorn worker 之间不共享（生产 --workers 1 生效）。
+    """
+
+    def __init__(
+        self,
+        *,
+        failure_threshold: int = 3,
+        open_seconds: float = 60.0,
+        now_func: Callable[[], float] | None = None,
+        lock: asyncio.Lock | None = None,
+    ) -> None:
+        if (
+            isinstance(failure_threshold, bool)
+            or not isinstance(failure_threshold, int)
+            or failure_threshold <= 0
+        ):
+            raise ValueError("failure_threshold 必须为正整数")
+        if not math.isfinite(float(open_seconds)) or float(open_seconds) <= 0:
+            raise ValueError("open_seconds 必须为有限正数")
+        self.failure_threshold = failure_threshold
+        self.open_seconds = float(open_seconds)
+        self._now = now_func or time.monotonic
+        self._lock = lock or asyncio.Lock()
+        self.state = "closed"
+        self.consecutive_failures = 0
+        self.open_until = 0.0
+        self._half_open_in_flight = False
+
+    async def before_call(self) -> None:
+        async with self._lock:
+            now = float(self._now())
+            if self.state == "open":
+                if now < self.open_until:
+                    raise RerankUnavailableError("重排熔断器冷却中，快速失败")
+                self.state = "half_open"
+                self._half_open_in_flight = False
+            if self.state == "half_open":
+                if self._half_open_in_flight:
+                    raise RerankUnavailableError("重排熔断器半开试探中，快速失败")
+                self._half_open_in_flight = True
+
+    async def record_success(self) -> None:
+        async with self._lock:
+            if self.state == "open":
+                return
+            self.state = "closed"
+            self.consecutive_failures = 0
+            self.open_until = 0.0
+            self._half_open_in_flight = False
+
+    async def record_failure(self) -> None:
+        async with self._lock:
+            if self.state == "open":
+                return
+            if self.state == "half_open":
+                self._trip_open()
+                return
+            self.consecutive_failures += 1
+            if self.consecutive_failures >= self.failure_threshold:
+                self._trip_open()
+
+    async def release_probe(self) -> None:
+        """非服务故障中断（如调用方取消）时释放半开试探名额，不计失败。"""
+        async with self._lock:
+            if self.state == "half_open":
+                self._half_open_in_flight = False
+
+    def _trip_open(self) -> None:
+        self.state = "open"
+        self.open_until = float(self._now()) + self.open_seconds
+        self._half_open_in_flight = False
+
+
+_BREAKER_REGISTRY_LOCK = threading.Lock()
+_BREAKER_REGISTRY: dict[tuple[str, str], RerankCircuitBreaker] = {}
+
+
+def get_shared_rerank_breaker(base_url: str, model_id: str) -> RerankCircuitBreaker:
+    """按 (base_url, model_id) 复用进程级熔断器；不同 worker 进程各自独立。"""
+    key = ((base_url or "").strip().rstrip("/"), model_id)
+    with _BREAKER_REGISTRY_LOCK:
+        breaker = _BREAKER_REGISTRY.get(key)
+        if breaker is None:
+            breaker = RerankCircuitBreaker()
+            _BREAKER_REGISTRY[key] = breaker
+        return breaker
+
+
+def clear_rerank_breaker_registry() -> None:
+    """清空进程级熔断器注册表（供隔离测试清理共享状态）。"""
+    with _BREAKER_REGISTRY_LOCK:
+        _BREAKER_REGISTRY.clear()
+
+
+def _parse_rerank_batch_scores(data: object, expected: int) -> list[float]:
+    """校验并解析单个微批响应；entry.index 仅在该微批 0..expected-1 内解释。"""
+    if not isinstance(data, list) or len(data) != expected:
+        raise RerankUnavailableError("重排服务返回分数数量与候选不一致")
+
+    scores: list[float | None] = [None] * expected
+    for pos, entry in enumerate(data):
+        target_idx = pos
+        raw_val: object
+        if isinstance(entry, (int, float)) and not isinstance(entry, bool):
+            raw_val = entry
+        elif isinstance(entry, dict) and "score" in entry:
+            idx = entry.get("index", pos)
+            if not isinstance(idx, int) or isinstance(idx, bool) or not (0 <= idx < expected):
+                raise RerankUnavailableError("重排服务返回非法候选下标")
+            target_idx = idx
+            raw_val = entry["score"]
+        else:
+            raise RerankUnavailableError("重排服务返回结构异常")
+        if scores[target_idx] is not None:
+            raise RerankUnavailableError("重排服务返回重复候选下标")
+        if not isinstance(raw_val, (int, float)) or isinstance(raw_val, bool):
+            raise RerankUnavailableError("重排服务返回非法数值类型")
+        try:
+            score = float(raw_val)
+        except (TypeError, ValueError, OverflowError):
+            raise RerankUnavailableError("重排服务返回非法数值") from None
+        if not math.isfinite(score):
+            raise RerankUnavailableError("重排服务返回非有限数值")
+        scores[target_idx] = score
+
+    if any(s is None for s in scores):
+        raise RerankUnavailableError("重排服务未覆盖全部候选下标")
+    return [float(s) for s in scores if s is not None]
+
+
+def _validate_int_param(name: str, value: int, minimum: int) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise ValueError(f"{name} 必须为不小于 {minimum} 的整数")
+
+
 class HttpReranker:
-    """HTTP 重排客户端：调用 TEI 风格 `/rerank` 接口并返回原始 logit 供上层一次 sigmoid。"""
+    """HTTP 重排客户端：微批并发调用 `/rerank`，返回按输入顺序对齐的原始 logit。"""
 
     def __init__(
         self,
@@ -43,71 +184,128 @@ class HttpReranker:
         api_key: str | None = None,
         timeout_seconds: float = 20.0,
         client: httpx.AsyncClient | None = None,
+        micro_batch_size: int = 4,
+        max_concurrency: int = 2,
+        max_passage_chars: int = 300,
+        breaker: RerankCircuitBreaker | None = None,
     ) -> None:
+        _validate_int_param("micro_batch_size", micro_batch_size, 1)
+        _validate_int_param("max_concurrency", max_concurrency, 1)
+        _validate_int_param("max_passage_chars", max_passage_chars, 0)
+        timeout_value = float(timeout_seconds)
+        if not math.isfinite(timeout_value) or timeout_value <= 0:
+            raise ValueError("timeout_seconds 必须为有限正数")
         self.model_id = model_id
         self._base_url = (base_url or "").strip().rstrip("/")
         self._api_key = (api_key or "").strip()
-        self._timeout = float(timeout_seconds)
+        self._timeout = timeout_value
+        self.micro_batch_size = micro_batch_size
+        self.max_concurrency = max_concurrency
+        self.max_passage_chars = max_passage_chars
         self._client = client
+        self._breaker = (
+            breaker if breaker is not None else get_shared_rerank_breaker(self._base_url, model_id)
+        )
+
+    @property
+    def breaker(self) -> RerankCircuitBreaker:
+        return self._breaker
+
+    @property
+    def timeout_seconds(self) -> float:
+        return self._timeout
 
     async def score_pairs(self, query: str, passages: Sequence[str]) -> list[float]:
-        texts = [str(p) for p in passages]
-        if not texts:
+        raw_texts = [str(p) for p in passages]
+        if not raw_texts:
             return []
         if not self._base_url:
             raise RerankUnavailableError("重排推理服务地址未配置")
+        limit = self.max_passage_chars
+        texts = [p[:limit] if limit > 0 else p for p in raw_texts]
+        await self._breaker.before_call()
+        try:
+            scores = await self._score_microbatches(str(query), texts)
+        except RerankUnavailableError:
+            await self._breaker.record_failure()
+            raise
+        except (TimeoutError, OSError):
+            await self._breaker.record_failure()
+            raise RerankUnavailableError("重排推理服务调用超时或连接失败") from None
+        except BaseException:
+            await self._breaker.release_probe()
+            raise
+        await self._breaker.record_success()
+        return scores
+
+    async def _score_microbatches(self, query: str, texts: list[str]) -> list[float]:
         headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
         owns_client = self._client is None
         client = self._client or httpx.AsyncClient(
             timeout=self._timeout, follow_redirects=False, trust_env=False
         )
+        semaphore = asyncio.Semaphore(self.max_concurrency)
+        batches = [
+            texts[start : start + self.micro_batch_size]
+            for start in range(0, len(texts), self.micro_batch_size)
+        ]
+
+        async def run_batch(batch_index: int, batch: list[str]) -> tuple[int, list[float]]:
+            async with semaphore:
+                scores = await self._score_one_batch(client, query, batch, headers)
+                return batch_index, scores
+
+        tasks = [
+            asyncio.create_task(run_batch(index, batch))
+            for index, batch in enumerate(batches)
+        ]
+        try:
+            completed = await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+        finally:
+            if owns_client:
+                await client.aclose()
+
+        completed.sort(key=lambda item: item[0])
+        merged = [score for _, part in completed for score in part]
+        if len(merged) != len(texts):
+            raise RerankUnavailableError("重排服务返回分数数量与候选不一致")
+        return merged
+
+    async def _score_one_batch(
+        self,
+        client: httpx.AsyncClient,
+        query: str,
+        batch: list[str],
+        headers: dict[str, str],
+    ) -> list[float]:
         try:
             response = await client.post(
                 f"{self._base_url}/rerank",
-                json={"query": str(query), "texts": texts},
+                json={"query": query, "texts": batch},
                 headers=headers,
                 follow_redirects=False,
             )
             response.raise_for_status()
             data = response.json()
-        except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError, OverflowError):
+        except (
+            httpx.HTTPError,
+            httpx.InvalidURL,
+            TimeoutError,
+            OSError,
+            ValueError,
+            TypeError,
+            OverflowError,
+        ):
             raise RerankUnavailableError("重排推理服务调用失败或返回非 JSON") from None
-        finally:
-            if owns_client:
-                await client.aclose()
+        return _parse_rerank_batch_scores(data, len(batch))
 
-        if not isinstance(data, list) or len(data) != len(texts):
-            raise RerankUnavailableError("重排服务返回分数数量与候选不一致")
 
-        scores: list[float | None] = [None] * len(texts)
-        for pos, entry in enumerate(data):
-            target_idx = pos
-            raw_val: object
-            if isinstance(entry, (int, float)) and not isinstance(entry, bool):
-                raw_val = entry
-            elif isinstance(entry, dict) and "score" in entry:
-                idx = entry.get("index", pos)
-                if not isinstance(idx, int) or isinstance(idx, bool) or not (0 <= idx < len(texts)):
-                    raise RerankUnavailableError("重排服务返回非法候选下标")
-                target_idx = idx
-                raw_val = entry["score"]
-            else:
-                raise RerankUnavailableError("重排服务返回结构异常")
-            if scores[target_idx] is not None:
-                raise RerankUnavailableError("重排服务返回重复候选下标")
-            if not isinstance(raw_val, (int, float)) or isinstance(raw_val, bool):
-                raise RerankUnavailableError("重排服务返回非法数值类型")
-            try:
-                score = float(raw_val)
-            except (TypeError, ValueError, OverflowError):
-                raise RerankUnavailableError("重排服务返回非法数值") from None
-            if not math.isfinite(score):
-                raise RerankUnavailableError("重排服务返回非有限数值")
-            scores[target_idx] = score
-
-        if any(s is None for s in scores):
-            raise RerankUnavailableError("重排服务未覆盖全部候选下标")
-        return [float(s) for s in scores if s is not None]
+BgeReranker = HttpReranker
 
 
 @dataclass(slots=True)
@@ -219,9 +417,14 @@ async def apply_rerank(
     *,
     config: RagConfig,
     reranker: RerankPort,
+    candidate_limit: int = 0,
 ) -> RerankResult:
-    """执行配置关闭路径或 D-12 重排/降级分支；正常路径 score 只含真实映射分。"""
+    """执行配置关闭路径或 D-12 重排/降级分支；正常路径 score 只含真实映射分。
 
+    candidate_limit 默认 0 表示不截断；>0 时仅前 N 条融合候选进入精排池并参与选优/降级。
+    """
+    _validate_int_param("candidate_limit", candidate_limit, 0)
+    pool = list(fused_candidates[:candidate_limit] if candidate_limit > 0 else fused_candidates)
     top_n = config.top_k
     if not config.rerank_enabled:
         selected = []
@@ -237,12 +440,12 @@ async def apply_rerank(
         )
 
     try:
-        logits = await reranker.score_pairs(query, [c.content for c in fused_candidates])
-        if len(logits) != len(fused_candidates):
+        logits = await reranker.score_pairs(query, [c.content for c in pool])
+        if len(logits) != len(pool):
             raise RerankUnavailableError("重排服务返回分数数量与候选不一致")
     except (RerankUnavailableError, TimeoutError, OSError) as exc:
         corroborated: list[EvidenceCandidate] = []
-        for cand in fused_candidates:
+        for cand in pool:
             if has_independent_corroboration(query, cand):
                 cand.rerank_score = None
                 corroborated.append(cand)
@@ -259,7 +462,7 @@ async def apply_rerank(
 
     scored = [
         (cand, _sigmoid(float(logit)), float(logit))
-        for cand, logit in zip(fused_candidates, logits, strict=True)
+        for cand, logit in zip(pool, logits, strict=True)
     ]
     candidate_logits = {cand.chunk_id: logit for cand, _, logit in scored}
     filtered = [(c, s) for c, s, _ in scored if s >= config.rerank_threshold]

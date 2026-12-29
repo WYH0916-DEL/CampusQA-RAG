@@ -936,12 +936,16 @@ class ChatAskService:
         if config.rerank_enabled:
             yield encode_sse_event("stage", {"stage": "rerank", "ts": int(time.time())})
         t_rerank_start = time.monotonic()
+        pool_limit = int(getattr(self._settings, "rerank_candidate_limit", 0) or 0)
+        pool_trace_extra = {"rerankPoolLimit": pool_limit} if pool_limit > 0 else {}
         try:
+            limit_kwargs = {"candidate_limit": pool_limit} if pool_limit > 0 else {}
             rr = await apply_rerank(
                 rewritten_query,
                 fused,
                 config=config,
                 reranker=self._reranker,
+                **limit_kwargs,
             )
         except RerankDegradedFailure as exc:
             if config.rerank_enabled:
@@ -954,6 +958,7 @@ class ChatAskService:
                 "reason": exc.reason,
                 "rerankModelId": getattr(self._reranker, "model_id", None),
                 "rerankThreshold": float(config.rerank_threshold),
+                **pool_trace_extra,
             }
             async for frame in self._finalize_error_frames(
                 reg,
@@ -978,6 +983,7 @@ class ChatAskService:
             "selectedCount": len(rr.candidates),
             "rerankModelId": getattr(self._reranker, "model_id", None),
             "rerankThreshold": float(config.rerank_threshold),
+            **pool_trace_extra,
         }
         state.candidate_snapshots = build_candidate_snapshots(
             route_snapshot,

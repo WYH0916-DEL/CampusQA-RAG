@@ -16,6 +16,11 @@ MODEL_ENV_KEYS = (
     "MODEL_SERVICE_API_KEY",
     "MODEL_SERVICE_TIMEOUT_SECONDS",
     "MODEL_SERVICE_INSECURE_HOSTS",
+    "RERANK_TIMEOUT_SECONDS",
+    "RERANK_CANDIDATE_LIMIT",
+    "RERANK_MICRO_BATCH_SIZE",
+    "RERANK_MAX_CONCURRENCY",
+    "RERANK_MAX_PASSAGE_CHARS",
 )
 
 
@@ -42,6 +47,11 @@ def test_model_fields_defaults_and_unique_names() -> None:
     assert isinstance(s.model_service_api_key, SecretStr)
     assert s.model_service_api_key.get_secret_value() == ""
     assert s.model_service_timeout_seconds == 20.0
+    assert s.rerank_timeout_seconds is None
+    assert s.rerank_candidate_limit == 0
+    assert s.rerank_micro_batch_size == 4
+    assert s.rerank_max_concurrency == 2
+    assert s.rerank_max_passage_chars == 300
 
 
 def test_model_service_env_parsing_and_secret_masking(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -64,6 +74,37 @@ def test_model_service_env_parsing_and_secret_masking(monkeypatch: pytest.Monkey
 @pytest.mark.parametrize("seconds", ["0", "-1", "120.01"])
 def test_model_service_timeout_bounds(monkeypatch: pytest.MonkeyPatch, seconds: str) -> None:
     monkeypatch.setenv("MODEL_SERVICE_TIMEOUT_SECONDS", seconds)
+    with pytest.raises(ValidationError):
+        _settings()
+
+
+def test_rerank_timeout_pool_and_microbatch_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RERANK_TIMEOUT_SECONDS", "10")
+    monkeypatch.setenv("RERANK_CANDIDATE_LIMIT", "10")
+    monkeypatch.setenv("RERANK_MICRO_BATCH_SIZE", "4")
+    monkeypatch.setenv("RERANK_MAX_CONCURRENCY", "2")
+    monkeypatch.setenv("RERANK_MAX_PASSAGE_CHARS", "300")
+    s = _settings()
+    assert s.rerank_timeout_seconds == 10.0
+    assert s.rerank_candidate_limit == 10
+    monkeypatch.setenv("RERANK_TIMEOUT_SECONDS", "0")
+    with pytest.raises(ValidationError):
+        _settings()
+
+
+@pytest.mark.parametrize(
+    ("env_name", "value"),
+    [
+        ("RERANK_TIMEOUT_SECONDS", "-1"),
+        ("RERANK_TIMEOUT_SECONDS", "120.01"),
+        ("RERANK_CANDIDATE_LIMIT", "-1"),
+        ("RERANK_MICRO_BATCH_SIZE", "0"),
+        ("RERANK_MAX_CONCURRENCY", "0"),
+        ("RERANK_MAX_PASSAGE_CHARS", "-1"),
+    ],
+)
+def test_rerank_field_bounds(monkeypatch: pytest.MonkeyPatch, env_name: str, value: str) -> None:
+    monkeypatch.setenv(env_name, value)
     with pytest.raises(ValidationError):
         _settings()
 

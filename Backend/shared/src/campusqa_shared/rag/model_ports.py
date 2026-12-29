@@ -155,7 +155,9 @@ def build_embedding_port(settings: Any, *, client: Any | None = None) -> Embeddi
     )
 
 
-def build_rerank_port(settings: Any, *, client: Any | None = None) -> RerankPort:
+def build_rerank_port(
+    settings: Any, *, client: Any | None = None, breaker: Any | None = None
+) -> RerankPort:
     """按 Settings 构造重排端口；未配置远程地址时明确不可用（配合 D-12）。"""
 
     base_url = validate_model_service_base_url(
@@ -166,12 +168,19 @@ def build_rerank_port(settings: Any, *, client: Any | None = None) -> RerankPort
     if not base_url:
         return UnavailableReranker()
     api_key = settings.model_service_api_key.get_secret_value().strip() or None
+    timeout_seconds = getattr(settings, "rerank_timeout_seconds", None) or getattr(
+        settings, "model_service_timeout_seconds", 20.0
+    )
     return HttpReranker(
         base_url=base_url,
         model_id=str(settings.reranker_model).strip(),
         api_key=api_key,
-        timeout_seconds=float(getattr(settings, "model_service_timeout_seconds", 20.0)),
+        timeout_seconds=float(timeout_seconds),
         client=client,
+        micro_batch_size=int(getattr(settings, "rerank_micro_batch_size", 4)),
+        max_concurrency=int(getattr(settings, "rerank_max_concurrency", 2)),
+        max_passage_chars=int(getattr(settings, "rerank_max_passage_chars", 300)),
+        breaker=breaker,
     )
 
 
