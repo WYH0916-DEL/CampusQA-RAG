@@ -201,8 +201,10 @@ class LlmRouter:
         request_id: str | None = None,
         read_timeout: float | None = None,
         allow_failover: bool = True,
+        body_committed: Callable[[], bool] | None = None,
+        on_failover: Callable[[str, str], None] | None = None,
     ) -> AsyncIterator[LlmStreamEvent]:
-        "流式生成：只在尚未 yield 正文前切换；FINISHED 与异常均携带累计 attempts。"
+        "流式生成：只在尚未发正文前切换；传入 body_committed 时以调用方已发正文判据为准。"
 
         clients = self._require_clients()
         records: list[LlmAttemptRecord] = []
@@ -222,7 +224,10 @@ class LlmRouter:
                     yield event
                 return
             except LlmError as exc:
-                exc_emitted = getattr(exc, "content_emitted", False) or body_emitted
+                if body_committed is not None:
+                    exc_emitted = bool(body_committed())
+                else:
+                    exc_emitted = getattr(exc, "content_emitted", False) or body_emitted
                 if exc_emitted:
                     logger.warning(
                         "llm stream aborted after body emitted route=%s category=%s",
@@ -240,3 +245,5 @@ class LlmRouter:
                     clients[index + 1].route.name,
                     exc.category,
                 )
+                if on_failover is not None:
+                    on_failover(client.route.name, clients[index + 1].route.name)

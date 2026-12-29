@@ -182,6 +182,8 @@ class _StreamState:
     policy_filter: dict[str, Any] | None = None
     truncated: bool = False
     truncated_tail_chars: int = 0
+    failover_count: int = 0
+    failover_dropped_chars: int = 0
 
     def citation_rank(self, chunk: EvidenceCandidate) -> int:
         if chunk.chunk_id not in self.chunk_rank_map:
@@ -1082,10 +1084,19 @@ class ChatAskService:
             context_turns=context_window.turns,
         )
         buffer = SentenceBuffer()
+
+        def _on_stream_failover(_from_route: str, _to_route: str) -> None:
+            # 只在尚未向用户发出已核验 token 时触发；丢弃主路由未闭合缓冲残片防两路拼接。
+            dropped = buffer.discard_tail()
+            state.failover_count += 1
+            state.failover_dropped_chars += dropped
+
         stream_gen = reg.router.stream_events(
             messages=messages,
             temperature=config.temperature,
             request_id=request_id,
+            body_committed=lambda: state.sent_unit_count > 0,
+            on_failover=_on_stream_failover,
         )
         state.llm_called = True
         t_generate_start = time.monotonic()
@@ -1383,6 +1394,8 @@ class ChatAskService:
             "finishReason": finish.finish_reason if finish is not None else None,
             "truncated": state.truncated,
             "truncatedTailChars": state.truncated_tail_chars,
+            "failoverCount": state.failover_count,
+            "failoverDroppedChars": state.failover_dropped_chars,
         }
         trace.update(state.trace_parts)
         for key, val in extra.items():
