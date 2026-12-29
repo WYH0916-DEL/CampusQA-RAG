@@ -1321,7 +1321,7 @@ async def build_real_offline_runtime(
     )
     frozen = build_frozen_spec(
         groups=arm_list,
-        target_groups=arm_list,
+        target_groups=[a for a in arm_list if a != "A"],
         as_of=as_of,
         question="G5-A 离线评测冻结批次",
         topic_id=topic_id,
