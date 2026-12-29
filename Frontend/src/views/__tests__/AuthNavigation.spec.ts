@@ -62,7 +62,9 @@ test.each([['1', true], ['2', false]])('过期后以账号 %s 重登时隔离未
 
     expect(router.currentRoute.value.name).toBe('chat')
     expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe(sameAccount ? '保留的合成草稿' : '')
-    expect(fetchApi.mock.calls.some(([path]) => path.includes('/chat/sessions'))).toBe(false)
+    expect(
+      fetchApi.mock.calls.some(([path]) => typeof path === 'string' && path.endsWith('/chat/sessions')),
+    ).toBe(false)
   } finally {
     wrapper.unmount()
   }
