@@ -79,17 +79,7 @@ const recommendedVisible = computed(() => {
   const seen = new Set(hotVisible.value.map((item) => item.question.trim()))
   return recommendedQuestions.value.filter((item) => !seen.has(item.question.trim())).slice(0, 3)
 })
-// 首页轮播与展开列表共用主线筛选后的问题。
 const topicsOpen = ref(false)
-const suggestionIndex = ref(0)
-const suggestions = computed(() => [...recommendedVisible.value, ...hotVisible.value])
-const sample = computed(() => {
-  const items = suggestions.value
-  return items.length ? items[suggestionIndex.value % items.length] : undefined
-})
-watch(selectedTopicId, () => {
-  suggestionIndex.value = 0
-})
 const focusedMessageId = ref<string | null>(null)
 const actionsMenuFor = ref<string | null>(null)
 const selectedCitation = ref<Citation | null>(null)
@@ -101,6 +91,12 @@ const correctionBusy = ref(false)
 const correctionError = ref('')
 const correctionKey = ref('')
 const currentRequestId = ref<string | null>(null)
+const composerExpanded = ref(false)
+const pendingQuickQuestion = ref<string | null>(null)
+const pendingQuickDraft = ref('')
+const undoDraftSnapshot = ref<string | null>(null)
+let pendingQuickSelection = { start: 0, end: 0 }
+let draftUndoTimer: ReturnType<typeof setTimeout> | null = null
 
 let streamController: AbortController | null = null
 let streamSequence = 0
@@ -184,6 +180,7 @@ watch(routeSessionId, (id) => {
   selectedCitation.value = null
   asideOpen.value = false
   resetCorrectionState()
+  resetDraftInteraction()
   session.value = null
   if (!id) return
   if (auth.isPreview) {
@@ -220,10 +217,25 @@ const activeStages = computed<StageStep[]>(
     ALL_STAGES.map((key) => ({ key, state: 'pending' as const })),
 )
 const welcomeVisible = computed(() => !session.value || session.value.messages.length === 0)
+const latestRecentSession = computed(() => {
+  const items = auth.isPreview ? recents.recentSessions : recents.realRecents
+  return (
+    [...items].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)).at(0) ?? null
+  )
+})
+const continueLastSession = computed(() =>
+  welcomeVisible.value && latestRecentSession.value ? latestRecentSession.value : null,
+)
+const starterQuestions = computed<HotQuestion[]>(() => {
+  const source = recommendedVisible.value.length ? recommendedVisible.value : hotVisible.value
+  return source.slice(0, 3)
+})
 const draftLength = computed(() => draft.value.length)
+const nearingDraftLimit = computed(() => draftLength.value > 420 && draftLength.value <= 500)
 const canSend = computed(
   () => draft.value.trim().length > 0 && !generating.value && draftLength.value <= 500,
 )
+watch([draft, composerExpanded], () => void nextTick(resizeComposer))
 const correctionCodePointLength = computed(() => Array.from(correctionText.value.trim()).length)
 const canSubmitCorrection = computed(
   () =>
@@ -613,6 +625,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
       auth.getChatDraft(draftKey) === rawQuestion
     ) {
       auth.setChatDraft(draftKey, '')
+      resetDraftInteraction()
     }
   }
   const controller = new AbortController()
@@ -823,16 +836,130 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
   }
 }
 
+function clearDraftUndo(): void {
+  if (draftUndoTimer) {
+    clearTimeout(draftUndoTimer)
+    draftUndoTimer = null
+  }
+  undoDraftSnapshot.value = null
+}
+
+function resetDraftInteraction(): void {
+  pendingQuickQuestion.value = null
+  pendingQuickDraft.value = ''
+  clearDraftUndo()
+}
+
+function resizeComposer(): void {
+  const element = inputEl.value
+  if (!element) return
+  element.style.height = 'auto'
+  const computed = globalThis.getComputedStyle(element)
+  const parsedLineHeight = Number.parseFloat(computed.lineHeight)
+  const parsedFontSize = Number.parseFloat(computed.fontSize)
+  const lineHeight =
+    Number.isFinite(parsedLineHeight) && parsedLineHeight > 0
+      ? parsedLineHeight
+      : Number.isFinite(parsedFontSize) && parsedFontSize > 0
+        ? parsedFontSize * 1.65
+        : 23
+  const minLines = composerExpanded.value ? 10 : 2
+  const maxLines = composerExpanded.value ? 10 : 6
+  const minHeight = lineHeight * minLines
+  const maxHeight = Math.max(minHeight, lineHeight * maxLines)
+  const targetHeight = Math.min(Math.max(element.scrollHeight, minHeight), maxHeight)
+  element.style.height = `${targetHeight}px`
+}
+
+function onComposerInput(): void {
+  if (pendingQuickQuestion.value && draft.value !== pendingQuickDraft.value) {
+    pendingQuickQuestion.value = null
+    pendingQuickDraft.value = ''
+  }
+  if (undoDraftSnapshot.value !== null) clearDraftUndo()
+  void nextTick(resizeComposer)
+}
+
+function toggleComposerExpanded(): void {
+  composerExpanded.value = !composerExpanded.value
+  void nextTick(resizeComposer)
+}
+
 function quickAsk(question: string): void {
   if (generating.value) return
-  draft.value = question
-  inputEl.value?.focus()
+  const currentDraft = draft.value
+  if (!currentDraft.trim()) {
+    resetDraftInteraction()
+    draft.value = question
+    void nextTick(() => {
+      resizeComposer()
+      inputEl.value?.focus()
+    })
+    return
+  }
+  const start = inputEl.value?.selectionStart ?? currentDraft.length
+  const end = inputEl.value?.selectionEnd ?? start
+  pendingQuickSelection = {
+    start: Math.max(0, Math.min(start, currentDraft.length)),
+    end: Math.max(0, Math.min(end, currentDraft.length)),
+  }
+  clearDraftUndo()
+  pendingQuickDraft.value = currentDraft
+  pendingQuickQuestion.value = question
+  void nextTick(() => inputEl.value?.focus())
 }
 
 function fillDraft(text: string): void {
-  if (generating.value) return
-  draft.value = draft.value ? `${draft.value} ${text}` : text
-  inputEl.value?.focus()
+  quickAsk(text)
+}
+
+function cancelPendingQuickQuestion(): void {
+  pendingQuickQuestion.value = null
+  pendingQuickDraft.value = ''
+  void nextTick(() => inputEl.value?.focus())
+}
+
+function applyPendingQuickQuestion(mode: 'insert' | 'replace'): void {
+  const question = pendingQuickQuestion.value
+  const snapshot = pendingQuickDraft.value
+  if (!question || snapshot !== draft.value) {
+    cancelPendingQuickQuestion()
+    return
+  }
+  if (mode === 'insert') {
+    const { start, end } = pendingQuickSelection
+    draft.value = `${snapshot.slice(0, start)}${question}${snapshot.slice(end)}`
+  } else {
+    if (snapshot) {
+      undoDraftSnapshot.value = snapshot
+      if (draftUndoTimer) clearTimeout(draftUndoTimer)
+      draftUndoTimer = setTimeout(clearDraftUndo, 30_000)
+    }
+    draft.value = question
+  }
+  pendingQuickQuestion.value = null
+  pendingQuickDraft.value = ''
+  void nextTick(() => {
+    resizeComposer()
+    inputEl.value?.focus()
+    if (mode === 'insert') {
+      const caret = pendingQuickSelection.start + question.length
+      inputEl.value?.setSelectionRange(caret, caret)
+    } else {
+      inputEl.value?.setSelectionRange(draft.value.length, draft.value.length)
+    }
+  })
+}
+
+function undoDraftReplacement(): void {
+  if (undoDraftSnapshot.value === null) return
+  draft.value = undoDraftSnapshot.value
+  clearDraftUndo()
+  void nextTick(() => {
+    resizeComposer()
+    inputEl.value?.focus()
+    inputEl.value?.setSelectionRange(draft.value.length, draft.value.length)
+  })
 }
 
 function onComposerKeydown(event: KeyboardEvent): void {
@@ -1125,6 +1252,7 @@ watch(welcomeVisible, (visible) => {
 
 onMounted(() => {
   void loadDiscovery()
+  void recents.refreshRecentSessions()
   globalThis.addEventListener('keydown', handleKeydown)
   if (routeSessionId.value && auth.isPreview) {
     session.value = previewSessions.value.find((item) => item.id === routeSessionId.value) ?? null
@@ -1132,11 +1260,15 @@ onMounted(() => {
   const initial = typeof route.query.q === 'string' ? route.query.q : ''
   if (initial && !draft.value) {
     draft.value = initial
-    inputEl.value?.focus()
+    void nextTick(() => {
+      resizeComposer()
+      inputEl.value?.focus()
+    })
   }
 })
 
 onBeforeUnmount(() => {
+  if (draftUndoTimer) clearTimeout(draftUndoTimer)
   streamSequence += 1
   streamController?.abort()
   resetRecoveryScope()
@@ -1432,7 +1564,7 @@ onBeforeUnmount(() => {
               aria-describedby="composer-privacy"
               v-model="draft"
               class="composer__input"
-              rows="2"
+              :rows="composerExpanded ? 10 : 2"
               maxlength="500"
               :disabled="generating"
               :placeholder="
@@ -1440,7 +1572,29 @@ onBeforeUnmount(() => {
               "
               aria-label="输入校园问题"
               @keydown="onComposerKeydown"
+              @input="onComposerInput"
             ></textarea>
+            <div
+              v-if="pendingQuickQuestion !== null"
+              class="composer__quick-choice"
+              role="status"
+              aria-live="polite"
+            >
+              <span>已有草稿，选择插入方式：</span>
+              <button type="button" class="composer__choice" @click="applyPendingQuickQuestion('insert')">
+                插入光标处
+              </button>
+              <button type="button" class="composer__choice" @click="applyPendingQuickQuestion('replace')">
+                替换全文
+              </button>
+              <button type="button" class="composer__choice composer__choice--muted" @click="cancelPendingQuickQuestion">
+                取消
+              </button>
+            </div>
+            <div v-else-if="undoDraftSnapshot !== null" class="composer__quick-choice" role="status">
+              <span>已替换草稿</span>
+              <button type="button" class="composer__choice" @click="undoDraftReplacement">撤销</button>
+            </div>
             <div class="composer__actions">
               <button
                 v-if="welcomeVisible && topics.length"
@@ -1456,9 +1610,21 @@ onBeforeUnmount(() => {
               <span class="composer__shortcut"
                 >Enter 发送 · Shift + Enter 换行</span
               >
+              <button
+                type="button"
+                class="composer__expand"
+                :aria-expanded="composerExpanded"
+                @click="toggleComposerExpanded"
+              >
+                <AppIcon :name="composerExpanded ? 'chevron-down' : 'chevron-up'" :size="14" />
+                {{ composerExpanded ? '收起编辑' : '展开编辑' }}
+              </button>
               <span
                 class="composer__count"
-                :class="{ 'is-over': draftLength > 500 }"
+                :class="{
+                  'is-near-limit': nearingDraftLimit,
+                  'is-over': draftLength > 500,
+                }"
                 >{{ draftLength }} / 500</span
               >
               <button
@@ -1486,7 +1652,46 @@ onBeforeUnmount(() => {
           <p id="composer-privacy" class="composer__hint">请勿输入身份证号、密码等隐私信息。</p>
         </div>
         <div v-if="welcomeVisible" class="examples">
-          <div v-show="topicsOpen" id="ask-topics" class="topic-grid" role="group" aria-label="选择主题">
+          <RouterLink
+            v-if="continueLastSession"
+            :to="{ name: 'chat', params: { sessionId: continueLastSession.id } }"
+            class="continue-card"
+            data-testid="continue-last-consultation"
+            :data-session-id="continueLastSession.id"
+            :title="continueLastSession.title"
+          >
+            <AppIcon name="clock" :size="18" />
+            <span class="continue-card__copy">
+              <strong>继续上次咨询</strong>
+              <span>{{ continueLastSession.title }}</span>
+            </span>
+            <AppIcon name="arrow-up-right" :size="18" />
+          </RouterLink>
+
+          <div v-if="starterQuestions.length" class="suggest-panel">
+            <h2 class="suggest-title">
+              <AppIcon :name="recommendedVisible.length ? 'spark' : 'activity'" :size="18" />
+              {{ recommendedVisible.length ? '为你推荐' : '精选问题' }}
+            </h2>
+            <button
+              v-for="item in starterQuestions"
+              :key="item.id"
+              type="button"
+              class="suggest-row"
+              @click="quickAsk(item.question)"
+            >
+              <span>{{ item.question }}</span>
+              <AppIcon name="arrow-up-right" :size="15" />
+            </button>
+          </div>
+
+          <div
+            v-show="topicsOpen"
+            id="ask-topics"
+            class="topic-grid"
+            role="group"
+            aria-label="选择主题"
+          >
             <button
               v-for="topic in topics"
               :key="topic.id"
@@ -1515,56 +1720,6 @@ onBeforeUnmount(() => {
               清除主题
             </button>
           </p>
-
-          <div v-if="sample" class="inspiration" aria-live="polite">
-            <button
-              :key="sample.question"
-              type="button"
-              class="sample"
-              @click="sample && quickAsk(sample.question)"
-            >
-              <AppIcon name="arrow-up-right" :size="16" />{{ sample.question }}
-            </button>
-            <button
-              v-if="suggestions.length > 1"
-              class="another"
-              type="button"
-              @click="suggestionIndex++"
-            >
-              <AppIcon name="refresh" :size="15" /> 换一个
-            </button>
-          </div>
-          <details v-if="suggestions.length" class="question-list">
-            <summary>常见问题与推荐</summary>
-            <div class="suggest-grid">
-              <div v-if="hotVisible.length" class="suggest-column">
-                <h2 class="suggest-title"><AppIcon name="activity" :size="18" /> 常见问题</h2>
-                <button
-                  v-for="item in hotVisible"
-                  :key="item.id"
-                  type="button"
-                  class="suggest-row"
-                  @click="quickAsk(item.question)"
-                >
-                  <span>{{ item.question }}</span>
-                  <AppIcon name="arrow-up-right" :size="15" />
-                </button>
-              </div>
-              <div v-if="recommendedVisible.length" class="suggest-column">
-                <h2 class="suggest-title"><AppIcon name="spark" :size="18" /> 为你推荐</h2>
-                <button
-                  v-for="item in recommendedVisible"
-                  :key="item.id"
-                  type="button"
-                  class="suggest-row"
-                  @click="quickAsk(item.question)"
-                >
-                  <span>{{ item.question }}</span>
-                  <AppIcon name="arrow-up-right" :size="15" />
-                </button>
-              </div>
-            </div>
-          </details>
           <p class="welcome__note">
             <AppIcon name="shield" :size="15" />
             {{
@@ -2016,6 +2171,66 @@ onBeforeUnmount(() => {
   font-size: 0.82rem;
   color: var(--forest-deep);
 }
+
+.continue-card {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  box-shadow: var(--shadow-sm);
+}
+
+.continue-card:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.continue-card > :first-child,
+.continue-card > :last-child {
+  flex: none;
+  color: var(--accent);
+}
+
+.continue-card__copy {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.continue-card__copy strong {
+  font-size: 0.82rem;
+}
+
+.continue-card__copy span {
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggest-panel {
+  margin-top: 1rem;
+  text-align: left;
+}
+
+.suggest-title {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0 0.45rem;
+  color: var(--ink-soft);
+  font-family: var(--font-body);
+  font-size: 0.94rem;
+  font-weight: 700;
+}
 .sample:hover,
 .another:hover {
   color: var(--accent);
@@ -2102,30 +2317,34 @@ onBeforeUnmount(() => {
 }
 
 .message-row--user {
-  align-items: baseline;
-  padding-top: 1.4rem;
-  border-top: 1px solid var(--line);
-}
-.message-row--user:first-child {
-  padding-top: 0.55rem;
-  border: none;
+  justify-content: flex-end;
+  align-items: flex-start;
 }
 
 .user-bubble {
   min-width: 0;
-  width: 100%;
+  width: fit-content;
+  max-width: min(85%, 34rem);
+  padding: 0.7rem 0.95rem;
+  border-radius: 1rem;
+  border-bottom-right-radius: 0.35rem;
+  background: var(--accent-soft);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--ink);
-  font: 690 clamp(1.25rem, 2vw, 1.8rem)/1.55 var(--font-display);
-  letter-spacing: -0.025em;
+  font-family: var(--font-body);
+  font-size: 0.95rem;
+  font-weight: 400;
+  line-height: 1.65;
 }
 .user-time {
-  display: inline-block;
+  display: block;
+  margin-top: 0.25rem;
   color: var(--muted);
-  margin-left: 0.75rem;
-  font: 0.72rem var(--font-mono);
-  vertical-align: middle;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  line-height: 1.2;
+  text-align: right;
 }
 
 .assistant-mark {
@@ -2552,6 +2771,35 @@ onBeforeUnmount(() => {
   color: var(--muted);
 }
 
+.composer__quick-choice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding: 0.55rem 1.25rem 0;
+  border-top: 1px dashed var(--line);
+  color: var(--ink-soft);
+  font-size: 0.74rem;
+}
+
+.composer__choice {
+  padding: 0.25rem 0.55rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 0.74rem;
+}
+
+.composer__choice:hover {
+  background: var(--accent-soft);
+}
+
+.composer__choice--muted {
+  color: var(--muted);
+}
+
 .composer__actions {
   display: flex;
   align-items: center;
@@ -2569,6 +2817,26 @@ onBeforeUnmount(() => {
 
 .composer__count.is-over {
   color: var(--danger, #b04a3a);
+}
+
+.composer__count.is-near-limit {
+  color: var(--warn, #975b22);
+}
+
+.composer__expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.25rem 0.4rem;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 0.72rem;
+}
+
+.composer__expand:hover {
+  color: var(--accent);
 }
 
 .composer__send {
