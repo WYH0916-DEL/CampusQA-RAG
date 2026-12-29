@@ -581,3 +581,73 @@ def _run_real_b_like_row(item_key: str, arm: str) -> dict[str, Any]:
         },
         "errorCode": None,
     }
+
+
+def test_build_real_offline_runtime_with_arm_a_and_full_default_arms_no_budget_keyerror(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import date
+
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@127.0.0.1:5432/evaldb")
+    monkeypatch.setenv("DEEPSEEK_MODEL", "deepseek-v4.1-flash")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-synthetic-offline-test")
+    get_settings.cache_clear()
+    settings = get_settings()
+    cfg_json = json.dumps(RagConfig().model_dump(by_alias=True))
+
+    class _FakeResult:
+        def __init__(self, one: Any = None, rows: list[Any] | None = None) -> None:
+            self._one = one
+            self._rows = rows
+
+        def mappings(self) -> Any:
+            return self
+
+        def one_or_none(self) -> Any:
+            return self._one
+
+        def all(self) -> list[Any]:
+            return list(self._rows or [])
+
+    class _FakeSession:
+        async def __aenter__(self) -> Any:
+            return self
+
+        async def __aexit__(self, *exc: Any) -> bool:
+            return False
+
+        async def execute(self, stmt: Any) -> _FakeResult:
+            if str(stmt) == m.ACTIVE_CONFIG_SQL:
+                return _FakeResult(one={"version_no": 1, "config_snapshot": cfg_json})
+            return _FakeResult(
+                rows=[
+                    {
+                        "document_id": 1,
+                        "version_no": 1,
+                        "file_hash": "a" * 64,
+                        "chunk_count": 3,
+                        "embedding_models": ["BAAI/bge-m3"],
+                    }
+                ]
+            )
+
+    def _session_factory() -> _FakeSession:
+        return _FakeSession()
+
+    for arms in (["A", "B"], ["A", "B", "C", "D", "E", "F"], ["B", "C"]):
+        ctx = asyncio.run(
+            m.build_real_offline_runtime(
+                arms=arms,
+                as_of=date(2026, 12, 29),
+                blind=True,
+                seed=42,
+                settings=settings,
+                session_factory=_session_factory,
+                embedder=SimpleNamespace(model_id="BAAI/bge-m3"),
+                reranker=SimpleNamespace(),
+            )
+        )
+        assert sorted(ctx.arms) == sorted(arms)
+    get_settings.cache_clear()
