@@ -122,9 +122,22 @@ FINALIZE_DONE_SQL = """
     SET status = 'done', content = $2, outcome = $3, error_code = NULL,
         latency_ms = $4, first_token_ms = $5,
         finished_at = statement_timestamp(),
-        trace = $6::jsonb, frame_effective = $7::jsonb
+        trace = $6::jsonb, frame_effective = $7::jsonb, faq_id = $9
     WHERE id = $1 AND session_id = $8 AND status = 'streaming'
     RETURNING id, content, outcome, latency_ms, finished_at
+"""
+
+INCREMENT_FAQ_HIT_COUNT_SQL = """
+    UPDATE public.faqs AS f
+    SET hit_count = f.hit_count + 1
+    WHERE f.id = $1 AND f.status = 'published' AND f.enabled = true
+      AND f.deleted_at IS NULL
+      AND NOT EXISTS (
+          SELECT 1 FROM public.chat_messages AS m
+          WHERE m.session_id = $2 AND m.role = 'assistant' AND m.status = 'done'
+            AND m.faq_id = $1 AND m.id <> $3
+      )
+    RETURNING hit_count
 """
 
 FINALIZE_ERROR_SQL = """
@@ -319,6 +332,7 @@ async def finalize_done(
     first_token_ms: int | None,
     trace: dict[str, Any],
     frame_effective: dict[str, Any],
+    faq_id: int | None = None,
 ) -> asyncpg.Record | None:
     return await conn.fetchrow(
         FINALIZE_DONE_SQL,
@@ -330,7 +344,21 @@ async def finalize_done(
         _dumps(trace),
         _dumps(frame_effective),
         session_id,
+        faq_id,
     )
+
+
+async def increment_faq_hit_count(
+    conn: asyncpg.Connection,
+    *,
+    faq_id: int,
+    session_id: int,
+    current_message_id: int,
+) -> int | None:
+    row = await conn.fetchrow(
+        INCREMENT_FAQ_HIT_COUNT_SQL, faq_id, session_id, current_message_id
+    )
+    return int(row["hit_count"]) if row is not None else None
 
 
 async def finalize_error(

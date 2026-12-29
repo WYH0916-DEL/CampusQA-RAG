@@ -19,7 +19,7 @@ from campusqa_platform.db import (
 from conftest import run_alembic
 
 _PREV_REVISION = "0014_faqs"
-_HEAD_REVISION = "0015_kb_domain_admission"
+_HEAD_REVISION = "0016_faq_hit_count_grant"
 _NEW_DEPARTMENTS = (
     ("研究生院", 5),
     ("国际交流处", 6),
