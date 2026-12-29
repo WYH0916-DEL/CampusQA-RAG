@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 
 import AppIcon from '@/components/AppIcon.vue'
@@ -32,8 +32,19 @@ const activeSessionId = computed(() => {
   return typeof value === 'string' && value ? value : null
 })
 
+const menuTrigger = ref<HTMLButtonElement | null>(null)
+const closeButton = ref<HTMLButtonElement | null>(null)
+
+async function openDrawer(): Promise<void> {
+  drawerOpen.value = true
+  await nextTick()
+  closeButton.value?.focus()
+}
+
 function closeDrawer(): void {
+  if (!drawerOpen.value) return
   drawerOpen.value = false
+  void nextTick(() => menuTrigger.value?.focus())
 }
 
 function startNewChat(): void {
@@ -74,7 +85,9 @@ watch(
 )
 watch(
   [() => auth.user?.id, () => auth.token, () => auth.isPreview],
-  () => { void recents.refreshRecentSessions() },
+  () => {
+    void recents.refreshRecentSessions()
+  },
   { immediate: true },
 )
 
@@ -90,7 +103,11 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
 
     <div v-if="drawerOpen" class="drawer-scrim" aria-hidden="true" @click="closeDrawer" />
     <aside
+      v-show="drawerOpen"
+      id="account-drawer"
       class="user-sidebar"
+      role="dialog"
+      aria-modal="true"
       :class="{ 'user-sidebar--open': drawerOpen }"
       aria-label="用户端导航"
     >
@@ -100,6 +117,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
         </RouterLink>
         <button
           type="button"
+          ref="closeButton"
           class="btn-icon sidebar-close"
           aria-label="关闭导航"
           @click="closeDrawer"
@@ -132,7 +150,11 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
       <nav class="recent-nav" aria-label="最近会话">
         <p class="recent-nav__label">最近会话</p>
         <div v-if="recents.recentSessionGroups.length" class="recent-nav__list">
-          <section v-for="group in recents.recentSessionGroups" :key="group.label" class="recent-group">
+          <section
+            v-for="group in recents.recentSessionGroups"
+            :key="group.label"
+            class="recent-group"
+          >
             <p class="recent-group__label">{{ group.label }}</p>
             <RouterLink
               v-for="item in group.items"
@@ -212,7 +234,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
       </div>
     </aside>
 
-    <div class="user-frame">
+    <div class="user-frame" :inert="drawerOpen">
       <div class="sticky-top">
         <div v-if="auth.isPreview" class="preview-ribbon">
           <AppIcon name="info" :size="13" />
@@ -224,13 +246,34 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
               type="button"
               class="btn-icon menu-toggle"
               aria-label="打开导航"
-              @click="drawerOpen = true"
+              aria-controls="account-drawer"
+              :aria-expanded="drawerOpen"
+              ref="menuTrigger"
+              @click="openDrawer"
             >
               <AppIcon name="menu" />
             </button>
-            <span class="topbar-context">{{ route.meta.title || '智能咨询' }}</span>
+            <RouterLink to="/chat" aria-label="CampusQA 首页"><BrandMark /></RouterLink>
           </div>
+          <nav class="sky-nav" aria-label="常用功能">
+            <RouterLink
+              v-for="item in [...primaryNav, ...secondaryNav.slice(0, 2)]"
+              :key="item.to"
+              :to="item.to"
+              :class="{ active: route.path === item.to || route.path.startsWith(item.to + '/') }"
+            >
+              <AppIcon :name="item.icon" :size="17" />{{ item.label }}
+            </RouterLink>
+          </nav>
           <div class="topbar-right">
+            <button
+              v-if="activeSessionId"
+              class="btn btn-soft btn-sm"
+              type="button"
+              @click="startNewChat"
+            >
+              <AppIcon name="plus" :size="16" /> 新咨询
+            </button>
             <RouterLink
               v-if="auth.isAdmin"
               to="/admin/docs"
@@ -247,7 +290,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
         </header>
       </div>
 
-      <main id="user-main" class="user-content">
+      <main id="user-main" class="user-content" :class="{ 'is-chat': route.name === 'chat' }">
         <RouterView />
       </main>
     </div>
@@ -295,7 +338,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
 }
 
 .sidebar-close {
-  display: none;
+  display: grid;
 }
 
 .new-chat {
@@ -303,18 +346,21 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   align-items: center;
   justify-content: center;
   gap: 0.42rem;
-  width: 100%;
-  min-height: 2.55rem;
-  border-radius: 10px;
+  min-height: 2.8rem;
+  border-radius: 14px;
   color: #fff;
   background: var(--forest);
-  font-size: 0.84rem;
+  width: 100%;
+  font-size: 0.92rem;
   font-weight: 600;
-  transition: background-color 0.15s ease;
+  transition:
+    transform 180ms var(--ease-out),
+    background 180ms;
 }
 
 .new-chat:hover {
   background: var(--forest-deep);
+  transform: translateY(-2px);
 }
 
 .side-nav {
@@ -566,7 +612,7 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   display: flex;
   flex-direction: column;
   min-height: 100vh;
-  margin-left: 236px;
+  margin: 0;
 }
 
 .sticky-top {
@@ -582,9 +628,9 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   gap: 1rem;
   min-height: 3.55rem;
   padding: 0 1.6rem;
-  border-bottom: 1px solid var(--line);
-  background: rgb(255 255 255 / 90%);
-  backdrop-filter: blur(12px);
+  border-bottom: 1px solid transparent;
+  background: rgb(255 255 255 / 94%);
+  border-bottom-color: var(--line);
 }
 
 .topbar-left,
@@ -595,28 +641,104 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   min-width: 0;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .topbar-left :deep(.brand__mark) {
+    transition: transform 360ms var(--ease-out);
+  }
+  .topbar-left a:is(:hover, :focus-visible) :deep(.brand__mark) {
+    transform: translate(3px, -4px) rotate(-10deg);
+  }
+}
+
 .menu-toggle {
-  display: none;
-}
-
-.topbar-context {
+  display: grid;
   color: var(--ink);
-  font-size: 0.9rem;
-  font-weight: 600;
 }
-
-.topbar-user {
-  display: none;
+.topbar-user,
+.topbar-admin {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--ink);
+}
+.sky-nav {
+  display: flex;
+  align-items: center;
+  gap: clamp(0.4rem, 2vw, 2rem);
+}
+.sky-nav a {
+  display: flex;
   align-items: center;
   gap: 0.45rem;
-  color: var(--ink);
-  font-size: 0.8rem;
-  font-weight: 600;
+  color: var(--ink-soft);
+  padding: 0.4rem 0.65rem;
+  font-weight: 550;
 }
-
-/* 桌面端侧栏常驻个人信息与运营入口，顶栏不再重复展示；窄屏侧栏收起后才显示。 */
-.topbar-admin {
-  display: none;
+.sky-nav a:hover,
+.sky-nav .active {
+  color: var(--accent);
+}
+.sky-nav .active {
+  background: var(--accent-soft);
+  border-radius: 100px;
+}
+.user-frame:has(.is-welcome) {
+  min-height: 100dvh;
+  isolation: isolate;
+  overflow-x: clip;
+  background:
+    radial-gradient(ellipse at 50% 40%, #fff 8%, transparent 69%),
+    linear-gradient(165deg, #eaf1ff, #f8faff 54%, #edf3ff);
+}
+@media (min-width: 70rem) {
+  .user-frame:has(.is-welcome)::before,
+  .user-frame:has(.is-welcome)::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    top: 21svh;
+    left: 0;
+    width: min(29vw, 36rem);
+    aspect-ratio: 880 / 580;
+    background: url('@/assets/cirrus.webp') left center / 200% auto no-repeat;
+    pointer-events: none;
+  }
+  .user-frame:has(.is-welcome)::after {
+    inset: 12svh 0 auto auto;
+    background-position: right center;
+  }
+}
+.user-frame:has(.is-welcome) .user-topbar {
+  background: transparent;
+  border: none;
+}
+.user-frame:has(.is-welcome) .sky-nav a {
+  color: var(--ink);
+}
+.user-frame:has(.is-welcome) .sky-nav a:hover,
+.user-frame:has(.is-welcome) .sky-nav .active {
+  background: #ffffffb8;
+  border-radius: 100px;
+}
+.user-frame:has(.is-welcome) .avatar {
+  color: white;
+  background: var(--ink);
+}
+.user-frame:has(.is-welcome) .sticky-top {
+  position: relative;
+}
+.user-frame:has(.preview-ribbon) {
+  --notice-height: 1.7rem;
+}
+.user-frame:has(.is-welcome) .user-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+}
+.user-frame:has(.is-welcome) .preview-ribbon {
+  background: transparent;
+  border: none;
+  color: #204575;
 }
 
 .topbar-user__name {
@@ -631,57 +753,77 @@ onBeforeUnmount(() => globalThis.removeEventListener('keydown', handleKeydown))
   width: 100%;
   max-width: 1360px;
   margin: 0 auto;
-  padding: clamp(1rem, 2vw, 1.6rem);
+  padding: clamp(1rem, 2.4vw, 2.5rem);
+}
+
+.user-content.is-chat {
+  padding-block: 0;
 }
 
 .drawer-scrim {
-  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  background: rgb(14 34 76 / 23%);
+  backdrop-filter: blur(5px);
 }
-
-@media (max-width: 1024px) {
-  .topbar-user {
-    display: flex;
-  }
-
-  .topbar-admin {
-    display: inline-flex;
-  }
-
+.user-sidebar {
+  width: min(86vw, 20rem);
+  box-shadow: 10px 0 45px #0c30811c;
+}
+@media (prefers-reduced-motion: no-preference) {
   .user-sidebar {
-    width: min(84vw, 264px);
-    transform: translateX(-102%);
-    transition: transform 0.22s ease;
+    animation: pull-open 240ms var(--ease-out);
   }
-
-  .user-sidebar--open {
-    transform: translateX(0);
-  }
-
-  .sidebar-close,
-  .menu-toggle {
-    display: grid;
-  }
-
-  .user-frame {
-    margin-left: 0;
-  }
-
-  .drawer-scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 35;
-    display: block;
-    background: rgb(15 23 42 / 36%);
-  }
-
-  .user-topbar {
-    padding: 0 1rem;
+  @keyframes pull-open {
+    from {
+      transform: translateX(-100%);
+    }
   }
 }
-
-@media (max-width: 560px) {
+@media (max-width: 1060px) {
+  .sky-nav a {
+    font-size: 0.82rem;
+    padding-inline: 0.4rem;
+  }
   .topbar-user__name,
   .hide-narrow {
+    display: none;
+  }
+  .user-topbar {
+    padding: 0 0.8rem;
+    gap: 0.3rem;
+  }
+}
+@media (max-width: 840px) {
+  .sky-nav,
+  .topbar-admin {
+    display: none;
+  }
+}
+@media (max-width: 500px) {
+  .topbar-left,
+  .topbar-right {
+    gap: 0.1rem;
+  }
+  .topbar-left :deep(.brand__text strong) {
+    font-size: 1rem;
+  }
+  .user-topbar {
+    padding: 0 0.5rem;
+  }
+  .topbar-left :deep(.brand) {
+    gap: 0.18rem;
+  }
+  .topbar-right .btn {
+    padding-inline: 0.38rem;
+  }
+}
+@media (max-width: 380px) {
+  .topbar-left :deep(.brand__text) {
+    display: none;
+  }
+  .topbar-right .btn :deep(svg) {
     display: none;
   }
 }

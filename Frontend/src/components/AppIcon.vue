@@ -34,6 +34,7 @@ const ICON_PATHS: Record<string, string[]> = {
   'chevron-left': ['M15 5l-7 7l7 7'],
   'chevron-down': ['M5 9l7 7l7-7'],
   'chevron-up': ['M5 15l7-7l7 7'],
+  'arrow-up': ['M12 20V4M5 11l7-7 7 7'],
   'arrow-left': ['M19 12H5M11 6l-6 6l6 6'],
   'arrow-right': ['M5 12h14M13 6l6 6l-6 6'],
   'arrow-up-right': ['M7 17L17 7', 'M7 7h10v10'],

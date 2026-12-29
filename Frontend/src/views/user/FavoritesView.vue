@@ -110,11 +110,7 @@ async function remove(item: FavoriteItem): Promise<void> {
 
 <template>
   <div class="favorites-page">
-    <PageHeader
-      eyebrow="Saved for later"
-      title="我的收藏"
-      description="收藏的问答与校园文档，随时回来继续阅读。取消收藏不会删除原会话或公共文档。"
-    >
+    <PageHeader title="我的收藏">
       <template #actions>
         <RouterLink to="/kb" class="btn btn-soft">
           <AppIcon name="book" :size="17" />
@@ -123,11 +119,22 @@ async function remove(item: FavoriteItem): Promise<void> {
       </template>
     </PageHeader>
 
-    <ApiState :state="state" :api-ids="['API-016']" :hint="'收藏列表加载失败，请检查后端服务后重试。'" @retry="reload">
+    <ApiState
+      :state="state"
+      :api-ids="['API-016']"
+      :hint="'暂时打不开收藏夹，请稍后重试。'"
+      @retry="reload"
+    >
       <div class="favorites-toolbar panel">
         <div class="search-box">
           <AppIcon name="search" :size="18" class="search-box__icon" />
-          <input v-model="keyword" class="input" type="search" placeholder="搜索收藏的标题或内容" aria-label="搜索收藏" />
+          <input
+            v-model="keyword"
+            class="input"
+            type="search"
+            placeholder="在本页收藏中搜索"
+            aria-label="搜索本页收藏"
+          />
         </div>
         <div class="segmented" role="tablist" aria-label="收藏类型">
           <button
@@ -151,7 +158,12 @@ async function remove(item: FavoriteItem): Promise<void> {
       </div>
 
       <div v-if="filtered.length" class="favorite-grid">
-        <article v-for="item in filtered" :key="item.id" class="favorite-card panel" :class="{ 'is-invalid': !item.valid }">
+        <article
+          v-for="item in filtered"
+          :key="item.id"
+          class="favorite-card panel"
+          :class="{ 'is-invalid': !item.valid }"
+        >
           <div class="favorite-card__top">
             <span class="favorite-type" :class="`favorite-type--${item.type}`">
               <AppIcon :name="item.type === 'qa' ? 'chat' : 'book'" :size="15" />
@@ -167,7 +179,9 @@ async function remove(item: FavoriteItem): Promise<void> {
             {{ item.invalidReason }}
           </div>
           <footer class="favorite-card__footer">
-            <span class="saved-at"><AppIcon name="clock" :size="13" /> 收藏于 {{ item.savedAt }}</span>
+            <span class="saved-at"
+              ><AppIcon name="clock" :size="13" /> 收藏于 {{ item.savedAt }}</span
+            >
             <div class="favorite-actions">
               <RouterLink v-if="item.valid" :to="targetRoute(item)" class="btn btn-ghost btn-sm">
                 {{ item.type === 'qa' ? '查看会话' : '打开文档' }}
@@ -189,9 +203,18 @@ async function remove(item: FavoriteItem): Promise<void> {
 
       <div v-else-if="items.length" class="empty-block">
         <span class="empty-block__icon"><AppIcon name="search" :size="23" /></span>
-        <h3>没有符合条件的收藏</h3>
-        <p>换一个关键词，或切换到其他收藏类型。</p>
-        <button type="button" class="btn btn-soft btn-sm" @click="keyword = ''; typeFilter = 'all'">清除筛选</button>
+        <h3>本页没找到符合条件的收藏</h3>
+        <p>换个关键词、切换类型，或翻页继续查找。</p>
+        <button
+          type="button"
+          class="btn btn-soft btn-sm"
+          @click="
+            keyword = '';
+            typeFilter = 'all'
+          "
+        >
+          清除筛选
+        </button>
       </div>
 
       <div v-else class="empty-block">
@@ -211,7 +234,9 @@ async function remove(item: FavoriteItem): Promise<void> {
         >
           上一页
         </button>
-        <span class="pagination-info">第 {{ currentPage }} / {{ totalPages }} 页 · 共 {{ total }} 条</span>
+        <span class="pagination-info"
+          >第 {{ currentPage }} / {{ totalPages }} 页 · 共 {{ total }} 条</span
+        >
         <button
           type="button"
           class="btn btn-ghost btn-sm"
@@ -313,7 +338,7 @@ async function remove(item: FavoriteItem): Promise<void> {
 }
 
 .favorite-card.is-invalid {
-  background: #fbf8f1;
+  background: var(--warn-soft);
 }
 
 .favorite-card__top {
@@ -338,7 +363,7 @@ async function remove(item: FavoriteItem): Promise<void> {
 }
 
 .favorite-type--document {
-  color: #8d6a35;
+  color: var(--accent);
 }
 
 .favorite-card h2 {
@@ -385,7 +410,7 @@ async function remove(item: FavoriteItem): Promise<void> {
   gap: 0.5rem;
   margin-top: 0.95rem;
   padding-top: 0.72rem;
-  border-top: 1px solid #ece4d6;
+  border-top: 1px solid var(--line);
 }
 
 .saved-at {

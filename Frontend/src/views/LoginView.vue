@@ -115,16 +115,11 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
     </header>
 
     <main id="login-main" class="login-shell" tabindex="-1">
-      <section class="login-intro" aria-label="CampusQA 简介">
-        <h1>校园里的事，<br />一起查个明白<span>。</span></h1>
-        <p class="login-lede">从选课到毕业，随时提问，也可以顺着引用读原文。</p>
-        <img class="campus-scene" src="@/assets/campus.webp" alt="" width="1500" height="680" />
-      </section>
-
+      <img class="letter" src="@/assets/plane.webp" alt="" width="900" height="600" />
       <section class="login-card" aria-label="登录">
         <div class="login-card__head">
-          <h2>欢迎回来</h2>
-          <p>用分配给你的账号登录 CampusQA。</p>
+          <h1>欢迎回来</h1>
+          <p>输入学校分配给你的账号和密码。</p>
         </div>
 
         <div v-if="expiredNotice" class="notice notice--warn" role="status">
@@ -212,9 +207,7 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
           </button>
         </form>
 
-        <p class="login-help">
-          <AppIcon name="info" :size="14" /> 忘记密码？请联系管理员重置。
-        </p>
+        <p class="login-help"><AppIcon name="info" :size="14" /> 忘记密码？请联系管理员重置。</p>
 
         <details v-if="auth.previewEnabled" class="preview-drawer">
           <summary>
@@ -236,8 +229,6 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
         </details>
       </section>
     </main>
-
-    <footer class="login-foot">CampusQA · 校园智能咨询</footer>
   </div>
 </template>
 
@@ -247,7 +238,7 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
   flex-direction: column;
   min-height: 100vh;
   padding: 0 clamp(1.25rem, 4vw, 3.5rem);
-  background: linear-gradient(115deg, #edf3ff, #f9fbff 65%, #fff9ef);
+  background: #dbeeff url('@/assets/skyline.webp') center / 100% 100% no-repeat;
 }
 
 .login-skip {
@@ -278,51 +269,45 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
 
 .login-shell {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(22rem, 25rem);
-  gap: clamp(2.5rem, 7vw, 6rem);
-  align-items: center;
-  width: 100%;
-  max-width: 1060px;
+  justify-items: center;
+  width: min(100%, 25rem);
   margin: auto;
-  padding: 1.5rem 0 2.5rem;
+  padding-bottom: clamp(2rem, 12vh, 10rem);
 }
-
-.login-intro {
-  min-width: 0;
-}
-
-.login-intro h1 {
-  font: 700 clamp(2.5rem, 4vw, 3.75rem) / 1.25 var(--font-editorial);
-  color: var(--ink);
-}
-
-.login-intro h1 span {
-  color: var(--accent);
-}
-
-.login-lede {
-  margin: 1.25rem 0 0;
-  color: var(--ink-soft);
-  line-height: 1.8;
-}
-
-.campus-scene {
-  width: 116%;
+.letter {
+  width: min(12rem, 24vh);
   height: auto;
-  margin: 1rem 0 0 -8%;
+  margin-bottom: -1.5rem;
+  z-index: 1;
+  pointer-events: none;
 }
-
 .login-card {
   width: 100%;
-  padding: clamp(1.4rem, 3vw, 2rem);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  box-shadow: 0 24px 64px rgb(27 66 161 / 9%);
+  padding: clamp(1.3rem, 3vw, 2.2rem);
+  background: rgb(255 255 255 / 95%);
+  border-radius: 2rem;
+  box-shadow: 0 2rem 5rem -1rem #1b52aa35;
 }
-
-.login-card__head h2 {
-  font-size: 1.45rem;
+.login-card__head {
+  text-align: center;
+}
+.login-card__head h1 {
+  font-size: 1.8rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .letter {
+    animation: fold-in 850ms var(--ease-out);
+    transition: transform 0.42s var(--ease-out);
+  }
+  .login-shell:focus-within .letter {
+    transform: translate(12px, -5px) rotate(-7deg);
+  }
+  @keyframes fold-in {
+    from {
+      transform: translate(-120px, 30px) rotate(15deg);
+      opacity: 0;
+    }
+  }
 }
 
 .login-card__head p {
@@ -504,13 +489,6 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
   font-size: 0.68rem;
 }
 
-.login-foot {
-  padding: 0.7rem 0 1.2rem;
-  color: var(--muted);
-  font-size: 0.68rem;
-  text-align: center;
-}
-
 .spin {
   animation: spin 0.9s linear infinite;
 }
@@ -521,37 +499,14 @@ async function enterPreview(role: 'user' | 'admin'): Promise<void> {
   }
 }
 
-@media (max-width: 900px) {
-  .login-shell {
-    grid-template-columns: minmax(0, 25rem);
-    justify-content: center;
-    gap: 0;
-    padding-top: 0;
-  }
-
-  .login-intro h1,
-  .login-lede {
-    display: none;
-  }
-
-  .campus-scene {
-    width: 100%;
-    max-height: 18svh;
-    object-fit: contain;
-    margin: 0 auto -0.4rem;
-  }
-}
-
-@media (max-width: 480px) {
+@media (max-width: 760px) {
   .login-page {
-    padding: 0 1rem;
+    padding-inline: 1rem;
+    background-image: url('@/assets/quad.webp');
+    background-size: 100% 100%;
   }
-
   .login-card {
-    padding: 1.25rem;
-    box-shadow: none;
+    padding: 1.4rem;
   }
-
-
 }
 </style>

@@ -193,11 +193,7 @@ function openSession(session: HistorySession): void {
 
 <template>
   <div class="history-page">
-    <PageHeader
-      eyebrow="Conversation archive"
-      title="历史会话"
-      description="找回每一次提问与回答。置顶会话排在前面，其余按最近更新时间倒序。"
-    >
+    <PageHeader title="历史会话">
       <template #actions>
         <RouterLink to="/chat" class="btn btn-primary">
           <AppIcon name="plus" :size="17" />
@@ -221,7 +217,12 @@ function openSession(session: HistorySession): void {
         />
       </div>
       <button v-if="!auth.isPreview" type="submit" class="btn btn-primary btn-sm">搜索</button>
-      <button v-if="!auth.isPreview && hasFilters" type="button" class="btn btn-soft btn-sm" @click="clearFilters">
+      <button
+        v-if="!auth.isPreview && hasFilters"
+        type="button"
+        class="btn btn-soft btn-sm"
+        @click="clearFilters"
+      >
         清除筛选
       </button>
       <div v-if="auth.isPreview" class="segmented" role="tablist" aria-label="会话范围">
@@ -242,8 +243,12 @@ function openSession(session: HistorySession): void {
           {{ option.label }}
         </button>
       </div>
-      <span v-if="!state.loading && (auth.isPreview || data)" class="result-count">{{ total }} 段会话</span>
-      <p v-if="keywordError" id="history-keyword-error" class="keyword-error" role="alert">{{ keywordError }}</p>
+      <span v-if="!state.loading && (auth.isPreview || data)" class="result-count"
+        >{{ total }} 段会话</span
+      >
+      <p v-if="keywordError" id="history-keyword-error" class="keyword-error" role="alert">
+        {{ keywordError }}
+      </p>
     </form>
 
     <ApiState :state="state" :api-ids="['API-005']" @retry="reload">
@@ -264,15 +269,25 @@ function openSession(session: HistorySession): void {
             <span class="session-main__top">
               <span class="session-title">{{ session.title }}</span>
               <StatusChip v-if="session.isPinned" label="已置顶" tone="gold" />
-              <StatusChip v-if="'messages' in session && isUnfinished(session)" label="含未完成回答" tone="warn" />
+              <StatusChip
+                v-if="'messages' in session && isUnfinished(session)"
+                label="含未完成回答"
+                tone="warn"
+              />
             </span>
             <span v-if="'preview' in session" class="session-preview">{{ session.preview }}</span>
             <span class="session-meta">
               <template v-if="'messages' in session">
-                <span class="meta-item"><AppIcon name="chat" :size="14" /> {{ session.messages.length }} 条消息</span>
-                <span class="meta-item"><AppIcon name="folder" :size="14" /> {{ topicName(session.topicId) }}</span>
+                <span class="meta-item"
+                  ><AppIcon name="chat" :size="14" /> {{ session.messages.length }} 条消息</span
+                >
+                <span class="meta-item"
+                  ><AppIcon name="folder" :size="14" /> {{ topicName(session.topicId) }}</span
+                >
               </template>
-              <span class="meta-item"><AppIcon name="clock" :size="14" /> 更新于 {{ session.updatedAt }}</span>
+              <span class="meta-item"
+                ><AppIcon name="clock" :size="14" /> {{ session.updatedAt }}</span
+              >
             </span>
           </button>
 
@@ -281,7 +296,13 @@ function openSession(session: HistorySession): void {
               继续咨询
               <AppIcon name="arrow-right" :size="14" />
             </button>
-            <button type="button" class="btn-icon" aria-label="重命名会话" title="重命名" @click="renameSession(session)">
+            <button
+              type="button"
+              class="btn-icon"
+              aria-label="重命名会话"
+              title="重命名"
+              @click="renameSession(session)"
+            >
               <AppIcon name="edit" :size="17" />
             </button>
             <button
@@ -301,7 +322,14 @@ function openSession(session: HistorySession): void {
         <span class="empty-block__icon"><AppIcon name="search" :size="23" /></span>
         <h3>没有符合条件的会话</h3>
         <p>试试更换关键词，或查看全部会话。</p>
-        <button v-if="auth.isPreview" type="button" class="btn btn-soft btn-sm" @click="clearFilters">清除筛选</button>
+        <button
+          v-if="auth.isPreview"
+          type="button"
+          class="btn btn-soft btn-sm"
+          @click="clearFilters"
+        >
+          清除筛选
+        </button>
       </div>
 
       <div v-else class="empty-block">
@@ -314,12 +342,26 @@ function openSession(session: HistorySession): void {
         </RouterLink>
       </div>
 
-      <nav v-if="!auth.isPreview && totalPages > 1" class="history-pagination" aria-label="会话分页">
-        <button type="button" class="btn btn-soft btn-sm" :disabled="page === 1" @click="goPage(page - 1)">
+      <nav
+        v-if="!auth.isPreview && totalPages > 1"
+        class="history-pagination"
+        aria-label="会话分页"
+      >
+        <button
+          type="button"
+          class="btn btn-soft btn-sm"
+          :disabled="page === 1"
+          @click="goPage(page - 1)"
+        >
           <AppIcon name="chevron-left" :size="15" /> 上一页
         </button>
         <span>第 {{ page }} / {{ totalPages }} 页</span>
-        <button type="button" class="btn btn-soft btn-sm" :disabled="page === totalPages" @click="goPage(page + 1)">
+        <button
+          type="button"
+          class="btn btn-soft btn-sm"
+          :disabled="page === totalPages"
+          @click="goPage(page + 1)"
+        >
           下一页 <AppIcon name="chevron-right" :size="15" />
         </button>
       </nav>
@@ -445,7 +487,7 @@ function openSession(session: HistorySession): void {
   height: 2.25rem;
   margin-top: 0.05rem;
   border-radius: 9px;
-  color: #b2a98f;
+  color: var(--muted);
 }
 
 .pin-button:hover {
@@ -551,7 +593,7 @@ function openSession(session: HistorySession): void {
     width: 100%;
     justify-content: flex-end;
     padding-top: 0.55rem;
-    border-top: 1px solid #eee6d8;
+    border-top: 1px solid var(--line);
   }
 
   .session-preview {

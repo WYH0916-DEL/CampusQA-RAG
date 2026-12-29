@@ -780,14 +780,14 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
   width: 4.4rem;
   height: 4.4rem;
   overflow: hidden;
-  border: 3px solid #f4ead7;
+  border: 3px solid white;
   border-radius: 50%;
   color: #fffdf5;
-  background: linear-gradient(145deg, #2e6b52, #174f3e);
+  background: var(--accent);
   font-family: var(--font-display);
   font-size: 1.55rem;
   font-weight: 700;
-  box-shadow: 0 5px 15px rgb(23 79 62 / 18%);
+  box-shadow: 0 5px 15px rgb(23 79 162 / 18%);
 }
 
 .avatar__img {
@@ -847,10 +847,10 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
   align-items: flex-start;
   gap: 0.5rem;
   padding: 0.85rem;
-  border: 1px dashed #cdd8c5;
+  border: 1px solid var(--line);
   border-radius: 12px;
   color: var(--forest);
-  background: #f1f6ee;
+  background: var(--surface-soft);
   font-size: 0.71rem;
   line-height: 1.65;
 }

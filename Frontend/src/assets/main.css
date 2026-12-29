@@ -15,23 +15,25 @@
 :root {
   --unit: 0.25rem;
   --gutter: clamp(4 * var(--unit), 3vw, 10 * var(--unit));
-  --paper: #f6f8fd;
-  --paper-deep: #edf2fc;
+  --sun: #ff854e;
+  --ease-out: cubic-bezier(0.2, 0.72, 0.22, 1);
+  --paper: #f7f9fe;
+  --paper-deep: #eef3fc;
   --surface: #fff;
-  --surface-soft: #f7f9ff;
+  --surface-soft: #f1f5fc;
   --surface-sage: var(--accent-soft);
-  --ink: #142344;
-  --ink-soft: #40506c;
-  --muted: #606f89;
-  --line: #dfe5f1;
-  --line-strong: #c0cce2;
-  --accent: #2457e5;
-  --accent-soft: #e9f0ff;
+  --ink: #10244b;
+  --ink-soft: #394f70;
+  --muted: #566782;
+  --line: #dce4f1;
+  --line-strong: #bac9e1;
+  --accent: #1952dc;
+  --accent-soft: #e4eeff;
   --forest: var(--accent);
-  --forest-deep: #163eb9;
+  --forest-deep: #0d327e;
   --forest-soft: var(--accent-soft);
-  --gold: #ae560d;
-  --gold-deep: #934403;
+  --gold: #b95127;
+  --gold-deep: #93401c;
   --gold-soft: #fff1df;
   --danger: #dc2626;
   --danger-soft: #fef2f2;
@@ -44,8 +46,8 @@
   --r-sm: 8px;
   --r-md: calc(3 * var(--unit));
   --r-lg: calc(5 * var(--unit));
-  --shadow-sm: 0 1px 2px rgb(15 23 42 / 4%);
-  --shadow-md: 0 8px 28px rgb(15 23 42 / 8%);
+  --shadow-sm: 0 1px 2px rgb(21 49 105 / 4%);
+  --shadow-md: 0 8px 28px rgb(21 49 105 / 8%);
   --font-editorial: 'STZhongsong', 'Songti SC', 'SimSun', Georgia, serif;
   --font-display: 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
   --font-body: 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
@@ -159,7 +161,7 @@ svg {
 }
 
 :focus-visible {
-  outline: 2px solid rgb(36 87 229 / 55%);
+  outline: 2px solid rgb(25 82 220 / 55%);
   outline-offset: 2px;
 }
 
@@ -482,7 +484,7 @@ svg {
 .select:focus {
   outline: none;
   border-color: var(--forest);
-  box-shadow: 0 0 0 3px rgb(36 87 229 / 11%);
+  box-shadow: 0 0 0 3px rgb(25 82 220 / 11%);
 }
 
 .textarea {

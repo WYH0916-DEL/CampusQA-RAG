@@ -79,6 +79,17 @@ const recommendedVisible = computed(() => {
   const seen = new Set(hotVisible.value.map((item) => item.question.trim()))
   return recommendedQuestions.value.filter((item) => !seen.has(item.question.trim())).slice(0, 3)
 })
+// 首页轮播与展开列表共用主线筛选后的问题。
+const topicsOpen = ref(false)
+const suggestionIndex = ref(0)
+const suggestions = computed(() => [...recommendedVisible.value, ...hotVisible.value])
+const sample = computed(() => {
+  const items = suggestions.value
+  return items.length ? items[suggestionIndex.value % items.length] : undefined
+})
+watch(selectedTopicId, () => {
+  suggestionIndex.value = 0
+})
 const focusedMessageId = ref<string | null>(null)
 const actionsMenuFor = ref<string | null>(null)
 const selectedCitation = ref<Citation | null>(null)
@@ -396,6 +407,11 @@ function closeActionsMenu(): void {
 }
 
 function handleKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && topicsOpen.value) {
+    topicsOpen.value = false
+    inputEl.value?.focus()
+    return
+  }
   if (event.key === 'Escape' && asideOpen.value) closeAside()
   else if (event.key === 'Escape' && actionsMenuFor.value) closeActionsMenu()
 }
@@ -1059,6 +1075,12 @@ async function loadDiscovery(): Promise<void> {
     recommendedQuestions.value = extractItems<HotQuestion>(recommendedResult.value)
 }
 
+function chooseTopic(topic: Topic): void {
+  topicsOpen.value = false
+  void toggleTopic(topic)
+  inputEl.value?.focus()
+}
+
 async function toggleTopic(topic: Topic): Promise<void> {
   const nextId = selectedTopicId.value === topic.id ? null : topic.id
   selectedTopicId.value = nextId
@@ -1095,6 +1117,7 @@ async function toggleTopic(topic: Topic): Promise<void> {
 
 watch(welcomeVisible, (visible) => {
   if (!visible) {
+    topicsOpen.value = false
     selectedTopicId.value = null
     recommendedSeq += 1
   }
@@ -1169,11 +1192,19 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="welcomeVisible" class="welcome">
-          <div>
-            <h1>你好，<br /><span>今天想了解什么？</span></h1>
-            <p class="welcome__lead">问问校园里的事，我帮你找出处。</p>
+          <div class="campus-scene" aria-hidden="true">
+            <div class="flight">
+              <span class="trail"></span>
+              <img src="@/assets/plane.webp" alt="" width="900" height="600" />
+            </div>
           </div>
-          <img src="@/assets/campus.webp" alt="" width="1500" height="680" />
+          <h1>
+            <span
+              v-for="(letter, index) in '今天想问点什么？'"
+              :key="index"
+              :style="{ '--index': index }"
+            >{{ letter }}</span>
+          </h1>
         </div>
         <div v-else ref="messagesEl" class="conversation-scroll">
           <div class="message-list" aria-live="polite">
@@ -1303,6 +1334,7 @@ onBeforeUnmount(() => {
                       <span class="citation-card__rank">{{ citation.rank }}</span>
                       <span class="citation-card__body">
                         <strong>{{ displayDocTitle(citation.docTitle) }}</strong>
+                        <span v-if="citation.excerpt" class="source-excerpt">{{ citation.excerpt }}</span>
                         <small
                           >{{ citation.section || citationPageLabel(citation)
                           }}{{
@@ -1397,18 +1429,36 @@ onBeforeUnmount(() => {
           <form class="composer" @submit.prevent="canSend && sendQuestion(draft)">
             <textarea
               ref="inputEl"
+              aria-describedby="composer-privacy"
               v-model="draft"
               class="composer__input"
               rows="2"
               maxlength="500"
               :disabled="generating"
-              placeholder="有什么想问的？比如，缓考需要准备哪些材料？"
+              :placeholder="
+                welcomeVisible ? '比如，申请缓考要准备什么材料？' : '接着问，或者换个话题…'
+              "
               aria-label="输入校园问题"
               @keydown="onComposerKeydown"
             ></textarea>
             <div class="composer__actions">
-              <span class="composer__shortcut">Enter 发送 · Shift + Enter 换行</span>
-              <span class="composer__count" :class="{ 'is-over': draftLength > 500 }"
+              <button
+                v-if="welcomeVisible && topics.length"
+                class="scope-toggle"
+                type="button"
+                :aria-expanded="topicsOpen"
+                aria-controls="ask-topics"
+                @click="topicsOpen = !topicsOpen"
+              >
+                <AppIcon name="layers" :size="16" />{{ selectedTopic?.name || '全部主题' }}
+                <AppIcon :name="topicsOpen ? 'chevron-up' : 'chevron-down'" :size="14" />
+              </button>
+              <span class="composer__shortcut"
+                >Enter 发送 · Shift + Enter 换行</span
+              >
+              <span
+                class="composer__count"
+                :class="{ 'is-over': draftLength > 500 }"
                 >{{ draftLength }} / 500</span
               >
               <button
@@ -1425,17 +1475,18 @@ onBeforeUnmount(() => {
                 v-else
                 type="submit"
                 class="btn btn-primary btn-sm composer__send"
+                aria-label="发送"
                 :disabled="!canSend"
               >
-                <AppIcon name="send" :size="15" />
-                发送
+                <AppIcon name="arrow-up" :size="18" />
+                <span>发送</span>
               </button>
             </div>
           </form>
-          <p class="composer__hint">请勿输入身份证号、密码等隐私信息。</p>
+          <p id="composer-privacy" class="composer__hint">请勿输入身份证号、密码等隐私信息。</p>
         </div>
         <div v-if="welcomeVisible" class="examples">
-          <div v-if="topics.length" class="topic-grid">
+          <div v-show="topicsOpen" id="ask-topics" class="topic-grid" role="group" aria-label="选择主题">
             <button
               v-for="topic in topics"
               :key="topic.id"
@@ -1443,7 +1494,7 @@ onBeforeUnmount(() => {
               class="topic-card"
               :class="{ 'is-active': selectedTopicId === topic.id }"
               :aria-pressed="selectedTopicId === topic.id"
-              @click="toggleTopic(topic)"
+              @click="chooseTopic(topic)"
             >
               <AppIcon :name="topic.icon || 'folder'" :size="16" />
               <span class="topic-card__name">{{ topic.name }}</span>
@@ -1465,34 +1516,55 @@ onBeforeUnmount(() => {
             </button>
           </p>
 
-          <div v-if="hotVisible.length || recommendedVisible.length" class="suggest-grid">
-            <div v-if="hotVisible.length" class="suggest-column">
-              <h2 class="suggest-title"><AppIcon name="activity" :size="18" /> 常见问题</h2>
-              <button
-                v-for="item in hotVisible"
-                :key="item.id"
-                type="button"
-                class="suggest-row"
-                @click="quickAsk(item.question)"
-              >
-                <span>{{ item.question }}</span>
-                <AppIcon name="arrow-up-right" :size="15" />
-              </button>
-            </div>
-            <div v-if="recommendedVisible.length" class="suggest-column">
-              <h2 class="suggest-title"><AppIcon name="spark" :size="18" /> 为你推荐</h2>
-              <button
-                v-for="item in recommendedVisible"
-                :key="item.id"
-                type="button"
-                class="suggest-row"
-                @click="quickAsk(item.question)"
-              >
-                <span>{{ item.question }}</span>
-                <AppIcon name="arrow-up-right" :size="15" />
-              </button>
-            </div>
+          <div v-if="sample" class="inspiration" aria-live="polite">
+            <button
+              :key="sample.question"
+              type="button"
+              class="sample"
+              @click="sample && quickAsk(sample.question)"
+            >
+              <AppIcon name="arrow-up-right" :size="16" />{{ sample.question }}
+            </button>
+            <button
+              v-if="suggestions.length > 1"
+              class="another"
+              type="button"
+              @click="suggestionIndex++"
+            >
+              <AppIcon name="refresh" :size="15" /> 换一个
+            </button>
           </div>
+          <details v-if="suggestions.length" class="question-list">
+            <summary>常见问题与推荐</summary>
+            <div class="suggest-grid">
+              <div v-if="hotVisible.length" class="suggest-column">
+                <h2 class="suggest-title"><AppIcon name="activity" :size="18" /> 常见问题</h2>
+                <button
+                  v-for="item in hotVisible"
+                  :key="item.id"
+                  type="button"
+                  class="suggest-row"
+                  @click="quickAsk(item.question)"
+                >
+                  <span>{{ item.question }}</span>
+                  <AppIcon name="arrow-up-right" :size="15" />
+                </button>
+              </div>
+              <div v-if="recommendedVisible.length" class="suggest-column">
+                <h2 class="suggest-title"><AppIcon name="spark" :size="18" /> 为你推荐</h2>
+                <button
+                  v-for="item in recommendedVisible"
+                  :key="item.id"
+                  type="button"
+                  class="suggest-row"
+                  @click="quickAsk(item.question)"
+                >
+                  <span>{{ item.question }}</span>
+                  <AppIcon name="arrow-up-right" :size="15" />
+                </button>
+              </div>
+            </div>
+          </details>
           <p class="welcome__note">
             <AppIcon name="shield" :size="15" />
             {{
@@ -1741,7 +1813,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .chat-page {
-  animation: rise-in 0.35s ease both;
+  animation: none;
 }
 
 .chat-state {
@@ -1761,7 +1833,7 @@ onBeforeUnmount(() => {
 .chat-card {
   display: flex;
   flex-direction: column;
-  min-height: calc(100vh - 10.5rem);
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -1774,7 +1846,14 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--line);
 }
 
+.conversation-head > div:first-child {
+  min-width: 0;
+}
+
 .conversation-head h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   margin: 0;
   overflow-wrap: anywhere;
   font-size: 1.2rem;
@@ -1791,154 +1870,221 @@ onBeforeUnmount(() => {
 .conversation-scroll {
   flex: 1;
   min-height: 0;
-  max-height: calc(100vh - 21rem);
   overflow-y: auto;
   padding: 1.35rem;
-  scroll-behavior: smooth;
+  overscroll-behavior: contain;
 }
 
-/* The same form stays mounted as the welcome turns into a conversation. */
 .chat-card.is-welcome {
-  width: min(100%, 52rem);
-  margin: 0 auto;
-  padding: clamp(0.5rem, 6vh, 5rem) 0 1rem;
+  width: min(100%, 45rem);
+  margin: auto;
+  padding: 0.5rem 0 max(1rem, env(safe-area-inset-bottom));
   border: 0;
   background: transparent;
   overflow: visible;
+  box-shadow: none;
 }
-
 .welcome {
-  display: grid;
-  grid-template-columns: 1fr 48%;
-  align-items: center;
-  margin-bottom: 1rem;
+  text-align: center;
 }
-
-.welcome img {
+.campus-scene {
+  position: relative;
+  width: min(92%, 32rem, clamp(12rem, 85svh - 20rem, 56svh));
+  aspect-ratio: 2;
+  margin: 0 auto;
+  /* 钟楼尖顶在原图宽度的 51.7% 处，按尖顶对齐标题中线。 */
+  background: url('@/assets/campus.webp') 41% bottom / 83% auto no-repeat;
+}
+.flight {
+  position: absolute;
+  top: 0;
+  right: -6%;
+  width: 32%;
+}
+.flight img {
+  position: relative;
+  pointer-events: none;
+  display: block;
   width: 100%;
   height: auto;
+  filter: drop-shadow(0 14px 12px #1342ac22);
+  transition: transform 480ms var(--ease-out);
 }
-
+.trail {
+  position: absolute;
+  right: 64%;
+  bottom: 13%;
+  width: 96%;
+  height: 55%;
+  border: 2px dashed #3976de99;
+  border-top-color: transparent;
+  border-left-color: transparent;
+  border-radius: 50%;
+  pointer-events: none;
+  transform: rotate(-12deg);
+  mask-image: linear-gradient(90deg, transparent, #000);
+}
+.trail::after {
+  content: '';
+  position: absolute;
+  top: 42%;
+  left: 46%;
+  width: 19%;
+  height: 69%;
+  transform: rotate(40deg);
+  border: 2px dashed #3976de;
+  border-radius: 50%;
+  border-bottom-color: transparent;
+}
 .welcome h1 {
-  font: 700 clamp(1.875rem, 3vw, 2.65rem) / 1.32 var(--font-editorial);
+  width: fit-content;
+  font: 700 clamp(2.1rem, min(4.1vw, 6.8svh), 3.65rem) / 1.25 var(--font-display);
+  letter-spacing: -0.055em;
+  padding-left: 0.46em;
+  margin: 0.23em auto clamp(1rem, 2.7svh, 2rem);
+  color: #213963;
 }
-
 .welcome h1 span {
-  color: var(--accent);
+  display: inline-block;
 }
-
-.welcome__lead {
-  margin-top: 0.75rem;
-  color: var(--ink-soft);
-  font-size: 0.96rem;
-}
-
 .topic-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.625rem;
-  margin-top: 1rem;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.6rem;
+  border-radius: 1.15rem;
+  background: rgb(255 255 255 / 93%);
+  box-shadow: var(--shadow-md);
 }
-
-.topic-card {
-  display: flex;
+.topic-card,
+.scope-toggle,
+.another,
+.sample {
+  display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  background: var(--surface);
-  font-size: 0.84rem;
+  gap: 0.4rem;
+  min-height: 2.35rem;
   color: var(--ink-soft);
-  transition: background 160ms, border-color 160ms;
+  font-size: 0.875rem;
+  font-weight: 550;
 }
-
-.topic-card:hover {
-  border-color: var(--line-strong);
-  background: var(--accent-soft);
+.topic-card,
+.scope-toggle {
+  padding: 0.45rem 0.8rem;
+  border-radius: 2rem;
 }
-
+.scope-toggle {
+  background: var(--surface-soft);
+}
+.topic-card:hover,
+.scope-toggle:hover,
+.scope-toggle[aria-expanded='true'],
 .topic-card.is-active {
-  border-color: var(--accent);
-  color: var(--accent);
   background: var(--accent-soft);
-  box-shadow: 0 0 0 1px var(--accent) inset;
+  color: var(--accent);
 }
-
-.topic-filter-bar {
+.scope-toggle {
+  max-width: 70%;
+  overflow-wrap: anywhere;
+}
+.scope-toggle :deep(svg) {
+  flex: none;
+}
+.topic-filter-bar,
+.inspiration {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin: 0.6rem 0 0;
-  font-size: 0.8rem;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.2rem;
+  margin-top: 0.55rem;
   color: var(--ink-soft);
 }
-
 .topic-filter-clear {
-  border: none;
-  background: transparent;
   color: var(--accent);
-  cursor: pointer;
-  font-size: 0.8rem;
+  font-size: 0.85rem;
+  font-weight: 600;
 }
-
-.topic-card :deep(svg),
-.suggest-title :deep(svg) {
-  color: var(--accent);
-}
-
-.suggest-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
-  gap: 2rem;
-  margin-top: clamp(1.5rem, 5vh, 3rem);
+.sample {
+  font-size: 0.95rem;
+  font-weight: 500;
   text-align: left;
 }
-
-.suggest-title {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin: 0 0 0.45rem;
-  color: var(--ink-soft);
-  font-family: var(--font-body);
-  font-size: 0.94rem;
-  font-weight: 700;
+.another {
+  flex: none;
+  font-size: 0.82rem;
+  color: var(--forest-deep);
 }
-
+.sample:hover,
+.another:hover {
+  color: var(--accent);
+}
+.sample :deep(svg) {
+  flex: none;
+  color: var(--accent);
+}
+.another :deep(svg) {
+  transition: transform 0.5s var(--ease-out);
+}
+.another:hover :deep(svg) {
+  transform: rotate(125deg);
+}
+.question-list {
+  margin: 0.2rem auto 0;
+  max-width: 100%;
+  color: #314f80;
+  font-size: 0.875rem;
+  text-align: center;
+}
+.question-list summary {
+  width: fit-content;
+  margin: auto;
+  padding: 0.35rem 0.7rem;
+  font-weight: 550;
+  cursor: pointer;
+}
+.question-list summary:hover {
+  color: var(--accent);
+}
+.suggest-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+  padding: 1rem;
+  margin-top: 0.5rem;
+  border-radius: 1rem;
+  background: var(--surface);
+  text-align: left;
+}
+.suggest-title,
 .suggest-row {
   display: flex;
   align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+}
+.suggest-row {
   justify-content: space-between;
-  gap: 0.5rem;
   width: 100%;
-  padding: 0.875rem 0;
-  border-bottom: 1px solid var(--line);
-  color: var(--ink-soft);
-  font-size: 0.8rem;
-  line-height: 1.55;
+  padding-block: 0.55rem;
   text-align: left;
 }
-
 .suggest-row:hover {
-  color: var(--forest);
+  color: var(--accent);
 }
-
-.suggest-row :deep(svg) {
-  flex: none;
-  color: var(--muted);
-}
-
 .welcome__note {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
-  gap: 0.35rem;
-  margin: 2rem 0 0;
-  color: var(--muted);
-  font-size: 0.7rem;
-  line-height: 1.6;
+  gap: 0.32rem;
+  margin: 0.4rem auto 0;
+  font-size: 0.8rem;
+  color: #455f83;
+  text-wrap: balance;
+}
+.welcome__note :deep(svg) {
+  flex: none;
 }
 
 .message-list {
@@ -1956,29 +2102,30 @@ onBeforeUnmount(() => {
 }
 
 .message-row--user {
-  justify-content: flex-end;
-  padding-left: 12%;
+  align-items: baseline;
+  padding-top: 1.4rem;
+  border-top: 1px solid var(--line);
+}
+.message-row--user:first-child {
+  padding-top: 0.55rem;
+  border: none;
 }
 
 .user-bubble {
-  position: relative;
   min-width: 0;
-  overflow-wrap: anywhere;
-  padding: 0.72rem 1rem 0.62rem;
-  border-radius: var(--r-md);
-  color: var(--ink);
-  background: var(--accent-soft);
-  font-size: 0.94rem;
-  line-height: 1.65;
+  width: 100%;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font: 690 clamp(1.25rem, 2vw, 1.8rem)/1.55 var(--font-display);
+  letter-spacing: -0.025em;
 }
-
 .user-time {
-  display: block;
-  margin-top: 0.25rem;
-  color: var(--ink-soft);
+  display: inline-block;
+  color: var(--muted);
+  margin-left: 0.75rem;
   font: 0.72rem var(--font-mono);
-  text-align: right;
+  vertical-align: middle;
 }
 
 .assistant-mark {
@@ -2038,15 +2185,26 @@ onBeforeUnmount(() => {
   color: var(--ink);
 }
 
-.answer-content :deep(.citation-ref) {
+.answer-content :deep(button.citation-ref) {
   cursor: pointer;
-  vertical-align: super;
-  border: none;
-  background: var(--surface-soft);
-  margin: 0 0.05rem;
-  color: var(--forest);
-  font-size: 0.68rem;
-  font-weight: 700;
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.65rem;
+  min-height: 1.65rem;
+  margin-inline: 0.14rem;
+  padding: 0 0.28rem;
+  border-radius: 7px;
+  color: var(--forest-deep);
+  background: var(--accent-soft);
+  font: 600 0.8rem var(--font-mono);
+  vertical-align: 0.15em;
+}
+
+.answer-content :deep(button.citation-ref:hover) {
+  color: white;
+  background: var(--accent);
 }
 
 .answer-content :deep(a) {
@@ -2092,6 +2250,11 @@ onBeforeUnmount(() => {
 }
 
 .answer-error-note {
+  flex-wrap: wrap;
+  margin-block: 0.75rem;
+  padding: 0.6rem 0.8rem;
+  background: var(--warn-soft);
+  border-radius: var(--r-sm);
   color: #975b22;
 }
 
@@ -2150,15 +2313,15 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 0.55rem;
   padding: 0.55rem 0.6rem;
-  border: 1px solid #dce3d6;
-  border-radius: 10px;
-  background: #f7faf5;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--surface-soft);
   text-align: left;
 }
 
 .citation-card:hover {
-  border-color: #a9bfa3;
-  background: #f0f6ee;
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .citation-card__rank,
@@ -2184,7 +2347,7 @@ onBeforeUnmount(() => {
   display: block;
   overflow: hidden;
   color: var(--ink);
-  font-size: 0.74rem;
+  font-size: 0.88rem;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2195,9 +2358,21 @@ onBeforeUnmount(() => {
   margin-top: 0.12rem;
   overflow: hidden;
   color: var(--muted);
-  font-size: 0.66rem;
+  font-size: 0.76rem;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.source-excerpt {
+  display: -webkit-box;
+  margin-top: 0.55rem;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+  line-height: 1.7;
 }
 
 .citation-card > :deep(svg) {
@@ -2281,9 +2456,11 @@ onBeforeUnmount(() => {
 }
 
 .composer-wrap {
-  padding: 0.7rem 1.1rem 0.75rem;
-  border-top: 1px solid var(--line);
-  background: var(--surface);
+  position: relative;
+  width: min(100%, 52rem);
+  margin-inline: auto;
+  padding: 0.7rem 1.1rem max(0.75rem, env(safe-area-inset-bottom));
+  background: transparent;
 }
 
 .composer {
@@ -2291,7 +2468,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--line-strong);
-  border-radius: 15px;
+  border-radius: 20px;
   background: var(--surface);
   box-shadow: var(--shadow-sm);
   transition:
@@ -2306,14 +2483,48 @@ onBeforeUnmount(() => {
 }
 
 .is-welcome .composer {
-  border-color: #b6c9f6;
-  border-radius: var(--r-lg);
-  box-shadow: 0 10px 32px rgb(36 87 229 / 9%);
+  padding: 0.35rem;
+  border: 2px solid #e3ebfb;
+  border-radius: 1.9rem;
+  box-shadow:
+    0 18px 46px -16px #416cb428,
+    0 3px 10px #1b407908;
+  transition:
+    transform 300ms var(--ease-out),
+    box-shadow 300ms,
+    border-color 200ms;
 }
-
 .composer:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.is-welcome .composer:focus-within {
+  border-color: #78abff;
+  box-shadow: 0 18px 42px #1749ab26;
+}
+.is-welcome .composer__input {
+  font-size: 1.1rem;
+  min-height: 4.1rem;
+}
+.is-welcome .composer__shortcut {
+  display: none;
+}
+.is-welcome .composer__actions {
+  padding: 0.15rem 0.55rem 0.55rem 0.8rem;
+}
+.is-welcome .composer__send {
+  margin-left: auto;
+  border-radius: 3rem;
+}
+.is-welcome .composer__send[type='submit']:disabled {
+  background: #4666a5;
+  opacity: 1;
+}
+.is-welcome .composer__count + .composer__send {
+  margin-left: 0;
+}
+.is-welcome .composer__hint {
+  color: #425e82;
 }
 
 .composer__shortcut {
@@ -2323,14 +2534,16 @@ onBeforeUnmount(() => {
 
 .composer__input {
   width: 100%;
-  min-height: 3.35rem;
+  min-height: 4.6rem;
+  max-height: max(4.6rem, min(28dvh, 12rem));
+  overflow-y: auto;
   padding: 1rem 1.25rem 0.5rem;
   border: 0;
   outline: 0;
   color: var(--ink);
   background: transparent;
   font: inherit;
-  font-size: 0.87rem;
+  font-size: 1rem;
   line-height: 1.65;
   resize: none;
 }
@@ -2351,7 +2564,7 @@ onBeforeUnmount(() => {
   margin-left: auto;
   font-family: var(--font-mono);
   color: var(--muted);
-  font-size: 0.64rem;
+  font-size: 0.75rem;
 }
 
 .composer__count.is-over {
@@ -2360,14 +2573,14 @@ onBeforeUnmount(() => {
 
 .composer__send {
   min-width: 5.5rem;
-  min-height: 2.375rem;
-  border-radius: var(--r-md);
+  min-height: 2.65rem;
+  border-radius: 16px;
 }
 
 .composer__hint {
   margin: 0.45rem 0 0;
   color: var(--muted);
-  font-size: 0.64rem;
+  font-size: 0.75rem;
   text-align: center;
 }
 
@@ -2779,6 +2992,105 @@ onBeforeUnmount(() => {
   }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .welcome h1:hover span {
+    animation: ripple 540ms ease-in-out calc(var(--index) * 46ms);
+  }
+  .flight:hover img {
+    animation: swoop 850ms ease-in-out;
+  }
+  .flight:hover .trail {
+    animation: wake 850ms ease-out;
+  }
+  @keyframes ripple {
+    32% {
+      transform: translateY(-0.2em) rotate(-4deg);
+      color: #3565cb;
+    }
+    62% {
+      transform: translateY(0.045em) rotate(2deg);
+    }
+  }
+  @keyframes swoop {
+    18% {
+      translate: -5% 3%;
+      rotate: 6deg;
+    }
+    52% {
+      translate: 17% -13%;
+      rotate: -12deg;
+    }
+    84% {
+      translate: -2% 1%;
+      rotate: 2deg;
+    }
+  }
+  @keyframes wake {
+    52% {
+      translate: 8% -6%;
+      scale: 1.15 1;
+      opacity: 0.45;
+    }
+  }
+  .flight {
+    animation: arrival 900ms var(--ease-out) both;
+  }
+  .flight img {
+    animation: drift 6s ease-in-out 1;
+  }
+  .is-welcome:has(textarea:focus) .flight img {
+    transform: translate(16px, -8px) rotate(-9deg);
+  }
+  .is-welcome:has(textarea:focus) .composer {
+    transform: translateY(-3px);
+  }
+  .is-welcome:has(.composer__send:not(:disabled):hover) .flight img {
+    transform: translate(42px, -16px) rotate(-14deg);
+  }
+  .is-welcome:has(textarea:disabled) .flight {
+    animation: depart 0.44s ease-in forwards;
+  }
+  .assistant-mark:has(+ .assistant-body .thinking) {
+    animation: drift 2s ease-in-out infinite;
+  }
+  .message-row--user:nth-last-child(2) .user-bubble {
+    animation: unfold 0.24s var(--ease-out);
+  }
+  .is-welcome .composer__send:enabled:hover :deep(svg) {
+    transform: translateY(-2px);
+  }
+  .sample {
+    animation: unfold 0.32s var(--ease-out);
+  }
+  .conversation-scroll {
+    animation: unfold 0.44s var(--ease-out);
+  }
+  @keyframes unfold {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+  }
+  @keyframes arrival {
+    from {
+      opacity: 0;
+      transform: translate(-15vw, 5vh) rotate(12deg);
+    }
+  }
+  @keyframes drift {
+    50% {
+      translate: 0 -8px;
+      rotate: 3deg;
+    }
+  }
+  @keyframes depart {
+    to {
+      opacity: 0;
+      transform: translate(22vw, -14vh) rotate(-12deg);
+    }
+  }
+}
+
 @media (max-width: 1100px) {
   .chat-workspace {
     grid-template-columns: minmax(0, 1fr);
@@ -2795,67 +3107,97 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 760px) {
-  .chat-card {
-    min-height: calc(100vh - 8.5rem);
-  }
-
   .conversation-head {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 0.5rem;
     padding: 0.8rem 0.9rem;
   }
 
-  .conversation-head__meta .btn {
-    display: none;
+  .conversation-head__meta {
+    flex-shrink: 0;
   }
 
-  .conversation-scroll {
-    padding: 0.9rem;
-    max-height: none;
-  }
-
-  .welcome {
-    grid-template-columns: 1fr;
-  }
-
-  .welcome img {
-    grid-row: 1;
-    width: min(80%, 32svh);
-    margin: 0 auto 0.75rem;
-  }
-
-  .welcome h1 br,
+  .conversation-head__meta > :not(.chat-insight-toggle),
   .composer__shortcut {
     display: none;
   }
-
   .welcome h1 {
-    font-size: clamp(1.35rem, 5.8vw, 1.875rem);
+    font-size: clamp(1.7rem, 7.9vw, 2.7rem);
   }
-
-  .welcome__lead {
-    margin-top: 0.4rem;
+  .is-welcome .composer {
+    border-radius: 1.45rem;
+    padding: 0.1rem;
+  }
+  .is-welcome .composer__input {
+    padding-inline: 0.85rem;
+    font-size: 1rem;
+  }
+  .scope-toggle,
+  .topic-card {
+    min-height: 2.6rem;
+    font-size: 0.8rem;
+  }
+  .inspiration {
+    gap: 0 0.6rem;
+    margin-inline: auto;
+    width: fit-content;
+    max-width: 100%;
+    padding: 0 0.4rem;
+  }
+  .sample {
     font-size: 0.84rem;
   }
-
-  .chat-card.is-welcome {
-    padding-top: 0;
+  .welcome__note {
+    font-size: 0.78rem;
+    margin-top: 0.25rem;
   }
-
-  .topic-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.375rem;
+  .is-welcome .composer__send[type='submit'] {
+    min-width: 2.75rem;
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    border-radius: 50%;
   }
-
-  .topic-card {
-    justify-content: center;
-    padding: 0.625rem 0.125rem;
-    font-size: 0.75rem;
+  .scope-toggle {
+    max-width: 48%;
+    min-width: 0;
+    padding: 0.3rem 0.55rem;
+  }
+  .is-welcome .composer__actions {
+    gap: 0.3rem;
+    padding-inline: 0.45rem;
+  }
+  .is-welcome .composer__count {
+    white-space: nowrap;
+    font-size: 0.68rem;
+  }
+  .is-welcome .composer__send[type='submit'] span {
+    position: absolute;
+    clip-path: inset(50%);
   }
 
   .chat-aside {
     grid-template-columns: 1fr;
+  }
+
+  .message-row--assistant {
+    display: block;
+  }
+  .assistant-mark {
+    float: left;
+    width: 1.85rem;
+    height: 1.85rem;
+    margin-right: 0.55rem;
+  }
+  .assistant-mark :deep(.brand__mark) {
+    width: 1.85rem;
+    height: 1.85rem;
+  }
+  .assistant-meta {
+    min-height: 1.85rem;
+  }
+  .answer-content {
+    clear: both;
   }
 
   :global(#app .chat-workspace .chat-aside:not(.is-open)) {
@@ -2869,12 +3211,63 @@ onBeforeUnmount(() => {
     border-radius: 1rem 1rem 0 0;
   }
 
-  .message-row--user {
-    padding-left: 5%;
+  .composer-wrap {
+    padding: 0.6rem 0.6rem max(0.6rem, env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-height: 920px) {
+  .welcome h1 {
+    margin-bottom: 1.1rem;
+  }
+  .is-welcome .composer__input {
+    min-height: 3.25rem;
+    padding-block: 0.65rem 0.4rem;
+  }
+}
+
+@media (max-height: 760px) {
+  .inspiration {
+    margin-top: 0.2rem;
+  }
+  .topic-grid {
+    padding: 0.3rem;
+  }
+  .topic-card {
+    padding-inline: 0.45rem;
+  }
+}
+
+@media (max-height: 660px), (max-width: 760px) and (max-height: 740px) {
+  .campus-scene {
+    width: min(82%, 29svh);
+  }
+  .welcome h1 {
+    font-size: min(7.9vw, 5.5svh);
+    margin-bottom: 0.7rem;
+  }
+  .is-welcome .composer__input {
+    min-height: 3rem;
+    padding-block: 0.5rem;
+  }
+  .topic-grid {
+    gap: 0.15rem;
+  }
+  .topic-card {
+    min-height: 2.25rem;
+    padding-inline: 0.25rem;
+  }
+}
+
+@media (max-height: 620px) {
+  .chat-card:not(.is-welcome) .composer__input {
+    min-height: 2.875rem;
+    max-height: 20dvh;
+    padding-block: 0.5rem;
   }
 
-  .composer-wrap {
-    padding: 0.6rem;
+  .chat-card:not(.is-welcome) .composer__hint {
+    display: none;
   }
 }
 .aside-citation-source {
