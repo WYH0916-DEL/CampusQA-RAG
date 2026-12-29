@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 
 import { setActiveToken } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
+import { useProfileActivityStore } from '@/stores/profileActivity'
 import ProfileView from '@/views/user/ProfileView.vue'
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
@@ -50,9 +51,8 @@ const correctionItems = [
   },
 ]
 
-function mountProfile() {
+function mountProfile(pinia = createPinia()) {
   setActiveToken('test-jwt-token')
-  const pinia = createPinia()
   const auth = useAuthStore(pinia)
   auth.user = { id: '101', username: 'jia_user', nickname: '甲原名', role: 'user' }
   return mount(ProfileView, {
@@ -105,6 +105,57 @@ test('真实资料与纠错 DTO 直接渲染，不展示 undefined 且通知 501
     expect(text).toContain('2026-12-10 10:00')
     expect(text).toContain('正在等待工作人员核对')
     expect(text).toContain('通知接口尚未接入')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('已加载纠错缓存后进入个人中心强制刷新，刚提交的新记录立即可见', async () => {
+  let correctionCalls = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/profile/corrections')) {
+        correctionCalls += 1
+        return correctionCalls === 1
+          ? Response.json({ items: [], total: 0, page: 1, pageSize: 100 })
+          : Response.json({
+              items: [
+                {
+                  id: '302',
+                  messageId: '9001',
+                  status: 'pending',
+                  reply: null,
+                  updatedAt: '2026-12-29T11:00:00+08:00',
+                },
+              ],
+              total: 1,
+              page: 1,
+              pageSize: 100,
+            })
+      }
+      if (url.includes('/notifications')) {
+        return Response.json({ code: 'NOT_IMPLEMENTED', message: '尚未实现' }, { status: 501 })
+      }
+      if (url.endsWith('/profile')) return Response.json(baseProfile)
+      return new Response('not found', { status: 404 })
+    }),
+  )
+
+  const pinia = createPinia()
+  const auth = useAuthStore(pinia)
+  auth.user = { id: '101', username: 'jia_user', nickname: '甲原名', role: 'user' }
+  const store = useProfileActivityStore(pinia)
+  await store.ensureCorrections()
+  expect(correctionCalls).toBe(1)
+
+  const wrapper = mountProfile(pinia)
+  try {
+    await flushPromises()
+    expect(correctionCalls).toBe(2)
+    expect(wrapper.text()).toContain('关联消息 #9001')
+    expect(wrapper.text()).toContain('待审核')
   } finally {
     wrapper.unmount()
   }
