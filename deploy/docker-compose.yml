@@ -1,6 +1,6 @@
 name: campusqa
 
-# 云端只运行数据库与 BGE 重排；本地运行 user-client / ctr-client / frontend。
+# 云端只运行数据库、BGE-M3 向量嵌入与 BGE 重排；本地运行 user-client / ctr-client / frontend。
 # 首次启动前复制 .env.example 为 .env 并填写数据库口令。
 # 启动：docker compose up -d；随后检查 docker compose ps
 # 仅删除容器/网络、保留数据卷：bash uninstall.sh
@@ -57,6 +57,17 @@ services:
     restart: "no"
     logging: *default-logging
 
+  bge-embedding-model:
+    image: ${PYTHON_IMAGE:-docker.m.daocloud.io/library/python:3.13-slim-bookworm}
+    command: ["python", "-u", "/fetch_bge.py", "--model", "embedding"]
+    environment:
+      BGE_MODEL_SOURCE: ${BGE_MODEL_SOURCE:-https://www.modelscope.cn}
+    volumes:
+      - ./fetch_bge.py:/fetch_bge.py:ro
+      - bge_cache:/data
+    restart: "no"
+    logging: *default-logging
+
   bge-reranker:
     image: ${BGE_IMAGE:-ghcr.m.daocloud.io/huggingface/text-embeddings-inference:cpu-1.10@sha256:65757d88b73e0a897d63716e4069116e90789b3dd7524dab420133f175e3718f}
     command:
@@ -87,6 +98,43 @@ services:
       timeout: 10s
       start_period: 90s
       retries: 12
+    restart: unless-stopped
+    logging: *default-logging
+
+  bge-embedding:
+    image: ${BGE_IMAGE:-ghcr.m.daocloud.io/huggingface/text-embeddings-inference:cpu-1.10@sha256:65757d88b73e0a897d63716e4069116e90789b3dd7524dab420133f175e3718f}
+    command:
+      - --model-id
+      - /data/bge-m3
+      - --pooling
+      - cls
+      - --dtype
+      - float32
+      - --max-batch-tokens
+      - "${BGE_EMBEDDING_MAX_BATCH_TOKENS:-512}"
+      - --max-client-batch-size
+      - "${BGE_EMBEDDING_MAX_CLIENT_BATCH_SIZE:-4}"
+      - --max-concurrent-requests
+      - "${BGE_EMBEDDING_MAX_CONCURRENT_REQUESTS:-8}"
+      - --json-output
+    environment:
+      AUTO_TRUNCATE: "true"
+      OMP_NUM_THREADS: ${BGE_EMBEDDING_CPU_THREADS:-1}
+      MKL_NUM_THREADS: ${BGE_EMBEDDING_CPU_THREADS:-1}
+      RAYON_NUM_THREADS: ${BGE_EMBEDDING_CPU_THREADS:-1}
+    volumes:
+      - bge_cache:/data:ro
+    ports:
+      - "${BGE_EMBEDDING_BIND_ADDR:-127.0.0.1}:${BGE_EMBEDDING_PORT:-8081}:80"
+    depends_on:
+      bge-embedding-model:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "8", "http://127.0.0.1/health"]
+      interval: 15s
+      timeout: 10s
+      start_period: 180s
+      retries: 20
     restart: unless-stopped
     logging: *default-logging
 
