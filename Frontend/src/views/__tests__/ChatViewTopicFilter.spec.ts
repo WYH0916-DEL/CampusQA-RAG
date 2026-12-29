@@ -79,6 +79,9 @@ test('G3-B 点击教务/学工主题卡片按主题筛选推荐，发问携带�
   const { wrapper, calls } = mountDiscoveryChat()
   try {
     await flushPromises()
+    await wrapper.get('button.scope-toggle').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('#ask-topics').isVisible()).toBe(true)
     const topicButtons = wrapper.findAll('button.topic-card')
     expect(topicButtons.length).toBe(2)
 

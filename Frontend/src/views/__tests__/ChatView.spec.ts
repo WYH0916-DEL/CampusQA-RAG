@@ -119,6 +119,8 @@ function mountChat(overrides: {
   onCancel?: (body: Record<string, unknown>) => Response
   onKeyHistory?: (crid: string) => unknown
   initialItems?: unknown[]
+  discovery?: { topics?: unknown[]; hot?: unknown[]; recommended?: unknown[] }
+  recentSessions?: unknown[]
 }) {
   const h: Harness = { askBodies: [], cancelBodies: [], keyQueries: 0, streams: [] }
 
@@ -129,6 +131,18 @@ function mountChat(overrides: {
     )
     const method = (init?.method ?? 'GET').toUpperCase()
 
+    if (method === 'GET' && url.pathname === '/api/v1/kb/topics') {
+      return Response.json({ items: overrides.discovery?.topics ?? [] })
+    }
+    if (method === 'GET' && url.pathname === '/api/v1/questions/hot') {
+      return Response.json({ items: overrides.discovery?.hot ?? [] })
+    }
+    if (method === 'GET' && url.pathname === '/api/v1/questions/recommended') {
+      return Response.json({ items: overrides.discovery?.recommended ?? [] })
+    }
+    if (method === 'GET' && url.pathname === '/api/v1/chat/sessions') {
+      return Response.json({ items: overrides.recentSessions ?? [] })
+    }
     if (method === 'POST' && url.pathname === '/api/v1/chat/sessions') {
       return Response.json(
         {
@@ -558,4 +572,154 @@ test('首次提问创建成功后将真实 ID 写进路由并开始一次生成'
   } finally {
     wrapper.unmount()
   }
+})
+
+describe('ChatView UI-2 输入草稿与首页分流', () => {
+  const discovery = {
+    topics: Array.from({ length: 6 }, (_, index) => ({
+      id: String(index + 1),
+      name: `主题${index + 1}`,
+      description: '',
+      icon: 'folder',
+      examples: [`主题${index + 1}示例问题`],
+    })),
+    hot: Array.from({ length: 4 }, (_, index) => ({
+      id: `hot-${index + 1}`,
+      question: `常见问题${index + 1}`,
+      topicId: '1',
+      kind: 'hot',
+    })),
+    recommended: Array.from({ length: 3 }, (_, index) => ({
+      id: `recommended-${index + 1}`,
+      question: `推荐问题${index + 1}`,
+      topicId: '1',
+      kind: 'recommended',
+    })),
+  }
+
+  test('空草稿直接填入；已有草稿可插入光标处、替换并撤销', async () => {
+    navigation.sessionId = ''
+    const { wrapper } = mountChat({ discovery, recentSessions: [] })
+    try {
+      for (let index = 0; index < 5; index += 1) await flushPromises()
+      const textarea = wrapper.get<HTMLTextAreaElement>('textarea.composer__input')
+
+      await wrapper.get('.suggest-row').trigger('click')
+      await flushPromises()
+      expect(textarea.element.value).toBe('推荐问题1')
+      expect(wrapper.find('.composer__quick-choice').exists()).toBe(false)
+
+      textarea.setValue('已有草稿')
+      textarea.element.setSelectionRange(2, 2)
+      await wrapper.get('.suggest-row').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('.composer__quick-choice').text()).toContain('插入光标处')
+
+      await wrapper
+        .findAll('.composer__choice')
+        .find((button) => button.text() === '插入光标处')!
+        .trigger('click')
+      await flushPromises()
+      expect(textarea.element.value).toBe('已有推荐问题1草稿')
+      expect(textarea.element.selectionStart).toBe('已有'.length + '推荐问题1'.length)
+
+      textarea.setValue('需要保留的原草稿')
+      await wrapper.get('.suggest-row').trigger('click')
+      await wrapper
+        .findAll('.composer__choice')
+        .find((button) => button.text() === '替换全文')!
+        .trigger('click')
+      await flushPromises()
+      expect(textarea.element.value).toBe('推荐问题1')
+      expect(wrapper.get('.composer__quick-choice').text()).toContain('已替换草稿')
+
+      await wrapper
+        .findAll('.composer__choice')
+        .find((button) => button.text() === '撤销')!
+        .trigger('click')
+      await flushPromises()
+      expect(textarea.element.value).toBe('需要保留的原草稿')
+      expect(wrapper.find('.composer__quick-choice').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test('输入框按内容自适应增高，并可切换十行展开编辑', async () => {
+    navigation.sessionId = ''
+    const { wrapper } = mountChat({ discovery, recentSessions: [] })
+    try {
+      for (let index = 0; index < 5; index += 1) await flushPromises()
+      const textarea = wrapper.get<HTMLTextAreaElement>('textarea.composer__input')
+      Object.defineProperty(textarea.element, 'scrollHeight', {
+        configurable: true,
+        get: () => 180,
+      })
+
+      await textarea.setValue(Array.from({ length: 8 }, (_, index) => `第${index + 1}行`).join('\n'))
+      await flushPromises()
+      const collapsedHeight = Number.parseFloat(textarea.element.style.height)
+      expect(collapsedHeight).toBeGreaterThan(0)
+      expect(textarea.attributes('rows')).toBe('2')
+
+      const expand = wrapper.get<HTMLButtonElement>('button.composer__expand')
+      expect(expand.attributes('aria-expanded')).toBe('false')
+      await expand.trigger('click')
+      await flushPromises()
+      expect(textarea.attributes('rows')).toBe('10')
+      expect(wrapper.get('button.composer__expand').attributes('aria-expanded')).toBe('true')
+      expect(Number.parseFloat(textarea.element.style.height)).toBeGreaterThan(collapsedHeight)
+
+      await wrapper.get('button.composer__expand').trigger('click')
+      await flushPromises()
+      expect(textarea.attributes('rows')).toBe('2')
+      expect(wrapper.get('button.composer__expand').attributes('aria-expanded')).toBe('false')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test('回访首页优先显示继续上次咨询，只保留三条问题并收纳主题', async () => {
+    navigation.sessionId = ''
+    const { wrapper } = mountChat({
+      discovery,
+      recentSessions: [
+        {
+          id: 'session-latest',
+          title: '最近一次咨询',
+          isPinned: false,
+          updatedAt: '2026-12-29T10:00:00+08:00',
+        },
+        {
+          id: 'session-older',
+          title: '更早咨询',
+          isPinned: false,
+          updatedAt: '2026-12-28T10:00:00+08:00',
+        },
+      ],
+    })
+    try {
+      for (let index = 0; index < 6; index += 1) await flushPromises()
+
+      const continueCard = wrapper.get('[data-testid="continue-last-consultation"]')
+      expect(continueCard.exists()).toBe(true)
+      expect(continueCard.attributes('data-session-id')).toBe('session-latest')
+      expect(continueCard.attributes('title')).toBe('最近一次咨询')
+      expect(wrapper.findAll('.suggest-row')).toHaveLength(3)
+      expect(wrapper.findAll('.suggest-row').map((row) => row.text())).toEqual([
+        '推荐问题1',
+        '推荐问题2',
+        '推荐问题3',
+      ])
+      expect(wrapper.get('.topic-grid').isVisible()).toBe(false)
+
+      await wrapper.get('button.scope-toggle').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('button.scope-toggle').attributes('aria-expanded')).toBe('true')
+      expect(wrapper.get('.topic-grid').isVisible()).toBe(true)
+      expect(wrapper.findAll('.topic-card')).toHaveLength(6)
+    } finally {
+      wrapper.unmount()
+    }
+  })
 })
