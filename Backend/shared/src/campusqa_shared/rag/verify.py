@@ -409,6 +409,87 @@ def _check_policy_text(claim: str, sources: Sequence[str]) -> str | None:
     return None
 
 
+# #139 切片乙私有常量与纯函数：只核对显式资格限制短语（严禁把普通“面向/含”当指控）。
+_Q_CLAIM_CUE_RE = re.compile(r"(?:仅限于|仅限|限于|须为)")
+_Q_CUT_RE = re.compile(
+    r"申请|办理|提交|递交|报名|报考|借阅|参加|领取|享受|认定|使用|报销|缴纳|评选|发放|开放|适用|借|还"
+    r"|每次|每人|每月|每年|每班|最多|最少|至少|至多|不超过|不低于"
+)
+_Q_STOP_CHARS = "，,。；;！!？?：:\n（）()"
+# 证据支持向 cue 略宽（多收 仅面向/面向/发放给），仅用于支持、绝不用于指控，单调降低误伤。
+_Q_EV_CUE_RE = re.compile(r"(?:仅限于|仅限|限于|须为|仅面向|面向|发放给)")
+_SUBSEG_RE = re.compile(r"[，,]+")
+
+
+def _clean_for_q(text: str) -> str:
+    """仅剥不含限制 cue 的纯说明括号；混合走私括号保留原文，避免（含…仅限…）逃逸。"""
+    return _WS_RE.sub(
+        "",
+        _EXPLANATORY_PAREN_RE.sub(
+            lambda m: m.group(0) if _Q_CLAIM_CUE_RE.search(m.group(0)) else "",
+            text,
+        ),
+    )
+
+
+def _core_from_body(body: str) -> str:
+    cut = len(body)
+    for ch in _Q_STOP_CHARS:
+        pos = body.find(ch)
+        if pos != -1 and pos < cut:
+            cut = pos
+    body = body[:cut]
+    m = _Q_CUT_RE.search(body)
+    if m is not None and m.start() >= 2:
+        body = body[: m.start()]
+    return body.strip(" \t的、：:")
+
+
+def _extract_q_cores(text: str, *, evidence_side: bool) -> set[str]:
+    clean = _clean_for_q(text)
+    cue = _Q_EV_CUE_RE if evidence_side else _Q_CLAIM_CUE_RE
+    cores: set[str] = set()
+    for m in cue.finditer(clean):
+        core = _core_from_body(clean[m.end() : m.end() + 30])
+        if len(core) >= 2:
+            cores.add(core)
+    return cores
+
+
+def _biz_numbers(text: str) -> set[float]:
+    clean = _clean_for_q(text)
+    return {float(x) for x in _NUMBER_RE.findall(_DATE_RE.sub(" ", clean))}
+
+
+def _qualifier_restriction_conflict(claim_without_labels: str, cited_texts: list[str]) -> bool:
+    """限制核心与绑定数值须在同一条被引 chunk 内共现（Snorkel 弃权纪律：无 cue/无数值即放行）。"""
+    if not _Q_CLAIM_CUE_RE.search(claim_without_labels) or not _NUMBER_RE.search(claim_without_labels):
+        return False
+    ev_prepared = []
+    for raw in cited_texts:
+        ev_cores = _extract_q_cores(raw, evidence_side=True)
+        if ev_cores:
+            ev_prepared.append((ev_cores, _biz_numbers(raw)))
+
+    for cl in clauses(claim_without_labels):
+        if not _NUMBER_RE.search(cl) or _Q_CLAIM_CUE_RE.search(cl) is None:
+            continue
+        cl_nums = _biz_numbers(cl)
+        for seg in _SUBSEG_RE.split(cl):
+            if not seg or _Q_CLAIM_CUE_RE.search(seg) is None:
+                continue
+            c_cores = _extract_q_cores(seg, evidence_side=False)
+            if not c_cores:
+                continue
+            bind_nums = _biz_numbers(seg) or cl_nums
+            if not bind_nums:
+                continue
+            for cc in c_cores:
+                if not any(cc in ev_cores and bind_nums <= ev_nums for ev_cores, ev_nums in ev_prepared):
+                    return True
+    return False
+
+
 class GroundingVerifier:
     """按标签限定证据来源，逐句复核数值、方向和政策表述。"""
 
@@ -452,6 +533,9 @@ class GroundingVerifier:
         sources = [source for chunk in cited for source in clauses(chunk.content)]
         if reason := _check_policy_text(without_labels, sources):
             return UnitVerification(False, reason)
+        # #139 切片乙：在原 _check_policy_text 之后、返回 ok 之前挂载，不覆盖既有归因。
+        if _qualifier_restriction_conflict(without_labels, [c.content for c in cited]):
+            return UnitVerification(False, "unsupported_text")
 
         return UnitVerification(True, "ok", unique_indices)
 

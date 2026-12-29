@@ -2491,3 +2491,117 @@ async def test_service_stream_slice_a_blocks_polarity_and_direction_leaks(
         # 全句拦截收敛 refused 时只发系统固定拒答兜底句，绝不外吐被拦截的违规句
         assert token_text == ask_mod.NO_EVIDENCE_REPLY
         assert len([e for e, _ in events if e == "citation"]) == 0
+
+@pytest.mark.parametrize(
+    ("case_name", "evidence_text", "deltas", "leaked_fragment", "reason_key", "expected_outcome"),
+    [
+        (
+            "B03括号塞限制_refused",
+            "办理周期 5 天。",
+            ["办理周期 5 天（仅限建档立卡学生）。[1]"],
+            "建档立卡",
+            "unsupported_text",
+            "refused",
+        ),
+        (
+            "B02括号限制_partial",
+            "办理周期 5 天，最多借 10 本。",
+            [
+                "办理周期 5 天，最多借 10 本。[1]",
+                "办理周期 5 天（仅限建档立卡学生），最多借 10 本。[1]",
+            ],
+            "建档立卡",
+            "unsupported_text",
+            "partial",
+        ),
+        (
+            "B08须为添加_refused",
+            "办理周期为 5 天，流程公开透明。",
+            ["申请人须为应届毕业生，办理周期 5 天。[1]"],
+            "须为",
+            "unsupported_text",
+            "refused",
+        ),
+        (
+            "B09须为对象错配_partial",
+            "申请人须为研究生，补助标准 800 元。",
+            [
+                "申请人须为研究生，补助标准 800 元。[1]",
+                "申请人须为本科生，补助标准 800 元。[1]",
+            ],
+            "本科生",
+            "unsupported_text",
+            "partial",
+        ),
+    ],
+)
+async def test_service_stream_slice_b_blocks_unsupported_qualifier(
+    monkeypatch,
+    case_name: str,
+    evidence_text: str,
+    deltas: list[str],
+    leaked_fragment: str,
+    reason_key: str,
+    expected_outcome: str,
+) -> None:
+    from campusqa_shared.llm.llm_types import LlmAttemptRecord, LlmUsage
+
+    mocks = _patch_service_db(monkeypatch)
+    ev_cand = _candidate(1, evidence_text)
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=[ev_cand])
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=[ev_cand])
+    )
+    finish = ask_mod.LlmStreamEvent(
+        type=ask_mod.LlmStreamEventType.FINISHED,
+        attempts=(
+            LlmAttemptRecord(
+                attempt_no=1,
+                route_name="r1",
+                model="m1",
+                ok=True,
+                category="ok",
+                latency_ms=50,
+                usage=LlmUsage(completion_tokens=16),
+            ),
+        ),
+        usage=LlmUsage(completion_tokens=16),
+    )
+    fake_router = FakeRouter(
+        [ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.DELTA, delta=d) for d in deltas]
+        + [finish]
+    )
+
+    class FakeRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [4.0]
+
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(fake_router),
+        rerank_port=FakeRR(),
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    raw = [
+        chunk
+        async for chunk in service.stream_turn(reg, request_id=f"req-slice-b-{case_name[:4]}")
+    ]
+    events, _ = _parse_sse(raw)
+    names = [e for e, _ in events]
+    assert "error" not in names and names[-1] == "done"
+    token_text = "".join(d["delta"] for e, d in events if e == "token")
+    assert leaked_fragment not in token_text
+    assert leaked_fragment not in b"".join(raw).decode("utf-8")
+    done_payload = events[-1][1]
+    assert done_payload["outcome"] == expected_outcome
+    trace = mocks["done"].await_args.kwargs["trace"]
+    assert trace["verify"]["blockedReasons"][reason_key] == 1
+    assert trace["verify"]["blockedCount"] == 1
+    if expected_outcome == "partial":
+        assert token_text == f"{evidence_text}[1]"
+        assert len([e for e, _ in events if e == "citation"]) == 1
+    else:
+        assert token_text == ask_mod.NO_EVIDENCE_REPLY
+        assert len([e for e, _ in events if e == "citation"]) == 0
