@@ -112,6 +112,50 @@ def test_docx_table_rows_are_reflowed_instead_of_cell_per_line() -> None:
     assert "会计学\n财务管理" not in parsed.text
 
 
+def test_docx_table_preserves_empty_cells_repeats_header_and_packs_rows() -> None:
+    buffer = io.BytesIO()
+    rows = [
+        ("项目", "是否允许", "金额"),
+        ("", "否", "3000元"),
+        *[
+            (f"第{index}项学生资助资格说明需要完整保留条件与例外文字", "是", "5000元")
+            for index in range(1, 17)
+        ],
+    ]
+    table_xml = "<w:tbl>" + "".join(
+        "<w:tr>"
+        + "".join(
+            f"<w:tc><w:p><w:r><w:t>{cell}</w:t></w:r></w:p></w:tc>"
+            for cell in row
+        )
+        + "</w:tr>"
+        for row in rows
+    ) + "</w:tbl>"
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            (
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                f"<w:body><w:p><w:r><w:t>奖助资格表</w:t></w:r></w:p>{table_xml}</w:body>"
+                "</w:document>"
+            ),
+        )
+    parsed = parse_document("docx", buffer.getvalue())
+    assert " | 否 | 3000元" in parsed.text
+    chunks = [
+        item
+        for item in chunk_document(parsed)
+        if item.content.startswith("项目 | 是否允许 | 金额")
+    ]
+    assert len(chunks) >= 2
+    for chunk in chunks:
+        assert parsed.text[chunk.char_start : chunk.char_end] == chunk.content
+        lines = chunk.content.splitlines()
+        assert lines[0] == "项目 | 是否允许 | 金额"
+        assert all(" | " in line for line in lines)
+    assert any(" | 否 | 3000元" in chunk.content for chunk in chunks)
+
+
 def test_long_document_chunks_are_bounded_with_overlap() -> None:
     text = "。".join(f"第{index}条 校园服务说明" for index in range(120))
     parsed = parse_document("docx", _docx(text))
