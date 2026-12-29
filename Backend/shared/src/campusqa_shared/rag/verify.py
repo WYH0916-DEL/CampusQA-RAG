@@ -15,9 +15,9 @@ _NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
 # 排除“第3轮/第2条”等序数指代词与句首列表序号，不把序号数字误判为政策事实数值。
 _ORDINAL_PREFIX_RE = re.compile(r"第\s*\d+\s*[轮条项次点]")
 _DIRECTION_RE = re.compile(
-    r"不低于|不少于|不高于|不超过|大于等于|小于等于|≥|≤|以上|以下|高于|低于"
+    r"不低于|不少于|不高于|不超过|大于等于|小于等于|至少|最少|最多|至多|≥|≤|以上|以下|高于|低于"
 )
-_GE_WORDS = frozenset({"不低于", "不少于", "大于等于", "≥", "以上"})
+_GE_WORDS = frozenset({"不低于", "不少于", "大于等于", "≥", "以上", "至少", "最少"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,15 +196,168 @@ class ClaimBinder:
         return None
 
 
+_CLAUSE_PUNC_RE = re.compile(r"[，,。；;！!？?\n]")
+
+
 def _extract_number_pairs(text: str) -> dict[float, set[str]]:
+    """每个数字只绑定窗口内最近且不跨小句标点的单一方向词（同距优先左侧前置词）。
+
+    避免“每人至少借 5 本，最多借 10 本”的 ±8 窗口把 5 同时标成 {ge, le}。
+    返回类型保持 dict[float, set[str]]，与 verify_unit 比较循环不变兼容。
+    """
     pairs: dict[float, set[str]] = {}
     for m in _NUMBER_RE.finditer(text):
         val = float(m.group(0))
-        window = text[max(0, m.start() - 8) : min(len(text), m.end() + 8)]
-        dirs = pairs.setdefault(val, set())
-        for dm in _DIRECTION_RE.finditer(window):
-            dirs.add("ge" if dm.group(0) in _GE_WORDS else "le")
+        lo, hi = max(0, m.start() - 8), min(len(text), m.end() + 8)
+        best_key: tuple[int, int] | None = None
+        best_dir = ""
+        for dm in _DIRECTION_RE.finditer(text, lo, hi):
+            ds, de = dm.start(), dm.end()
+            if de <= m.start():
+                key, a, b = (m.start() - de, 0), de, m.start()
+            elif ds >= m.end():
+                key, a, b = (ds - m.end(), 1), m.end(), ds
+            else:
+                continue
+            if best_key is not None and key > best_key:
+                continue
+            if _CLAUSE_PUNC_RE.search(text, a, b) is not None:
+                continue
+            if best_key is None or key < best_key:
+                best_key = key
+                best_dir = "ge" if dm.group(0) in _GE_WORDS else "le"
+        if best_dir:
+            pairs.setdefault(val, set()).add(best_dir)
     return pairs
+
+
+# #139 切片甲：义务/豁免极性与时间先后方向独立通道（不改动 facts.py 的 _MODAL/permissions）
+_TIME_BEFORE = r"不得晚于|不得迟于|不晚于|不迟于|之前|以前|早于"
+_TIME_AFTER = r"不得早于|不早于|之后|以后|晚于"
+_TIME_CUE_RE = re.compile(rf"(?P<before>{_TIME_BEFORE})|(?P<after>{_TIME_AFTER})")
+# 命名 _TIME_DATE_RE 以区分 ClaimBinder 抽取日期用的 _DATE_RE（不动 ClaimBinder 的 _DATE_RE）。
+_TIME_DATE_RE = re.compile(r"\d{1,2}\s*月\s*\d{1,2}\s*[日号]|\d{4}\s*年\s*\d{1,2}\s*月")
+_SUBCLAUSE_RE = re.compile(r"[，,。；;！!？?\n]+")
+_MODAL_STRIP_RE = re.compile(r"不得晚于|不得早于|不晚于|不早于|早于|晚于|应当|必须|须在|需|须|应|在|于")
+_WS_RE = re.compile(r"\s+")
+
+
+def _time_key(sub: str, m: re.Match[str]) -> tuple[str, str]:
+    dates = list(_TIME_DATE_RE.finditer(sub))
+    if dates:
+        nd = min(
+            dates,
+            key=lambda dm: abs(dm.end() - m.start()) if dm.end() <= m.start() else abs(dm.start() - m.end()),
+        )
+        dk = _WS_RE.sub("", nd.group(0)).replace("号", "日")
+        tag = _MODAL_STRIP_RE.sub("", sub[:nd.start()]).strip(" \t的了，,：:")
+        return dk, tag
+    tag = _WS_RE.sub("", sub[:m.start()] + sub[m.end():]).strip("的了在须应")
+    return "", tag
+
+
+def _time_direction_conflict(claim: str, evidence: str) -> bool:
+    if _TIME_CUE_RE.search(claim) is None or _TIME_CUE_RE.search(evidence) is None:
+        return False
+    exact_map: dict[tuple[str, str], set[str]] = {}
+    date_dirs: dict[str, set[str]] = {}
+    for sub in _SUBCLAUSE_RE.split(evidence):
+        if not sub or _TIME_CUE_RE.search(sub) is None:
+            continue
+        for m in _TIME_CUE_RE.finditer(sub):
+            d = m.lastgroup
+            assert d is not None
+            k = _time_key(sub, m)
+            exact_map.setdefault(k, set()).add(d)
+            if k[0]:
+                date_dirs.setdefault(k[0], set()).add(d)
+    for sub in _SUBCLAUSE_RE.split(claim):
+        if not sub or _TIME_CUE_RE.search(sub) is None:
+            continue
+        for m in _TIME_CUE_RE.finditer(sub):
+            cd = m.lastgroup
+            k = _time_key(sub, m)
+            dirs = exact_map.get(k)
+            if dirs is None and k[0] and len(date_dirs.get(k[0], set())) == 1:
+                dirs = date_dirs[k[0]]
+            if dirs and cd not in dirs:
+                return True
+    return False
+
+
+_EXEMPT_RE = re.compile(r"无需|无须|不必|不用|免于")
+# 豁免词掩蔽后再匹配义务词；“应”带动词前瞻防应届/适应/反应/对应/供应误触发，“须”排除须知。
+_OBL_RE = re.compile(
+    r"必须|应当|须(?!知)|应(?=提交|递交|缴纳|交付|在|于|按|先|向|具备|符合|持有|出示|经|完成|参加|遵守)"
+)
+_PSEUDO_PREFIX_RE = re.compile(r"并非|是否")
+_SEG_SPLIT_RE = re.compile(r"[，,。；;！!？?\n]+|但是|但")
+
+
+def _extract_deontic_frames(text: str) -> dict[str, str]:
+    """提取 {去 cue 动作框架: 极性 obligation/exemption/ambiguous}。
+
+    先掩蔽豁免词区间防“无须”里的“须”被判义务；段内豁免与义务混有、或同一框架多极性标 ambiguous 跳过。
+    """
+    out: dict[str, str] = {}
+    for seg in _SEG_SPLIT_RE.split(text):
+        if not seg:
+            continue
+        if _EXEMPT_RE.search(seg) is None and _OBL_RE.search(seg) is None:
+            continue
+        chars = list(seg)
+        for m in _EXEMPT_RE.finditer(seg):
+            for k in range(m.start(), m.end()):
+                chars[k] = " "
+        masked = "".join(chars)
+        ex_spans = [
+            (m.start(), m.end())
+            for m in _EXEMPT_RE.finditer(seg)
+            if _PSEUDO_PREFIX_RE.search(seg, max(0, m.start() - 2), m.start()) is None
+        ]
+        ob_spans = [
+            (m.start(), m.end())
+            for m in _OBL_RE.finditer(masked)
+            if _PSEUDO_PREFIX_RE.search(seg, max(0, m.start() - 2), m.start()) is None
+        ]
+        if bool(ex_spans) == bool(ob_spans):
+            continue
+        pol = "exemption" if ex_spans else "obligation"
+        for s, e in (ex_spans or ob_spans):
+            for k in range(s, e):
+                chars[k] = " "
+        frame = _WS_RE.sub("", "".join(chars)).strip("的了在")
+        if frame:
+            if frame in out and out[frame] != pol:
+                out[frame] = "ambiguous"
+            else:
+                out[frame] = pol
+    return out
+
+
+def _deontic_polarity_conflict(claim: str, evidence: str) -> bool:
+    if _EXEMPT_RE.search(claim) is None and _OBL_RE.search(claim) is None:
+        return False
+    if _EXEMPT_RE.search(evidence) is None and _OBL_RE.search(evidence) is None:
+        return False
+    c_segs = _extract_deontic_frames(claim)
+    if not c_segs:
+        return False
+    e_segs = _extract_deontic_frames(evidence)
+    if not e_segs:
+        return False
+    for cf, cpol in c_segs.items():
+        if cpol == "ambiguous":
+            continue
+        aligned = {
+            epol
+            for ef, epol in e_segs.items()
+            if epol != "ambiguous"
+            and (cf == ef or (len(cf) >= 4 and cf in ef) or (len(ef) >= 4 and ef in cf))
+        }
+        if aligned and cpol not in aligned:
+            return True
+    return False
 
 
 def _check_policy_text(claim: str, sources: Sequence[str]) -> str | None:
@@ -247,6 +400,12 @@ def _check_policy_text(claim: str, sources: Sequence[str]) -> str | None:
                 terms.intersection(tokenize_lexical(s)) for s in sources
             ):
                 return "unsupported_text"
+    # #139 切片甲新增纯核验通道：仅在上游旧规则全部放行后介入，不扩大对外 reason 枚举。
+    policy_evidence = "。".join(sources)
+    if _deontic_polarity_conflict(claim, policy_evidence):
+        return "permission_mismatch"
+    if _time_direction_conflict(claim, policy_evidence):
+        return "direction_mismatch"
     return None
 
 

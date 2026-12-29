@@ -2386,3 +2386,108 @@ async def test_service_unsuffixed_campus_choice_and_conversational_selection_rou
     assert events3[-1][0] == "done" and events3[-1][1]["outcome"] == "answered"
     assert fulltext.await_args.kwargs["campus"] == "莞城"
     assert [call.kwargs["chunk_id"] for call in mocks2["ins_cit"].await_args_list] == [2]
+
+
+# ---------- #139 切片甲：SSE 级义务/时间/上下限方向拦截契约 ----------
+
+
+@pytest.mark.parametrize(
+    ("evidence_text", "deltas", "leaked_fragment", "reason_key", "expected_outcome"),
+    [
+        (
+            "申请缓考须提交申请表。",
+            ["申请缓考无需提交申请表。[1]"],
+            "无需提交",
+            "permission_mismatch",
+            "refused",
+        ),
+        (
+            "申请须在 12 月 31 日之前提交。",
+            ["申请须在 12 月 31 日之后提交。[1]"],
+            "日之后提交",
+            "direction_mismatch",
+            "refused",
+        ),
+        (
+            "每人至少借 5 本。",
+            ["每人最多借 5 本。[1]"],
+            "最多借",
+            "direction_mismatch",
+            "refused",
+        ),
+        (
+            "申请缓考须提交申请表。",
+            ["申请缓考须提交申请表。[1]", "申请缓考无需提交申请表。[1]"],
+            "无需提交",
+            "permission_mismatch",
+            "partial",
+        ),
+    ],
+)
+async def test_service_stream_slice_a_blocks_polarity_and_direction_leaks(
+    monkeypatch,
+    evidence_text: str,
+    deltas: list[str],
+    leaked_fragment: str,
+    reason_key: str,
+    expected_outcome: str,
+) -> None:
+    from campusqa_shared.llm.llm_types import LlmAttemptRecord, LlmUsage
+
+    mocks = _patch_service_db(monkeypatch)
+    ev_cand = _candidate(1, evidence_text)
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.vector_search", AsyncMock(return_value=[ev_cand])
+    )
+    monkeypatch.setattr(
+        "app.modules.chat.ask_service.fulltext_search", AsyncMock(return_value=[ev_cand])
+    )
+    finish = ask_mod.LlmStreamEvent(
+        type=ask_mod.LlmStreamEventType.FINISHED,
+        attempts=(
+            LlmAttemptRecord(
+                attempt_no=1,
+                route_name="r1",
+                model="m1",
+                ok=True,
+                category="ok",
+                latency_ms=50,
+                usage=LlmUsage(completion_tokens=16),
+            ),
+        ),
+        usage=LlmUsage(completion_tokens=16),
+    )
+    fake_router = FakeRouter(
+        [ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.DELTA, delta=d) for d in deltas]
+        + [finish]
+    )
+
+    class FakeRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            return [4.0]
+
+    service = ChatAskService(
+        Settings(),
+        model_provider=FakeModelProvider(fake_router),
+        rerank_port=FakeRR(),
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    raw = [chunk async for chunk in service.stream_turn(reg, request_id="req-slice-a")]
+    events, _ = _parse_sse(raw)
+    names = [e for e, _ in events]
+    assert "error" not in names and names[-1] == "done"
+    token_text = "".join(d["delta"] for e, d in events if e == "token")
+    assert leaked_fragment not in token_text
+    assert leaked_fragment not in b"".join(raw).decode("utf-8")
+    done_payload = events[-1][1]
+    assert done_payload["outcome"] == expected_outcome
+    trace = mocks["done"].await_args.kwargs["trace"]
+    assert trace["verify"]["blockedReasons"][reason_key] == 1
+    assert trace["verify"]["blockedCount"] == 1
+    if expected_outcome == "partial":
+        assert token_text == "申请缓考须提交申请表。[1]"
+        assert len([e for e, _ in events if e == "citation"]) == 1
+    else:
+        # 全句拦截收敛 refused 时只发系统固定拒答兜底句，绝不外吐被拦截的违规句
+        assert token_text == ask_mod.NO_EVIDENCE_REPLY
+        assert len([e for e, _ in events if e == "citation"]) == 0
