@@ -1347,7 +1347,7 @@ class ChatAskService:
             state.trace_parts["policyConflict"] = {"kind": conflict.details}
             quotes = []
             for index, clause in conflict.sources:
-                rank = state.citation_rank(rr.candidates[index - 1])
+                rank = state.citation_rank(original_selected[index - 1])
                 # 原文自带的方括号不能在客户端被识别为额外的引用编号。
                 quote = clause.replace("[", "［").replace("]", "］")
                 quotes.append(f"「{quote}」[{rank}]")
