@@ -30,12 +30,20 @@ INSERT_SESSION_SQL = f"""
 LOCK_OWNED_SESSION_SQL = """
     SELECT s.id, s.title, s.is_pinned, s.revision, s.created_at, s.updated_at,
            u.frame->>'autoTitle' AS auto_title, u.frame->>'autoRevision' AS auto_revision,
-           (SELECT content FROM public.chat_messages WHERE session_id=s.id AND seq_no=1) AS opening
+           (SELECT content FROM public.chat_messages WHERE session_id=s.id AND seq_no=1) AS opening,
+           u.id AS last_user_id, prior.intent AS last_intent,
+           CASE WHEN prior.intent IS NOT NULL THEN u.content END AS social_question,
+           CASE WHEN prior.intent IS NOT NULL THEN prior.content END AS social_answer
     FROM public.chat_sessions s
     LEFT JOIN LATERAL (
-        SELECT frame FROM public.chat_messages WHERE session_id=s.id AND role='user'
+        SELECT id, frame, content FROM public.chat_messages WHERE session_id=s.id AND role='user'
         ORDER BY seq_no DESC LIMIT 1
     ) u ON true
+    LEFT JOIN LATERAL (
+        SELECT content, trace->>'conversationIntent' AS intent FROM public.chat_messages
+        WHERE session_id=s.id AND reply_to=u.id AND role='assistant' AND status='done'
+          AND trace->>'path'='conversation_prompt'
+    ) prior ON true
     WHERE s.id = $1 AND s.user_id = $2 AND s.is_deleted = false
     FOR UPDATE OF s
 """

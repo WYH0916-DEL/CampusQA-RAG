@@ -890,7 +890,7 @@ async def test_first_greeting_without_model(ask_env: AskPgEnv, monkeypatch) -> N
     monkeypatch.setattr(service._models, "acquire_router", unexpected_probe)
     _override_ask(ask_env.app, service)
     session = ask_env.create_session()
-    for question in ("你好！", "现在是几点？", "谢谢"):
+    for question in ("你好！", "现在是几点？", "今天星期几？", "那明天呢？", "谢谢"):
         response = ask_env.ask(session["id"], question)
         assert response.status_code == 200
         events, _ = _parse_sse_bytes(response.content)
@@ -902,6 +902,8 @@ async def test_first_greeting_without_model(ask_env: AskPgEnv, monkeypatch) -> N
             int(events[-1][1]["messageId"]),
         )
         assert saved == events[0][1]["delta"]
+        if question == "那明天呢？":
+            assert saved.startswith("明天是")
         assert events[-1][1]["conversational"] is True
         expected = "日常交流" if question == "你好！" else "日期与时间"
         assert events[-1][1]["sessionTitle"] == expected
@@ -964,8 +966,18 @@ async def test_pg09_context_turns_limit_and_cross_session_isolation(ask_env: Ask
     for i in range(6):
         script = _default_steps(f"第{i + 1}轮蓝桥奖绩点不低于 3.0。[1]")
         _override_ask(ask_env.app, ask_env.make_service(script=script))
-        r = ask_env.ask(s1["id"], f"第{i + 1}轮蓝桥奖条件")
+        question = f"第{i + 1}轮蓝桥奖条件"
+        r = ask_env.ask(s1["id"], "现在几点，" + question if i == 5 else question)
         assert r.status_code == 200, r.text
+
+    events, _ = _parse_sse_bytes(r.content)
+    assert events[-1][1]["outcome"] == "answered"
+    assert "北京时间" in "".join(d["delta"] for e, d in events if e == "token")
+    async with ask_env.owner.transaction():
+        turns = await ask_repository.load_recent_context_rows(
+            ask_env.owner, session_id=int(s1["id"]), current_assistant_id=-1, limit=1
+        )
+    assert "北京时间" not in turns[-1]["answer"] and "蓝桥奖" in turns[-1]["answer"]
 
     # 第 7 问后检查助手行 trace.context
     _override_ask(
