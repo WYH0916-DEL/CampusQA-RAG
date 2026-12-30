@@ -117,6 +117,7 @@ class AskPgEnv:
     dept_id: int
     topic_ids: dict[str, int]
     doc_ids: list[int] = field(default_factory=list)
+    owned_question_ids: list[int] = field(default_factory=list)
     owned_topic_ids: list[int] = field(default_factory=list)
     owned_dept_ids: list[int] = field(default_factory=list)
     upstream_streams: list[ScriptedByteStream] = field(default_factory=list)
@@ -522,6 +523,12 @@ async def ask_env(
                         await owner.execute(
                             "DELETE FROM public.documents WHERE id = ANY($1::bigint[])",
                             env.doc_ids,
+                        )
+                    if env.owned_question_ids:
+                        await owner.execute(
+                            "DELETE FROM public.standard_questions "
+                            "WHERE id = ANY($1::bigint[])",
+                            env.owned_question_ids,
                         )
                     await owner.execute(
                         "DELETE FROM public.operation_keys WHERE actor_id = ANY($1::bigint[])",
