@@ -65,6 +65,8 @@ class FavoritesRepository(Protocol):
         *,
         user_id: int,
         target_type: TargetType | None,
+        keyword: str = "",
+        target_ids: list[int] | None = None,
         page: int,
         page_size: int,
         today: date,
@@ -160,6 +162,22 @@ _RESERVE_KEY_SQL = """
     WHERE existing.expires_at <= statement_timestamp()
        OR (existing.status = 'failed' AND existing.request_hash = EXCLUDED.request_hash)
     RETURNING id
+"""
+
+# 搜索必须在分页前排除失效内容，避免通过命中数量推断不可见的标题或正文。
+_FAVORITE_FILTER = """
+    WHERE f.user_id = $1 AND ($2::text IS NULL OR f.target_type = $2)
+      AND ($3::bigint[] IS NULL OR f.target_id = ANY($3))
+      AND ($4::text = '' OR (
+          s.user_id = $1 AND NOT s.is_deleted AND m.role = 'assistant' AND m.status = 'done'
+          AND (strpos(lower(m.content), lower($4)) > 0
+               OR (q.session_id = s.id AND strpos(lower(q.content), lower($4)) > 0))
+      ) OR (
+          d.publish_status = 'published' AND v.status = 'ready' AND v.chunk_count > 0
+          AND (v.valid_from IS NULL OR v.valid_from <= $5::date)
+          AND (v.valid_to IS NULL OR v.valid_to >= $5::date)
+          AND strpos(lower(d.title), lower($4)) > 0
+      ))
 """
 
 _FAVORITE_SELECT_BASE = """
@@ -565,6 +583,8 @@ class PostgresFavoritesRepository:
         *,
         user_id: int,
         target_type: TargetType | None,
+        keyword: str = "",
+        target_ids: list[int] | None = None,
         page: int,
         page_size: int,
         today: date,
@@ -574,27 +594,16 @@ class PostgresFavoritesRepository:
         try:
             async with self._database.connection() as connection:
                 async with connection.transaction():
+                    query = _FAVORITE_SELECT_BASE + _FAVORITE_FILTER
+                    args = (user_id, target_type, target_ids, keyword, today)
                     rows = await connection.fetch(
-                        _FAVORITE_SELECT_BASE + "WHERE f.user_id = $1 "
-                        "AND ($2::text IS NULL OR f.target_type = $2) "
-                        "ORDER BY f.created_at DESC, f.id DESC LIMIT $3 OFFSET $4",
-                        user_id,
-                        target_type,
-                        page_size,
-                        offset,
+                        query + " ORDER BY f.created_at DESC, f.id DESC LIMIT $6 OFFSET $7",
+                        *args, page_size, offset,
                     )
                     if not rows and page > 1:
-                        total = int(
-                            await connection.fetchval(
-                                """
-                                SELECT count(*) FROM public.favorites
-                                WHERE user_id = $1
-                                  AND ($2::text IS NULL OR target_type = $2)
-                                """,
-                                user_id,
-                                target_type,
-                            )
-                        )
+                        total = int(await connection.fetchval(
+                            "SELECT count(*) FROM (" + query + ") AS matched", *args
+                        ))
                     else:
                         total = int(rows[0]["total_count"]) if rows else 0
                     records = await _assemble_favorite_records(
@@ -662,6 +671,8 @@ class UnavailableFavoritesRepository:
         *,
         user_id: int,
         target_type: TargetType | None,
+        keyword: str = "",
+        target_ids: list[int] | None = None,
         page: int,
         page_size: int,
         today: date,

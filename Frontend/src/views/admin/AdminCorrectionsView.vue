@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { campusTime } from '@/utils/campusTime'
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
@@ -61,19 +62,23 @@ function normalize(item: Record<string, unknown>, index: number): CorrectionRow 
   }
 }
 
-const result = useApiData<CorrectionRow[]>(async () => {
+const page = ref(1)
+const result = useApiData<{items: CorrectionRow[]; total: number}>(async () => {
   if (auth.isPreview) {
-    return PREVIEW_CORRECTIONS
+    const items = PREVIEW_CORRECTIONS
       .filter((item) => !status.value || item.status === status.value)
       .map((item) => ({ ...item, revision: 1 }))
+    return { items, total: items.length }
   }
-  const params = new URLSearchParams({ page: '1', pageSize: '100' })
+  const params = new URLSearchParams({ page: String(page.value), pageSize: '100' })
   if (status.value) params.set('status', status.value)
-  const payload = await apiGet<unknown>(`/admin/corrections?${params.toString()}`)
-  return extractItems<Record<string, unknown>>(payload).map(normalize)
+  const payload = await apiGet<{total: number}>(`/admin/corrections?${params.toString()}`)
+  const items = extractItems<Record<string, unknown>>(payload).map(normalize)
+  return { items, total: payload.total ?? items.length }
 })
 
-const corrections = computed(() => result.data.value ?? [])
+const corrections = computed(() => result.data.value?.items ?? [])
+const pages = computed(() => Math.ceil((result.data.value?.total ?? 0) / 100))
 const filteredCorrections = computed(() => {
   const query = appliedKeyword.value.toLowerCase()
   if (!query) return corrections.value
@@ -92,10 +97,12 @@ function applySearch(): void {
 }
 
 function handleStatusChange(): void {
+  page.value = 1
   void result.reload()
 }
 
 function reset(): void {
+  page.value = 1
   keyword.value = ''
   appliedKeyword.value = ''
   status.value = ''
@@ -116,9 +123,8 @@ async function submitReply(): Promise<void> {
     return
   }
   if (auth.isPreview) {
-    result.data.value = (result.data.value ?? []).map((item) =>
-      item.id === target.id ? { ...item, status: decision.value, reply: reply.value.trim() } : item,
-    )
+    target.status = decision.value
+    target.reply = reply.value.trim()
     responding.value = null
     ElMessage.success('本地预览：已保存处理结果')
     return
@@ -173,7 +179,7 @@ async function submitReply(): Promise<void> {
     <div class="ap-toolbar">
       <form class="ap-search" @submit.prevent="applySearch">
         <AppIcon name="search" :size="16" />
-        <input v-model="keyword" type="search" placeholder="搜索反馈内容、用户或消息 ID" aria-label="搜索纠错反馈" />
+        <input v-model="keyword" type="search" placeholder="搜索本页反馈内容、用户或消息编号" aria-label="搜索纠错反馈" @input="applySearch" />
       </form>
       <select v-model="status" class="select" aria-label="处理状态" @change="handleStatusChange">
         <option value="">全部状态</option>
@@ -193,16 +199,16 @@ async function submitReply(): Promise<void> {
           <h2>用户反馈</h2>
           <p>每条反馈关联一条回答记录。处理说明会展示给提交者，请勿写入其他用户的隐私或未公开原文。</p>
         </div>
-        <span class="ap-count">{{ pendingCount }} 条待处理 / {{ filteredCorrections.length }} 条</span>
+        <span class="ap-count">本页 {{ pendingCount }} 条待处理 / {{ filteredCorrections.length }} 条</span>
       </div>
-      <ApiState :state="result.state" :api-ids="['API-055', 'API-056']" hint="纠错反馈接口尚未接入。" :rows="4" @retry="result.reload">
+      <ApiState :state="result.state" :api-ids="['API-055', 'API-056']" hint="纠错反馈加载失败，请重试。" :rows="4" @retry="result.reload">
         <div v-if="filteredCorrections.length" class="correction-list">
           <article v-for="item in filteredCorrections" :key="item.id" class="correction-card">
             <div class="correction-card__meta">
               <StatusChip :label="STATUS_LABELS[item.status] || item.status" :tone="STATUS_TONES[item.status] || 'neutral'" />
               <span class="chip chip--gold">{{ item.type }}</span>
               <span class="ap-mono">{{ item.id }}</span>
-              <span class="ap-muted">{{ item.createdAt }}</span>
+              <span class="ap-muted">{{ campusTime(item.createdAt) }}</span>
             </div>
             <p class="correction-card__content">{{ item.content }}</p>
             <div class="correction-card__foot">
@@ -219,6 +225,11 @@ async function submitReply(): Promise<void> {
           <AppIcon name="flag" :size="32" class="empty-block__icon" />
           <h3>没有符合条件的反馈</h3>
           <p>用户提交纠错或补充依据后会出现在这里。</p>
+        </div>
+        <div v-if="pages > 1 || page > 1" class="table-foot">
+          <button class="btn btn-ghost btn-sm" :disabled="page <= 1" @click="page--; result.reload()">上一页</button>
+          <span>第 {{ page }} 页</span>
+          <button class="btn btn-ghost btn-sm" :disabled="page >= pages" @click="page++; result.reload()">下一页</button>
         </div>
       </ApiState>
     </section>

@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 
 import { useRecentSessionsStore } from '@/stores/recentSessions'
 import { useAuthStore } from '@/stores/auth'
+import { useListContext } from '@/stores/listContext'
 import { previewSessions, resetPreviewSessions } from '@/stores/previewChat'
 import HistoryView from '@/views/user/HistoryView.vue'
 
@@ -149,6 +150,18 @@ test('重命名校验与后端一致：去空白后 80 字通过、81 字拒绝'
   } finally {
     wrapper.unmount()
   }
+})
+
+test('换账号时清空历史和收藏的搜索条件、未提交输入和页码', () => {
+  const pinia = createPinia()
+  const auth = useAuthStore(pinia)
+  auth.user = { id: '1', role: 'user', username: 'a', nickname: '甲' }
+  const lists = useListContext(pinia)
+  Object.assign(lists.history, { page: 2, keyword: '草稿', appliedKeyword: '学籍' })
+  Object.assign(lists.favorites, { page: 3, keyword: '贷款', appliedKeyword: '贷款', typeFilter: 'qa' })
+  auth.user = { ...auth.user, id: '2' }
+  expect(lists.history).toEqual({ page: 1, keyword: '', appliedKeyword: '', scope: 'all' })
+  expect(lists.favorites).toEqual({ page: 1, keyword: '', appliedKeyword: '', typeFilter: 'all' })
 })
 
 test('开发预览保留本地筛选、消息摘要与会话操作', async () => {

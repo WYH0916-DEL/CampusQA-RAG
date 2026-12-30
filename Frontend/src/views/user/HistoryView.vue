@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { campusTime } from '@/utils/campusTime'
+import { computed, ref, toRefs, watch } from 'vue'
+import { useListContext } from '@/stores/listContext'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -38,11 +40,8 @@ const auth = useAuthStore()
 const recents = useRecentSessionsStore()
 const router = useRouter()
 
-const keyword = ref('')
-const appliedKeyword = ref('')
+const { keyword, appliedKeyword, scope, page } = toRefs(useListContext().history)
 const keywordError = ref('')
-const scope = ref<'all' | 'pinned' | 'unfinished'>('all')
-const page = ref(1)
 const pageSize = 20
 
 const { state, data, reload } = useApiData<SessionPage | null>(async () => {
@@ -81,6 +80,11 @@ const totalPages = computed(() =>
 const hasFilters = computed(() =>
   auth.isPreview ? Boolean(keyword.value.trim()) || scope.value !== 'all' : Boolean(appliedKeyword.value),
 )
+
+watch(() => auth.user?.id, () => {
+  keywordError.value = ''
+  void reload()
+})
 
 watch(data, (result) => {
   if (result && page.value > totalPages.value) goPage(totalPages.value)
@@ -213,7 +217,7 @@ function openSession(session: HistorySession): void {
           aria-label="搜索历史会话"
           :aria-invalid="keywordError ? 'true' : undefined"
           :aria-describedby="keywordError ? 'history-keyword-error' : undefined"
-          @input="keywordError = ''"
+          @input="keywordError = ''; if (!keyword && appliedKeyword) search()"
         />
       </div>
       <button v-if="!auth.isPreview" type="submit" class="btn btn-primary btn-sm">搜索</button>
@@ -286,7 +290,7 @@ function openSession(session: HistorySession): void {
                 >
               </template>
               <span class="meta-item"
-                ><AppIcon name="clock" :size="14" /> {{ session.updatedAt }}</span
+                ><AppIcon name="clock" :size="14" /> {{ campusTime(session.updatedAt) }}</span
               >
             </span>
           </button>

@@ -339,6 +339,25 @@ def _preview_file_exists(rel_path: str | None) -> bool:
     return root in target.parents and target.is_file() and not target.is_symlink()
 
 
+def _extract_no_text_pages(page_report: Any) -> list[int]:
+    report = _load_jsonb(page_report)
+    if not isinstance(report, dict):
+        return []
+    raw_pages = report.get("noTextPages")
+    if not isinstance(raw_pages, list) or not raw_pages:
+        return []
+    return [int(page) for page in raw_pages]
+
+
+def compute_page_gate(page_report: Any, confirmed_at: datetime | None) -> str | None:
+    report = _load_jsonb(page_report)
+    if not isinstance(report, dict):
+        return None
+    if not _extract_no_text_pages(report):
+        return "clear"
+    return "confirmed" if confirmed_at is not None else "blocked_no_text_pages"
+
+
 def _row_detail(row: asyncpg.Record) -> DocumentDetail:
     policy_raw = row["audiences"] or []
     policy = Policy(
@@ -385,6 +404,7 @@ def _row_detail(row: asyncpg.Record) -> DocumentDetail:
         issuer=(row["version_issuer"] if row["version_no"] is not None else row["issuer"]),
         docKind=(row["version_doc_kind"] or row["doc_kind"]),
         page_report=page_report,
+        pageGate=compute_page_gate(raw_page_report, row.get("page_confirmed_at")),
     )
 
 
@@ -398,7 +418,7 @@ _DETAIL_SELECT = """
            v.error_code, v.error_msg, v.policy_no, v.source_url, v.issued_on,
            v.valid_from, v.valid_to, v.audiences, v.grades, v.campuses,
            v.supersedes_id, v.published_at, v.extracted_text, v.page_report,
-           v.revision AS version_revision
+           v.page_confirmed_at, v.revision AS version_revision
     FROM public.documents AS d
     JOIN public.departments AS dp ON dp.id = d.dept_id
     JOIN public.topics AS tp ON tp.id = d.topic_id
@@ -1398,6 +1418,56 @@ async def publish_document(
                 _preview_file_exists(version_row["preview_path"])
             ):
                 raise AppError(409, "NOT_READY", "文档预览尚未生成，禁止发布")
+            if body.confirm_no_text_pages:
+                confirm_reason = (body.confirm_reason or "").strip()
+                if not confirm_reason or len(confirm_reason) > 500:
+                    raise AppError(
+                        422,
+                        "VALIDATION_ERROR",
+                        "确认无文本页时须填写非空确认原因（不超过 500 字）",
+                        [
+                            {
+                                "field": "confirmReason",
+                                "message": "确认原因必填且去空白后 1～500 字",
+                            }
+                        ],
+                    )
+            no_text_pages = _extract_no_text_pages(version_row["page_report"])
+            if no_text_pages and version_row["page_confirmed_at"] is None:
+                if not body.confirm_no_text_pages:
+                    pages_label = "、".join(str(page) for page in no_text_pages)
+                    raise AppError(
+                        409,
+                        "NOT_READY",
+                        f"存在未提取到正文的页面（第 {pages_label} 页，疑似扫描附表漏页），"
+                        "请核对原文后确认或补传文本版",
+                        [
+                            {
+                                "field": "confirmNoTextPages",
+                                "message": "需人工确认无文本页无漏后发布",
+                            }
+                        ],
+                    )
+                await conn.execute(
+                    "UPDATE public.document_versions SET page_confirmed_by = $1, "
+                    "page_confirmed_at = now(), page_confirm_reason = $2 WHERE id = $3",
+                    actor_id,
+                    confirm_reason,
+                    version_row["id"],
+                )
+                await _audit(
+                    conn,
+                    actor_id=actor_id,
+                    action="document.publish.confirm_no_text_pages",
+                    target_type="document",
+                    target_id=doc_id,
+                    request_id=request_id,
+                    detail={
+                        "versionNo": body.version_no,
+                        "noTextPages": no_text_pages,
+                        "confirmReason": confirm_reason,
+                    },
+                )
             validate_publish_metadata(
                 doc_kind=str(version_row["doc_kind"]),
                 source_url=version_row["source_url"],

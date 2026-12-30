@@ -395,7 +395,7 @@ def test_migration_version_and_runtime_role_privileges(
         owner = await asyncpg.connect(dsn, timeout=10)
         try:
             version = await owner.fetchval("SELECT version_num FROM public.alembic_version")
-            assert version == "0018_doc_page_report"
+            assert version == "0019_doc_page_confirm"
         finally:
             await owner.close()
 
@@ -502,6 +502,16 @@ def test_favorites_real_pg_isolation_idempotency_and_invalidation(
     assert filtered_docs["total"] == 2
     assert all(row["targetType"] == "document" for row in filtered_docs["items"])
 
+    def search(**params):
+        response = client.get("/api/v1/favorites", params=params, headers=ha)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    selected = search(targetType="document", targetId=[ids["shared_target"], ids["doc_draft"]])
+    assert [row["id"] for row in selected["items"]] == [same_id_doc.json()["id"]]
+    assert search(keyword="收藏测试可见制度文档", pageSize=1, page=2)["total"] == 1
+    assert search(keyword="%_")["total"] == 0
+
     # 5. ISO-10 乙删甲的收藏 -> 404 且甲不受影响
     cross_del = client.delete(f"/api/v1/favorites/{fav_a_doc.json()['id']}", headers=hb)
     assert cross_del.status_code == 404 and cross_del.json()["code"] == "NOT_FOUND"
@@ -527,7 +537,11 @@ def test_favorites_real_pg_isolation_idempotency_and_invalidation(
         finally:
             await conn.close()
 
+    assert search(keyword="flowa")["total"] == 1
+    assert search(keyword="flowq")["total"] == 1
     asyncio.run(_soft_delete_and_disable())
+    for keyword in ("flowq", "flowa", "收藏测试可见制度文档"):
+        assert search(keyword=keyword)["total"] == 0
 
     after_body = client.get("/api/v1/favorites", headers=ha).json()
     assert after_body["total"] == before_count + 1

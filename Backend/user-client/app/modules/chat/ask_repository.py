@@ -47,6 +47,7 @@ VALIDATE_CLARIFY_SQL = """
     SELECT id FROM public.chat_messages
     WHERE id = $1 AND session_id = $2 AND role = 'assistant'
       AND status = 'done' AND outcome = 'clarify'
+      AND trace->>'path' IS DISTINCT FROM 'conversation_prompt'
 """
 
 GET_TOPIC_BY_ID_SQL = """
@@ -96,6 +97,7 @@ BASE_FRAME_LATEST_SQL = """
     FROM public.chat_messages
     WHERE session_id = $1 AND role = 'assistant' AND status = 'done'
       AND outcome IN ('answered', 'partial', 'clarify')
+      AND trace->>'path' IS DISTINCT FROM 'conversation_prompt'
       AND frame_effective IS NOT NULL
       AND id <> $2
     ORDER BY seq_no DESC, id DESC
@@ -108,6 +110,7 @@ RECENT_CONTEXT_SQL = """
         FROM public.chat_messages AS a
         WHERE a.session_id = $1 AND a.role = 'assistant' AND a.status = 'done'
           AND a.outcome IN ('answered', 'partial', 'clarify')
+          AND a.trace->>'path' IS DISTINCT FROM 'conversation_prompt'
           AND a.id <> $2
         ORDER BY a.seq_no DESC, a.id DESC
         LIMIT $3

@@ -81,6 +81,26 @@ function findButton(wrapper: ReturnType<typeof mountView>, label: string, scope 
 }
 
 describe('AdminCorrectionsView 真实契约对齐', () => {
+  it('可查看第 100 条以后的反馈，切换状态回到第一页', async () => {
+    const pages: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const page = new URL(String(input), 'http://localhost').searchParams.get('page')!
+      pages.push(page)
+      return Response.json({ items: sampleItems(), total: 101 })
+    }))
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      await wrapper.findAll('button').find(b => b.text() === '下一页')!.trigger('click')
+      await flushPromises()
+      await wrapper.get('select[aria-label="处理状态"]').setValue('pending')
+      await flushPromises()
+      expect(pages).toEqual(['1', '2', '1'])
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('按后端真实 DTO（kind/userId/revision）映射，查询参数不带 keyword', async () => {
     const items = sampleItems()
     const seenUrls: URL[] = []

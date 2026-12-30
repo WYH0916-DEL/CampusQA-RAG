@@ -6,7 +6,6 @@ import { ApiError, apiGet, apiPut } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import PageHeader from '@/components/PageHeader.vue'
-import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
 import { RAG_CONFIG_ROWS, type RagConfigRow } from '@/data/adminFixtures'
 import { useAuthStore } from '@/stores/auth'
@@ -155,7 +154,7 @@ async function save(): Promise<void> {
     <PageHeader
       eyebrow="Runtime RAG Config"
       title="RAG 参数配置"
-      description="七个白名单键共享同一个配置快照版本，保存时整组校验、整组生效或整组失败；新问答使用新版本，生成中的轮次沿用启动值。"
+      description="保存后，新提问会使用新配置，正在生成的回答不受影响。"
     >
       <template #actions>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="configResult.state.loading" @click="configResult.reload">
@@ -177,20 +176,19 @@ async function save(): Promise<void> {
       <section class="ap-panel">
         <div class="ap-head">
           <div>
-            <h2>运行时七键</h2>
-            <p>只允许修改以下七项。向量模型、分块长度、各召回候选上限与 RRF 常数属于版本化内部常量，不在本页修改。</p>
+            <h2>检索与回答</h2>
+            <p>所有参数一起保存。</p>
           </div>
           <span class="ap-count">当前快照 {{ activeRevision }}</span>
         </div>
 
-        <ApiState :state="configResult.state" :api-ids="['API-070', 'API-071']" hint="请确认管理端数据库已执行最新迁移且连接正常。" :rows="7" @retry="configResult.reload">
+        <ApiState :state="configResult.state" :api-ids="['API-070', 'API-071']" hint="配置加载失败，请重试。" :rows="7" @retry="configResult.reload">
           <form class="cf-form" @submit.prevent="save">
             <div class="cf-rows">
               <div v-for="row in RAG_CONFIG_ROWS" :key="row.key" class="cf-row">
                 <div class="cf-row__info">
                   <div class="cf-name">
                     <label :for="`cfg-${row.key}`">{{ row.label }}</label>
-                    <code>{{ row.key }}</code>
                   </div>
                   <p>{{ row.description }}</p>
                 </div>
@@ -247,24 +245,12 @@ async function save(): Promise<void> {
         <section class="ap-panel">
           <h2>保存前请确认</h2>
           <ul class="cf-notes">
-            <li>提交必须携带当前集合级 revision；版本冲突会拒绝保存，请刷新后重新比较。</li>
-            <li>缺键、未知键、类型错误或数值越界会整组返回 422，不会部分生效。</li>
-            <li>调整 <code>topK</code>、<code>similarityThreshold</code> 或 <code>rerankEnabled</code> 前，先确认对召回与引用覆盖的影响。</li>
-            <li>保存成功会写入配置审计（含恢复默认）；回滚或切换仍需通过提交新版本完成。</li>
+            <li>调整检索数量、相似度或重排选项后，请用常见问题核对答案和引用。</li>
+            <li>如果其他管理员已更新配置，请先记录你的修改，再刷新页面核对。</li>
           </ul>
-        </section>
-        <section class="ap-panel">
-          <h2>本页接口</h2>
-          <div class="cf-api"><span>API-070</span><code>GET /admin/rag-configs</code><StatusChip label="已挂载 · 待签署" tone="warn" /></div>
-          <div class="cf-api"><span>API-071</span><code>PUT /admin/rag-configs</code><StatusChip label="已挂载 · 待签署" tone="warn" /></div>
         </section>
       </aside>
     </div>
-
-    <p class="ap-note">
-      <AppIcon name="info" :size="15" />
-      四个外部算法初值（向量 Top 50、全文 Top 50、RRF k=60、重排前 20）固定为版本化内部常量，不属于本页七键。
-    </p>
   </div>
 </template>
 
@@ -452,30 +438,6 @@ async function save(): Promise<void> {
   color: var(--ink-soft);
   font-size: 0.67rem;
   line-height: 1.7;
-}
-
-.cf-notes code {
-  color: var(--forest);
-  font-family: var(--font-mono);
-  font-size: 0.62rem;
-}
-
-.cf-api {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.4rem 0;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 0.62rem;
-}
-
-.cf-api code {
-  color: var(--ink-soft);
-  font-family: var(--font-mono);
-  font-size: 0.59rem;
-  overflow-wrap: anywhere;
 }
 
 @media (max-width: 980px) {

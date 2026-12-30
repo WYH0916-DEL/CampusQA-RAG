@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { campusTime } from '@/utils/campusTime'
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
+import { collectPages } from '@/api/collectPages'
 import { apiDelete, apiGet, apiPatch, apiPost } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -113,14 +115,12 @@ function normalizeFaq(item: Record<string, unknown>, index: number): FaqDraft {
 
 const standardResult = useApiData<StandardQuestion[]>(async () => {
   if (auth.isPreview) return PREVIEW_STANDARD_QUESTIONS.map((item) => ({ ...item }))
-  const payload = await apiGet<unknown>('/admin/standard-questions?page=1&pageSize=100')
-  return extractItems<Record<string, unknown>>(payload).map(normalizeStandard)
+  return (await collectPages('/admin/standard-questions')).map(normalizeStandard)
 })
 
 const faqResult = useApiData<FaqDraft[]>(async () => {
   if (auth.isPreview) return PREVIEW_FAQS.map((item) => ({ ...item }))
-  const payload = await apiGet<unknown>('/admin/faqs?page=1&pageSize=100')
-  return extractItems<Record<string, unknown>>(payload).map(normalizeFaq)
+  return (await collectPages('/admin/faqs')).map(normalizeFaq)
 })
 
 const standardQuestions = computed(() => standardResult.data.value ?? [])
@@ -176,7 +176,10 @@ function previewSourceDocument(id: string, topicId: string, title: string): Sour
   return { id, title: `${title}（预览）`, versionNo: 1, topicId }
 }
 
+let documentRequest = 0
 async function loadSourceDocuments(): Promise<void> {
+  const request = ++documentRequest
+  sourceDocs.value = []
   if (auth.isPreview) {
     sourceDocs.value = [
       previewSourceDocument('doc-preview-01', 'academic', '缓考申请办理办法'),
@@ -186,11 +189,13 @@ async function loadSourceDocuments(): Promise<void> {
     return
   }
   try {
-    const payload = await apiGet<unknown>('/admin/documents?publishStatus=published&page=1&pageSize=100')
-    sourceDocs.value = extractItems<Record<string, unknown>>(payload)
+    const rows = await collectPages('/admin/documents?publishStatus=published', 100, () => request === documentRequest)
+    if (request !== documentRequest) return
+    sourceDocs.value = rows
       .map(normalizeSourceDocument)
       .filter((doc) => doc.id)
   } catch (error) {
+    if (request !== documentRequest) return
     sourceDocs.value = []
     notifyApiError(error, '加载来源文档')
   }
@@ -209,7 +214,11 @@ function ensureSourceDocument(id: string, versionNo: number, topicId: string): v
   ]
 }
 
+let chunkRequest = 0
 async function loadFaqChunks(documentId: string, versionNo: number): Promise<void> {
+  const request = ++chunkRequest
+  const current = () => request === chunkRequest && faqForm.documentId === documentId && faqForm.versionNo === versionNo
+  faqChunks.value = []
   if (!documentId || !versionNo) {
     faqChunks.value = []
     return
@@ -224,18 +233,8 @@ async function loadFaqChunks(documentId: string, versionNo: number): Promise<voi
     return
   }
   try {
-    const items: Record<string, unknown>[] = []
-    let page = 1
-    for (;;) {
-      const payload = await apiGet<unknown>(
-        `/admin/documents/${encodeURIComponent(documentId)}/chunks?versionNo=${versionNo}&page=${page}&pageSize=100`,
-      )
-      const records = extractItems<Record<string, unknown>>(payload)
-      items.push(...records)
-      const total = Number((payload as Record<string, unknown> | null)?.total ?? records.length)
-      if (records.length < 100 || items.length >= total || page >= 20) break
-      page += 1
-    }
+    const items = await collectPages(`/admin/documents/${encodeURIComponent(documentId)}/chunks?versionNo=${versionNo}`, 100, current)
+    if (!current()) return
     faqChunks.value = items
       .map((item, index) => ({
         id: String(item.id ?? ''),
@@ -245,6 +244,7 @@ async function loadFaqChunks(documentId: string, versionNo: number): Promise<voi
       }))
       .filter((item) => item.id)
   } catch (error) {
+    if (!current()) return
     faqChunks.value = []
     notifyApiError(error, '加载来源知识块')
   }
@@ -386,6 +386,7 @@ function openFaqEdit(item: FaqDraft): void {
   faqOpen.value = true
   void (async () => {
     await loadSourceDocuments()
+    if (faqEditingId.value !== item.id || faqForm.documentId !== item.documentId) return
     ensureSourceDocument(item.documentId, item.versionNo, item.topicId)
     await loadFaqChunks(item.documentId, item.versionNo)
   })()
@@ -571,20 +572,19 @@ async function removeFaq(item: FaqDraft): Promise<void> {
       <div class="ap-head">
         <div>
           <h2>标准问题</h2>
-          <p>标准问是经人工确认的代表问法。启用状态只影响后续匹配，不会改写历史提问，也不会绕过主 RAG 的引用要求。</p>
+          <p>标准问是经人工确认的代表问法。启用或停用只影响后续提问。</p>
         </div>
       </div>
-      <ApiState :state="standardResult.state" :api-ids="['API-062', 'API-063', 'API-064']" hint="标准问题接口尚未接入。" :rows="4" @retry="standardResult.reload">
+      <ApiState :state="standardResult.state" :api-ids="['API-062', 'API-063', 'API-064']" hint="标准问题加载失败，请重试。" :rows="4" @retry="standardResult.reload">
         <div v-if="standardQuestions.length" class="table-scroll">
           <table class="data-table faq-table">
             <thead>
-              <tr><th>标准问题</th><th>主题</th><th>修订号</th><th>状态</th><th><span class="sr-only">操作</span></th></tr>
+              <tr><th>标准问题</th><th>主题</th><th>状态</th><th><span class="sr-only">操作</span></th></tr>
             </thead>
             <tbody>
               <tr v-for="item in standardQuestions" :key="item.id">
-                <td><strong>{{ item.question }}</strong><small class="cell-sub ap-mono">{{ item.id }}</small></td>
+                <td><strong>{{ item.question }}</strong></td>
                 <td><span class="chip">{{ displayTopicName(item.topicId) }}</span></td>
-                <td class="ap-mono">{{ item.revision || '—' }}</td>
                 <td><StatusChip :label="item.enabled ? '已启用' : '未启用'" :tone="item.enabled ? 'ok' : 'neutral'" /></td>
                 <td>
                   <button type="button" class="btn btn-ghost btn-sm" :disabled="busyId === item.id" @click="toggleStandard(item)">
@@ -611,7 +611,7 @@ async function removeFaq(item: FaqDraft): Promise<void> {
           <p>只有经过审核并关联有效依据的 FAQ 才能发布。草稿、待审核、已停用记录均不参与用户问答命中。</p>
         </div>
       </div>
-      <ApiState :state="faqResult.state" :api-ids="['API-065', 'API-066', 'API-067', 'API-068', 'API-069']" hint="FAQ 接口尚未接入。" :rows="3" @retry="faqResult.reload">
+      <ApiState :state="faqResult.state" :api-ids="['API-065', 'API-066', 'API-067', 'API-068', 'API-069']" hint="FAQ 加载失败，请重试。" :rows="3" @retry="faqResult.reload">
         <div v-if="faqs.length" class="faq-list">
           <article v-for="item in faqs" :key="item.id" class="faq-card">
             <header>
@@ -620,7 +620,7 @@ async function removeFaq(item: FaqDraft): Promise<void> {
                 <span class="chip">{{ displayTopicName(item.topicId) }}</span>
                 <span class="ap-mono">{{ item.id }}</span>
               </div>
-              <span class="ap-muted">{{ item.updatedAt }} · {{ item.owner }}</span>
+              <span class="ap-muted">{{ campusTime(item.updatedAt) }} · {{ item.owner }}</span>
             </header>
             <h3>{{ item.question }}</h3>
             <p>{{ item.answer }}</p>
@@ -677,7 +677,7 @@ async function removeFaq(item: FaqDraft): Promise<void> {
         <label class="field">
           <span>咨询主题</span>
           <select v-model="standardQuestion.topicId" class="select">
-            <option v-if="!topicOptions.length" value="">请先刷新加载主题</option>
+            <option v-if="!topicOptions.length" value="">暂无可选主题</option>
             <option v-for="topic in topicOptions" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
           </select>
         </label>
@@ -703,7 +703,7 @@ async function removeFaq(item: FaqDraft): Promise<void> {
         <label class="field">
           <span>主题</span>
           <select v-model="faqForm.topicId" class="select">
-            <option v-if="!topicOptions.length" value="">请先刷新加载主题</option>
+            <option v-if="!topicOptions.length" value="">暂无可选主题</option>
             <option v-for="topic in topicOptions" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
           </select>
         </label>

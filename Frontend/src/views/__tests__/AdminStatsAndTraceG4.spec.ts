@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import { ElMessageBox } from 'element-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearStoredAuth } from '@/api/http'
@@ -263,6 +264,46 @@ describe('AdminReviewView 检索链路真实接线与 A12 口径', () => {
     vi.stubGlobal('fetch', fetchMock)
     return traceCalls
   }
+
+  it('翻到第二页查看原回答，处理和重开标记使用最新修订号及依据', async () => {
+    const prompt = vi.spyOn(ElMessageBox, 'prompt').mockResolvedValue({ value: ' 已核实 ', action: 'confirm' })
+    const changes: unknown[] = []
+    const flag = { id: '17', messageId: '501', status: 'open', revision: 3, reason: 'inaccurate' }
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = reqUrl(input)
+      if (url.pathname.endsWith('/kb/topics')) return Response.json([{ id: '7', name: '学工' }])
+      if (url.pathname.endsWith('/quality-marks/17') && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body))
+        changes.push([new Headers(init.headers).get('If-Match'), body])
+        flag.status = body.status
+        flag.revision++
+        return Response.json(flag)
+      }
+      if (url.pathname.endsWith('/quality-marks')) {
+        return Response.json({ items: url.searchParams.get('page') === '2' ? [flag] : [], total: 101 })
+      }
+      if (url.pathname.endsWith('/qa-records/501')) return Response.json({ ...record, answer: '原始答案' })
+      return Response.json({ items: [], total: 0 })
+    }))
+    const wrapper = mount(AdminReviewView, { global: { plugins: [adminPinia()], stubs: { Teleport: true } } })
+    try {
+      await flushPromises()
+      for (const label of ['低质量标记', '下一页', '查看原回答']) {
+        await wrapper.findAll('button').find(b => b.text().includes(label))!.trigger('click')
+        await flushPromises()
+      }
+      expect(wrapper.get('.answer-text').text()).toBe('原始答案')
+      await wrapper.get('[aria-label="关闭详情"]').trigger('click')
+      for (const label of ['标记已处理', '重新打开']) {
+        await wrapper.findAll('button').find(b => b.text().includes(label))!.trigger('click')
+        await flushPromises()
+      }
+      expect(changes).toEqual([['3', { status: 'resolved', note: '已核实' }], ['4', { status: 'open', note: '已核实' }]])
+    } finally {
+      prompt.mockRestore()
+      wrapper.unmount()
+    }
+  })
 
   async function mountAndOpenRecord() {
     const wrapper = mount(AdminReviewView, {

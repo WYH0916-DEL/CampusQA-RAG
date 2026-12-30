@@ -245,20 +245,10 @@ async function loadDocFavorite(): Promise<void> {
   docFavorite.value = null
   if (auth.isPreview || !targetDocId) return
   try {
-    const pageSize = 100
-    let page = 1
-    for (;;) {
-      const result = await listFavorites({ targetType: 'document', page, pageSize })
-      // 只有当前仍停留在同一目标文档、且该项确属目标文档时才回写
-      if (documentId.value !== targetDocId || loadSeq !== favoriteLoadingSeq.value) return
-      const found = result.items.find((item) => item.targetId === targetDocId)
-      if (found) {
-        docFavorite.value = { id: found.id, docId: targetDocId }
-        return
-      }
-      if (result.items.length === 0 || page * pageSize >= result.total) return
-      page += 1
-    }
+    const result = await listFavorites({ targetType: 'document', targetIds: [targetDocId], pageSize: 1 })
+    if (documentId.value !== targetDocId || loadSeq !== favoriteLoadingSeq.value) return
+    const found = result.items.find((item) => item.targetId === targetDocId)
+    if (found) docFavorite.value = { id: found.id, docId: targetDocId }
   } catch {
     // 初始收藏态查询失败不阻塞正文阅读，按钮仍按未收藏态可用
   }
@@ -266,6 +256,7 @@ async function loadDocFavorite(): Promise<void> {
 
 function onDocFavoriteSaved(item: FavoriteViewRecord): void {
   if (item.type === 'document' && item.targetId === matchedDocumentId.value) {
+    favoriteLoadingSeq.value++
     docFavorite.value = { id: item.id, docId: item.targetId }
   }
 }
@@ -325,8 +316,11 @@ async function copyLink(): Promise<void> {
       input.value = window.location.href
       document.body.appendChild(input)
       input.select()
-      document.execCommand('copy')
-      input.remove()
+      try {
+        if (!document.execCommand('copy')) throw new Error('copy failed')
+      } finally {
+        input.remove()
+      }
     }
     ElMessage.success('当前文档链接已复制')
   } catch {
@@ -477,7 +471,7 @@ watch(
             </div>
             <header class="paper__masthead">
               <div class="paper__brandline">
-                <span>CampusQ 校园知识库</span>
+                <span>CampusQA 校园知识库</span>
             <span>PUBLIC DOCUMENT · {{ currentDocument.fileType || 'FILE' }}</span>
               </div>
               <div class="paper__labels">
@@ -525,9 +519,9 @@ watch(
                   <template v-if="page.paragraphs.length">
                     <p v-for="(paragraph, paragraphIndex) in page.paragraphs" :key="paragraphIndex">{{ paragraph }}</p>
                   </template>
-                  <p v-else class="paper-page__blank">本页正文尚未由预览接口返回。</p>
+                  <p v-else class="paper-page__blank">本页暂无可预览的文字。</p>
                   <div class="paper-page__foot">
-              <span>CampusQ · {{ currentDocument.title }}</span>
+              <span>CampusQA · {{ currentDocument.title }}</span>
                     <span>{{ page.page }}</span>
                   </div>
                 </section>
@@ -571,7 +565,7 @@ watch(
             </ApiState>
 
             <footer class="paper__footer">
-              <p>本文档为 CampusQ 知识库已发布内容的阅读视图。正式使用请以责任部门发布的最新版本为准。</p>
+              <p>本文档为 CampusQA 知识库已发布内容的阅读视图。正式使用请以责任部门发布的最新版本为准。</p>
               <button type="button" class="btn btn-soft btn-sm" @click="router.push('/chat')">
                 <AppIcon name="chat" :size="15" />
                 去智能咨询

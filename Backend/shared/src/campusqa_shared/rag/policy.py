@@ -33,7 +33,18 @@ def _campus_key(value: Any) -> str:
 def classify_scope_question(question: str) -> str | None:
     """返回非 None 表示政策前置短路结论（当前仅 unsupported）。"""
 
-    if any(p.search(question) for p in _UNSUPPORTED_PATTERNS):
+    # 询问查询入口、核算方式与申请流程只需公开规则。逐句处理，避免混合请求漏判。
+    for clause in re.split(r"[，,。！？!?；;\n]|(?:并且|顺便|以及|然后)", question):
+        if not any(p.search(clause) for p in _UNSUPPORTED_PATTERNS):
+            continue
+        if re.fullmatch(
+            r"(?:请问)?(?:我的(?:个人)?(?:绩点|成绩|排名|课表|学分|档案)"
+            r"(?:是)?(?:怎么|如何|在哪(?:里|儿)?|在哪里可以)(?:查(?:询|看)?|算|计算|核算|认定|复核|申请复核)"
+            r"|(?:我)?(?:怎么|如何|在哪(?:里|儿)?)(?:可以|能)?查(?:询|看)?我的(?:绩点|成绩|排名|课表|学分|档案)"
+            r"|我的(?:绩点|成绩|学分)(?:计算方式|计算方法|认定规则|查询入口)(?:是什么)?)"
+            r"[的呢啊呀]*", clause.strip()
+        ):
+            continue
         return "unsupported"
     return None
 
@@ -55,9 +66,11 @@ class BasicPolicyJudge(PolicyJudgePort):
         if frame.grade is not None and grades and frame.grade not in grades:
             return PolicyVerdict(False, "grade_mismatch")
         campuses = meta.get("campuses") or ()
-        if frame.campus and campuses:
-            if _campus_key(frame.campus) not in {_campus_key(value) for value in campuses}:
-                return PolicyVerdict(False, "campus_mismatch")
+        if (
+            frame.campus and campuses
+            and _campus_key(frame.campus) not in {_campus_key(value) for value in campuses}
+        ):
+            return PolicyVerdict(False, "campus_mismatch")
         valid_from = meta.get("valid_from")
         valid_to = meta.get("valid_to")
         if valid_from is not None and on_date < valid_from:

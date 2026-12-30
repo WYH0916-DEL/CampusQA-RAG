@@ -876,6 +876,29 @@ async def test_pg07_clarify_then_supplement_audience(ask_env: AskPgEnv) -> None:
     assert fe["audience"] == "undergraduate" and fe["clarifyRuleVersion"] == "clarify-rules-v1"
 
 
+async def test_first_greeting_without_model(ask_env: AskPgEnv, monkeypatch) -> None:
+    service = ask_env.make_service()
+
+    async def unexpected_probe():
+        raise AssertionError("greeting must not require model admission")
+
+    monkeypatch.setattr(service._models, "acquire_router", unexpected_probe)
+    _override_ask(ask_env.app, service)
+    session = ask_env.create_session()
+    for question in ("你好！", "谢谢"):
+        response = ask_env.ask(session["id"], question)
+        assert response.status_code == 200
+        events, _ = _parse_sse_bytes(response.content)
+        assert [event for event, _ in events] == ["token", "done"]
+        assert events[-1][1]["outcome"] == "clarify"
+        saved = await ask_env.owner.fetchval(
+            "SELECT content FROM public.chat_messages WHERE id=$1 AND status='done' "
+            "AND trace->>'path'='conversation_prompt'",
+            int(events[-1][1]["messageId"]),
+        )
+        assert saved == events[0][1]["delta"]
+
+
 async def test_pg08_unsupported_refused_and_partial(ask_env: AskPgEnv) -> None:
     await ask_env.add_policy_chunk(title="蓝桥奖办法", content="蓝桥奖金额为 800 元。")
     s = ask_env.create_session()
@@ -1040,6 +1063,7 @@ async def test_pg11_active_cancel_cooperation_no_done_or_error(ask_env: AskPgEnv
     hist = await ask_env.read_history_turn(sid, reg.client_request_id)
     ans = hist["items"][1]
     assert ans["status"] == "cancelled" and ans["citations"] == [] and ans["outcome"] is None
+    assert not ans["interrupted"]
 
 
 async def test_pg12_client_disconnect_cleanup_and_late_reap(
@@ -1083,6 +1107,9 @@ async def test_pg12_client_disconnect_cleanup_and_late_reap(
     assert row["status"] in ("cancelled", "done")  # 终态已先提交则保持 done，否则 cancelled
     assert row["status"] == "cancelled"
     assert row["outcome"] is None
+    history = await ask_env.read_history_turn(sid, reg.client_request_id)
+    assert history["items"][1]["interrupted"] is True
+    assert "trace" not in history["items"][1]
 
     # 场景 B：kill -9 遗留的超龄僵尸 streaming 由下次发问惰性回收（新 session 测）。
     s2 = ask_env.create_session()

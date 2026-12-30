@@ -127,9 +127,11 @@ test('知识缺口真实列表映射与选中详情加载：loading、API-060 hi
   })
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json([{ id: '7', name: '学工' }])
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/admin/gaps' && method === 'GET') {
       return Response.json({
+        owners: [{id: '3', name: '张老师'}],
         items: [
           gapSummary(),
           gapSummary({
@@ -155,49 +157,50 @@ test('知识缺口真实列表映射与选中详情加载：loading、API-060 hi
     const cards = wrapper.findAll('.gap-card')
     expect(cards).toHaveLength(2)
     expect(cards[0]!.text()).toContain('缺口甲')
-    expect(cards[0]!.text()).toContain('主题 #7')
+    expect(cards[0]!.text()).toContain('学工')
     expect(cards[0]!.text()).not.toContain('综合咨询')
     expect(cards[0]!.text()).toContain('出现次数5')
     expect(cards[0]!.text()).toContain('未指派')
-    expect(cards[0]!.text()).toContain('r3')
+    expect(cards[0]!.text()).not.toContain('r3')
     expect(cards[1]!.text()).toContain('处理中')
-    expect(cards[1]!.text()).toContain('管理员 #5')
+    expect(cards[1]!.text()).toContain('原负责人')
 
     await cards[0]!.trigger('click')
     await nextTick()
     expect(detailCalls).toContain('/api/v1/admin/gaps/11')
-    expect(wrapper.get('[data-testid="gap-detail-loading"]').text()).toContain('正在加载缺口详情')
+    expect(wrapper.get('[data-testid="gap-detail-loading"]').text()).toContain('正在加载详情')
 
     resolveDetail(Response.json(historyDetail()))
     await flushPromises()
     expect(wrapper.find('[data-testid="gap-detail-loading"]').exists()).toBe(false)
     const panel = wrapper.get('[data-testid="gap-detail-panel"]')
     expect(panel.text()).toContain('已补充政策依据')
-    expect(panel.text()).toContain('关联消息：9001、9002')
+    expect(panel.text()).toContain('查看来源问答（2）')
     expect(panel.text()).toContain('当前验证记录')
-    expect(panel.text()).toContain('复测消息 #9002')
-    expect(panel.text()).toContain('结论 answered')
-    expect(panel.text()).toContain('验证人：管理员 #3')
+    expect(panel.text()).toContain('查看复测依据')
+    expect(panel.text()).toContain('完整回答')
+    expect(panel.text()).toContain('验证人：张老师')
     const historyText = wrapper.get('[data-testid="gap-history"]').text()
-    expect(historyText).toContain('gap.transition')
+    expect(historyText).toContain('状态变更')
     expect(historyText).toContain('变更前状态：处理中')
     expect(historyText).toContain('变更前处置结论：等待复测')
-    expect(historyText).toContain('变更前验证结论/复测消息出处')
-    expect(historyText).toContain('复测消息 #9001')
-    expect(historyText).toContain('结论 partial')
+    expect(historyText).toContain('上次复测')
+    expect(historyText).not.toContain('#9001')
+    expect(historyText).toContain('部分回答')
     expect(historyText).toContain('旧复测依据')
     expect(historyText).toContain('处置说明：复测通过')
-    expect(historyText).toContain('负责人 #3')
-    expect(historyText).toContain('本次复测消息 #9002')
+    expect(historyText).toContain('负责人 张老师')
+    expect(historyText).not.toContain('#9002')
   } finally {
     wrapper.unmount()
   }
 })
 
-test('真实模式关键词仅本地过滤当前页标题，不向后端发送 keyword', async () => {
+test('按标题跨页搜索知识缺口，清空关键词后按状态查询', async () => {
   const listCalls: string[] = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json([{ id: '7', name: '学工' }])
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/admin/gaps' && method === 'GET') {
       listCalls.push(`${url.pathname}${url.search}`)
@@ -205,7 +208,7 @@ test('真实模式关键词仅本地过滤当前页标题，不向后端发送 k
         items: [
           gapSummary({ id: '11', title: '缺口甲：缓考流程' }),
           gapSummary({ id: '12', title: '缺口乙：图书馆开放时间', status: 'working', ownerId: '5' }),
-        ],
+        ].filter(row => row.title.includes(url.searchParams.get('keyword') ?? '')),
         page: 1,
         pageSize: 100,
         total: 2,
@@ -218,20 +221,21 @@ test('真实模式关键词仅本地过滤当前页标题，不向后端发送 k
   try {
     await flushPromises()
     expect(wrapper.findAll('.gap-card')).toHaveLength(2)
-    const keyword = wrapper.get('input[aria-label="筛选当前页标题（本地）"]')
-    expect(keyword.attributes('placeholder')).toBe('筛选当前页标题（本地）')
+    const keyword = wrapper.get('input[aria-label="搜索知识缺口"]')
     await keyword.setValue('图书馆')
-    await nextTick()
+    await wrapper.get('form.ap-search').trigger('submit')
+    await flushPromises()
     expect(wrapper.findAll('.gap-card')).toHaveLength(1)
     expect(wrapper.get('.gap-card').text()).toContain('缺口乙：图书馆开放时间')
-    expect(listCalls).toHaveLength(1)
+    expect(decodeURIComponent(listCalls.at(-1)!)).toContain('keyword=图书馆')
     expect(listCalls[0]).not.toContain('keyword=')
 
     await keyword.setValue('不存在的标题')
-    await nextTick()
+    await wrapper.get('form.ap-search').trigger('submit')
+    await flushPromises()
     expect(wrapper.findAll('.gap-card')).toHaveLength(0)
     expect(wrapper.text()).toContain('没有符合条件的知识缺口')
-    expect(listCalls).toHaveLength(1)
+    expect(listCalls).toHaveLength(3)
 
     await keyword.setValue('')
     await wrapper.get('select[aria-label="缺口状态"]').setValue('working')
@@ -257,9 +261,13 @@ test('创建缺口带幂等键、合法 PATCH 带 If-Match，并均通过 API-06
   }> = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json([{ id: '7', name: '学工' }])
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/admin/gaps' && method === 'GET') {
-      return Response.json({ items: gaps, page: 1, pageSize: 100, total: gaps.length })
+      return Response.json({ items: gaps, owners: [{ id: '3', name: '张老师' }], page: 1, pageSize: 12, total: gaps.length })
+    }
+    if (url.pathname === '/api/v1/admin/qa-records' && url.searchParams.has('gapSource')) {
+      return Response.json({ items: [{ messageId: '9001', question: '如何选课', topicId: '7' }], total: 1 })
     }
     if (url.pathname === '/api/v1/admin/gaps' && method === 'POST') {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
@@ -338,9 +346,9 @@ test('创建缺口带幂等键、合法 PATCH 带 If-Match，并均通过 API-06
     await flushPromises()
     await wrapper.findAll('button').find((button) => button.text().includes('登记缺口'))?.trigger('click')
     await flushPromises()
-    await wrapper.get('input[aria-label="来源回答消息 ID"]').setValue('9001')
+    await wrapper.get('select[aria-label="来源回答"]').setValue('9001')
     await wrapper.get('input[placeholder*="概括反复出现"]').setValue('新缺口')
-    await wrapper.get('input[aria-label="咨询主题 ID"]').setValue('7')
+    await wrapper.get('select[aria-label="咨询主题"]').setValue('7')
     await wrapper.findAll('button').find((button) => button.text() === '确认登记')?.trigger('click')
     await flushPromises()
 
@@ -349,12 +357,12 @@ test('创建缺口带幂等键、合法 PATCH 带 If-Match，并均通过 API-06
     expect(detailCalls).toContain('/api/v1/admin/gaps/20')
     let panel = wrapper.get('[data-testid="gap-detail-panel"]')
     expect(panel.text()).toContain('新缺口')
-    expect(panel.text()).toContain('gap.create')
+    expect(panel.text()).toContain('登记缺口')
     expect(panel.text()).toContain('领取')
 
     const detail20CallsBefore = detailCalls.filter((call) => call === '/api/v1/admin/gaps/20').length
     await panel.get('textarea[aria-label="处置说明"]').setValue('开始处理')
-    await panel.get('input[aria-label="负责人 ID"]').setValue('3')
+    await panel.get('select[aria-label="负责人"]').setValue('3')
     await panel.findAll('button').find((button) => button.text() === '领取')?.trigger('click')
     await flushPromises()
 
@@ -367,9 +375,9 @@ test('创建缺口带幂等键、合法 PATCH 带 If-Match，并均通过 API-06
       .toBeGreaterThan(detail20CallsBefore)
     panel = wrapper.get('[data-testid="gap-detail-panel"]')
     expect(panel.text()).toContain('处理中')
-    expect(panel.text()).toContain('管理员 #3')
+    expect(panel.text()).toContain('张老师')
     const historyText = wrapper.get('[data-testid="gap-history"]').text()
-    expect(historyText).toContain('gap.transition')
+    expect(historyText).toContain('状态变更')
     expect(historyText).toContain('处置说明：开始处理')
     expect(historyText).toContain('变更前状态：待处理')
   } finally {
@@ -381,6 +389,7 @@ test('缺口详情加载失败显示 role=alert 与重试按钮，重试后恢�
   let detailAttempts = 0
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json([{ id: '7', name: '学工' }])
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/admin/gaps' && method === 'GET') {
       return Response.json({
@@ -414,7 +423,7 @@ test('缺口详情加载失败显示 role=alert 与重试按钮，重试后恢�
     expect(detailAttempts).toBe(2)
     expect(wrapper.find('[data-testid="gap-detail-error"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="gap-detail-panel"]').text()).toContain('已补充政策依据')
-    expect(wrapper.get('[data-testid="gap-history"]').text()).toContain('变更前验证结论/复测消息出处')
+    expect(wrapper.get('[data-testid="gap-history"]').text()).toContain('上次复测')
   } finally {
     wrapper.unmount()
   }
@@ -430,6 +439,7 @@ test('AdminReviewView 真实 mark 请求携带 Idempotency-Key 且 reason 为白
   }
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json([{ id: '7', name: '学工' }])
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/admin/qa-records' && method === 'GET') {
       return Response.json({ items: [record], page: 1, pageSize: 8, total: 1 })

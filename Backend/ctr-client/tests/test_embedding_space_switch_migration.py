@@ -15,7 +15,7 @@ from campusqa_platform.db import (
 )
 from conftest import run_alembic
 
-_HEAD = "0018_doc_page_report"
+_HEAD = "0019_doc_page_confirm"
 _PREV = "0012_experiment_tables"
 
 
