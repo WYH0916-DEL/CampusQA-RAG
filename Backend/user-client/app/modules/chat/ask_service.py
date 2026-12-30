@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 import weakref
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import aclosing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Annotated, Any
 
@@ -102,6 +103,86 @@ NO_EVIDENCE_REPLY = (
 TRUNCATED_NOTICE_REPLY = (
     "本次回答因长度上限被截断，未形成可核验的完整结论，请缩短问题范围后重新提问。"
 )
+
+
+def _clean_evidence_content(content: str) -> str:
+    """Normalize display/prompt noise without changing citation offsets or page fields."""
+
+    cleaned = re.sub(r"^\s*00\s*(?:\r?\n|$)", "", content)
+    cleaned = re.sub(r"校\s*区", "校区", cleaned)
+    cleaned = re.sub(r"图\s*书\s*馆", "图书馆", cleaned)
+    cleaned = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=(?:校区|图书馆))", "", cleaned)
+    cleaned = re.sub(r"\s*\r?\n\s*", " ", cleaned)
+    return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+
+
+def supplement_sibling_candidates(
+    selected: Sequence[EvidenceCandidate],
+    pool: Sequence[EvidenceCandidate],
+    *,
+    max_per_document: int = 3,
+    max_supplemented: int = 4,
+) -> list[EvidenceCandidate]:
+    """Keep selected evidence and add nearby same-document pool siblings.
+
+    The reranker may discard every page of a multi-page table except one. The
+    retrieval pool is already policy-filtered, so adding a small, same-version
+    sibling set restores the document context without changing thresholds or
+    database content.
+    """
+
+    seeds = list(selected) or list(pool[:5])
+    if not seeds:
+        return []
+    result: list[EvidenceCandidate] = []
+    supplemented = 0
+    seen: set[int] = set()
+    group_order: list[tuple[int, int]] = []
+    for item in seeds:
+        key = (item.document_id, item.version_no)
+        if key not in group_order:
+            group_order.append(key)
+    for group_key in group_order:
+        group_pool = [
+            item
+            for item in pool
+            if (item.document_id, item.version_no) == group_key
+        ]
+        group_selected = [
+            item for item in seeds if (item.document_id, item.version_no) == group_key
+        ]
+        selected_ids = {item.chunk_id for item in group_selected}
+        anchor_pages = [item.page_no for item in group_selected if item.page_no is not None]
+        ordered_group = sorted(
+            group_pool,
+            key=lambda item: (item.page_no or 0, item.chunk_id),
+        )
+        group_items = [item for item in ordered_group if item.chunk_id in selected_ids]
+        for item in ordered_group:
+            if item.chunk_id in selected_ids:
+                continue
+            if supplemented >= max_supplemented:
+                break
+            if anchor_pages and item.page_no is not None and not any(
+                abs(item.page_no - page) <= 1 for page in anchor_pages
+            ):
+                continue
+            group_items.append(item)
+            supplemented += 1
+            if len(group_items) >= max_per_document:
+                break
+        for item in sorted(
+            group_items,
+            key=lambda value: (value.page_no or 0, value.chunk_id),
+        ):
+            if item.chunk_id in seen:
+                continue
+            result.append(replace(item, content=_clean_evidence_content(item.content)))
+            seen.add(item.chunk_id)
+    for item in seeds:
+        if item.chunk_id not in seen:
+            result.append(replace(item, content=_clean_evidence_content(item.content)))
+    return result
 
 
 def conversational_reply(content: str) -> str | None:
@@ -1191,12 +1272,24 @@ class ChatAskService:
             state.stage_timings_ms["rerank"] = max(
                 0, int((time.monotonic() - t_rerank_start) * 1000)
             )
+        original_selected = list(rr.candidates)
+        reranked_count = len(original_selected)
+        if rr.rerank_skipped_due_to_error:
+            rr.candidates = [
+                replace(item, content=_clean_evidence_content(item.content))
+                for item in original_selected
+            ]
+        else:
+            rr.candidates = supplement_sibling_candidates(original_selected, fused)
         rerank_trace = {
             "degraded": rr.degraded,
             "rerankSkippedDueToError": rr.rerank_skipped_due_to_error,
             "rerankSkippedByConfig": rr.rerank_skipped_by_config,
             "scoreSource": rr.score_source,
-            "selectedCount": len(rr.candidates),
+            "selectedCount": reranked_count,
+            "promptCandidateCount": len(rr.candidates),
+            "selectedBeforeSiblingSupplement": reranked_count,
+            "siblingSupplementedCount": max(0, len(rr.candidates) - reranked_count),
             "rerankModelId": getattr(self._reranker, "model_id", None),
             "rerankThreshold": float(config.rerank_threshold),
             **pool_trace_extra,
@@ -1237,7 +1330,7 @@ class ChatAskService:
             route_snapshot,
             fused_raw=fused_raw,
             policy_kept_ids={c.chunk_id for c in fused},
-            selected=rr.candidates,
+            selected=original_selected,
             rerank_skipped_by_config=rr.rerank_skipped_by_config,
             rerank_logits=rr.candidate_logits,
             rerank_scores_all=rr.candidate_scores_all,
@@ -1254,13 +1347,13 @@ class ChatAskService:
                 yield frame
             return
 
-        conflict = assess_conflicts(rr.candidates)
+        conflict = assess_conflicts(original_selected)
         if conflict.has_verifiable_conflict:
             yield encode_sse_event("stage", {"stage": "verify", "ts": int(time.time())})
             state.trace_parts["policyConflict"] = {"kind": conflict.details}
             quotes = []
             for index, clause in conflict.sources:
-                rank = state.citation_rank(rr.candidates[index - 1])
+                rank = state.citation_rank(original_selected[index - 1])
                 # 原文自带的方括号不能在客户端被识别为额外的引用编号。
                 quote = clause.replace("[", "［").replace("]", "］")
                 quotes.append(f"「{quote}」[{rank}]")

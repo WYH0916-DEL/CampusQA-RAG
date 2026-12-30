@@ -108,6 +108,7 @@ def test_build_prompt_messages_redacts_question_and_history_but_keeps_evidence()
         assert raw not in content
     assert "13800138000" in content
     assert "政策咨询电话 13800138000" in content
+    assert "相同开放时段合并表述" in messages[0]["content"]
 
 
 def test_client_payload_applies_guard_to_every_outbound_message() -> None:
