@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 import weakref
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import aclosing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Annotated, Any
 
@@ -102,6 +103,53 @@ NO_EVIDENCE_REPLY = (
 TRUNCATED_NOTICE_REPLY = (
     "本次回答因长度上限被截断，未形成可核验的完整结论，请缩短问题范围后重新提问。"
 )
+
+
+def _clean_evidence_content(content: str) -> str:
+    """Normalize display/prompt noise without changing citation offsets or page fields."""
+
+    cleaned = re.sub(r"^\s*00\s*(?:\r?\n|$)", "", content)
+    cleaned = re.sub(r"校\s*区", "校区", cleaned)
+    cleaned = re.sub(r"图\s*书\s*馆", "图书馆", cleaned)
+    cleaned = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=(?:校区|图书馆))", "", cleaned)
+    cleaned = re.sub(r"\s*\r?\n\s*", " ", cleaned)
+    return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+
+
+def supplement_sibling_candidates(
+    selected: Sequence[EvidenceCandidate],
+    pool: Sequence[EvidenceCandidate],
+    *,
+    max_per_document: int = 3,
+) -> list[EvidenceCandidate]:
+    """Keep selected evidence and add nearby same-document pool siblings.
+
+    The reranker may discard every page of a multi-page table except one. The
+    retrieval pool is already policy-filtered, so adding a small, same-version
+    sibling set restores the document context without changing thresholds or
+    database content.
+    """
+
+    seeds = list(selected) or list(pool[:5])
+    target_versions = {(item.document_id, item.version_no) for item in seeds}
+    if not target_versions:
+        return []
+    ordered_pool = sorted(pool, key=lambda item: (item.document_id, item.version_no, item.page_no or 0, item.chunk_id))
+    result: list[EvidenceCandidate] = []
+    seen: set[int] = set()
+    counts: dict[tuple[int, int], int] = {}
+    for item in ordered_pool:
+        version_key = (item.document_id, item.version_no)
+        if version_key not in target_versions or counts.get(version_key, 0) >= max_per_document:
+            continue
+        result.append(replace(item, content=_clean_evidence_content(item.content)))
+        seen.add(item.chunk_id)
+        counts[version_key] = counts.get(version_key, 0) + 1
+    for item in seeds:
+        if item.chunk_id in seen:
+            continue
+        result.append(replace(item, content=_clean_evidence_content(item.content)))
+    return result
 
 
 def conversational_reply(content: str) -> str | None:
@@ -1191,12 +1239,16 @@ class ChatAskService:
             state.stage_timings_ms["rerank"] = max(
                 0, int((time.monotonic() - t_rerank_start) * 1000)
             )
+        reranked_count = len(rr.candidates)
+        rr.candidates = supplement_sibling_candidates(rr.candidates, fused)
         rerank_trace = {
             "degraded": rr.degraded,
             "rerankSkippedDueToError": rr.rerank_skipped_due_to_error,
             "rerankSkippedByConfig": rr.rerank_skipped_by_config,
             "scoreSource": rr.score_source,
             "selectedCount": len(rr.candidates),
+            "selectedBeforeSiblingSupplement": reranked_count,
+            "siblingSupplementedCount": max(0, len(rr.candidates) - reranked_count),
             "rerankModelId": getattr(self._reranker, "model_id", None),
             "rerankThreshold": float(config.rerank_threshold),
             **pool_trace_extra,

@@ -30,6 +30,7 @@ from app.modules.chat.ask_service import (
     ActiveTurnRegistry,
     ChatAskService,
     get_chat_ask_service,
+    supplement_sibling_candidates,
 )
 from app.modules.chat.router import (
     CHAT_SESSION_ENDPOINT_IDS,
@@ -102,6 +103,38 @@ def _candidate(
     }
     base.update(kw)
     return EvidenceCandidate(**base)
+
+
+def test_supplement_sibling_candidates_restores_same_document_pages_and_cleans_evidence() -> None:
+    selected = _candidate(
+        756,
+        "00\n莞城校 区图书 馆\n周一到周五 8：30-22：30",
+        document_id=97,
+        version_no=1,
+    )
+    pool = [
+        _candidate(754, "松山湖 校区图 书馆\n周一到周五 8：30-22：30", document_id=97, version_no=1),
+        selected,
+        _candidate(755, "五楼书库\n周一到周五 8：30-17：30", document_id=97, version_no=1),
+        _candidate(900, "无关文档", document_id=98, version_no=1),
+    ]
+
+    result = supplement_sibling_candidates([selected], pool)
+
+    assert [item.chunk_id for item in result] == [754, 755, 756]
+    assert result[0].content == "松山湖校区图书馆 周一到周五 8：30-22：30"
+    assert result[-1].content == "莞城校区图书馆 周一到周五 8：30-22：30"
+
+
+def test_supplement_sibling_candidates_recovers_empty_rerank_selection_from_pool() -> None:
+    pool = [
+        _candidate(754, "松山湖校区图书馆", document_id=97, version_no=1),
+        _candidate(756, "莞城校区图书馆", document_id=97, version_no=1),
+    ]
+
+    result = supplement_sibling_candidates([], pool)
+
+    assert [item.chunk_id for item in result] == [754, 756]
 
 
 def _make_ask_data(**overrides: Any) -> AskRequest:
