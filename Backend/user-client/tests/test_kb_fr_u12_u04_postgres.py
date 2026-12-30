@@ -278,11 +278,12 @@ async def test_fr_u04_ac01_seed_new_topic_visible_after_refresh_real_pg(
     added_topic = f"FR就业种子_{suffix}"
     seed_department = f"FR种子部门_{suffix}"
     seed_username = f"fr_u04_seed_{suffix}"
+    no_match_question = f"__FR_U04_NO_MATCH_{suffix}__"
     monkeypatch.setattr(platform_seed, "DEPARTMENTS", (seed_department,))
     monkeypatch.setattr(
         platform_seed,
         "STANDARD_QUESTIONS",
-        (("__FR_U04_NO_MATCH__", "不会命中的标准问"),),
+        (("__FR_U04_NO_MATCH_TOPIC__", no_match_question),),
     )
     monkeypatch.setattr(platform_seed, "TOPICS", (initial_topic,))
     seed_accounts = (
@@ -311,6 +312,10 @@ async def test_fr_u04_ac01_seed_new_topic_visible_after_refresh_real_pg(
         ]
         assert refreshed == [(initial_topic, 1), (added_topic, 2)]
     finally:
+        await owner.execute(
+            "DELETE FROM public.standard_questions WHERE question=$1",
+            no_match_question,
+        )
         await owner.execute(
             "DELETE FROM public.users WHERE username=$1", seed_username
         )
@@ -354,7 +359,7 @@ async def test_fr_u04_ac02_topic_filter_excludes_other_topic_file_real_pg(
                 await owner.fetchval(
                     "INSERT INTO public.documents(title,dept_id,topic_id,uploaded_by,"
                     "current_version,status,publish_status) "
-                    "VALUES($1,$2,$3,$4,1,'ready','published') RETURNING id",
+                    "VALUES($1,$2,$3,$4,NULL,'ready','published') RETURNING id",
                     f"{title}_{suffix}",
                     kb_fr_env["dept_b"],
                     topic_id,
@@ -375,6 +380,10 @@ async def test_fr_u04_ac02_topic_filter_excludes_other_topic_file_real_pg(
                 topic_id,
                 hash_char * 64,
                 f"fr/{suffix}-{key}.pdf",
+            )
+            await owner.execute(
+                "UPDATE public.documents SET current_version=1 WHERE id=$1",
+                document_id,
             )
             await owner.execute(
                 "INSERT INTO public.chunks(document_id,version_no,chunk_index,section_title,"
