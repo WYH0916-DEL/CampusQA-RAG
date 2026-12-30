@@ -265,12 +265,6 @@ const activeStages = computed<StageStep[]>(
     ALL_STAGES.map((key) => ({ key, state: 'pending' as const })),
 )
 const welcomeVisible = computed(() => !session.value || session.value.messages.length === 0)
-const latestRecentSession = computed(() => {
-  const items = auth.isPreview ? recents.recentSessions : recents.realRecents
-  return (
-    [...items].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)).at(0) ?? null
-  )
-})
 const starterQuestions = computed<HotQuestion[]>(() => {
   const source = recommendedVisible.value.length ? recommendedVisible.value : hotVisible.value
   return source.slice(0, 3)
