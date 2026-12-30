@@ -276,6 +276,7 @@ def _time_direction_conflict(claim: str, evidence: str) -> bool:
             continue
         for m in _TIME_CUE_RE.finditer(sub):
             cd = m.lastgroup
+            assert cd is not None
             k = _time_key(sub, m)
             dirs = exact_map.get(k)
             if dirs is None and k[0] and len(date_dirs.get(k[0], set())) == 1:
@@ -611,7 +612,10 @@ class GroundingVerifier:
         cited = [evidence[idx - 1] for idx in unique_indices]
         evidence_text = " ".join(c.content for c in cited)
 
-        without_labels = _ORDINAL_PREFIX_RE.sub("", _LABEL_RE.sub("", sentence))
+        # Markdown 加粗标记 ** 仅作展示排版，不属于政策语义；剥离后再做数值/主语/方向匹配，
+        # 避免小标题或关键数字加粗污染 ClaimBinder 主语导致误杀，数字与阈值判定本身不变。
+        match_sentence = sentence.replace("**", "")
+        without_labels = _ORDINAL_PREFIX_RE.sub("", _LABEL_RE.sub("", match_sentence))
         sent_numbers = {float(x) for x in _NUMBER_RE.findall(without_labels)}
         ev_pairs = _extract_number_pairs(evidence_text)
         ev_number_values = {float(x) for x in _NUMBER_RE.findall(evidence_text)}
