@@ -45,11 +45,11 @@ def _run_offline(direction: str) -> list[str]:
 
 def test_single_alembic_head_and_linear_chain() -> None:
     script = ScriptDirectory.from_config(Config(str(ALEMBIC_INI)))
-    assert script.get_heads() == ["0017_faq_embedding_model"]
+    assert script.get_heads() == ["0018_doc_page_report"]
     revision = script.get_revision("0004_chat_core")
     assert revision.down_revision == "0003_operation_records"
     chain = [r.revision for r in reversed(list(script.walk_revisions("base", "heads")))]
-    assert chain[-18:] == [
+    assert chain[-19:] == [
         "20261223_a08_routes",
         "0001_platform",
         "0002_auth_boundaries",
@@ -68,6 +68,7 @@ def test_single_alembic_head_and_linear_chain() -> None:
         "0015_kb_domain_admission",
         "0016_faq_hit_count_grant",
         "0017_faq_embedding_model",
+        "0018_doc_page_report",
     ]
 
 

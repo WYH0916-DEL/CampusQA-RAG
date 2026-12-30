@@ -427,7 +427,7 @@ async def exp_pg(
         )
         assert (
             await port_owner.fetchval("SELECT version_num FROM public.alembic_version")
-            == "0017_faq_embedding_model"
+            == "0018_doc_page_report"
         )
 
         await runtime_factory.kw["bind"].dispose()
