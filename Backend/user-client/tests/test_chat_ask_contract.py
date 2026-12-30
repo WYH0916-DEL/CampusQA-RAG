@@ -113,7 +113,12 @@ def test_supplement_sibling_candidates_restores_same_document_pages_and_cleans_e
         version_no=1,
     )
     pool = [
-        _candidate(754, "松山湖 校区图 书馆\n周一到周五 8：30-22：30", document_id=97, version_no=1),
+        _candidate(
+            754,
+            "松山湖 校区图 书馆\n周一到周五 8：30-22：30",
+            document_id=97,
+            version_no=1,
+        ),
         selected,
         _candidate(755, "五楼书库\n周一到周五 8：30-17：30", document_id=97, version_no=1),
         _candidate(900, "无关文档", document_id=98, version_no=1),

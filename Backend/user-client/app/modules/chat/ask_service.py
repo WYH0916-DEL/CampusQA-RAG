@@ -121,6 +121,7 @@ def supplement_sibling_candidates(
     pool: Sequence[EvidenceCandidate],
     *,
     max_per_document: int = 3,
+    max_supplemented: int = 4,
 ) -> list[EvidenceCandidate]:
     """Keep selected evidence and add nearby same-document pool siblings.
 
@@ -131,24 +132,56 @@ def supplement_sibling_candidates(
     """
 
     seeds = list(selected) or list(pool[:5])
-    target_versions = {(item.document_id, item.version_no) for item in seeds}
-    if not target_versions:
+    if not seeds:
         return []
-    ordered_pool = sorted(pool, key=lambda item: (item.document_id, item.version_no, item.page_no or 0, item.chunk_id))
     result: list[EvidenceCandidate] = []
+    supplemented = 0
     seen: set[int] = set()
-    counts: dict[tuple[int, int], int] = {}
-    for item in ordered_pool:
-        version_key = (item.document_id, item.version_no)
-        if version_key not in target_versions or counts.get(version_key, 0) >= max_per_document:
-            continue
-        result.append(replace(item, content=_clean_evidence_content(item.content)))
-        seen.add(item.chunk_id)
-        counts[version_key] = counts.get(version_key, 0) + 1
+    group_order: list[tuple[int, int]] = []
     for item in seeds:
-        if item.chunk_id in seen:
-            continue
-        result.append(replace(item, content=_clean_evidence_content(item.content)))
+        key = (item.document_id, item.version_no)
+        if key not in group_order:
+            group_order.append(key)
+    for group_key in group_order:
+        group_pool = [
+            item
+            for item in pool
+            if (item.document_id, item.version_no) == group_key
+        ]
+        group_selected = [
+            item for item in seeds if (item.document_id, item.version_no) == group_key
+        ]
+        selected_ids = {item.chunk_id for item in group_selected}
+        anchor_pages = [item.page_no for item in group_selected if item.page_no is not None]
+        ordered_group = sorted(
+            group_pool,
+            key=lambda item: (item.page_no or 0, item.chunk_id),
+        )
+        group_items = [item for item in ordered_group if item.chunk_id in selected_ids]
+        for item in ordered_group:
+            if item.chunk_id in selected_ids:
+                continue
+            if supplemented >= max_supplemented:
+                break
+            if anchor_pages and item.page_no is not None and not any(
+                abs(item.page_no - page) <= 1 for page in anchor_pages
+            ):
+                continue
+            group_items.append(item)
+            supplemented += 1
+            if len(group_items) >= max_per_document:
+                break
+        for item in sorted(
+            group_items,
+            key=lambda value: (value.page_no or 0, value.chunk_id),
+        ):
+            if item.chunk_id in seen:
+                continue
+            result.append(replace(item, content=_clean_evidence_content(item.content)))
+            seen.add(item.chunk_id)
+    for item in seeds:
+        if item.chunk_id not in seen:
+            result.append(replace(item, content=_clean_evidence_content(item.content)))
     return result
 
 
@@ -1239,14 +1272,16 @@ class ChatAskService:
             state.stage_timings_ms["rerank"] = max(
                 0, int((time.monotonic() - t_rerank_start) * 1000)
             )
-        reranked_count = len(rr.candidates)
-        rr.candidates = supplement_sibling_candidates(rr.candidates, fused)
+        original_selected = list(rr.candidates)
+        reranked_count = len(original_selected)
+        rr.candidates = supplement_sibling_candidates(original_selected, fused)
         rerank_trace = {
             "degraded": rr.degraded,
             "rerankSkippedDueToError": rr.rerank_skipped_due_to_error,
             "rerankSkippedByConfig": rr.rerank_skipped_by_config,
             "scoreSource": rr.score_source,
-            "selectedCount": len(rr.candidates),
+            "selectedCount": reranked_count,
+            "promptCandidateCount": len(rr.candidates),
             "selectedBeforeSiblingSupplement": reranked_count,
             "siblingSupplementedCount": max(0, len(rr.candidates) - reranked_count),
             "rerankModelId": getattr(self._reranker, "model_id", None),
@@ -1289,7 +1324,7 @@ class ChatAskService:
             route_snapshot,
             fused_raw=fused_raw,
             policy_kept_ids={c.chunk_id for c in fused},
-            selected=rr.candidates,
+            selected=original_selected,
             rerank_skipped_by_config=rr.rerank_skipped_by_config,
             rerank_logits=rr.candidate_logits,
             rerank_scores_all=rr.candidate_scores_all,
@@ -1306,7 +1341,7 @@ class ChatAskService:
                 yield frame
             return
 
-        conflict = assess_conflicts(rr.candidates)
+        conflict = assess_conflicts(original_selected)
         if conflict.has_verifiable_conflict:
             yield encode_sse_event("stage", {"stage": "verify", "ts": int(time.time())})
             state.trace_parts["policyConflict"] = {"kind": conflict.details}
