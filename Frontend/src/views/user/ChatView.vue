@@ -271,9 +271,6 @@ const latestRecentSession = computed(() => {
     [...items].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)).at(0) ?? null
   )
 })
-const continueLastSession = computed(() =>
-  welcomeVisible.value && latestRecentSession.value ? latestRecentSession.value : null,
-)
 const starterQuestions = computed<HotQuestion[]>(() => {
   const source = recommendedVisible.value.length ? recommendedVisible.value : hotVisible.value
   return source.slice(0, 3)
@@ -537,18 +534,6 @@ function scriptedAnswer(question: string): {
   }
 }
 
-function detectTopicId(text: string): string | undefined {
-  const pairs: Array<[string[], string]> = [
-    [['奖学金', '助学金', '评优'], 'scholarship'],
-    [['缓考', '考试', '选课', '成绩'], 'academic'],
-    [['转专业', '学籍', '休学'], 'student'],
-    [['校园卡', '宿舍', '图书馆', '网络'], 'campus'],
-    [['毕业', '离校', '就业'], 'career'],
-    [['学费', '住宿费', '缴费', '票据'], 'finance'],
-  ]
-  return pairs.find(([keywords]) => keywords.some((keyword) => text.includes(keyword)))?.[1]
-}
-
 function buildMessage(
   id: string,
   role: ChatMessage['role'],
@@ -565,7 +550,7 @@ async function createPreviewSession(question: string): Promise<ChatSession> {
     id: `preview-local-${Date.now()}`,
     title: question.slice(0, 24),
     isPinned: false,
-    topicId: detectTopicId(question),
+    topicId: null,
     createdAt: now,
     updatedAt: now,
     preview: question,
@@ -771,14 +756,11 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false, cl
     try {
       await streamSse({
         path: `/chat/sessions/${target.id}/messages`,
-        // 选中显式主题（合法十进制 ID）时传入 topicId 走主题硬过滤；未选交由服务端推断。
+        // 主题按钮只影响推荐问题，发送时交由服务端按本轮问题推断或澄清。
         body: {
           content: question,
           clientRequestId: requestId,
           ...(clarifiesMessageId ? { clarifiesMessageId } : {}),
-          ...(!clarifiesMessageId && selectedTopicId.value && /^[1-9]\d*$/.test(selectedTopicId.value)
-            ? { topicId: selectedTopicId.value }
-            : {}),
         },
         signal: controller.signal,
         onOpen: clearSentDraft,
@@ -1314,6 +1296,11 @@ async function toggleTopic(topic: Topic): Promise<void> {
   }
 }
 
+function clearTopic(): void {
+  const current = selectedTopic.value
+  if (current) void toggleTopic(current)
+}
+
 watch(welcomeVisible, (visible) => {
   if (!visible) {
     topicsOpen.value = false
@@ -1766,22 +1753,6 @@ onBeforeUnmount(() => {
           <p id="composer-privacy" class="composer__hint">请勿输入身份证号、密码等隐私信息。</p>
         </div>
         <div v-if="welcomeVisible" class="examples">
-          <RouterLink
-            v-if="continueLastSession"
-            :to="{ name: 'chat', params: { sessionId: continueLastSession.id } }"
-            class="continue-card"
-            data-testid="continue-last-consultation"
-            :data-session-id="continueLastSession.id"
-            :title="continueLastSession.title"
-          >
-            <AppIcon name="clock" :size="18" />
-            <span class="continue-card__copy">
-              <strong>继续上次咨询</strong>
-              <span>{{ continueLastSession.title }}</span>
-            </span>
-            <AppIcon name="arrow-up-right" :size="18" />
-          </RouterLink>
-
           <div v-if="starterQuestions.length" class="suggest-panel">
             <h2 class="suggest-title">
               <AppIcon :name="recommendedVisible.length ? 'spark' : 'activity'" :size="18" />
@@ -1807,6 +1778,16 @@ onBeforeUnmount(() => {
             aria-label="选择主题"
           >
             <button
+              type="button"
+              class="topic-card"
+              :class="{ 'is-active': selectedTopicId === null }"
+              :aria-pressed="selectedTopicId === null"
+              @click="clearTopic"
+            >
+              <AppIcon name="layers" :size="16" />
+              <span class="topic-card__name">全部主题</span>
+            </button>
+            <button
               v-for="topic in topics"
               :key="topic.id"
               type="button"
@@ -1821,7 +1802,7 @@ onBeforeUnmount(() => {
           </div>
           <p v-if="selectedTopic" class="topic-filter-bar" data-testid="active-topic-filter">
             <span>
-              已选主题：{{ selectedTopic.name }}（推荐已按主题筛选，提问限定该主题）
+              已选主题：{{ selectedTopic.name }}（推荐已按主题筛选，提问由问题本身决定）
               <button
                 type="button"
                 class="topic-filter-clear"
