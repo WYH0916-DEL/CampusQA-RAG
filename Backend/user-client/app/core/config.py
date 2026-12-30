@@ -67,6 +67,9 @@ class Settings(ModelRouteKeySettings):
     rerank_micro_batch_size: int = Field(default=4, gt=0)
     rerank_max_concurrency: int = Field(default=2, gt=0)
     rerank_max_passage_chars: int = Field(default=300, ge=0)
+    # #198 阶段 A：仅允许当前已实现/已审查的引擎；阶段 B 另按 #168 派工扩展。
+    rerank_engine: Literal["bge_reranker_v2_m3", "bm25_rrf"] = "bge_reranker_v2_m3"
+    bm25_alpha: float = Field(default=0.3, ge=0.0, le=1.0, allow_inf_nan=False)
     model_service_insecure_hosts: str = ""
 
     # 固定算法初值，不是 A07 的七项可编辑配置键。

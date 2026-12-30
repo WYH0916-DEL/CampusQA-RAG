@@ -1731,3 +1731,169 @@ async def test_pg_claim_binding_route_blocks_swapped_value_and_aligned_control(
     )
     trace2 = json.loads(trace_raw2) if isinstance(trace_raw2, str) else trace_raw2
     assert trace2["verify"]["blockedCount"] == 0
+
+
+async def _fusion_pg_trace(
+    ask_env: AskPgEnv, *, sid: int, crid: str, answer_id: int
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    history = await ask_env.read_history_turn(str(sid), crid)
+    answer = history["items"][1]
+    assert int(answer["id"]) == answer_id
+    trace_raw = await ask_env.owner.fetchval(
+        "SELECT trace FROM public.chat_messages WHERE id=$1", answer_id
+    )
+    trace = json.loads(trace_raw) if isinstance(trace_raw, str) else trace_raw
+    return history, trace
+
+
+async def test_pg_bm25_rrf_default_engine_bge_trace_unchanged(
+    ask_env: AskPgEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T-F10①：默认不设 RERANK_ENGINE 时仍走原 bge sigmoid 路径，trace 无新增噪音键。"""
+    monkeypatch.delenv("RERANK_ENGINE", raising=False)
+    monkeypatch.delenv("BM25_ALPHA", raising=False)
+    get_settings.cache_clear()
+    await ask_env.add_policy_chunk(
+        title=f"蓝桥奖办法-{uuid4().hex[:8]}",
+        content="蓝桥奖申请条件为绩点不低于 3.0。",
+        section_title="第三条",
+    )
+    s = ask_env.create_session(title="默认bge回归")
+    sid = int(s["id"])
+    crid = str(uuid4())
+    rr = StaticReranker(value=4.0)
+    service = ask_env.make_service(
+        script=_default_steps("蓝桥奖申请条件为绩点不低于 3.0。[1]"),
+        reranker=rr,
+        similarity_threshold=0.0,
+    )
+    _override_ask(ask_env.app, service)
+    resp = ask_env.ask(sid, "蓝桥奖申请条件是什么", client_request_id=crid)
+    assert resp.status_code == 200, resp.text
+    events, _ = _parse_sse_bytes(resp.content)
+    assert events[-1][0] == "done" and events[-1][1]["outcome"] == "answered"
+    assert any(name == "citation" for name, _ in events)
+    assert rr.calls >= 1
+
+    history, trace = await _fusion_pg_trace(
+        ask_env, sid=sid, crid=crid, answer_id=int(events[-1][1]["messageId"])
+    )
+    assert history["items"][1]["content"] == "蓝桥奖申请条件为绩点不低于 3.0。[1]"
+    rerank = trace["rerank"]
+    assert rerank["scoreSource"] == "rerank_sigmoid"
+    assert rerank["rerankThreshold"] == pytest.approx(0.35)
+    assert rerank["rerankSkippedByConfig"] is False
+    assert "engineAttempted" not in rerank
+    assert "scoreThresholdApplied" not in rerank
+    assert "scoreKind" not in rerank
+    assert set(trace["configSnapshot"]) == {
+        "topK",
+        "similarityThreshold",
+        "rerankThreshold",
+        "rerankEnabled",
+        "faqHitThreshold",
+        "contextTurns",
+        "temperature",
+    }
+    assert trace["configSnapshot"]["rerankThreshold"] == pytest.approx(0.35)
+
+
+async def test_pg_bm25_rrf_engine_fusion_trace_and_no_empty(
+    ask_env: AskPgEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T-F10②：RERANK_ENGINE=bm25_rrf 默认 alpha=.3，正常出引用、trace 落库、七键不变。"""
+    monkeypatch.setenv("RERANK_ENGINE", "bm25_rrf")
+    monkeypatch.delenv("BM25_ALPHA", raising=False)
+    get_settings.cache_clear()
+    await ask_env.add_policy_chunk(
+        title=f"蓝桥奖办法-{uuid4().hex[:8]}",
+        content="蓝桥奖申请条件为绩点不低于 3.0。",
+        section_title="第三条",
+    )
+    s = ask_env.create_session(title="bm25_rrf正常")
+    sid = int(s["id"])
+    crid = str(uuid4())
+    rr = StaticReranker(value=4.0)
+    service = ask_env.make_service(
+        script=_default_steps("蓝桥奖申请条件为绩点不低于 3.0。[1]"),
+        reranker=rr,
+        similarity_threshold=0.0,
+    )
+    _override_ask(ask_env.app, service)
+    resp = ask_env.ask(sid, "蓝桥奖申请条件是什么", client_request_id=crid)
+    assert resp.status_code == 200, resp.text
+    events, _ = _parse_sse_bytes(resp.content)
+    assert events[-1][0] == "done" and events[-1][1]["outcome"] == "answered"
+    assert any(name == "citation" for name, _ in events)
+    assert rr.calls == 0
+
+    history, trace = await _fusion_pg_trace(
+        ask_env, sid=sid, crid=crid, answer_id=int(events[-1][1]["messageId"])
+    )
+    assert history["items"][1]["content"] == "蓝桥奖申请条件为绩点不低于 3.0。[1]"
+    rerank = trace["rerank"]
+    assert rerank["scoreSource"] == "bm25_rrf_fusion"
+    assert rerank["scoreKind"] == "bm25_rrf"
+    assert rerank["engineAttempted"] == "bm25_rrf"
+    assert rerank["engineUsed"] == "bm25_rrf"
+    assert rerank["rerankThreshold"] is None
+    assert rerank["scoreThresholdApplied"] is False
+    assert rerank["appliedScoreThreshold"] is None
+    assert rerank["bm25Alpha"] == pytest.approx(0.3)
+    assert rerank["selectedCount"] >= 1
+    assert "rerankSkippedDueToError" not in rerank or rerank["rerankSkippedDueToError"] is False
+    assert set(trace["configSnapshot"]) == {
+        "topK",
+        "similarityThreshold",
+        "rerankThreshold",
+        "rerankEnabled",
+        "faqHitThreshold",
+        "contextTurns",
+        "temperature",
+    }
+    assert trace["configSnapshot"]["rerankThreshold"] == pytest.approx(0.35)
+    kept = [c for c in trace["candidates"] if c.get("kept") is True]
+    assert kept and all(c.get("rerankScore") is not None for c in kept)
+    assert all(c.get("rerankPassed") is None for c in trace["candidates"])
+
+
+async def test_pg_bm25_rrf_no_lexical_signal_falls_back_to_bge(
+    ask_env: AskPgEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T-F10③：池内 BM25 全零时整池回退 bge，不崩且 trace 明确回退原因。"""
+    monkeypatch.setenv("RERANK_ENGINE", "bm25_rrf")
+    get_settings.cache_clear()
+    await ask_env.add_policy_chunk(
+        title=f"蓝桥奖办法-{uuid4().hex[:8]}",
+        content="蓝桥奖申请条件为绩点不低于 3.0。",
+        section_title="第三条",
+    )
+    s = ask_env.create_session(title="bm25_rrf无词面回退")
+    sid = int(s["id"])
+    crid = str(uuid4())
+    rr = StaticReranker(value=4.0)
+    service = ask_env.make_service(
+        script=_default_steps("蓝桥奖申请条件为绩点不低于 3.0。[1]"),
+        reranker=rr,
+        similarity_threshold=0.0,
+    )
+    _override_ask(ask_env.app, service)
+    resp = ask_env.ask(sid, "ZZZQQQ 无匹配词面事项", client_request_id=crid)
+    assert resp.status_code == 200, resp.text
+    events, _ = _parse_sse_bytes(resp.content)
+    assert events[-1][0] == "done" and events[-1][1]["outcome"] == "answered"
+    assert any(name == "citation" for name, _ in events)
+    assert rr.calls == 1
+
+    _, trace = await _fusion_pg_trace(
+        ask_env, sid=sid, crid=crid, answer_id=int(events[-1][1]["messageId"])
+    )
+    rerank = trace["rerank"]
+    assert rerank["engineAttempted"] == "bm25_rrf"
+    assert rerank["engineUsed"] == "bge_reranker_v2_m3"
+    assert rerank["degradeReason"] == "no_lexical_terms"
+    assert rerank["scoreKind"] == "sigmoid"
+    assert rerank["scoreSource"] == "rerank_sigmoid"
+    assert rerank["scoreThresholdApplied"] is True
+    assert rerank["appliedScoreThreshold"] == pytest.approx(0.35)
+    assert rerank["rerankThreshold"] == pytest.approx(0.35)

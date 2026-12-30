@@ -1051,6 +1051,10 @@ class ChatAskService:
         t_rerank_start = time.monotonic()
         pool_limit = int(getattr(self._settings, "rerank_candidate_limit", 0) or 0)
         pool_trace_extra = {"rerankPoolLimit": pool_limit} if pool_limit > 0 else {}
+        rerank_extra: dict[str, Any] = {}
+        if getattr(self._settings, "rerank_engine", "bge_reranker_v2_m3") == "bm25_rrf":
+            rerank_extra["score_kind"] = "bm25_rrf"
+            rerank_extra["bm25_alpha"] = float(getattr(self._settings, "bm25_alpha", 0.3))
         try:
             limit_kwargs = {"candidate_limit": pool_limit} if pool_limit > 0 else {}
             rerank_task = asyncio.create_task(
@@ -1060,6 +1064,7 @@ class ChatAskService:
                     config=config,
                     reranker=self._reranker,
                     **limit_kwargs,
+                    **rerank_extra,
                 )
             )
             cancel_wait_task = asyncio.create_task(cancel_event.wait())
@@ -1088,7 +1093,7 @@ class ChatAskService:
                 state.stage_timings_ms["rerank"] = max(
                     0, int((time.monotonic() - t_rerank_start) * 1000)
                 )
-            state.trace_parts["rerank"] = {
+            degraded_trace = {
                 "degraded": True,
                 "rerankSkippedDueToError": True,
                 "reason": exc.reason,
@@ -1096,6 +1101,18 @@ class ChatAskService:
                 "rerankThreshold": float(config.rerank_threshold),
                 **pool_trace_extra,
             }
+            if getattr(exc, "engine_attempted", None) == "bm25_rrf":
+                degraded_trace.update(
+                    {
+                        "engineAttempted": "bm25_rrf",
+                        "engineUsed": "bge_reranker_v2_m3",
+                        "degradeReason": exc.degrade_reason or "no_lexical_terms",
+                        "scoreKind": "sigmoid",
+                        "scoreThresholdApplied": True,
+                        "appliedScoreThreshold": float(config.rerank_threshold),
+                    }
+                )
+            state.trace_parts["rerank"] = degraded_trace
             async for frame in self._finalize_error_frames(
                 reg,
                 state,
@@ -1111,7 +1128,7 @@ class ChatAskService:
             state.stage_timings_ms["rerank"] = max(
                 0, int((time.monotonic() - t_rerank_start) * 1000)
             )
-        state.trace_parts["rerank"] = {
+        rerank_trace = {
             "degraded": rr.degraded,
             "rerankSkippedDueToError": rr.rerank_skipped_due_to_error,
             "rerankSkippedByConfig": rr.rerank_skipped_by_config,
@@ -1121,6 +1138,38 @@ class ChatAskService:
             "rerankThreshold": float(config.rerank_threshold),
             **pool_trace_extra,
         }
+        if rr.score_kind == "bm25_rrf" or rr.engine_attempted == "bm25_rrf":
+            if rr.score_kind == "bm25_rrf":
+                rerank_trace.update(
+                    {
+                        "engineAttempted": "bm25_rrf",
+                        "engineUsed": rr.engine_used,
+                        "scoreKind": "bm25_rrf",
+                        "rerankThreshold": None,
+                        "scoreThresholdApplied": False,
+                        "appliedScoreThreshold": None,
+                        "bm25Alpha": (
+                            rr.fusion_alpha
+                            if rr.fusion_alpha is not None
+                            else float(getattr(self._settings, "bm25_alpha", 0.3))
+                        ),
+                    }
+                )
+                rerank_trace["rerankModelId"] = None
+            else:
+                rerank_trace.update(
+                    {
+                        "engineAttempted": rr.engine_attempted or "bm25_rrf",
+                        "engineUsed": rr.engine_used or "bge_reranker_v2_m3",
+                        "scoreKind": rr.score_kind,
+                        "scoreThresholdApplied": True,
+                        "appliedScoreThreshold": float(config.rerank_threshold),
+                        "degradeReason": rr.degrade_reason or "no_lexical_terms",
+                    }
+                )
+                if rr.fusion_alpha is not None:
+                    rerank_trace["bm25Alpha"] = rr.fusion_alpha
+        state.trace_parts["rerank"] = rerank_trace
         state.candidate_snapshots = build_candidate_snapshots(
             route_snapshot,
             fused_raw=fused_raw,
@@ -1129,7 +1178,9 @@ class ChatAskService:
             rerank_skipped_by_config=rr.rerank_skipped_by_config,
             rerank_logits=rr.candidate_logits,
             rerank_scores_all=rr.candidate_scores_all,
-            rerank_threshold=config.rerank_threshold,
+            rerank_threshold=(
+                None if rr.score_kind == "bm25_rrf" else config.rerank_threshold
+            ),
         )
         if not rr.candidates:
             async for frame in self._emit_controlled_token(state, NO_EVIDENCE_REPLY):

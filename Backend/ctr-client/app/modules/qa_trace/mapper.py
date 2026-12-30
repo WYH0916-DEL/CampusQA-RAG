@@ -826,11 +826,21 @@ def build_trace_response(
     rerank_enabled_raw = (
         config_snapshot.get("rerankEnabled") if isinstance(config_snapshot, dict) else None
     )
-    rerank_threshold = (
+    rerank_threshold_applied: bool | None = None
+    if isinstance(rerank_raw, dict):
+        raw_threshold_applied = rerank_raw.get("scoreThresholdApplied")
+        if isinstance(raw_threshold_applied, bool):
+            rerank_threshold_applied = raw_threshold_applied
+    rerank_threshold: float | None = (
         _safe_float(config_snapshot.get("rerankThreshold"))
         if isinstance(config_snapshot, dict)
         else None
     )
+    if isinstance(rerank_raw, dict) and "rerankThreshold" in rerank_raw:
+        # 键存在时严格采用 trace 值（可为 None）；禁止用 or 回退覆盖 0/None。
+        rerank_threshold = _safe_float(rerank_raw.get("rerankThreshold"))
+    if rerank_threshold_applied is False:
+        rerank_threshold = None
     top_k = (
         _safe_pos_int(config_snapshot.get("topK")) if isinstance(config_snapshot, dict) else None
     )
@@ -914,6 +924,19 @@ def build_trace_response(
             selectedCount=_safe_nonneg_int(rerank_raw.get("selectedCount")) if rerank_raw else None,
             reason=rerank_stage.reason,
             rerankModelId=_safe_text(rerank_raw.get("rerankModelId"), 80) if rerank_raw else None,
+            scoreKind=_safe_code(rerank_raw.get("scoreKind")) if rerank_raw else None,
+            scoreThresholdApplied=rerank_threshold_applied,
+            appliedScoreThreshold=(
+                _safe_float(rerank_raw.get("appliedScoreThreshold")) if rerank_raw else None
+            ),
+            engineAttempted=(
+                _safe_code(rerank_raw.get("engineAttempted")) if rerank_raw else None
+            ),
+            engineUsed=_safe_code(rerank_raw.get("engineUsed")) if rerank_raw else None,
+            bm25Alpha=_safe_float(rerank_raw.get("bm25Alpha")) if rerank_raw else None,
+            degradeReason=(
+                _safe_code(rerank_raw.get("degradeReason")) if rerank_raw else None
+            ),
         ),
         candidates=candidates,
         citations=citation_items,
