@@ -325,6 +325,7 @@ const splitTarget = ref<AdminChunk | null>(null)
 const splitSubmitting = ref(false)
 const splitError = ref('')
 let splitExpectedRevision: number | null = null
+let documentRouteGeneration = 0
 const { topics, topicLabel, topicLoading, topicError, loadTopics } = useDocumentTopics(auth.isPreview)
 const departments = ref<DepartmentOption[]>([])
 const departmentState = ref<DepartmentState>('idle')
@@ -1195,6 +1196,7 @@ watch(rollbackContextKey, (next, prev) => {
 watch(
   () => route.params.id,
   () => {
+    documentRouteGeneration += 1
     activeTab.value = 'overview'
     diffFromNo.value = ''
     diffToNo.value = ''
@@ -1871,6 +1873,7 @@ async function submitChunkAdd(payload: {
   }
   addChunkSubmitting.value = true
   addChunkError.value = ''
+  const requestGeneration = documentRouteGeneration
   try {
     const freshRevision = await refreshChunkRevision()
     if (freshRevision == null) {
@@ -1896,6 +1899,7 @@ async function submitChunkAdd(payload: {
       await apiPost(`/admin/documents/${encodeURIComponent(documentId.value)}/chunks`, body, {
         headers: { 'If-Match': String(expected), 'Idempotency-Key': key },
       })
+      if (requestGeneration !== documentRouteGeneration) return
       chunkOps.clearKey(signature)
       addChunkOpen.value = false
       await reloadChunkData()
@@ -1907,6 +1911,7 @@ async function submitChunkAdd(payload: {
       }
       ElMessage.success('已新增候选分块')
     } catch (error) {
+      if (requestGeneration !== documentRouteGeneration) return
       if (isConflictError(error)) {
         chunkOps.clearKey(signature)
         addChunkError.value = `${chunkErrorText(error, '新增分块冲突')}；已加载最新修订号，请核对后手动再次提交`

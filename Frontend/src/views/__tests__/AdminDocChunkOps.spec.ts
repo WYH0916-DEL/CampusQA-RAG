@@ -176,7 +176,7 @@ async function mountPage(options: {
     if (url.pathname === '/api/v1/kb/topics') {
       return Response.json([{ id: '3', name: '教务', enabled: true, sortOrder: 1 }])
     }
-    if (url.pathname === '/api/v1/admin/documents/101/chunks') {
+    if (url.pathname.match(/\/admin\/documents\/(101|102)\/chunks$/)) {
       return Response.json({
         items: chunkItems,
         page: 1,
@@ -186,12 +186,13 @@ async function mountPage(options: {
         revision,
       })
     }
-    if (url.pathname === '/api/v1/admin/documents/101/versions') {
+    if (url.pathname.match(/\/admin\/documents\/(101|102)\/versions$/)) {
       return Response.json({ items: [] })
     }
-    if (url.pathname === '/api/v1/admin/documents/101') {
+    if (url.pathname.match(/\/admin\/documents\/(101|102)$/)) {
       return Response.json({
         ...detail,
+        id: url.pathname.split('/').at(-1),
         ...(url.searchParams.get('includeExtractedText') === 'true'
           ? { extractedText: options.sourceText ?? 'A😀转专业B' }
           : {}),
@@ -219,7 +220,7 @@ async function mountPage(options: {
   })
   const wrapper = mount(AdminDocDetailView, { global: { plugins: [pinia, router] } })
   await flushPromises()
-  return { wrapper, fetchMock, calls, getCalls, setRevision: (value: number) => { revision = value } }
+  return { wrapper, router, fetchMock, calls, getCalls, setRevision: (value: number) => { revision = value } }
 }
 
 async function openChunks(wrapper: VueWrapper): Promise<void> {
@@ -307,6 +308,62 @@ test('新增块按 Unicode 码点换算选区，携带 If-Match/Idempotency-Key 
     expect(call.headers.get('If-Match')).toBe('7')
     expect(call.headers.get('Idempotency-Key')).toBeTruthy()
     expect(page.wrapper.find('[data-testid="chunk-add-dialog"]').exists()).toBe(false)
+  } finally {
+    page.wrapper.unmount()
+  }
+})
+
+test('新增请求挂起时禁止重复写入，成功后才关闭和刷新', async () => {
+  const pending = Promise.withResolvers<Response>()
+  const page = await mountPage({ onApi: () => pending.promise })
+  try {
+    await openChunks(page.wrapper)
+    await openAddDialog(page.wrapper)
+    await selectSourceRange(page.wrapper, 1, 5)
+    const button = page.wrapper.get('[data-testid="chunk-add-submit"]')
+    await button.trigger('click')
+    await flushPromises()
+    expect(page.calls).toHaveLength(1)
+    expect(button.attributes('disabled')).toBeDefined()
+    const before = page.getCalls.length
+    await button.trigger('click')
+    await flushPromises()
+    expect(page.calls).toHaveLength(1)
+    expect(page.getCalls).toHaveLength(before)
+    expect(page.wrapper.find('[data-testid="chunk-add-dialog"]').exists()).toBe(true)
+    pending.resolve(Response.json({ id: 'c-new' }))
+    await flushPromises()
+    expect(page.wrapper.find('[data-testid="chunk-add-dialog"]').exists()).toBe(false)
+    expect(page.getCalls.slice(before).some((url) => url.includes('/chunks?'))).toBe(true)
+  } finally {
+    page.wrapper.unmount()
+  }
+})
+
+test.each(['成功', '失败'])('切换文档后旧提交晚到%s不影响新弹窗', async (result) => {
+  const pending = Promise.withResolvers<Response>()
+  const page = await mountPage({ onApi: () => pending.promise })
+  try {
+    await openChunks(page.wrapper)
+    await openAddDialog(page.wrapper)
+    await selectSourceRange(page.wrapper, 0, 1)
+    await page.wrapper.get('[data-testid="chunk-add-submit"]').trigger('click')
+    await flushPromises()
+    expect(page.calls).toHaveLength(1)
+    await page.router.push('/admin/docs/102')
+    await flushPromises()
+    await openChunks(page.wrapper)
+    await openAddDialog(page.wrapper)
+    await selectSourceRange(page.wrapper, 1, 5)
+    const before = page.getCalls.length
+    if (result === '成功') pending.resolve(Response.json({ id: 'c-new' }))
+    else pending.reject(new TypeError('network down'))
+    await flushPromises()
+    expect(page.wrapper.get('[data-testid="chunk-add-preview"]').text()).toContain('😀转专')
+    expect(page.wrapper.find('[data-testid="chunk-add-error"]').exists()).toBe(false)
+    expect(page.wrapper.get('[data-testid="chunk-add-submit"]').attributes('disabled')).toBeUndefined()
+    expect(page.getCalls).toHaveLength(before)
+    expect(page.calls).toHaveLength(1)
   } finally {
     page.wrapper.unmount()
   }
