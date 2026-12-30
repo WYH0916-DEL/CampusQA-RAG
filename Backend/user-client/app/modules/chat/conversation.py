@@ -43,7 +43,12 @@ def local_intent(content: str) -> str | None:
         return "greeting"
     if text in {"你好吗", "你还好吗", "你最近好吗"}:
         return "status"
-    text = re.sub(rf"^(?:{_GREETING})?(?:请问|我想问一下|能告诉我|告诉我|麻烦说一下)?", "", text)
+    text = re.sub(
+        rf"^(?:{_GREETING})?"
+        r"(?:请问(?:一下|下)?|我想问一下|能(?:不能)?告诉我|可以告诉我|告诉我|麻烦(?:你)?(?:告诉我|说一下)?)?",
+        "",
+        text,
+    )
     text = re.sub(r"[呢呀吗啊啦嘛]+$", "", text)
     if re.fullmatch(
         r"(?:现在|此刻|当前)?(?:北京)?(?:时间)?(?:是)?(?:几点(?:钟|几分)?|什么时间|多少点)(?:了)?|(?:现在|当前|北京)时间|whattimeisit(?:now)?",
@@ -51,7 +56,9 @@ def local_intent(content: str) -> str | None:
     ):
         return "clock"
     match = re.fullmatch(
-        r"(今天|明天|昨天|后天|现在)?是?(?:几月几[号日]|几号|星期几|周几|礼拜几|日期|什么日期|哪一天)|whatdayisit(?:today)?",
+        r"(今天|明天|昨天|后天|现在)?是?"
+        r"(?:几月几[号日]|几号|星期几|周几|礼拜几|日期|什么日期|哪一天)(?:了)?"
+        r"|whatdayisit(?:today)?",
         text,
     )
     if match:

@@ -1099,7 +1099,9 @@ def _fake_citation_row(*args: Any, **call: Any) -> dict[str, Any]:
 @pytest.mark.parametrize("question", ["你好", "您好！", "Hello!", "谢谢你", "你能做什么？",
     "你好，请问你能做什么？", "小助手，早上好👋", "好的，谢谢您啦", "再见",
     "现在是几点？", "请问北京时间几点了", "明天星期几", "我今天好累", "讲个笑话",
-    "陪我聊聊天吧", "今天天气怎么样", "What time is it?"])
+    "陪我聊聊天吧", "今天天气怎么样", "What time is it?",
+    "请问一下现在几点？", "请问下现在几点", "麻烦告诉我现在几点",
+    "今天几号了？", "今天星期几了？"])
 async def test_greeting_without_model_or_retrieval(monkeypatch, question) -> None:
     mocks = _patch_service_db(monkeypatch)
     service = ChatAskService(Settings(), model_provider=FakeModelProvider(None))
@@ -1152,7 +1154,8 @@ async def test_intent_routing_accepts_only_known_labels(monkeypatch):
 
 
 @pytest.mark.parametrize("question", ["你好，缓考如何申请？", "我的绩点是多少，谢谢", "hi 选课",
-    "现在几点，图书馆还开门吗？", "今天星期几可以选课", "明天几点上课", "我好累能请假吗"])
+    "现在几点，图书馆还开门吗？", "今天星期几可以选课", "明天几点上课", "我好累能请假吗",
+    "请问一下现在几点，图书馆还开门吗？", "今天几号了，图书馆还开门吗？"])
 def test_greeting_with_question_keeps_policy_checks(question) -> None:
     assert ask_mod.conversational_reply(question) is None
 
