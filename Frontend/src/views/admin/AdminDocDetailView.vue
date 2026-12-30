@@ -10,9 +10,13 @@ import { collectPages } from '@/api/collectPages'
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import ChunkAddDialog from '@/components/admin/chunks/ChunkAddDialog.vue'
+import ChunkMergeDialog from '@/components/admin/chunks/ChunkMergeDialog.vue'
+import ChunkSplitDialog from '@/components/admin/chunks/ChunkSplitDialog.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
+import { useChunkOps } from '@/composables/useChunkOps'
 import { PREVIEW_DOCUMENTS, findDocument } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
 import type { DocKind, KbDocument, ParseStatus, PublishStatus } from '@/types/domain'
@@ -82,10 +86,16 @@ interface AdminChunk {
   id: string
   chunkIndex: number
   section: string
+  sectionTitle: string | null
   content: string
   revision: number
   charCount: number
   enabled: boolean
+  versionNo: number
+  charStart: number
+  charEnd: number
+  pageStart: number | null
+  pageEnd: number | null
 }
 
 interface VersionRow {
@@ -297,6 +307,24 @@ const editingChunkId = ref('')
 const editingChunkRevision = ref(0)
 const chunkEditContent = ref('')
 const chunkEditReason = ref('')
+const chunkOps = useChunkOps()
+const selectedChunkMap = ref<Record<string, AdminChunk>>({})
+const addChunkOpen = ref(false)
+const addChunkLoadingSource = ref(false)
+const addChunkSourceError = ref('')
+const addChunkSourceText = ref('')
+const addChunkSubmitting = ref(false)
+const addChunkError = ref('')
+let addChunkExpectedRevision: number | null = null
+const mergeDialogOpen = ref(false)
+const mergeSubmitting = ref(false)
+const mergeError = ref('')
+let mergeExpectedRevision: number | null = null
+const splitDialogOpen = ref(false)
+const splitTarget = ref<AdminChunk | null>(null)
+const splitSubmitting = ref(false)
+const splitError = ref('')
+let splitExpectedRevision: number | null = null
 const { topics, topicLabel, topicLoading, topicError, loadTopics } = useDocumentTopics(auth.isPreview)
 const departments = ref<DepartmentOption[]>([])
 const departmentState = ref<DepartmentState>('idle')
@@ -717,16 +745,26 @@ function syncPolicyForm(policy: AdminPolicy): void {
 
 function buildPreviewChunks(document: KbDocument): AdminChunk[] {
   const chapters = document.chapters.length ? document.chapters : [{ title: '正文', page: 1 }]
+  let codePointOffset = 0
   return chapters.slice(0, 5).map((chapter, index) => {
     const content = `【预览示例片段 ${index + 1}】${document.title} · ${chapter.title}。${index === 0 ? document.summary : '此处为候选分块正文的占位示例，真实内容须由解析与分块服务生成。'}`
+    const charStart = codePointOffset
+    const charEnd = charStart + Array.from(content).length
+    codePointOffset = charEnd
     return {
       id: `chunk-preview-${document.id}-${String(index + 1).padStart(2, '0')}`,
       chunkIndex: index + 1,
       section: chapter.title,
+      sectionTitle: chapter.title,
       content,
       revision: 1,
-      charCount: content.length,
+      charCount: Array.from(content).length,
       enabled: true,
+      versionNo: 1,
+      charStart,
+      charEnd,
+      pageStart: chapter.page ?? null,
+      pageEnd: chapter.page ?? null,
     }
   })
 }
@@ -790,21 +828,49 @@ const chunksResult = useApiData(async () => {
   if (auth.isPreview) {
     const found = findDocument(documentId.value)
     const items = found ? buildPreviewChunks(found) : []
-    return { items, total: items.length, page, id }
+    return {
+      items,
+      total: items.length,
+      page,
+      id,
+      versionNo: 1,
+      revision: 1,
+    }
   }
-  const payload = await apiGet<{ total?: number }>(
+  const payload = await apiGet<{
+    total?: number
+    versionNo?: number
+    revision?: number
+    items?: unknown[]
+  }>(
     `/admin/documents/${documentId.value}/chunks?page=${page}&pageSize=${chunkSize}`,
   )
   const items = extractItems<Record<string, unknown>>(payload).map((item, index) => ({
     id: String(item.id ?? ''),
     chunkIndex: Number(item.chunkIndex ?? (page - 1) * chunkSize + index + 1),
     section: String(item.sectionTitle ?? item.section ?? '未命名章节'),
+    sectionTitle:
+      typeof item.sectionTitle === 'string' && item.sectionTitle.trim()
+        ? item.sectionTitle
+        : null,
     content: String(item.content ?? ''),
     revision: Number(item.revision ?? 1),
     charCount: Array.from(String(item.content ?? '')).length,
     enabled: item.enabled !== false,
+    versionNo: Number(item.versionNo ?? payload.versionNo ?? document.value?.versionNo ?? 0),
+    charStart: Number(item.charStart ?? 0),
+    charEnd: Number(item.charEnd ?? 0),
+    pageStart: nullableInt(item.pageStart),
+    pageEnd: nullableInt(item.pageEnd),
   }))
-  return { items, total: payload.total ?? items.length, page, id }
+  return {
+    items,
+    total: payload.total ?? items.length,
+    page,
+    id,
+    versionNo: nullableInt(payload.versionNo) ?? Number(document.value?.versionNo ?? 0),
+    revision: nullableInt(payload.revision),
+  }
 }, { immediate: false })
 const chunkTotal = computed(() => {
   const result = chunksResult.data.value
@@ -1145,6 +1211,11 @@ watch(
     chunkPage.value = 1
     chunksResult.data.value = null
     chunkDialogOpen.value = false
+    addChunkOpen.value = false
+    mergeDialogOpen.value = false
+    splitDialogOpen.value = false
+    splitTarget.value = null
+    selectedChunkMap.value = {}
     documentResult.reload()
     versionsResult.reload()
   },
@@ -1628,6 +1699,375 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
     notifyApiError(error, '移除分块')
   }
 }
+
+const chunksEditable = computed(() => {
+  const doc = document.value
+  const result = chunksResult.data.value
+  if (!doc || !result || auth.isPreview || readOnlyVersion.value) return false
+  if (doc.status === 'pending' || doc.status === 'processing') return false
+  if (doc.versionNo == null || result.versionNo !== doc.versionNo) return false
+  return result.revision != null
+})
+
+const chunksDisabledReason = computed(() => {
+  if (auth.isPreview) return '预览模式不执行真实分块变更，不发送请求'
+  if (readOnlyVersion.value) return '当前版本只读，如需修改请先生成新的候选稿'
+  if (document.value?.status === 'pending' || document.value?.status === 'processing') {
+    return '候选稿仍在处理中，请等待解析完成后再编辑分块'
+  }
+  if (!chunksResult.data.value) return '分块数据尚未加载完成，请先重试加载'
+  return '当前候选稿与分块版本不一致，请刷新页面后重试'
+})
+
+const selectedChunks = computed(() =>
+  Object.values(selectedChunkMap.value).sort((a, b) => a.chunkIndex - b.chunkIndex),
+)
+
+const mergeValidation = computed(() => {
+  const list = selectedChunks.value
+  if (list.length < 2) return ''
+  if (list.length > 100) return '单次最多合并 100 个知识块'
+  const versionNo = chunksResult.data.value?.versionNo
+  if (versionNo != null && list.some((chunk) => chunk.versionNo !== versionNo)) {
+    return '所选知识块不属于当前候选稿版本，请重新选择'
+  }
+  for (let index = 1; index < list.length; index += 1) {
+    const previous = list[index - 1]
+    const current = list[index]
+    if (previous && current && current.chunkIndex !== previous.chunkIndex + 1) {
+      return `只能合并连续相邻块：缺少第 ${previous.chunkIndex + 1} 块`
+    }
+  }
+  return ''
+})
+
+const mergeSelectionSummary = computed(() => {
+  const list = selectedChunks.value
+  if (!list.length) return ''
+  const first = list[0]?.chunkIndex ?? 0
+  const last = list[list.length - 1]?.chunkIndex ?? first
+  return `已选 ${list.length} 块（#${first}～#${last}）`
+})
+
+const canOpenMergeDialog = computed(
+  () => chunksEditable.value && selectedChunks.value.length >= 2 && !mergeValidation.value,
+)
+
+watch(
+  [
+    () => documentId.value,
+    () => document.value?.versionNo ?? null,
+    () => document.value?.revision ?? null,
+    () => chunksResult.data.value?.versionNo ?? null,
+    () => chunksResult.data.value?.revision ?? null,
+  ],
+  () => {
+    selectedChunkMap.value = {}
+  },
+)
+
+function clearChunkSelection(): void {
+  selectedChunkMap.value = {}
+}
+
+function isChunkSelected(chunkId: string): boolean {
+  return chunkId in selectedChunkMap.value
+}
+
+function onChunkCheckboxChange(chunk: AdminChunk, event: Event): void {
+  const checked = (event.target as HTMLInputElement).checked
+  if (!checked) {
+    const next = { ...selectedChunkMap.value }
+    delete next[chunk.id]
+    selectedChunkMap.value = next
+    return
+  }
+  if (!chunksEditable.value) return
+  if (Object.keys(selectedChunkMap.value).length >= 100) {
+    ElMessage.warning('单次最多选择 100 个知识块进行合并')
+    return
+  }
+  selectedChunkMap.value = { ...selectedChunkMap.value, [chunk.id]: chunk }
+}
+
+function chunkErrorText(error: unknown, fallback: string): string {
+  const info = normalizeApiError(error, fallback)
+  return info.message || info.title || fallback
+}
+
+function isConflictError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409
+}
+
+async function reloadChunkData(): Promise<void> {
+  await Promise.all([chunksResult.reload(), documentResult.reload(), versionsResult.reload()])
+}
+
+async function refreshChunkRevision(): Promise<number | null> {
+  await chunksResult.reload()
+  const result = chunksResult.data.value
+  if (!result || result.revision == null) return null
+  if (document.value?.versionNo != null && result.versionNo !== document.value.versionNo) {
+    return null
+  }
+  return result.revision
+}
+
+function currentChunkRevision(): number | null {
+  return chunksResult.data.value?.revision ?? null
+}
+
+async function loadAddChunkSource(): Promise<void> {
+  addChunkLoadingSource.value = true
+  addChunkSourceError.value = ''
+  try {
+    const payload = await apiGet<Record<string, unknown>>(
+      `/admin/documents/${encodeURIComponent(documentId.value)}?includeExtractedText=true`,
+    )
+    const text = payload.extractedText
+    if (typeof text !== 'string' || !text.length) {
+      addChunkSourceText.value = ''
+      addChunkSourceError.value = '当前候选稿没有可用原文，无法新增分块'
+      return
+    }
+    addChunkSourceText.value = text
+  } catch (error) {
+    addChunkSourceText.value = ''
+    addChunkSourceError.value = chunkErrorText(error, '加载候选稿原文失败，请重试')
+  } finally {
+    addChunkLoadingSource.value = false
+  }
+}
+
+async function openAddChunkDialog(): Promise<void> {
+  if (!chunksEditable.value) {
+    ElMessage.warning(chunksDisabledReason.value)
+    return
+  }
+  const revision = currentChunkRevision()
+  if (revision == null) {
+    ElMessage.warning('分块修订号尚未就绪，请刷新后重试')
+    return
+  }
+  addChunkExpectedRevision = revision
+  addChunkError.value = ''
+  addChunkSourceText.value = ''
+  addChunkSourceError.value = ''
+  addChunkOpen.value = true
+  await loadAddChunkSource()
+}
+
+async function submitChunkAdd(payload: {
+  charStart: number
+  charEnd: number
+  sectionTitle?: string
+}): Promise<void> {
+  if (addChunkSubmitting.value || !chunksEditable.value) return
+  const doc = document.value
+  const expected = addChunkExpectedRevision
+  if (!doc || doc.versionNo == null || expected == null) {
+    addChunkError.value = '候选稿修订号未就绪，请刷新后重试'
+    return
+  }
+  addChunkSubmitting.value = true
+  addChunkError.value = ''
+  try {
+    const freshRevision = await refreshChunkRevision()
+    if (freshRevision == null) {
+      addChunkError.value = '候选稿状态已变化，已刷新最新数据，请核对后重新选择原文'
+      addChunkExpectedRevision = currentChunkRevision()
+      return
+    }
+    if (freshRevision !== expected) {
+      addChunkExpectedRevision = freshRevision
+      addChunkError.value = '候选稿已被更新，已加载最新修订号；请核对原文选区后手动再次提交'
+      return
+    }
+    const versionNo = doc.versionNo
+    const body = {
+      versionNo,
+      charStart: payload.charStart,
+      charEnd: payload.charEnd,
+      ...(payload.sectionTitle ? { sectionTitle: payload.sectionTitle } : {}),
+    }
+    const signature = JSON.stringify(['add', documentId.value, versionNo, expected, body])
+    const key = chunkOps.keyFor(signature)
+    try {
+      await apiPost(`/admin/documents/${encodeURIComponent(documentId.value)}/chunks`, body, {
+        headers: { 'If-Match': String(expected), 'Idempotency-Key': key },
+      })
+      chunkOps.clearKey(signature)
+      addChunkOpen.value = false
+      await reloadChunkData()
+      const total = chunksResult.data.value?.total ?? 0
+      const lastPage = Math.max(1, Math.ceil(total / chunkSize))
+      if (chunkPage.value !== lastPage) {
+        chunkPage.value = lastPage
+        await chunksResult.reload()
+      }
+      ElMessage.success('已新增候选分块')
+    } catch (error) {
+      if (isConflictError(error)) {
+        chunkOps.clearKey(signature)
+        addChunkError.value = `${chunkErrorText(error, '新增分块冲突')}；已加载最新修订号，请核对后手动再次提交`
+        await reloadChunkData()
+        addChunkExpectedRevision = currentChunkRevision()
+        return
+      }
+      addChunkError.value = chunkErrorText(error, '新增候选分块失败')
+    }
+  } finally {
+    addChunkSubmitting.value = false
+  }
+}
+
+function openMergeDialog(): void {
+  if (!chunksEditable.value) {
+    ElMessage.warning(chunksDisabledReason.value)
+    return
+  }
+  if (selectedChunks.value.length < 2 || mergeValidation.value) {
+    if (mergeValidation.value) ElMessage.warning(mergeValidation.value)
+    return
+  }
+  const revision = currentChunkRevision()
+  if (revision == null) {
+    ElMessage.warning('分块修订号尚未就绪，请刷新后重试')
+    return
+  }
+  mergeExpectedRevision = revision
+  mergeError.value = ''
+  mergeDialogOpen.value = true
+}
+
+async function submitChunkMerge(payload: {
+  chunkIds: string[]
+  reason?: string
+}): Promise<void> {
+  if (mergeSubmitting.value || !chunksEditable.value) return
+  const expected = mergeExpectedRevision
+  if (expected == null) {
+    mergeError.value = '分块修订号未就绪，请关闭弹窗后刷新重试'
+    return
+  }
+  mergeSubmitting.value = true
+  mergeError.value = ''
+  try {
+    const freshRevision = await refreshChunkRevision()
+    if (freshRevision == null) {
+      mergeError.value = '候选稿状态已变化，已刷新最新数据，请核对所选块后重试'
+      mergeExpectedRevision = currentChunkRevision()
+      return
+    }
+    if (freshRevision !== expected) {
+      mergeExpectedRevision = freshRevision
+      mergeError.value = '候选稿已被更新，已加载最新分块与修订号；请核对所选块后手动再次提交'
+      return
+    }
+    const sortedIds = [...payload.chunkIds].sort((a, b) => {
+      const left = selectedChunks.value.find((chunk) => chunk.id === a)?.chunkIndex ?? 0
+      const right = selectedChunks.value.find((chunk) => chunk.id === b)?.chunkIndex ?? 0
+      return left - right
+    })
+    const body = {
+      chunkIds: sortedIds,
+      revision: expected,
+      ...(payload.reason ? { reason: payload.reason } : {}),
+    }
+    const signature = JSON.stringify(['merge', documentId.value, expected, body])
+    const key = chunkOps.keyFor(signature)
+    try {
+      await apiPost('/admin/chunks/merge', body, {
+        headers: { 'Idempotency-Key': key },
+      })
+      chunkOps.clearKey(signature)
+      mergeDialogOpen.value = false
+      clearChunkSelection()
+      await reloadChunkData()
+      ElMessage.success('已合并所选候选分块')
+    } catch (error) {
+      if (isConflictError(error)) {
+        chunkOps.clearKey(signature)
+        mergeError.value = `${chunkErrorText(error, '合并分块冲突')}；已加载最新分块，请核对后手动再次提交`
+        await reloadChunkData()
+        mergeExpectedRevision = currentChunkRevision()
+        return
+      }
+      mergeError.value = chunkErrorText(error, '合并候选分块失败')
+    }
+  } finally {
+    mergeSubmitting.value = false
+  }
+}
+
+function openSplitDialog(chunk: AdminChunk): void {
+  if (!chunksEditable.value) {
+    ElMessage.warning(chunksDisabledReason.value)
+    return
+  }
+  const revision = currentChunkRevision()
+  if (revision == null) {
+    ElMessage.warning('分块修订号尚未就绪，请刷新后重试')
+    return
+  }
+  splitExpectedRevision = revision
+  splitTarget.value = chunk
+  splitError.value = ''
+  splitDialogOpen.value = true
+}
+
+async function submitChunkSplit(payload: { offset: number; reason?: string }): Promise<void> {
+  if (splitSubmitting.value || !chunksEditable.value) return
+  const target = splitTarget.value
+  const expected = splitExpectedRevision
+  if (!target || expected == null) {
+    splitError.value = '分块数据已变化，请关闭弹窗后重新选择'
+    return
+  }
+  splitSubmitting.value = true
+  splitError.value = ''
+  try {
+    const freshRevision = await refreshChunkRevision()
+    if (freshRevision == null) {
+      splitError.value = '候选稿状态已变化，已刷新最新数据，请核对后重试'
+      splitExpectedRevision = currentChunkRevision()
+      return
+    }
+    if (freshRevision !== expected) {
+      splitExpectedRevision = freshRevision
+      splitError.value = '候选稿已被更新，已加载最新修订号；请核对拆分位置后手动再次提交'
+      return
+    }
+    const body = {
+      offset: payload.offset,
+      revision: expected,
+      ...(payload.reason ? { reason: payload.reason } : {}),
+    }
+    const signature = JSON.stringify(['split', documentId.value, target.id, expected, body])
+    const key = chunkOps.keyFor(signature)
+    try {
+      await apiPost(`/admin/chunks/${encodeURIComponent(target.id)}/split`, body, {
+        headers: { 'Idempotency-Key': key },
+      })
+      chunkOps.clearKey(signature)
+      splitDialogOpen.value = false
+      splitTarget.value = null
+      await reloadChunkData()
+      ElMessage.success('已拆分为两个候选分块')
+    } catch (error) {
+      if (isConflictError(error)) {
+        chunkOps.clearKey(signature)
+        splitError.value = `${chunkErrorText(error, '拆分分块冲突')}；已加载最新分块，请核对后手动再次提交`
+        await reloadChunkData()
+        splitExpectedRevision = currentChunkRevision()
+        return
+      }
+      splitError.value = chunkErrorText(error, '拆分候选分块失败')
+    }
+  } finally {
+    splitSubmitting.value = false
+  }
+}
 </script>
 
 <template>
@@ -1870,10 +2310,65 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
               <p v-if="readOnlyVersion">当前版本仅供查阅。</p>
               <p v-else>请逐段核对原文。修改时请填写原因。</p>
             </div>
+            <div class="chunk-ops-toolbar" data-testid="chunk-ops-toolbar">
+              <button
+                type="button"
+                class="btn btn-soft btn-sm"
+                data-testid="chunk-add-open"
+                :disabled="!chunksEditable"
+                :title="chunksEditable ? '从当前候选稿原文选范围新增知识块' : chunksDisabledReason"
+                @click="openAddChunkDialog"
+              >
+                从原文新增块
+              </button>
+              <button
+                type="button"
+                class="btn btn-soft btn-sm"
+                data-testid="chunk-merge-open"
+                :disabled="!canOpenMergeDialog"
+                :title="
+                  chunksEditable
+                    ? mergeValidation || (selectedChunks.length < 2 ? '先勾选至少两个相邻知识块' : '合并所选相邻块')
+                    : chunksDisabledReason
+                "
+                @click="openMergeDialog"
+              >
+                合并所选块
+              </button>
+              <span
+                v-if="!chunksEditable"
+                class="chunk-ops-disabled-reason"
+                data-testid="chunk-ops-disabled-reason"
+              >
+                {{ chunksDisabledReason }}
+              </span>
+            </div>
+          </div>
+          <div
+            v-if="chunksEditable && selectedChunks.length"
+            class="chunk-merge-tray"
+            data-testid="chunk-merge-tray"
+          >
+            <span>{{ mergeSelectionSummary }}</span>
+            <span v-if="mergeValidation" class="chunk-ops-warning" data-testid="chunk-merge-validation">
+              {{ mergeValidation }}
+            </span>
+            <button type="button" class="btn btn-ghost btn-sm" @click="clearChunkSelection">
+              清空选择
+            </button>
           </div>
           <ApiState :state="chunksResult.state" :api-ids="['API-040']" :hint="'文档分块加载失败，请重试。'" @retry="chunksResult.reload">
             <div v-if="chunksResult.data.value?.items.length" class="chunk-list">
               <article v-for="chunk in chunksResult.data.value.items" :key="chunk.id" class="chunk-item">
+                <label v-if="chunksEditable" class="chunk-select-box">
+                  <input
+                    type="checkbox"
+                    :data-testid="`chunk-select-${chunk.id}`"
+                    :checked="isChunkSelected(chunk.id)"
+                    :aria-label="`选择合并第 ${chunk.chunkIndex} 块`"
+                    @change="onChunkCheckboxChange(chunk, $event)"
+                  />
+                </label>
                 <div class="chunk-item__index">{{ String(chunk.chunkIndex).padStart(2, '0') }}</div>
                 <div class="chunk-item__body">
                   <div class="chunk-item__head">
@@ -1882,16 +2377,42 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                   </div>
                   <p>{{ chunk.content }}</p>
                 </div>
-                <div v-if="!readOnlyVersion && !['pending', 'processing'].includes(document.status)" class="chunk-item__actions">
-                  <button type="button" class="btn btn-ghost btn-sm" @click="openChunkEdit(chunk)">
-                    <AppIcon name="edit" :size="14" />
-                    编辑
-                  </button>
-                  <button type="button" class="btn btn-ghost btn-sm chunk-remove" @click="removeChunk(chunk)">
-                    <AppIcon name="trash" :size="14" />
-                    移除
+                <div
+                  v-if="!readOnlyVersion && !['pending', 'processing'].includes(document.status)"
+                  class="chunk-item__actions"
+                >
+                  <template>
+                    <button type="button" class="btn btn-ghost btn-sm" @click="openChunkEdit(chunk)">
+                      <AppIcon name="edit" :size="14" />
+                      编辑
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-sm chunk-remove" @click="removeChunk(chunk)">
+                      <AppIcon name="trash" :size="14" />
+                      移除
+                    </button>
+                  </template>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    :data-testid="`chunk-split-${chunk.id}`"
+                    :disabled="!chunksEditable"
+                    :title="chunksEditable ? '按块内位置拆分为两个知识块' : chunksDisabledReason"
+                    @click="openSplitDialog(chunk)"
+                  >
+                    拆分
                   </button>
                 </div>
+                <button
+                  v-else
+                  type="button"
+                  class="btn btn-ghost btn-sm chunk-split-disabled"
+                  :data-testid="`chunk-split-${chunk.id}`"
+                  :disabled="!chunksEditable"
+                  :title="chunksDisabledReason"
+                  @click="openSplitDialog(chunk)"
+                >
+                  拆分
+                </button>
               </article>
             </div>
             <div v-else class="empty-block">
@@ -2174,6 +2695,33 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
         <button type="button" class="btn btn-primary btn-sm" :disabled="savingChunk" @click="saveChunkEdit">{{ savingChunk ? '保存中…' : '保存候选分块' }}</button>
       </template>
     </ElDialog>
+
+    <ChunkAddDialog
+      v-model="addChunkOpen"
+      :source-text="addChunkSourceText"
+      :source-loading="addChunkLoadingSource"
+      :source-error="addChunkSourceError"
+      :submitting="addChunkSubmitting"
+      :error="addChunkError"
+      @retry-source="loadAddChunkSource"
+      @submit="submitChunkAdd"
+    />
+
+    <ChunkMergeDialog
+      v-model="mergeDialogOpen"
+      :chunks="selectedChunks"
+      :submitting="mergeSubmitting"
+      :error="mergeError"
+      @submit="submitChunkMerge"
+    />
+
+    <ChunkSplitDialog
+      v-model="splitDialogOpen"
+      :chunk="splitTarget"
+      :submitting="splitSubmitting"
+      :error="splitError"
+      @submit="submitChunkSplit"
+    />
 
     <div
       v-if="publishDialogOpen && document"
@@ -3435,6 +3983,143 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
 .diff-policy li span {
   color: var(--ink-soft);
   overflow-wrap: anywhere;
+}
+
+.chunk-ops-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.chunk-ops-disabled-reason {
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+}
+
+.chunk-merge-tray {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.5rem 0 0.75rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--line, #dbe3ef);
+  border-radius: 0.6rem;
+  background: rgba(47, 111, 237, 0.05);
+  font-size: 0.86rem;
+}
+
+.chunk-select-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chunk-item__actions {
+  flex-wrap: wrap;
+}
+
+:deep(.chunk-ops-dialog) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+:deep(.chunk-ops-source) {
+  width: 100%;
+  min-height: 9rem;
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+:deep(.chunk-ops-preview) {
+  border: 1px solid var(--line, #dbe3ef);
+  border-radius: 0.6rem;
+  padding: 0.6rem 0.75rem;
+  background: #f8fafc;
+}
+
+:deep(.chunk-ops-preview__head) {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--ink-soft);
+  margin-bottom: 0.4rem;
+}
+
+:deep(.chunk-ops-preview__text) {
+  margin: 0;
+  max-height: 9rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: inherit;
+  font-size: 0.88rem;
+  line-height: 1.6;
+}
+
+:deep(.chunk-ops-meta) {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  font-size: 0.86rem;
+  color: var(--ink-soft);
+}
+
+:deep(.chunk-split-slider) {
+  width: 100%;
+}
+
+:deep(.chunk-split-previews) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+:deep(.chunk-merge-list) {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+:deep(.chunk-merge-list li) {
+  display: flex;
+  gap: 0.55rem;
+  align-items: baseline;
+}
+
+:deep(.chunk-merge-list small) {
+  color: var(--ink-soft);
+}
+
+:deep(.chunk-ops-error) {
+  color: #b42318;
+  background: #fef3f2;
+  border: 1px solid #fecdca;
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  font-size: 0.85rem;
+}
+
+:deep(.chunk-ops-warning) {
+  color: #92400e;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 0.5rem;
+  padding: 0.45rem 0.65rem;
+  font-size: 0.84rem;
+}
+
+:deep(.chunk-ops-status) {
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+  padding: 0.75rem 0;
 }
 
 @media (max-width: 740px) {

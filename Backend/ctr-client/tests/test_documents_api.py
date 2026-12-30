@@ -1505,3 +1505,50 @@ def test_rollback_same_idempotency_key_across_documents_never_replays_other_task
     by_id = {str(r["id"]): str(r["document_id"]) for r in version_rows}
     assert by_id[task_a["taskId"]] == str(doc_a)
     assert by_id[task_b["taskId"]] == str(doc_b)
+
+
+def test_document_detail_extracted_text_only_returns_for_editable_candidate_draft(
+    documents_client: tuple[TestClient, dict[str, str]],
+) -> None:
+    client, auth = documents_client
+    uploaded = _post(
+        client,
+        "/api/v1/admin/documents/upload",
+        auth,
+        files=[("files", ("extracted-source.docx", _docx("候选原文选区"), _MIME))],
+        data={"deptId": "1", "topicId": "1"},
+    )
+    assert uploaded.status_code == 202, uploaded.text
+    document_id = str(uploaded.json()["items"][0]["documentId"])
+    default_detail = _ready_detail(client, document_id, auth)
+    assert default_detail["status"] == "ready", default_detail
+    assert default_detail["extractedText"] is None
+
+    explicit_false = client.get(
+        f"/api/v1/admin/documents/{document_id}?includeExtractedText=false",
+        headers=auth,
+    )
+    assert explicit_false.status_code == 200, explicit_false.text
+    assert explicit_false.json()["extractedText"] is None
+
+    draft_detail = client.get(
+        f"/api/v1/admin/documents/{document_id}?includeExtractedText=true",
+        headers=auth,
+    )
+    assert draft_detail.status_code == 200, draft_detail.text
+    draft_body = draft_detail.json()
+    extracted = draft_body["extractedText"]
+    assert isinstance(extracted, str) and "候选原文选区" in extracted
+    assert {
+        key: value for key, value in draft_body.items() if key != "extractedText"
+    } == {
+        key: value for key, value in default_detail.items() if key != "extractedText"
+    }
+
+    _publish_ready_version(client, document_id, 1, auth)
+    published_detail = client.get(
+        f"/api/v1/admin/documents/{document_id}?includeExtractedText=true",
+        headers=auth,
+    )
+    assert published_detail.status_code == 200, published_detail.text
+    assert published_detail.json()["extractedText"] is None
