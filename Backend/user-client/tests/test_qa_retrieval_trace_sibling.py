@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import html
 import json
+import re
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from test_chat_ask_contract import (
@@ -86,6 +89,14 @@ async def test_stream_trace_records_prompt_chunk_ids_and_blocked_units_without_r
             ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED),
         ]
     )
+    prompt_evidence_ids: list[list[str]] = []
+    real_build_prompt = ask_mod.build_prompt_messages
+
+    def _spy_build_prompt(*args, **kwargs):
+        prompt_evidence_ids.append([str(c.chunk_id) for c in kwargs["evidence"]])
+        return real_build_prompt(*args, **kwargs)
+
+    monkeypatch.setattr(ask_mod, "build_prompt_messages", _spy_build_prompt)
     service = ChatAskService(
         Settings(), model_provider=FakeModelProvider(router), rerank_port=FakeRR()
     )
@@ -100,7 +111,19 @@ async def test_stream_trace_records_prompt_chunk_ids_and_blocked_units_without_r
     trace = mocks["done"].await_args.kwargs["trace"]
     rerank_trace = trace["rerank"]
     assert rerank_trace["selectedChunkIds"] == ["101", "102"]
+    assert rerank_trace["promptCandidateChunkIds"] == ["101", "102", "103"]
     assert rerank_trace["promptChunkIds"] == ["101", "102", "103"]
+    assert rerank_trace["promptSubmitted"] is True
+    assert prompt_evidence_ids == [["101", "102", "103"]]
+    # 直接核对 router 实际收到的 prompt 中 <evidence> 块顺序与 promptChunkIds 一一对应。
+    blocks = re.findall(
+        r'<evidence index="\d+"[^>]*>(.*?)</evidence>',
+        router.last_messages[-1]["content"],
+        flags=re.S,
+    )
+    assert len(blocks) == len(rerank_trace["promptChunkIds"])
+    by_content = {html.escape(c.content): str(c.chunk_id) for c in candidates}
+    assert [by_content[html.unescape(b)] for b in blocks] == rerank_trace["promptChunkIds"]
     assert rerank_trace["siblingSupplementChunkIds"] == ["103"]
     assert rerank_trace["selectedCount"] == 2
     assert rerank_trace["promptCandidateCount"] == 3
@@ -121,3 +144,95 @@ async def test_stream_trace_records_prompt_chunk_ids_and_blocked_units_without_r
     dumped = json.dumps(units, ensure_ascii=False)
     assert "故意不带" not in dumped
     assert "9 月 20 日" not in dumped
+
+
+async def test_stream_trace_policy_conflict_early_return_leaves_prompt_unsent(
+    monkeypatch,
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    c101 = _candidate(101, "奖学金每年限额 1000 元整。", document_id=97, page_no=4)
+    c102 = _candidate(102, "奖学金每年限额 2000 元整。", document_id=97, page_no=4)
+    candidates = [c101, c102]
+    monkeypatch.setattr(ask_mod, "vector_search", AsyncMock(return_value=candidates))
+    monkeypatch.setattr(ask_mod, "fulltext_search", AsyncMock(return_value=candidates))
+
+    class HighScoreRR:
+        async def score_pairs(self, q: str, p: list[str]) -> list[float]:
+            return [5.0 for _ in p]
+
+    monkeypatch.setattr(
+        ask_mod,
+        "assess_conflicts",
+        lambda selected: SimpleNamespace(
+            has_verifiable_conflict=True,
+            details="limit",
+            sources=((1, "每年限额 1000 元整"), (2, "每年限额 2000 元整")),
+        ),
+    )
+    build_calls: list[int] = []
+    real_build_prompt = ask_mod.build_prompt_messages
+
+    def _spy_build_prompt(*args, **kwargs):
+        build_calls.append(1)
+        return real_build_prompt(*args, **kwargs)
+
+    monkeypatch.setattr(ask_mod, "build_prompt_messages", _spy_build_prompt)
+    router = FakeRouter([ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED)])
+    service = ChatAskService(
+        Settings(), model_provider=FakeModelProvider(router), rerank_port=HighScoreRR()
+    )
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="奖学金限额是多少")
+    )
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="trace-conflict-early")]
+    )
+
+    assert events[-1][0] == "done"
+    assert router.calls == 0
+    assert build_calls == []
+    trace = mocks["done"].await_args.kwargs["trace"]
+    assert trace["llmCalled"] is False
+    assert trace["policyConflict"]["kind"] == "limit"
+    rerank_trace = trace["rerank"]
+    assert rerank_trace["promptCandidateChunkIds"] == ["101", "102"]
+    assert rerank_trace["promptChunkIds"] == []
+    assert rerank_trace["promptSubmitted"] is False
+
+
+async def test_stream_trace_all_below_threshold_early_return_leaves_prompt_unsent(
+    monkeypatch,
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    candidates = [
+        _candidate(101, "不相关说明一", document_id=97, page_no=4),
+        _candidate(102, "不相关说明二", document_id=97, page_no=4),
+    ]
+    monkeypatch.setattr(ask_mod, "vector_search", AsyncMock(return_value=candidates))
+    monkeypatch.setattr(ask_mod, "fulltext_search", AsyncMock(return_value=candidates))
+
+    class LowScoreRR:
+        async def score_pairs(self, q: str, p: list[str]) -> list[float]:
+            return [-9.0 for _ in p]
+
+    monkeypatch.setattr(ask_mod, "supplement_sibling_candidates", lambda *_a, **_k: [])
+
+    router = FakeRouter([ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED)])
+    service = ChatAskService(
+        Settings(), model_provider=FakeModelProvider(router), rerank_port=LowScoreRR()
+    )
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="社区规定")
+    )
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="trace-empty-early")]
+    )
+
+    assert events[-1][0] == "done"
+    assert router.calls == 0
+    trace = mocks["done"].await_args.kwargs["trace"]
+    assert trace["llmCalled"] is False
+    rerank_trace = trace["rerank"]
+    assert rerank_trace["promptCandidateChunkIds"] == []
+    assert rerank_trace["promptChunkIds"] == []
+    assert rerank_trace["promptSubmitted"] is False
