@@ -24,7 +24,8 @@ from conftest import run_alembic
 from app.core.config import get_settings
 from app.modules.documents import service
 
-_HEAD = "0018_doc_page_report"
+# 当前最新 head；0018 列升降级通过 downgrade 到 0017 跨越 0018 完成验证。
+_CURRENT_HEAD = "0019_doc_page_confirm"
 _PREV = "0017_faq_embedding_model"
 
 
@@ -134,7 +135,10 @@ async def test_0018_column_privileges_and_upgrade_downgrade_roundtrip() -> None:
     ids = None
     pdf_path: Path | None = None
     try:
-        assert await owner.fetchval("SELECT version_num FROM public.alembic_version") == _HEAD
+        assert (
+            await owner.fetchval("SELECT version_num FROM public.alembic_version")
+            == _CURRENT_HEAD
+        )
         assert await runtime.fetchval("SELECT current_user") == "campusqa_app"
         for priv in ("SELECT", "INSERT", "UPDATE"):
             assert await runtime.fetchval(
@@ -199,7 +203,7 @@ async def test_0018_column_privileges_and_upgrade_downgrade_roundtrip() -> None:
 
         await asyncio.to_thread(run_alembic, suite.migration_url, "upgrade", "head")
         assert (
-            await owner.fetchval("SELECT version_num FROM public.alembic_version") == _HEAD
+            await owner.fetchval("SELECT version_num FROM public.alembic_version") == _CURRENT_HEAD
         )
         for priv in ("SELECT", "INSERT", "UPDATE"):
             assert await runtime.fetchval(
@@ -276,7 +280,7 @@ async def test_process_pending_document_persists_page_report_and_locator(
             dumped = detail.model_dump(by_alias=True)
             assert dumped["pageReport"]["layoutVersion"] == "pymupdf-xycut-v1"
             assert dumped["pageReport"]["furnitureCount"] == 4
-            assert "pageGate" not in dumped
+            assert dumped["pageGate"] == "clear"
 
             # pypdf 回滚写 NULL，source_locator 保持原三键形状。
             monkeypatch.setenv("PDF_PARSER_ENGINE", "pypdf")
@@ -306,6 +310,7 @@ async def test_process_pending_document_persists_page_report_and_locator(
             assert set(loc2[0]) == {"pageNo", "charStart", "charEnd"}
             detail2 = await service.get_document(str(ids2[3]))
             assert detail2.page_report is None
+            assert detail2.page_gate is None
         finally:
             await rt.close()
     finally:

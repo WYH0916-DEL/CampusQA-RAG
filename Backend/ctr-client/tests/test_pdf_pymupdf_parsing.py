@@ -400,5 +400,5 @@ def test_page_report_schema_alias_and_load_jsonb() -> None:
     assert payload["pageReport"]["noTextPages"] == [2]
     assert payload["pageReport"]["layoutVersion"] == "pymupdf-xycut-v1"
     assert "page_report" not in payload
-    assert "pageGate" not in payload and "page_gate" not in schemas.DocumentDetail.model_fields
-    assert "confirmNoTextPages" not in schemas.PublishRequest.model_fields
+    assert payload["pageGate"] is None and "page_gate" in schemas.DocumentDetail.model_fields
+    assert "confirm_no_text_pages" in schemas.PublishRequest.model_fields
