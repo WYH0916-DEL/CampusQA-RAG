@@ -320,6 +320,8 @@ class RerankResult:
     candidate_scores: dict[int, float] = field(default_factory=dict)
     candidate_logits: dict[int, float] = field(default_factory=dict)
     candidate_scores_all: dict[int, float] = field(default_factory=dict)
+    score_kind: str = "sigmoid"
+    score_threshold_version: str | None = None
 
 
 def _sigmoid(x: float) -> float:
@@ -418,12 +420,38 @@ async def apply_rerank(
     config: RagConfig,
     reranker: RerankPort,
     candidate_limit: int = 0,
+    score_kind: str = "sigmoid",
+    applied_score_threshold: float | None = None,
+    score_threshold_version: str | None = None,
 ) -> RerankResult:
     """执行配置关闭路径或 D-12 重排/降级分支；正常路径 score 只含真实映射分。
 
     candidate_limit 默认 0 表示不截断；>0 时仅前 N 条融合候选进入精排池并参与选优/降级。
+
+    score_kind 默认 "sigmoid"，行为与历史版本完全一致（含 D-12 融合佐证降级）。
+    score_kind="maxsim_raw" 时用于 E4 ColBERT 原始 MaxSim 分：
+    - 必须在调用前显式给出有限数值 applied_score_threshold（bool/None/NaN/Inf 抛 ValueError）；
+    - 绝不调用 _sigmoid，按原始分过滤 s >= applied_score_threshold 并降序取 top_k；
+    - cand.rerank_score 记原始分、cand.rerank_logit=None、candidate_logits={}，
+      candidate_scores_all 记全部候选原始分，score_source="colbert_maxsim"；
+    - rerank_enabled=False 时仍走 fusion-only，返回的 score_kind 如实透传调用入参；
+    - 打分服务异常（RerankUnavailableError/TimeoutError/OSError）或分数数量/数值异常时
+      统一抛 RerankUnavailableError，不在本分支内走 D-12 兜底；由调用方（PR-4）捕获后
+      将整池原子改调原版 bge sigmoid 重算并走原版 D-12 逻辑，禁止混池。
     """
     _validate_int_param("candidate_limit", candidate_limit, 0)
+    if score_kind not in ("sigmoid", "maxsim_raw"):
+        raise ValueError(f"非法 score_kind：{score_kind!r}（仅支持 sigmoid / maxsim_raw）")
+    if score_kind == "maxsim_raw":
+        if (
+            applied_score_threshold is None
+            or isinstance(applied_score_threshold, bool)
+            or not isinstance(applied_score_threshold, (int, float))
+            or not math.isfinite(float(applied_score_threshold))
+        ):
+            raise ValueError(
+                "maxsim_raw 必须提供有限数值 applied_score_threshold（拒绝 None/bool/NaN）"
+            )
     pool = list(fused_candidates[:candidate_limit] if candidate_limit > 0 else fused_candidates)
     top_n = config.top_k
     if not config.rerank_enabled:
@@ -437,6 +465,51 @@ async def apply_rerank(
             degraded=True,
             rerank_skipped_by_config=True,
             score_source="fusion_only_rerank_disabled",
+            score_kind=score_kind,
+            score_threshold_version=score_threshold_version,
+        )
+
+    if score_kind == "maxsim_raw":
+        try:
+            logits = await reranker.score_pairs(query, [c.content for c in pool])
+        except (RerankUnavailableError, TimeoutError, OSError):
+            raise RerankUnavailableError("maxsim_raw 重排服务调用失败或超时") from None
+        try:
+            score_count = len(logits)
+        except TypeError:
+            raise RerankUnavailableError("maxsim_raw 重排服务返回非序列结果") from None
+        if score_count != len(pool):
+            raise RerankUnavailableError("重排服务返回分数数量与候选不一致")
+        raws: list[float] = []
+        for raw in logits:
+            if raw is None or isinstance(raw, bool):
+                raise RerankUnavailableError("maxsim_raw 返回分数非有限数值")
+            try:
+                val = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                raise RerankUnavailableError("maxsim_raw 返回分数非有限数值") from None
+            if not math.isfinite(val):
+                raise RerankUnavailableError("maxsim_raw 返回分数非有限数值")
+            raws.append(val)
+
+        threshold = float(applied_score_threshold)
+        scored = [(cand, val, val) for cand, val in zip(pool, raws, strict=True)]
+        filtered = [(c, s) for c, s, _ in scored if s >= threshold]
+        filtered.sort(key=lambda pair: (-pair[1], pair[0].chunk_id))
+        result: list[EvidenceCandidate] = []
+        for cand, score in filtered[:top_n]:
+            cand.rerank_score = score
+            cand.rerank_logit = None
+            result.append(cand)
+        return RerankResult(
+            candidates=result,
+            ran_rerank_stage=True,
+            degraded=False,
+            score_source="colbert_maxsim",
+            candidate_logits={},
+            candidate_scores_all={cand.chunk_id: s for cand, s, _ in scored},
+            score_kind="maxsim_raw",
+            score_threshold_version=score_threshold_version,
         )
 
     try:
@@ -479,6 +552,8 @@ async def apply_rerank(
         score_source="rerank_sigmoid",
         candidate_logits=candidate_logits,
         candidate_scores_all={cand.chunk_id: sig for cand, sig, _ in scored},
+        score_kind=score_kind,
+        score_threshold_version=score_threshold_version,
     )
 
 
