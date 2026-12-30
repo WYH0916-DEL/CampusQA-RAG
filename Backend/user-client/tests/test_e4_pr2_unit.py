@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import importlib.util
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -11,12 +14,22 @@ import numpy as np
 import pytest
 from campusqa_shared.rag.colbert import ColbertLinearWeights
 from campusqa_shared.rag.e4_client import E4Client, E4UnavailableError
-from deploy.model_services.embed_colbert_extension import (
-    PRECOMPUTE_SPEC,
-    VECTOR_ENCODING,
-    ColbertEmbedder,
-    make_payload,
+
+_EXTENSION_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "deploy"
+    / "model_services"
+    / "embed_colbert_extension.py"
 )
+_EXTENSION_SPEC = importlib.util.spec_from_file_location("embed_colbert_extension", _EXTENSION_PATH)
+assert _EXTENSION_SPEC is not None and _EXTENSION_SPEC.loader is not None
+_EXTENSION = importlib.util.module_from_spec(_EXTENSION_SPEC)
+sys.modules["embed_colbert_extension"] = _EXTENSION
+_EXTENSION_SPEC.loader.exec_module(_EXTENSION)
+PRECOMPUTE_SPEC = _EXTENSION.PRECOMPUTE_SPEC
+VECTOR_ENCODING = _EXTENSION.VECTOR_ENCODING
+ColbertEmbedder = _EXTENSION.ColbertEmbedder
+make_payload = _EXTENSION.make_payload
 
 
 class _Tokenizer:
