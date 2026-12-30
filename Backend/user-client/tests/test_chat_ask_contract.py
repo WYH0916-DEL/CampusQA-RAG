@@ -1407,6 +1407,96 @@ async def test_conflicting_rules_skip_model_and_persist_both_citations(monkeypat
     assert [call.kwargs["chunk_id"] for call in mocks["ins_cit"].await_args_list] == [1, 2]
 
 
+async def test_conflicting_rules_keep_original_citations_when_sibling_is_supplemented(
+    monkeypatch,
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    candidates = [
+        _candidate(1, "每人最多可借5本。", page_no=2),
+        _candidate(2, "每人最多可借10本。", document_id=20, page_no=2),
+        _candidate(3, "馆藏说明：每人最多可借5本。", page_no=1),
+    ]
+    monkeypatch.setattr(ask_mod, "vector_search", AsyncMock(return_value=candidates))
+    monkeypatch.setattr(ask_mod, "fulltext_search", AsyncMock(return_value=candidates))
+
+    class FakeRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            scores = {
+                "每人最多可借5本。": 4.0,
+                "每人最多可借10本。": 3.0,
+                "馆藏说明：每人最多可借5本。": -5.0,
+            }
+            return [scores[text] for text in p]
+
+    router = FakeRouter([])
+    service = ChatAskService(
+        Settings(), model_provider=FakeModelProvider(router), rerank_port=FakeRR()
+    )
+    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="conflict-sibling")]
+    )
+    assert router.calls == 0 and router.closed
+    assert [name for name, _ in events][-3:] == ["citation", "citation", "done"]
+    assert events[-1][1]["outcome"] == "partial"
+    assert [data["chunkId"] for name, data in events if name == "citation"] == ["1", "2"]
+    assert [call.kwargs["chunk_id"] for call in mocks["ins_cit"].await_args_list] == [1, 2]
+    rerank_trace = mocks["done"].await_args.kwargs["trace"]["rerank"]
+    assert rerank_trace["selectedCount"] == 2
+    assert rerank_trace["promptCandidateCount"] == 3
+    assert rerank_trace["siblingSupplementedCount"] == 1
+
+
+async def test_rerank_timeout_does_not_supplement_unsupported_sibling_into_prompt(
+    monkeypatch,
+) -> None:
+    mocks = _patch_service_db(monkeypatch)
+    cet4 = _candidate(10, "CET4 报名时间为 3 月 1 日。", document_id=30, page_no=2)
+    cet6 = _candidate(9, "CET6 报名时间为 3 月 1 日。", document_id=30, page_no=1)
+    candidates = [cet4, cet6]
+    monkeypatch.setattr(ask_mod, "vector_search", AsyncMock(return_value=candidates))
+    monkeypatch.setattr(ask_mod, "fulltext_search", AsyncMock(return_value=candidates))
+
+    class TimeoutRR:
+        async def score_pairs(self, q: str, p: Any) -> list[float]:
+            raise TimeoutError("rerank timeout")
+
+    router = FakeRouter(
+        [
+            ask_mod.LlmStreamEvent(
+                type=ask_mod.LlmStreamEventType.DELTA,
+                delta="CET4 报名时间为 3 月 1 日。[1]",
+            ),
+            ask_mod.LlmStreamEvent(type=ask_mod.LlmStreamEventType.FINISHED),
+        ]
+    )
+    service = ChatAskService(
+        Settings(), model_provider=FakeModelProvider(router), rerank_port=TimeoutRR()
+    )
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="CET4 报名时间")
+    )
+    events, _ = _parse_sse(
+        [chunk async for chunk in service.stream_turn(reg, request_id="rerank-timeout-sibling")]
+    )
+    assert events[-1][0] == "done" and events[-1][1]["outcome"] == "answered"
+    assert router.calls == 1
+    prompt = "\n".join(str(message.get("content", "")) for message in router.last_messages)
+    assert "CET4 报名时间为 3 月 1 日" in prompt
+    assert "CET6" not in prompt
+    assert [data["chunkId"] for name, data in events if name == "citation"] == ["10"]
+    assert [call.kwargs["chunk_id"] for call in mocks["ins_cit"].await_args_list] == [10]
+    assert mocks["ins_cit"].await_args.kwargs["score"] is None
+    rerank_trace = mocks["done"].await_args.kwargs["trace"]["rerank"]
+    assert rerank_trace["degraded"] is True
+    assert rerank_trace["rerankSkippedDueToError"] is True
+    assert rerank_trace["scoreSource"] == "degraded_fusion_no_rerank_score"
+    assert rerank_trace["selectedCount"] == 1
+    assert rerank_trace["promptCandidateCount"] == 1
+    assert rerank_trace["selectedBeforeSiblingSupplement"] == 1
+    assert rerank_trace["siblingSupplementedCount"] == 0
+
+
 async def test_service_stream_full_success_and_terminal_order(monkeypatch) -> None:
     from campusqa_shared.llm.llm_types import LlmAttemptRecord, LlmUsage
 
