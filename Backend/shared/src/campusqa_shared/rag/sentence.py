@@ -5,24 +5,22 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
-_SENTENCE_BOUNDARY_RE = re.compile(r"[。！？](?:\[\d+\])*|\n")
+_SENTENCE_BOUNDARY_RE = re.compile(r"[。！？](?:[ \t]*\[\d+\])*|\n")
 
 
 _LABEL_GROUP_RE = re.compile(r"(?:\[\d+\])+")
 
 
-_LABEL_TAIL_RE = re.compile(
-    r"(?:[ \t\r]*(?:\n[ \t\r]*)?)(?:\[\d+\](?:[ \t\r]*(?:\n[ \t\r]*)?)?)+"
-)
-
-
-_LABEL_PREFIX_WS_RE = re.compile(r"[ \t\r\n]+(?=\[\d+\])")
-
-
-_PARTIAL_LABEL_TAIL_RE = re.compile(r"[ \t\r\n]*(?:\[\d+\])*\[\d*$")
-
-
 _LABEL_RE = re.compile(r"\[(\d+)\]")
+
+
+_PARTIAL_LABEL_TAIL_RE = re.compile(r"\[\d*$")
+
+
+_NEWLINE_LABEL_GROUP_RE = re.compile(r"[ \t]*\r?\n[ \t]*\[\d+\](?:[ \t]*\[\d+\])*")
+
+
+_NEWLINE_BEFORE_LABEL_RE = re.compile(r"\s*\n\s*(?=\[)")
 
 
 MAX_UNPUNCTUATED_LENGTH = 1200
@@ -55,42 +53,43 @@ class SentenceBuffer:
 
     def _drain(self, *, final: bool) -> list[str]:
         units: list[str] = []
-
-        def append_unit(text: str, prefix: str = "") -> None:
-            unit = prefix + text
-            if not unit:
-                return
-            if _LABEL_GROUP_RE.sub("", unit).strip():
-                units.append(unit)
-                return
-            labels = "".join(re.findall(r"\[\d+\]", unit))
-            if labels and units:
-                units[-1] = units[-1].rstrip() + labels
-
         while self._buf:
             match = _SENTENCE_BOUNDARY_RE.search(self._buf)
             if match is not None:
-                end = match.end()
-                if self._buf[match.start()] in "。！？":
-                    suffix = self._buf[end:]
-                    label_tail = _LABEL_TAIL_RE.match(suffix)
-                    if label_tail is not None:
-                        end += label_tail.end()
-                    elif (
-                        not final
-                        and not _LABEL_RE.search(match.group(0)[1:])
-                        and (not suffix.strip() or _PARTIAL_LABEL_TAIL_RE.fullmatch(suffix))
-                    ):
-                        break
-                raw = _LABEL_PREFIX_WS_RE.sub("", self._buf[:end])
-                self._buf = self._buf[end:]
+                raw_end = match.end()
+                is_punct_boundary = self._buf[match.start()] in "。！？"
+                # 句末标点后换行紧跟标签行时一并吸收；已在同句带标签则不跨行合并下一个标签。
+                if is_punct_boundary and not _LABEL_RE.search(self._buf[:raw_end]):
+                    nl_match = _NEWLINE_LABEL_GROUP_RE.match(self._buf, raw_end)
+                    if nl_match is not None:
+                        raw_end = nl_match.end()
+                raw = self._buf[:raw_end]
+                rest = self._buf[raw_end:]
+                # 跨 chunk 前瞻：句末标点尚未带标签且后面暂时只有空白/未闭合标签时暂缓输出，
+                # 等后续标签到达或 flush 收口，避免无标签句先被核验器误判 missing_label。
+                rest_probe = _PARTIAL_LABEL_TAIL_RE.sub("", _LABEL_RE.sub("", rest)).strip()
+                if (
+                    not final
+                    and is_punct_boundary
+                    and not _LABEL_RE.search(raw)
+                    and not rest_probe
+                ):
+                    break
+                self._buf = rest
                 if raw.endswith("\n"):
                     text = raw[:-1].strip()
                     newline = "\n"
                 else:
                     text = raw.strip()
                     newline = ""
-                append_unit(text, self._pending_prefix)
+                text = _NEWLINE_BEFORE_LABEL_RE.sub("", text)
+                if text:
+                    unit = self._pending_prefix + text
+                    if _LABEL_GROUP_RE.sub("", unit).strip():
+                        units.append(unit)
+                    elif units:
+                        # 纯标签片段兜底：拼回上一已输出单元末尾，不产出只含标签的空壳句。
+                        units[-1] = units[-1] + text
                 self._pending_prefix = newline
                 continue
             if len(self._buf) > self._max:
@@ -99,14 +98,19 @@ class SentenceBuffer:
                 if cut >= self._max // 3:
                     unit = self._buf[: cut + 1].strip()
                     self._buf = self._buf[cut + 1 :]
-                    append_unit(unit, self._pending_prefix)
-                    self._pending_prefix = ""
+                    if unit and _LABEL_GROUP_RE.sub("", unit).strip():
+                        units.append(self._pending_prefix + unit)
+                        self._pending_prefix = ""
                     continue
             if final:
-                unit = self._buf.strip()
+                unit = _NEWLINE_BEFORE_LABEL_RE.sub("", self._buf.strip())
                 self._buf = ""
-                append_unit(unit, self._pending_prefix)
-                self._pending_prefix = ""
+                if unit and _LABEL_GROUP_RE.sub("", unit).strip():
+                    units.append(self._pending_prefix + unit)
+                    self._pending_prefix = ""
+                elif unit and units:
+                    units[-1] = units[-1] + unit
+                    self._pending_prefix = ""
             break
         return units
 
