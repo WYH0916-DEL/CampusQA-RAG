@@ -253,6 +253,7 @@ def _sentence_labels(values: list[str]) -> list[str]:
     [
         "松山湖图书馆开放时间为8:30到22:30。 [1]\n",
         "松山湖图书馆开放时间为8:30到22:30。\n[1]\n",
+        "松山湖图书馆开放时间为8:30到22:30\n[1]\n",
         "松山湖图书馆开放时间为8:30到22:30 [1]\n",
         "松山湖图书馆开放时间为8:30到22:30。[1][2]\n",
     ],
@@ -264,6 +265,7 @@ def test_sentence_buffer_preserves_labels_after_whitespace(text: str) -> None:
     assert _sentence_labels(out) == _sentence_labels([text])
     assert any("[1]" in unit for unit in out)
     assert all(not re.fullmatch(r"\s*(?:\[\d+\])+\s*", unit) for unit in out)
+    assert "22:301" not in "".join(out)
 
 
 @pytest.mark.parametrize("split", range(len("松山湖图书馆开放时间为8:30到22:30。 [1]\n") + 1))

@@ -63,9 +63,9 @@ class SentenceBuffer:
             if _LABEL_GROUP_RE.sub("", unit).strip():
                 units.append(unit)
                 return
-            labels = "".join(_LABEL_RE.findall(unit))
+            labels = "".join(re.findall(r"\[\d+\]", unit))
             if labels and units:
-                units[-1] += labels
+                units[-1] = units[-1].rstrip() + labels
 
         while self._buf:
             match = _SENTENCE_BOUNDARY_RE.search(self._buf)
