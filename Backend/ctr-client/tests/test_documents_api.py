@@ -1545,6 +1545,15 @@ def test_document_detail_extracted_text_only_returns_for_editable_candidate_draf
         key: value for key, value in default_detail.items() if key != "extractedText"
     }
 
+    patched = client.patch(
+        f"/api/v1/admin/documents/{document_id}",
+        json={
+            "sourceUrl": "https://www.dgut.edu.cn/policy/101",
+            "issuedOn": "2026-08-20",
+        },
+        headers={**auth, "If-Match": str(draft_body["revision"])},
+    )
+    assert patched.status_code == 200, patched.text
     _publish_ready_version(client, document_id, 1, auth)
     published_detail = client.get(
         f"/api/v1/admin/documents/{document_id}?includeExtractedText=true",
