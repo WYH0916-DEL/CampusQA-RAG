@@ -932,12 +932,12 @@
 | API-037 | POST | `/admin/documents/{id}/publish` | 校验 versionNo、ready、证据与索引后原子发布 | FR-A10 | P0 | **TODO** |
 | API-038 | POST | `/admin/documents/{id}/disable` | 填写原因并即时停用；相关 FAQ 转复核 | FR-A10 | P0 | **TODO** |
 | API-039 | POST | `/admin/documents/{id}/reprocess` | 为文档重建候选稿并返回 202；占用时 409 | FR-A01 | P0 | **TODO** |
-| API-040 | GET | `/admin/documents/{id}/chunks` | 按 chunkIndex 升序分页查看草稿块与 revision | FR-A02 | P0 | **TODO** |
-| API-041 | POST | `/admin/documents/{id}/chunks` | 按 versionNo+码点范围从原文新增知识块 | FR-A02 | P0 | **TODO** |
-| API-042 | PATCH | `/admin/chunks/{id}` | 编辑草稿块，reason 必填，保留原始片段 | FR-A02 | P0 | **TODO** |
-| API-043 | DELETE | `/admin/chunks/{id}` | 软删草稿块，不破坏已发布版本或历史快照 | FR-A02 | P0 | **TODO** |
-| API-044 | POST | `/admin/chunks/merge` | 合并同文同版有序相邻块并重算位置 | FR-A02 | P0 | **TODO** |
-| API-045 | POST | `/admin/chunks/{id}/split` | 按块内码点 offset 拆为两个新块 | FR-A02 | P0 | **TODO** |
+| API-040 | GET | `/admin/documents/{id}/chunks` | 按 chunkIndex 升序分页查看草稿块与 revision | FR-A02 | P0 | **已实现** |
+| API-041 | POST | `/admin/documents/{id}/chunks` | 按 versionNo+码点范围从原文新增知识块 | FR-A02 | P0 | **已实现** |
+| API-042 | PATCH | `/admin/chunks/{id}` | 编辑草稿块，reason 必填，保留原始片段 | FR-A02 | P0 | **已实现** |
+| API-043 | DELETE | `/admin/chunks/{id}` | 软删草稿块，不破坏已发布版本或历史快照 | FR-A02 | P0 | **已实现** |
+| API-044 | POST | `/admin/chunks/merge` | 合并同文同版有序相邻块并重算位置 | FR-A02 | P0 | **已实现** |
+| API-045 | POST | `/admin/chunks/{id}/split` | 按块内码点 offset 拆为两个新块 | FR-A02 | P0 | **已实现** |
 | API-046 | GET | `/admin/documents/{id}/versions` | 查看历史版本降序分页、来源、摘要与可恢复性 | FR-A03 | P1 | **TODO** |
 | API-047 | POST | `/admin/documents/{id}/versions` | 上传替代原件，仅创建候选稿，不覆盖线上版本 | FR-A01 | P0 | **TODO** |
 | API-048 | POST | `/admin/documents/{id}/versions/{v}/rollback` | 从指定版本复制新候选稿；reason、If-Match、幂等 | FR-A03 | P1 | **已实现** |

@@ -67,7 +67,7 @@ AC-U12-04 删除文件不再命中。",通过,独立复核签署：https://githu
 FR-U13,文档在线预览,P1,G4,曾谞炫,/kb/documents/{id}/preview,TC34,4,"AC-U13-01 三种格式核对首中末页。
 AC-U13-02 跨页显示起止页。
 AC-U13-03 停用后刷新预览被拒。
-AC-U13-04 无法定位时明确提示。",未执行,工作簿《需求追踪》《逐项验收》V3.0（截至 2026-12-22，尚无运行证据）
+AC-U13-04 无法定位时明确提示。",通过,8.4 双签：负责人曾谞炫确认 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/207#issuecomment-8217246051；独立复核人梁展榕确认 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/207#issuecomment-8217151188。AC-U13-01～04：API-029 真库 PDF/Range/版本/停用/缺预览 200/206/404/409；DOCX/PPTX 真实上传预览 `%PDF-1.7`（#150 `8213780895`）；前端首中末页、跨页页码、越界/历史引用/预览不可用提示回归通过。PR #201 merge main 96f592e / 精确 head 8d2eb88c CI 5/5（user 1700 passed/0 skipped、ctr 603 passed/0 skipped、platform 116 passed/0 skipped）。
 FR-U14,主动澄清与部分回答,P0,G3,王祎豪,/chat/sessions/{id}/messages,TC21 / TC22,4,"AC-U14-01 只问“奖学金何时申请”时先区分类型。
 AC-U14-02 补充后不重复询问。
 AC-U14-03 两问仅一问有据时标记 partial。
