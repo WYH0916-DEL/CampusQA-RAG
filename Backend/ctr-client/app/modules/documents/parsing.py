@@ -5,15 +5,21 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import io
+import logging
 import math
 import re
 import zipfile
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 from xml.etree import ElementTree
 
 import httpx
-from campusqa_shared.rag.embeddings import BgeM3Embedding, EmbeddingUnavailableError
+from campusqa_shared.rag.embeddings import (
+    BgeM3Embedding,
+    EmbeddingUnavailableError,
+    plan_embedding_batches,
+)
 
 EMBEDDING_DIMENSION = 1024
 EMBEDDING_MODEL = "local-hash-v1"
@@ -25,8 +31,11 @@ COLUMN_MIN_GAP_PT = 12.0
 COLUMN_MIN_GAP_RATIO = 0.03
 ROW_BAND_PT = 2
 HORIZONTAL_GAP_PT = 4.0
+
 HEADER_BAND_RATIO = 0.08
 FOOTER_BAND_RATIO = 0.92
+
+logger = logging.getLogger(__name__)
 
 
 class DocumentParseError(Exception):
@@ -745,14 +754,27 @@ def embedding_model_name(settings: Any, model_id: str | None = None) -> str:
     return str(settings.embedding_model) if base_url else EMBEDDING_MODEL
 
 
+def _embedding_failure_safe_message(kind: str, http_status: int | None) -> str:
+    if kind == "timeout":
+        return "嵌入推理服务调用超时（请检查推理服务负载后重试）"
+    if kind == "http_status":
+        if http_status is not None:
+            return f"嵌入推理服务返回错误状态（HTTP {int(http_status)}）"
+        return "嵌入推理服务返回错误状态"
+    if kind == "connect_error":
+        return "嵌入推理服务连接失败"
+    return "嵌入推理服务响应数据异常"
+
+
 async def embed_texts_async(
     texts: list[str],
     settings: Any,
     *,
     client: httpx.AsyncClient | None = None,
     model_id: str | None = None,
+    on_batch_done: Callable[[int], Awaitable[None]] | None = None,
 ) -> list[list[float]]:
-    """批量生成知识块向量；显式传 model_id 时严格按指定向量空间编码，不混空间。"""
+    """按入库批次预算与独立墙钟超时生成知识块向量；可选每批完成后回调累计条数。"""
 
     if not texts:
         return []
@@ -770,17 +792,56 @@ async def embed_texts_async(
         raise DocumentParseError(
             "EMBEDDING_FAILED", "目标向量空间需要远程嵌入服务，但未配置嵌入服务地址"
         )
+    ingest_timeout = float(getattr(settings, "embedding_ingest_timeout_seconds", 75.0))
+    ingest_max_items = int(getattr(settings, "embedding_ingest_batch_max_items", 8))
+    ingest_max_chars = int(getattr(settings, "embedding_ingest_batch_max_chars", 1500))
+    batches = plan_embedding_batches(
+        texts, max_items=ingest_max_items, max_chars=ingest_max_chars
+    )
     embedder = BgeM3Embedding(
         model_id=target_model,
         base_url=base_url,
         api_key=settings.model_service_api_key.get_secret_value(),
-        timeout_seconds=getattr(settings, "model_service_timeout_seconds", 20.0),
+        timeout_seconds=ingest_timeout,
         client=client,
     )
+    vectors_out: list[list[float]] = []
+    completed = 0
     try:
-        return await embedder.embed_texts(texts)
+        for batch in batches:
+            batch_vectors = await embedder.embed_texts(
+                batch, timeout_seconds=ingest_timeout
+            )
+            if len(batch_vectors) != len(batch):
+                raise EmbeddingUnavailableError(
+                    "BGE-M3 推理返回向量数量与请求不一致", reason_kind="bad_payload"
+                )
+            vectors_out.extend(batch_vectors)
+            completed += len(batch)
+            if on_batch_done is not None:
+                await on_batch_done(completed)
     except EmbeddingUnavailableError as exc:
-        raise DocumentParseError("EMBEDDING_FAILED", "嵌入推理服务调用失败或响应异常") from exc
+        kind = exc.reason_kind if exc.reason_kind in {
+            "timeout",
+            "http_status",
+            "connect_error",
+            "bad_payload",
+        } else "bad_payload"
+        safe_message = _embedding_failure_safe_message(kind, exc.http_status)
+        logger.warning(
+            "embed_texts failed kind=%s model=%s texts=%d", kind, target_model, len(texts)
+        )
+        raise DocumentParseError("EMBEDDING_FAILED", safe_message) from exc
+    except (ValueError, TypeError, OverflowError):
+        logger.warning(
+            "embed_texts failed kind=bad_payload model=%s texts=%d",
+            target_model,
+            len(texts),
+        )
+        raise DocumentParseError(
+            "EMBEDDING_FAILED", _embedding_failure_safe_message("bad_payload", None)
+        ) from None
+    return vectors_out
 
 
 async def embed_text_async(text: str, settings: Any) -> list[float]:

@@ -59,6 +59,9 @@ class Settings(ModelRouteKeySettings):
     reranker_base_url: str = ""
     model_service_api_key: SecretStr = SecretStr("")
     model_service_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
+    embedding_ingest_batch_max_items: int = Field(default=8, ge=1, le=32)
+    embedding_ingest_batch_max_chars: int = Field(default=1500, ge=64, le=32000)
+    embedding_ingest_timeout_seconds: float = Field(default=75.0, gt=0, le=300)
     rerank_timeout_seconds: float | None = Field(default=None, gt=0, le=120)
     rerank_candidate_limit: int = Field(default=0, ge=0)
     rerank_micro_batch_size: int = Field(default=4, gt=0)

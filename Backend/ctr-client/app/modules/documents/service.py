@@ -48,6 +48,10 @@ from app.modules.documents.schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class _DocumentIngestOwnershipLostError(RuntimeError):
+    """当前 Worker 已失去修订租约所有权：立即中止，不写 failed 或覆盖他人状态。"""
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 MAX_UPLOAD_FILES = 10
 _ALLOWED_TYPES = {
@@ -997,8 +1001,23 @@ async def process_pending_document(document_id: int) -> bool:
             preview_abs_path = _write_preview(preview_rel_path, preview_bytes)
         async with _db() as ro_conn:
             active_model = await load_active_model_id(ro_conn)
+        async def _renew_lease_after_batch(_completed: int) -> None:
+            async with _db() as renew_conn:
+                renewed_id = await renew_conn.fetchval(
+                    "UPDATE public.document_versions SET updated_at = now(), "
+                    "lease_until = now() + interval '5 minutes' "
+                    "WHERE id = $1 AND run_id = $2 AND status = 'processing' RETURNING id",
+                    version_id,
+                    run_id,
+                )
+            if renewed_id is None:
+                raise _DocumentIngestOwnershipLostError
+
         vectors = await embed_texts_async(
-            [item.content for item in drafts], get_settings(), model_id=active_model
+            [item.content for item in drafts],
+            get_settings(),
+            model_id=active_model,
+            on_batch_done=_renew_lease_after_batch,
         )
         embedded = list(zip(drafts, vectors, strict=True))
         async with _db(timeout=60.0) as conn:
@@ -1084,6 +1103,9 @@ async def process_pending_document(document_id: int) -> bool:
                 )
         committed = True
         return True
+    except _DocumentIngestOwnershipLostError:
+        logger.info("document ingest lease lost document_id=%s", document_id)
+        return False
     except DocumentParseError as exc:
         await _mark_failed(document_id, version_id, version_no, run_id, exc.code, exc.message)
         return True
@@ -1133,15 +1155,17 @@ async def _mark_failed(
 ) -> None:
     async with _db() as conn:
         async with conn.transaction():
-            await conn.execute(
+            marked = await conn.fetchval(
                 "UPDATE public.document_versions SET status = 'failed', stage = 'failed', "
                 "error_code = $3, error_msg = $4, lease_until = NULL, updated_at = now() "
-                "WHERE id = $1 AND run_id = $2 AND status = 'processing'",
+                "WHERE id = $1 AND run_id = $2 AND status = 'processing' RETURNING id",
                 version_id,
                 run_id,
                 code,
                 message[:500],
             )
+            if marked is None:
+                return
             await conn.execute(
                 "UPDATE public.documents SET status = 'failed', error_msg = $2, updated_at = now() "
                 "WHERE id = $1 AND candidate_version = $3",

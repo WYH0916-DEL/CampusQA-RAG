@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import math
 import re
@@ -14,7 +15,46 @@ EMBEDDING_BATCH_SIZE = 32
 
 
 class EmbeddingUnavailableError(RuntimeError):
-    """嵌入模型服务未配置或调用失败。"""
+    """嵌入模型服务未配置或调用失败；reason_kind/http_status 仅作安全内部分类。"""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason_kind: str | None = None,
+        http_status: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.reason_kind = reason_kind
+        self.http_status = http_status
+
+
+def plan_embedding_batches(
+    texts: Sequence[str], *, max_items: int, max_chars: int | None = None
+) -> list[list[str]]:
+    """顺序贪心切批：当前批非空且达条数/字符预算才切；单条超 max_chars 自成一批，不截断不死循环。"""
+
+    limit_items = int(max_items)
+    if limit_items < 1:
+        raise ValueError("max_items must be >= 1")
+    limit_chars = None if max_chars is None else int(max_chars)
+    batches: list[list[str]] = []
+    current: list[str] = []
+    current_chars = 0
+    for item in texts:
+        size = len(item)
+        if current and (
+            len(current) >= limit_items
+            or (limit_chars is not None and current_chars + size > limit_chars)
+        ):
+            batches.append(current)
+            current = []
+            current_chars = 0
+        current.append(item)
+        current_chars += size
+    if current:
+        batches.append(current)
+    return batches
 
 
 def tokenize_lexical(text: str) -> list[str]:
@@ -90,22 +130,22 @@ class LocalHashEmbedding:
 def _normalize_vector(row: object) -> list[float]:
     """按基线 5.3 校验 1024 维有限数值并做 L2 归一化，拒绝零向量。"""
     if not isinstance(row, list) or len(row) != EMBEDDING_DIMENSION:
-        raise EmbeddingUnavailableError("BGE-M3 推理返回向量维度异常")
+        raise EmbeddingUnavailableError("BGE-M3 推理返回向量维度异常", reason_kind="bad_payload")
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in row):
-        raise EmbeddingUnavailableError("BGE-M3 推理返回非数值向量")
+        raise EmbeddingUnavailableError("BGE-M3 推理返回非数值向量", reason_kind="bad_payload")
     try:
         values = [float(v) for v in row]
     except (TypeError, ValueError, OverflowError):
-        raise EmbeddingUnavailableError("BGE-M3 推理返回非数值向量") from None
+        raise EmbeddingUnavailableError("BGE-M3 推理返回非数值向量", reason_kind="bad_payload") from None
     if not all(math.isfinite(v) for v in values):
-        raise EmbeddingUnavailableError("BGE-M3 推理返回非有限数值")
+        raise EmbeddingUnavailableError("BGE-M3 推理返回非有限数值", reason_kind="bad_payload")
     scale = max(abs(v) for v in values)
     if scale == 0.0:
-        raise EmbeddingUnavailableError("BGE-M3 推理返回零向量")
+        raise EmbeddingUnavailableError("BGE-M3 推理返回零向量", reason_kind="bad_payload")
     scaled = [v / scale for v in values]
     norm = math.hypot(*scaled)
     if not math.isfinite(norm) or norm <= 0.0:
-        raise EmbeddingUnavailableError("BGE-M3 推理返回无效范数")
+        raise EmbeddingUnavailableError("BGE-M3 推理返回无效范数", reason_kind="bad_payload")
     return [v / norm for v in scaled]
 
 
@@ -128,40 +168,84 @@ class BgeM3Embedding:
         self._timeout = float(timeout_seconds)
 
     async def embed_query(self, text: str) -> list[float]:
-        vectors = await self.embed_texts([text])
+        vectors = await self.embed_texts([text], timeout_seconds=self._timeout)
         return vectors[0]
 
-    async def embed_texts(self, texts: list[str]) -> list[list[float]]:
-        """按固定批大小请求 TEI `/embed` 并逐条校验归一化；任一批失败则不返回半截结果。"""
+    async def embed_texts(
+        self,
+        texts: list[str],
+        *,
+        timeout_seconds: float | None = None,
+        batch_max_items: int = EMBEDDING_BATCH_SIZE,
+        batch_max_chars: int | None = None,
+    ) -> list[list[float]]:
+        """按批大小/字符预算请求 TEI `/embed` 并逐条校验归一化；任一批失败则不返回半截结果。"""
+
         if not texts:
             return []
         if not self._base_url:
-            raise EmbeddingUnavailableError("未配置 BGE-M3 推理服务地址")
+            raise EmbeddingUnavailableError(
+                "未配置 BGE-M3 推理服务地址", reason_kind="connect_error"
+            )
+        effective_timeout = (
+            self._timeout if timeout_seconds is None else float(timeout_seconds)
+        )
+        batches = plan_embedding_batches(
+            texts, max_items=batch_max_items, max_chars=batch_max_chars
+        )
         headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
         owns_client = self._client is None
         client = self._client or httpx.AsyncClient(
-            timeout=self._timeout, follow_redirects=False, trust_env=False
+            timeout=effective_timeout, follow_redirects=False, trust_env=False
         )
         out: list[list[float]] = []
         try:
-            for start in range(0, len(texts), EMBEDDING_BATCH_SIZE):
-                batch = texts[start : start + EMBEDDING_BATCH_SIZE]
-                response = await client.post(
-                    f"{self._base_url}/embed",
-                    json={"inputs": list(batch)},
-                    headers=headers,
-                    follow_redirects=False,
+            for batch in batches:
+                response = await asyncio.wait_for(
+                    client.post(
+                        f"{self._base_url}/embed",
+                        json={"inputs": list(batch)},
+                        headers=headers,
+                        follow_redirects=False,
+                        timeout=effective_timeout,
+                    ),
+                    timeout=effective_timeout,
                 )
                 response.raise_for_status()
                 data = response.json()
                 if not isinstance(data, list) or len(data) != len(batch):
-                    raise EmbeddingUnavailableError("BGE-M3 推理返回向量数量与请求不一致")
+                    raise EmbeddingUnavailableError(
+                        "BGE-M3 推理返回向量数量与请求不一致", reason_kind="bad_payload"
+                    )
                 out.extend(_normalize_vector(row) for row in data)
             return out
         except EmbeddingUnavailableError:
             raise
-        except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError, OverflowError):
-            raise EmbeddingUnavailableError("BGE-M3 推理服务调用失败或响应异常") from None
+        except (TimeoutError, httpx.TimeoutException):
+            raise EmbeddingUnavailableError(
+                "BGE-M3 推理服务调用超时", reason_kind="timeout"
+            ) from None
+        except httpx.HTTPStatusError as exc:
+            raise EmbeddingUnavailableError(
+                "BGE-M3 推理服务返回错误状态",
+                reason_kind="http_status",
+                http_status=int(exc.response.status_code),
+            ) from None
+        except (httpx.TransportError, httpx.InvalidURL):
+            raise EmbeddingUnavailableError(
+                "BGE-M3 推理服务连接失败", reason_kind="connect_error"
+            ) from None
+        except httpx.HTTPError:
+            raise EmbeddingUnavailableError(
+                "BGE-M3 推理服务调用失败", reason_kind="connect_error"
+            ) from None
+        except (ValueError, TypeError, OverflowError):
+            raise EmbeddingUnavailableError(
+                "BGE-M3 推理响应数据异常", reason_kind="bad_payload"
+            ) from None
         finally:
             if owns_client:
-                await client.aclose()
+                try:
+                    await client.aclose()
+                except Exception:  # noqa: BLE001
+                    pass
