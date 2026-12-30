@@ -83,6 +83,7 @@ from app.rag.turn.frame import (
     parse_raw_frame,
 )
 from app.rag.turn.generate import PROMPT_VERSION, build_prompt_messages
+from app.rag.turn.phrase_protection import build_phrase_protected_pool
 from app.rag.turn.policy import BasicPolicyJudge, assess_conflicts, classify_scope_question
 from app.rag.turn.rerank import (
     RerankDegradedFailure,
@@ -1194,17 +1195,26 @@ class ChatAskService:
             yield encode_sse_event("stage", {"stage": "rerank", "ts": int(time.time())})
         t_rerank_start = time.monotonic()
         pool_limit = int(getattr(self._settings, "rerank_candidate_limit", 0) or 0)
+        rerank_pool, phrase_protected_ids = build_phrase_protected_pool(
+            original_query=reg.content,
+            candidates=fused,
+            limit=pool_limit,
+        )
+        if phrase_protected_ids:
+            state.trace_parts["retrieval"]["phraseProtectedChunkIds"] = (
+                phrase_protected_ids
+            )
         pool_trace_extra = {"rerankPoolLimit": pool_limit} if pool_limit > 0 else {}
         rerank_extra: dict[str, Any] = {}
         if getattr(self._settings, "rerank_engine", "bge_reranker_v2_m3") == "bm25_rrf":
             rerank_extra["score_kind"] = "bm25_rrf"
             rerank_extra["bm25_alpha"] = float(getattr(self._settings, "bm25_alpha", 0.3))
         try:
-            limit_kwargs = {"candidate_limit": pool_limit} if pool_limit > 0 else {}
+            limit_kwargs = {"candidate_limit": len(rerank_pool)} if pool_limit > 0 else {}
             rerank_task = asyncio.create_task(
                 apply_rerank(
                     rewritten_query,
-                    fused,
+                    rerank_pool,
                     config=config,
                     reranker=self._reranker,
                     **limit_kwargs,
