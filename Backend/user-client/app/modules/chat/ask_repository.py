@@ -6,7 +6,12 @@ import json
 from typing import Any
 
 import asyncpg
+from campusqa_platform.questions import normalize_question_key
 
+from app.modules.questions.repository import (
+    AVAILABLE_STANDARD_QUESTIONS_JOIN,
+    AVAILABLE_STANDARD_QUESTIONS_WHERE,
+)
 from app.rag.turn.contracts import RagConfigSnapshot
 from app.schemas.rag_config import RagConfig
 
@@ -57,11 +62,20 @@ MAX_SEQ_SQL = """
     SELECT COALESCE(MAX(seq_no), 0) FROM public.chat_messages WHERE session_id = $1
 """
 
-INSERT_USER_SQL = """
+INSERT_USER_SQL = f"""
     INSERT INTO public.chat_messages (
         session_id, role, seq_no, client_request_id, content, topic_id,
-        status, as_of, clarifies_message_id, frame
-    ) VALUES ($1, 'user', $2, $3, $4, $5, 'done', $6::date, $7, $8::jsonb)
+        standard_question_id, status, as_of, clarifies_message_id, frame
+    ) VALUES (
+        $1, 'user', $2, $3, $4, $5,
+        (
+            SELECT sq.id
+            FROM {AVAILABLE_STANDARD_QUESTIONS_JOIN}
+            WHERE {AVAILABLE_STANDARD_QUESTIONS_WHERE}
+              AND sq.normalized_key = $9::text
+        ),
+        'done', $6::date, $7, $8::jsonb
+    )
     RETURNING id, seq_no, created_at
 """
 
@@ -260,6 +274,10 @@ async def insert_user_message(
     clarifies_message_id: int | None,
     frame: dict[str, Any],
 ) -> asyncpg.Record:
+    try:
+        normalized_key = normalize_question_key(content)
+    except ValueError:
+        normalized_key = None
     row = await conn.fetchrow(
         INSERT_USER_SQL,
         session_id,
@@ -270,6 +288,7 @@ async def insert_user_message(
         as_of,
         clarifies_message_id,
         _dumps(frame),
+        normalized_key,
     )
     assert row is not None
     return row

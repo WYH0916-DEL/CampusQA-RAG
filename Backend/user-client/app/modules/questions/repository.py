@@ -42,15 +42,20 @@ _RECENT_MATCHES_CTE = """
     )
 """
 
+AVAILABLE_STANDARD_QUESTIONS_JOIN = (
+    "public.standard_questions AS sq "
+    "JOIN public.topics AS t ON t.id = sq.topic_id"
+)
+AVAILABLE_STANDARD_QUESTIONS_WHERE = "sq.enabled = true AND t.enabled = true"
+
 _HOT_QUERY = (
     _RECENT_MATCHES_CTE
-    + """
+    + f"""
     SELECT sq.id, sq.question, sq.topic_id, sq.sort_order,
            COALESCE(r.match_count, 0)::integer AS match_count
-    FROM public.standard_questions AS sq
-    JOIN public.topics AS t ON t.id = sq.topic_id AND t.enabled = true
+    FROM {AVAILABLE_STANDARD_QUESTIONS_JOIN}
     LEFT JOIN recent AS r ON r.question_id = sq.id
-    WHERE sq.enabled = true
+    WHERE {AVAILABLE_STANDARD_QUESTIONS_WHERE}
     ORDER BY COALESCE(r.match_count, 0) DESC, sq.sort_order ASC, sq.id ASC
     LIMIT $1
     """
@@ -58,13 +63,12 @@ _HOT_QUERY = (
 
 _TOPIC_QUERY = (
     _RECENT_MATCHES_CTE
-    + """
+    + f"""
     SELECT sq.id, sq.question, sq.topic_id, sq.sort_order,
            COALESCE(r.match_count, 0)::integer AS match_count
-    FROM public.standard_questions AS sq
-    JOIN public.topics AS t ON t.id = sq.topic_id AND t.enabled = true
+    FROM {AVAILABLE_STANDARD_QUESTIONS_JOIN}
     LEFT JOIN recent AS r ON r.question_id = sq.id
-    WHERE sq.enabled = true
+    WHERE {AVAILABLE_STANDARD_QUESTIONS_WHERE}
       AND sq.topic_id = ANY($1::bigint[])
     ORDER BY array_position($1::bigint[], sq.topic_id) ASC,
              COALESCE(r.match_count, 0) DESC, sq.sort_order ASC, sq.id ASC
