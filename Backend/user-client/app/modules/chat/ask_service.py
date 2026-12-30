@@ -47,7 +47,15 @@ from app.modules.chat.ask_schemas import (
     AskRequest,
     CancelTurnResponse,
 )
-from app.modules.chat.conversation import infer_intent, local_intent, render_reply, summarize
+from app.modules.chat.conversation import (
+    GENERATIVE,
+    Dialogue,
+    local_intent,
+    render_reply,
+    route_dialogue,
+    split_question,
+    summarize,
+)
 from app.modules.chat.repository import citation_from_row
 from app.modules.chat.sse import (
     SentenceBuffer,
@@ -165,6 +173,7 @@ class RegisteredTurn:
     resolved_topic_id: int | None = None
     intent: str | None = None
     session_title: str | None = None
+    dialogue: Dialogue = field(default_factory=Dialogue)
 
 
 @dataclass(slots=True)
@@ -419,15 +428,30 @@ class ChatAskService:
 
         # 模型预检放在 DB 事务外执行，避免持会话行锁做健康探测 HTTP 调用。
         router = None
-        intent = local_intent(data.content)
-        if intent is None and classify_scope_question(data.content) is None:
-            router, _reason = await self._models.acquire_router()
-            if router is None:
-                raise AppError(503, "LLM_UNAVAILABLE", MODEL_UNAVAILABLE_MESSAGE)
+        plan = split_question(data.content, pre["previous_intent"])
+        constrained = data.topic_id or data.as_of or data.clarifies_message_id
+        scope = classify_scope_question(data.content)
+        if scope:
+            plan = Dialogue(tools=plan.tools)
+        elif constrained:
+            plan = Dialogue(tools=plan.tools, policy_question=plan.policy_question)
+        elif not plan.tools and not plan.intent:
+            plan = Dialogue(intent=local_intent(data.content))
         try:
-            constrained = data.topic_id or data.as_of or data.clarifies_message_id
-            if router is not None and not constrained:
-                intent = await infer_intent(router, data.content)
+            if scope is None and (plan.intent is None or plan.intent in GENERATIVE):
+                try:
+                    router, _reason = await self._models.acquire_router()
+                except AppError as exc:
+                    if not plan.intent or exc.status_code != 503:
+                        raise
+                if router is None and not plan.intent:
+                    raise AppError(503, "LLM_UNAVAILABLE", MODEL_UNAVAILABLE_MESSAGE)
+                if router is not None and not constrained and not plan.tools:
+                    plan = await route_dialogue(
+                        router, data.content, pre["social"],
+                        previous_intent=pre["previous_intent"],
+                        after_policy=bool(pre["last_user_id"] and not pre["social"]),
+                    )
             async with repository._chat_db(self._settings) as conn:
                 rows = await self._register_checks_and_optional_insert(
                     conn,
@@ -435,7 +459,8 @@ class ChatAskService:
                     user_id=user_id,
                     data=data,
                     do_insert=True,
-                    intent=intent,
+                    intent=plan.intent,
+                    expected_user_id=pre["last_user_id"],
                 )
         except BaseException:
             await _close_router_quietly(router)
@@ -448,7 +473,7 @@ class ChatAskService:
             assistant_id=int(a_row["id"]),
             user_message_id=int(rows["u_row"]["id"]),
             client_request_id=data.client_request_id,
-            content=data.content,
+            content=plan.policy_question or data.content,
             explicit_topic_id=pre["explicit_tid"],
             resolved_topic_id=rows["resolved_tid"],
             as_of=data.as_of,
@@ -456,7 +481,8 @@ class ChatAskService:
             user_identity=pre["user_identity"],
             router=router,
             config_snapshot=pre["cfg_snap"],
-            intent=intent,
+            intent=plan.intent,
+            dialogue=plan,
             session_title=rows.get("title"),
         )
 
@@ -469,6 +495,7 @@ class ChatAskService:
         data: AskRequest,
         do_insert: bool,
         intent: str | None = None,
+        expected_user_id: int | None = None,
     ) -> dict[str, Any]:
         locked = await repository.lock_owned_session(conn, session_id=session_id, user_id=user_id)
         if locked is None:
@@ -545,12 +572,19 @@ class ChatAskService:
 
         if not do_insert:
             return {
+                "last_user_id": locked.get("last_user_id"),
+                "previous_intent": locked.get("last_intent"),
+                "social": (locked["social_question"], locked["social_answer"])
+                if locked.get("social_question") and locked.get("social_answer") else None,
                 "tid": tid,
                 "explicit_tid": explicit_tid,
                 "clarifies_id": clarifies_id,
                 "user_identity": user_identity,
                 "cfg_snap": cfg_snap,
             }
+
+        if locked.get("last_user_id") != expected_user_id:
+            raise AppError(409, "SESSION_BUSY", "会话刚有新回复，请确认后重新发送")
 
         raw_frame = parse_raw_frame(
             content=data.content,
@@ -680,7 +714,9 @@ class ChatAskService:
     async def stream_turn(self, reg: RegisteredTurn, *, request_id: str) -> AsyncGenerator[bytes]:
         cancel_event = self._registry.register(reg.assistant_id)
         now = time.monotonic()
-        state = _StreamState(start_monotonic=now, last_touch_monotonic=now)
+        state = _StreamState(
+            start_monotonic=now - reg.dialogue.latency_ms / 1000, last_touch_monotonic=now
+        )
         try:
             async with aclosing(self._iterate_turn(reg, state, cancel_event, request_id)) as turn:
                 async for chunk in turn:
@@ -719,10 +755,32 @@ class ChatAskService:
         request_id: str,
     ) -> AsyncGenerator[bytes]:
         config = reg.config_snapshot.config
-        reply = render_reply(reg.intent) if reg.intent else None
+        plan = reg.dialogue
+        state.trace_parts["dialogue"] = {
+            "status": plan.status, "tools": list(plan.tools), "called": plan.called,
+            "latencyMs": plan.latency_ms, "totalTokens": plan.tokens,
+        }
+        if plan.called:
+            state.stage_timings_ms["dialogue"] = plan.latency_ms
+        reply = plan.reply
+        if plan.tools:
+            now = datetime.now(BEIJING_TZ)
+            tool_reply = "".join(render_reply(tool, now) for tool in plan.tools)
+            if reg.intent:
+                reply = tool_reply
+            else:
+                if cancel_event.is_set():
+                    await self._commit_cancelled(reg, state, reason="user_cancel")
+                    return
+                state.trace_parts["toolPrefixLength"] = len(tool_reply) + 2
+                async for chunk in self._emit_controlled_token(state, tool_reply + "\n\n"):
+                    yield chunk
+        elif reg.intent and not reply:
+            reply = render_reply(reg.intent)
         if reply is not None:
-            # 引导用户提出具体问题，无政策结论、引用或知识缺口。
+            # 日常回复沿用已有消息标识，独立于校务证据及知识缺口。
             state.path = "conversation_prompt"
+            state.llm_called = plan.called
             state.trace_parts["conversationIntent"] = reg.intent
             frame, _ = self._frame_resolver.resolve_turn(
                 content=reg.content, explicit_topic_id=reg.explicit_topic_id,
@@ -785,7 +843,12 @@ class ChatAskService:
                 if previous_topic is not None and previous_topic != effective_frame.topic_id:
                     window_limit = min(window_limit, index)
                     break
-        context_window = build_context_window(context_rows, context_turns=window_limit)
+        # 混合轮次的时钟信息在下轮已过期，用户和助手两侧都只保留校务部分。
+        context_window = build_context_window(
+            [dict(row, question=split_question(row["question"]).policy_question or row["question"])
+             for row in context_rows],
+            context_turns=window_limit,
+        )
         state.trace_parts["context"] = {
             "usedTurnSeqs": context_window.used_turn_seqs,
             "droppedTurnSeqs": context_window.dropped_turn_seqs,
@@ -1344,7 +1407,7 @@ class ChatAskService:
         if state.truncated:
             # 截断结果绝不落 answered：有已核验整句时为部分回答，0 整句时连引用都没有，
             # 只能走 refused + 固定受控提示，避免伪造证据或把半句当结论。
-            if state.verified_parts:
+            if state.sent_unit_count:
                 outcome = Outcome.PARTIAL
             else:
                 async for frame in self._emit_controlled_token(state, TRUNCATED_NOTICE_REPLY):
@@ -1356,7 +1419,7 @@ class ChatAskService:
                 used_citation_count=len(state.ordered_chunks),
                 blocked_sentence_count=state.blocked_count,
             )
-            if outcome is Outcome.REFUSED and not state.verified_parts:
+            if outcome is Outcome.REFUSED and not state.sent_unit_count:
                 async for frame in self._emit_controlled_token(state, NO_EVIDENCE_REPLY):
                     yield frame
                 outcome = Outcome.REFUSED
@@ -1553,7 +1616,7 @@ class ChatAskService:
                 trace[key] = val
         trace.setdefault("modelAttempts", serialize_model_attempts(attempts))
         trace["path"] = state.path
-        trace["llmCalled"] = state.llm_called
+        trace["llmCalled"] = state.llm_called or reg.dialogue.called
         trace["stageTimingsMs"] = dict(state.stage_timings_ms)
         if state.candidate_snapshots is not None:
             trace["candidates"] = [dict(item) for item in state.candidate_snapshots]

@@ -32,6 +32,7 @@ class LlmSettingsProtocol(Protocol):
     agnes_base_url: str
     agnes_model: str
     agnes_api_key: SecretStr
+    llm_trust_env: bool
     llm_connect_timeout_seconds: float
     llm_read_timeout_seconds: float
     llm_max_retries: int
@@ -47,6 +48,7 @@ def build_route_configs(settings: LlmSettingsProtocol) -> list[LlmRouteConfig]:
         base_url=settings.deepseek_base_url,
         model=settings.deepseek_model,
         api_key_env="DEEPSEEK_API_KEY",
+        trust_env=settings.llm_trust_env,
         api_key=settings.deepseek_api_key,
         priority=1,
     )
@@ -55,6 +57,7 @@ def build_route_configs(settings: LlmSettingsProtocol) -> list[LlmRouteConfig]:
         base_url=settings.agnes_base_url,
         model=settings.agnes_model,
         api_key_env="AGNES_API_KEY",
+        trust_env=settings.llm_trust_env,
         api_key=settings.agnes_api_key,
         priority=10,
     )

@@ -47,6 +47,7 @@ class RouteRuntimeSettingsProtocol(Protocol):
     model_api_key_values: Any
     deepseek_api_key: Any
     deepseek_base_url: Any
+    llm_trust_env: bool
     llm_connect_timeout_seconds: Any
     llm_read_timeout_seconds: Any
     llm_max_retries: Any
@@ -82,6 +83,7 @@ def build_primary_route_config(settings: RouteRuntimeSettingsProtocol) -> LlmRou
         api_key_env=PRIMARY_API_KEY_ENV,
         api_key=SecretStr(api_key),
         priority=RESERVED_PRIMARY_PRIORITY,
+        trust_env=settings.llm_trust_env,
     )
 
 
@@ -149,6 +151,7 @@ async def resolve_runtime_routes(
                             api_key_env=ref,
                             api_key=SecretStr(key),
                             priority=row.priority,
+                            trust_env=cfg.llm_trust_env,
                         )
                     )
                     used_priorities.add(row.priority)

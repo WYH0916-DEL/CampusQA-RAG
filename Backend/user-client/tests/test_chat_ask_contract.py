@@ -1153,6 +1153,76 @@ async def test_intent_routing_accepts_only_known_labels(monkeypatch):
     assert await infer_intent(router, "其他") is None
 
 
+async def test_social_follow_up_uses_one_redacted_turn_and_records_usage(monkeypatch):
+    from types import SimpleNamespace
+
+    mocks = _patch_service_db(monkeypatch)
+    mocks["lock_session"].return_value.update(
+        last_user_id=9, last_intent="joke", social_question="讲个笑话 13812345678",
+        social_answer="有一只很忙的猫。",
+    )
+    router = FakeRouter([])
+    complete = AsyncMock(return_value=SimpleNamespace(
+        text='{"intent":"joke","reply":"小猫请了个助手，专门负责按暂停键。"}',
+        usage=SimpleNamespace(total_tokens=152),
+    ))
+    monkeypatch.setattr(router, "complete", complete, raising=False)
+    service = ChatAskService(Settings(), model_provider=FakeModelProvider(router))
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="再来一个")
+    )
+    events, _ = _parse_sse([c async for c in service.stream_turn(reg, request_id="more")])
+    assert events[0][1]["delta"] == "小猫请了个助手，专门负责按暂停键。"
+    assert events[-1][1]["conversational"] is True
+    complete.assert_awaited_once()
+    messages = complete.await_args.kwargs["messages"]
+    assert len(messages) == 4 and "13812345678" not in str(messages)
+    assert json.loads(messages[2]["content"])["reply"] == "有一只很忙的猫。"
+    trace = mocks["done"].await_args.kwargs["trace"]
+    assert trace["dialogue"]["totalTokens"] == 152 and trace["llmCalled"]
+    assert "很忙的猫" not in str(trace)
+    mocks["base_frame"].assert_not_awaited()
+
+
+async def test_model_output_guard_and_clock_dispatch(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.modules.chat.conversation import route_dialogue
+
+    router = FakeRouter([])
+    complete = AsyncMock()
+    monkeypatch.setattr(router, "complete", complete, raising=False)
+    for query in ("申请奖学金", "那什么时候？", "图书馆还开门吗", "我好累，能请假吗"):
+        assert (await route_dialogue(router, query)).intent is None
+    complete.assert_not_awaited()
+    for payload in ('{"intent":[]}', '聊天正文', '{"intent":"chat","extra":true}',
+                    '{"intent":"chat","reply":"学校允许免考"}',
+                    '{"intent":"chat","reply":"请拨打13812345678"}',
+                    '{"intent":"chat","reply":"[1] https://example.org"}'):
+        complete.return_value = SimpleNamespace(text=payload)
+        assert (await route_dialogue(router, "想听点有趣的")).reply is None
+    complete.return_value = SimpleNamespace(text='{"intent":"clock","reply":"现在是99:99"}')
+    plan = await route_dialogue(router, "手表没电了，能告诉我此刻的时间吗？")
+    assert plan.intent == "clock" and plan.reply is None
+    complete.side_effect = TimeoutError()
+    plan = await route_dialogue(router, "讲个笑话")
+    assert plan.intent == "joke" and plan.status == "unavailable"
+
+
+@pytest.mark.parametrize(("question", "expected"), [
+    ("现在几点，图书馆还开门吗？", "图书馆还开门吗"),
+    ("请问图书馆几点关门？顺便告诉我现在几点", "请问图书馆几点关门"),
+    ("今天星期几可以选课", ""), ("明天几点上课", ""),
+])
+def test_tool_split_keeps_policy_conditions(question, expected):
+    from app.modules.chat.conversation import split_question
+
+    plan = split_question(question)
+    assert plan.policy_question == expected and plan.intent is None
+    assert split_question("那明天呢？", "date").intent == "tomorrow"
+    assert split_question("那明天呢？").intent is None
+
+
 @pytest.mark.parametrize("question", ["你好，缓考如何申请？", "我的绩点是多少，谢谢", "hi 选课",
     "现在几点，图书馆还开门吗？", "今天星期几可以选课", "明天几点上课", "我好累能请假吗",
     "请问一下现在几点，图书馆还开门吗？", "今天几号了，图书馆还开门吗？"])
@@ -1448,8 +1518,9 @@ async def test_service_stream_claim_binding_blocks_swapped_value_and_partials(
     assert len([e for e, _ in events if e == "citation"]) == 1
 
 
+@pytest.mark.parametrize("prefix", ["", "现在几点，"])
 async def test_service_stream_claim_binding_keeps_aligned_values_answered(
-    monkeypatch,
+    monkeypatch, prefix,
 ) -> None:
     from campusqa_shared.llm.llm_types import LlmAttemptRecord, LlmUsage
 
@@ -1495,13 +1566,22 @@ async def test_service_stream_claim_binding_keeps_aligned_values_answered(
         model_provider=FakeModelProvider(fake_router),
         rerank_port=FakeRR(),
     )
-    reg = await service.register_turn(session_id=5, user_id=7, data=_make_ask_data())
+    original = prefix + _make_ask_data().content
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content=original)
+    )
+    assert reg.content == _make_ask_data().content
+    assert mocks["insert_u"].await_args.kwargs["content"] == original
     raw = [chunk async for chunk in service.stream_turn(reg, request_id="req-claim-2")]
     events, _ = _parse_sse(raw)
     names = [e for e, _ in events]
     assert "error" not in names and names[-1] == "done"
     token_text = "".join(d["delta"] for e, d in events if e == "token")
-    assert token_text == "办理周期 5 天，最多借 10 本。[1]"
+    if prefix:
+        assert token_text.startswith("现在是北京时间")
+        assert mocks["done"].await_args.kwargs["content"] == token_text
+        assert "现在几点" not in str(fake_router.last_messages)
+    assert token_text.split("\n\n")[-1] == "办理周期 5 天，最多借 10 本。[1]"
     assert events[-1][1]["outcome"] == "answered"
     trace = mocks["done"].await_args.kwargs["trace"]
     assert trace["verify"]["blockedCount"] == 0

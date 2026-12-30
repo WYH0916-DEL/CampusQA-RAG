@@ -169,7 +169,7 @@ class OpenAICompatibleChatClient:
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
             self._client = httpx.AsyncClient(
-                transport=self._transport, follow_redirects=False
+                transport=self._transport, follow_redirects=False, trust_env=self.route.trust_env
             )
         return self._client
 

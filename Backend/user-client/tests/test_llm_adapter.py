@@ -136,6 +136,30 @@ def test_sse_parser_handles_multiline_data_and_comments() -> None:
     assert frames == ['{"a":\n1}']
 
 
+@pytest.mark.parametrize(("value", "expected"), [(None, True), ("true", True), ("false", False)])
+def test_owned_client_honors_llm_trust_env(monkeypatch, value, expected) -> None:
+    from app.core.config import Settings
+
+    if value is None:
+        monkeypatch.delenv("LLM_TRUST_ENV", raising=False)
+    else:
+        monkeypatch.setenv("LLM_TRUST_ENV", value)
+    # Windows 会合并注册表代理例外，隔离系统设置以便在各平台复现实例化过程。
+    proxies = {"https": "http://127.0.0.1:8080", "no": "::1" if expected else "[::1]"}
+    monkeypatch.setattr("httpx._utils.getproxies", lambda: proxies)
+    settings = Settings(_env_file=None, deepseek_api_key=KEY, deepseek_model="test")
+
+    async def run():
+        async with LlmRouter.from_settings(settings) as router:
+            assert router.clients
+            for client in router.clients:
+                owned = client._get_client()
+                assert owned.follow_redirects is False
+                assert owned.trust_env is expected
+
+    asyncio.run(run())
+
+
 def test_complete_success_captures_actual_model_and_usage() -> None:
     captured: list[httpx.Request] = []
 

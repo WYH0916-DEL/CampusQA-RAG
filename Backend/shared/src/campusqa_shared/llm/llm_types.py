@@ -18,6 +18,7 @@ class LlmRouteConfig:
     api_key_env: str
     api_key: SecretStr = field(repr=False)
     priority: int = 1
+    trust_env: bool = True
 
     @property
     def enabled(self) -> bool:

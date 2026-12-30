@@ -126,6 +126,7 @@ def _build_probe_route(
     model_name: str,
     api_key_ref: str,
     priority: int,
+    trust_env: bool,
     approved_map: Mapping[str, str],
     secret_source: Mapping[str, str | SecretStr],
 ) -> LlmRouteConfig:
@@ -142,6 +143,7 @@ def _build_probe_route(
         api_key_env=api_key_ref,
         api_key=SecretStr(key),
         priority=priority,
+        trust_env=trust_env,
     )
 
 
@@ -301,6 +303,7 @@ async def create_route(
     request_id: str,
     timeout_seconds: float,
     transport: httpx.AsyncBaseTransport | None,
+    trust_env: bool = True,
     approved_map: Mapping[str, str],
     secret_source: Mapping[str, str | SecretStr],
 ) -> ModelRouteOut:
@@ -326,6 +329,7 @@ async def create_route(
             actor_id=actor_id,
             request_id=request_id,
             timeout_seconds=timeout_seconds,
+            trust_env=trust_env,
             transport=transport,
             approved_map=approved_map,
             secret_source=secret_source,
@@ -341,6 +345,7 @@ async def _create_route(
     request_id: str,
     timeout_seconds: float,
     transport: httpx.AsyncBaseTransport | None,
+    trust_env: bool = True,
     approved_map: Mapping[str, str],
     secret_source: Mapping[str, str | SecretStr],
 ) -> ModelRouteOut:
@@ -363,6 +368,7 @@ async def _create_route(
             )
         # 外部模型探测在数据库写事务外执行（05 事务边界规范）；探测失败整次不落库。
         route_cfg = _build_probe_route(
+            trust_env=trust_env,
             name=clean_name,
             base_url=clean_base,
             model_name=body.model_name,
@@ -471,6 +477,7 @@ async def update_route(
     request_id: str,
     timeout_seconds: float,
     transport: httpx.AsyncBaseTransport | None,
+    trust_env: bool = True,
     approved_map: Mapping[str, str],
     secret_source: Mapping[str, str | SecretStr],
 ) -> ModelRouteOut:
@@ -521,6 +528,7 @@ async def update_route(
                 session, name=clean_name, priority=clean_priority, enabled=True, exclude_id=route_id
             )
         route_cfg = _build_probe_route(
+            trust_env=trust_env,
             name=clean_name,
             base_url=clean_base,
             model_name=merged["model_name"],  # type: ignore[arg-type]
@@ -650,6 +658,7 @@ async def run_route_test(
     request_id: str,
     timeout_seconds: float,
     transport: httpx.AsyncBaseTransport | None,
+    trust_env: bool = True,
     approved_map: Mapping[str, str],
     secret_source: Mapping[str, str | SecretStr],
 ) -> ModelRouteTestOut:
@@ -677,6 +686,7 @@ async def run_route_test(
             actor_id=actor_id,
             request_id=request_id,
             timeout_seconds=timeout_seconds,
+            trust_env=trust_env,
             transport=transport,
             approved_map=approved_map,
             secret_source=secret_source,
@@ -692,6 +702,7 @@ async def _run_route_test(
     request_id: str,
     timeout_seconds: float,
     transport: httpx.AsyncBaseTransport | None,
+    trust_env: bool = True,
     approved_map: Mapping[str, str],
     secret_source: Mapping[str, str | SecretStr],
 ) -> ModelRouteTestOut:
@@ -704,6 +715,7 @@ async def _run_route_test(
     error_code: str | None = None
     try:
         route_cfg = _build_probe_route(
+            trust_env=trust_env,
             name=row.name,
             base_url=row.base_url,
             model_name=row.model_name,
