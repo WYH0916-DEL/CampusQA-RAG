@@ -1,0 +1,907 @@
+{
+  "generatedAt": "2026-12-30T13:45:46",
+  "pythonVersion": "3.13.12",
+  "onnxruntimeVersion": "1.23.2",
+  "numpyVersion": "2.6.0",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "logicalCores": 12,
+  "threads": 8,
+  "precomputeBatchSize": 8,
+  "precomputeChunkOrder": "first-appearance in candidates.jsonl (matches scripts/benchmark_tools)",
+  "model": {
+    "name": "BGE-M3 ONNX int8 + colbert_linear.pt (MaxSim)",
+    "modelInt8Size": 568456694,
+    "tokenizerSize": 17082821,
+    "colbertLinearSize": 2100674,
+    "colbertWeightShape": [
+      1024,
+      1024
+    ],
+    "colbertWeightDtype": "float16",
+    "colbertBiasIncluded": true,
+    "lastHiddenOutputIndex": 0,
+    "filesSha256": {
+      "model_int8.onnx": "a206e10e995aa2a833924bcd725ba5dd6c3425cd34bac3cf2b5677cd2a1c51d6",
+      "tokenizer.json": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790",
+      "colbert_linear.pt": "19bfbae397c2b7524158c919d0e9b19393c5639d098f0a66932c91ed8f5f9abb"
+    }
+  },
+  "precomputeMs": 230876.732,
+  "precomputedChunkCount": 386,
+  "tuneCount": 44,
+  "holdoutCount": 40,
+  "sanityAgainstRunsE4": {
+    "checked": 44,
+    "exactTop5Matches": 44,
+    "details": [
+      {
+        "itemKey": "NQ01",
+        "exactTop5Match": true,
+        "ours": [
+          57,
+          185,
+          417,
+          196,
+          410
+        ],
+        "reference": [
+          57,
+          185,
+          417,
+          196,
+          410
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ02",
+        "exactTop5Match": true,
+        "ours": [
+          229,
+          228,
+          230,
+          217,
+          216
+        ],
+        "reference": [
+          229,
+          228,
+          230,
+          217,
+          216
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ03",
+        "exactTop5Match": true,
+        "ours": [
+          416,
+          196,
+          410,
+          183,
+          195
+        ],
+        "reference": [
+          416,
+          196,
+          410,
+          183,
+          195
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ04",
+        "exactTop5Match": true,
+        "ours": [
+          195,
+          196,
+          192,
+          175,
+          182
+        ],
+        "reference": [
+          195,
+          196,
+          192,
+          175,
+          182
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ05",
+        "exactTop5Match": true,
+        "ours": [
+          97,
+          96,
+          339,
+          98,
+          99
+        ],
+        "reference": [
+          97,
+          96,
+          339,
+          98,
+          99
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ06",
+        "exactTop5Match": true,
+        "ours": [
+          526,
+          525,
+          520,
+          524,
+          523
+        ],
+        "reference": [
+          526,
+          525,
+          520,
+          524,
+          523
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ07",
+        "exactTop5Match": true,
+        "ours": [
+          346,
+          347,
+          348,
+          32,
+          349
+        ],
+        "reference": [
+          346,
+          347,
+          348,
+          32,
+          349
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ08",
+        "exactTop5Match": true,
+        "ours": [
+          155,
+          157,
+          158,
+          349,
+          156
+        ],
+        "reference": [
+          155,
+          157,
+          158,
+          349,
+          156
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ09",
+        "exactTop5Match": true,
+        "ours": [
+          117,
+          116,
+          115,
+          113,
+          119
+        ],
+        "reference": [
+          117,
+          116,
+          115,
+          113,
+          119
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ10",
+        "exactTop5Match": true,
+        "ours": [
+          27,
+          28,
+          33,
+          26,
+          332
+        ],
+        "reference": [
+          27,
+          28,
+          33,
+          26,
+          332
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ11",
+        "exactTop5Match": true,
+        "ours": [
+          576,
+          575,
+          568,
+          574,
+          570
+        ],
+        "reference": [
+          576,
+          575,
+          568,
+          574,
+          570
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ12",
+        "exactTop5Match": true,
+        "ours": [
+          334,
+          133,
+          317,
+          137,
+          138
+        ],
+        "reference": [
+          334,
+          133,
+          317,
+          137,
+          138
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ13",
+        "exactTop5Match": true,
+        "ours": [
+          570,
+          571,
+          574,
+          569,
+          572
+        ],
+        "reference": [
+          570,
+          571,
+          574,
+          569,
+          572
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ14",
+        "exactTop5Match": true,
+        "ours": [
+          103,
+          99,
+          102,
+          97,
+          98
+        ],
+        "reference": [
+          103,
+          99,
+          102,
+          97,
+          98
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ15",
+        "exactTop5Match": true,
+        "ours": [
+          272,
+          270,
+          275,
+          266,
+          267
+        ],
+        "reference": [
+          272,
+          270,
+          275,
+          266,
+          267
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ16",
+        "exactTop5Match": true,
+        "ours": [
+          248,
+          243,
+          242,
+          244,
+          239
+        ],
+        "reference": [
+          248,
+          243,
+          242,
+          244,
+          239
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ17",
+        "exactTop5Match": true,
+        "ours": [
+          458,
+          457,
+          446,
+          513,
+          504
+        ],
+        "reference": [
+          458,
+          457,
+          446,
+          513,
+          504
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ18",
+        "exactTop5Match": true,
+        "ours": [
+          189,
+          37,
+          177,
+          180,
+          416
+        ],
+        "reference": [
+          189,
+          37,
+          177,
+          180,
+          416
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ19",
+        "exactTop5Match": true,
+        "ours": [
+          282,
+          281,
+          255,
+          517,
+          256
+        ],
+        "reference": [
+          282,
+          281,
+          255,
+          517,
+          256
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ20",
+        "exactTop5Match": true,
+        "ours": [
+          70,
+          284,
+          283,
+          285,
+          282
+        ],
+        "reference": [
+          70,
+          284,
+          283,
+          285,
+          282
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ21",
+        "exactTop5Match": true,
+        "ours": [
+          456,
+          469,
+          444,
+          446,
+          449
+        ],
+        "reference": [
+          456,
+          469,
+          444,
+          446,
+          449
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ22",
+        "exactTop5Match": true,
+        "ours": [
+          435,
+          436,
+          434,
+          437,
+          440
+        ],
+        "reference": [
+          435,
+          436,
+          434,
+          437,
+          440
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ23",
+        "exactTop5Match": true,
+        "ours": [
+          325,
+          564,
+          308,
+          304,
+          326
+        ],
+        "reference": [
+          325,
+          564,
+          308,
+          304,
+          326
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ24",
+        "exactTop5Match": true,
+        "ours": [
+          383,
+          381,
+          322,
+          301,
+          372
+        ],
+        "reference": [
+          383,
+          381,
+          322,
+          301,
+          372
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ25",
+        "exactTop5Match": true,
+        "ours": [
+          544,
+          366,
+          545,
+          554,
+          549
+        ],
+        "reference": [
+          544,
+          366,
+          545,
+          554,
+          549
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ26",
+        "exactTop5Match": true,
+        "ours": [
+          21,
+          22,
+          313,
+          24,
+          20
+        ],
+        "reference": [
+          21,
+          22,
+          313,
+          24,
+          20
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ27",
+        "exactTop5Match": true,
+        "ours": [
+          87,
+          86,
+          85,
+          88,
+          258
+        ],
+        "reference": [
+          87,
+          86,
+          85,
+          88,
+          258
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ28",
+        "exactTop5Match": true,
+        "ours": [
+          253,
+          252,
+          39,
+          260,
+          38
+        ],
+        "reference": [
+          253,
+          252,
+          39,
+          260,
+          38
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ29",
+        "exactTop5Match": true,
+        "ours": [
+          325,
+          308,
+          311,
+          304,
+          326
+        ],
+        "reference": [
+          325,
+          308,
+          311,
+          304,
+          326
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ30",
+        "exactTop5Match": true,
+        "ours": [
+          70,
+          92,
+          69,
+          73,
+          284
+        ],
+        "reference": [
+          70,
+          92,
+          69,
+          73,
+          284
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ31",
+        "exactTop5Match": true,
+        "ours": [
+          160,
+          167,
+          161,
+          163,
+          162
+        ],
+        "reference": [
+          160,
+          167,
+          161,
+          163,
+          162
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ32",
+        "exactTop5Match": true,
+        "ours": [
+          126,
+          125,
+          128,
+          127,
+          129
+        ],
+        "reference": [
+          126,
+          125,
+          128,
+          127,
+          129
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ33",
+        "exactTop5Match": true,
+        "ours": [
+          15,
+          9,
+          339,
+          10,
+          38
+        ],
+        "reference": [
+          15,
+          9,
+          339,
+          10,
+          38
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ34",
+        "exactTop5Match": true,
+        "ours": [
+          43,
+          44,
+          10,
+          46,
+          305
+        ],
+        "reference": [
+          43,
+          44,
+          10,
+          46,
+          305
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ35",
+        "exactTop5Match": true,
+        "ours": [
+          440,
+          437,
+          435,
+          436,
+          434
+        ],
+        "reference": [
+          440,
+          437,
+          435,
+          436,
+          434
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ36",
+        "exactTop5Match": true,
+        "ours": [
+          63,
+          62,
+          64,
+          61,
+          59
+        ],
+        "reference": [
+          63,
+          62,
+          64,
+          61,
+          59
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ37",
+        "exactTop5Match": true,
+        "ours": [
+          288,
+          289,
+          291,
+          292,
+          325
+        ],
+        "reference": [
+          288,
+          289,
+          291,
+          292,
+          325
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ38",
+        "exactTop5Match": true,
+        "ours": [
+          31,
+          32,
+          315,
+          28,
+          332
+        ],
+        "reference": [
+          31,
+          32,
+          315,
+          28,
+          332
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ39",
+        "exactTop5Match": true,
+        "ours": [
+          427,
+          425,
+          426,
+          178,
+          533
+        ],
+        "reference": [
+          427,
+          425,
+          426,
+          178,
+          533
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ40",
+        "exactTop5Match": true,
+        "ours": [
+          337,
+          338,
+          95,
+          9,
+          83
+        ],
+        "reference": [
+          337,
+          338,
+          95,
+          9,
+          83
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ41",
+        "exactTop5Match": true,
+        "ours": [
+          235,
+          243,
+          236,
+          245,
+          242
+        ],
+        "reference": [
+          235,
+          243,
+          236,
+          245,
+          242
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ42",
+        "exactTop5Match": true,
+        "ours": [
+          56,
+          57,
+          175,
+          192,
+          195
+        ],
+        "reference": [
+          56,
+          57,
+          175,
+          192,
+          195
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ43",
+        "exactTop5Match": true,
+        "ours": [
+          578,
+          577,
+          109,
+          229,
+          230
+        ],
+        "reference": [
+          578,
+          577,
+          109,
+          229,
+          230
+        ],
+        "overlap": 5
+      },
+      {
+        "itemKey": "NQ44",
+        "exactTop5Match": true,
+        "ours": [
+          49,
+          50,
+          48,
+          52,
+          51
+        ],
+        "reference": [
+          49,
+          50,
+          48,
+          52,
+          51
+        ],
+        "overlap": 5
+      }
+    ]
+  },
+  "timingMs": {
+    "queryEncode": {
+      "p50": 94.343,
+      "p95": 122.493
+    },
+    "searchAll386MaxSim": {
+      "p50": 217.963,
+      "p95": 640.497
+    },
+    "queryPlusSearchAll386": {
+      "tune": {
+        "p50": 318.281,
+        "p95": 556.064
+      },
+      "holdout": {
+        "p50": 308.47,
+        "p95": 805.678
+      }
+    },
+    "pool10MaxsimRerankOnly": {
+      "p50": 2.035,
+      "p95": 4.186
+    }
+  },
+  "scoresFilePath": "docs/rerank-benchmark-results/fusion/e4_maxsim_scores.jsonl",
+  "scoresFileSha256": "f6b60281e13a6e88dbbef6fce0ce5312874a034970962a3f55b4e62e0945fb1f",
+  "notes": [
+    "model files supplied locally for offline experiment only; weights not committed",
+    "scoresFileSha256 is SHA-256 of e4_maxsim_scores.jsonl in this directory",
+    "batch=8/precompute order matches scripts/benchmark_tools/run_rerank_models_local.py; sanity 44/44 top5 exact vs stage-1 runs-E4.jsonl",
+    "ONNX int8 passage vectors are batch/padding sensitive; see design doc section on batch determinism and e4_single_meta.json"
+  ]
+}
