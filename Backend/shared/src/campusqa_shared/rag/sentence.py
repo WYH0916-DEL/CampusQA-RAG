@@ -54,8 +54,13 @@ class SentenceBuffer:
             pos = j + lm.end()
         return pos
 
-    def _safe_to_cut(self, pos: int, final: bool) -> bool:
+    def _safe_to_cut(self, raw: str, pos: int, final: bool) -> bool:
         if final:
+            return True
+        if _LABEL_GROUP_RE.search(raw):
+            rest = self._buf[pos:]
+            if rest and "[" in rest and re.fullmatch(r"[\s\[]*\d*", rest):
+                return False
             return True
         rest_no_full = re.sub(r"\[\d+\]", "", self._buf[pos:]).strip()
         return not (rest_no_full == "" or re.fullmatch(r"\[\d*", rest_no_full) is not None)
@@ -67,7 +72,8 @@ class SentenceBuffer:
             m = re.search(r"[。！？]|\n", self._buf)
             if m is not None:
                 p = self._absorb_labels(m.end())
-                if self._safe_to_cut(p, final):
+                rp = re.sub(r"[ \t\r\n]+(?=\[\d+\])", "", self._buf[:p]).strip()
+                if self._safe_to_cut(rp, p, final):
                     pos = p
                 elif len(self._buf) <= self._max:
                     break
@@ -79,7 +85,8 @@ class SentenceBuffer:
                     cut = max(window.rfind("，"), window.rfind(","))
                     if cut >= self._max // 3:
                         p = self._absorb_labels(cut + 1)
-                        if self._safe_to_cut(p, False):
+                        rp = re.sub(r"[ \t\r\n]+(?=\[\d+\])", "", self._buf[:p]).strip()
+                        if self._safe_to_cut(rp, p, False):
                             pos = p
                     if pos is None:
                         break
@@ -94,11 +101,7 @@ class SentenceBuffer:
                     self._pending_prefix = newline
                 continue
             if _LABEL_GROUP_RE.fullmatch(text):
-                if units:
-                    units[-1] = units[-1].rstrip() + text
-                else:
-                    self._pending_prefix += text
-                self._pending_prefix += newline
+                self._pending_prefix = newline
                 continue
             units.append(self._pending_prefix + text)
             self._pending_prefix = newline

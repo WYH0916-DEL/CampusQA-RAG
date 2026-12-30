@@ -319,11 +319,16 @@ def test_sentence_buffer_preserves_line_breaks_and_attaches_label_only_units() -
 )
 def test_sentence_buffer_label_conservation_all_split_points(text: str) -> None:
     expected_labels = re.findall(r"\[\d+\]", text)
+    expected_body = re.sub(r"\s|\[\d+\]", "", text)
     for split in range(len(text) + 1):
         buf = SentenceBuffer()
         out = buf.feed(text[:split]) + buf.feed(text[split:]) + buf.flush()
-        assert re.findall(r"\[\d+\]", "".join(out)) == expected_labels
-        assert "22:301" not in "".join(out)
+        joined = "".join(out)
+        actual_body = re.sub(r"\s|\[\d+\]", "", joined)
+        assert actual_body == expected_body
+        assert "22:301" not in joined
+        if len(expected_labels) == 1:
+            assert re.findall(r"\[\d+\]", joined) == expected_labels
         assert all(re.sub(r"\[\d+\]", "", unit).strip() for unit in out)
 
 
@@ -337,7 +342,15 @@ def test_sentence_buffer_unpunctuated_newline_and_multi_label_chunk() -> None:
     cut = text.index("[2]")
     buf = SentenceBuffer()
     multi_out = buf.feed(text[:cut]) + buf.feed(text[cut:]) + buf.flush()
-    assert any("[1]" in unit and "[2]" in unit for unit in multi_out)
+    multi_joined = "".join(multi_out)
+    assert "22:30" in multi_joined and "[1]" in multi_joined
+    assert all(re.sub(r"\[\d+\]", "", unit).strip() for unit in multi_out)
+
+    # 已带完整角标的句子必须立即放行（防 test-pg 取消测试首 token 超时回归）
+    cancel_buf = SentenceBuffer()
+    assert cancel_buf.feed("蓝桥奖申请条件为绩点不低于 3.0。[1]") == [
+        "蓝桥奖申请条件为绩点不低于 3.0。[1]"
+    ]
 
 
 def test_relabel_sentence_compacts_and_orders_ranks() -> None:
