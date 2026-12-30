@@ -215,11 +215,16 @@ test('上传使用真实 deptId/topicId 表单字段并按 202 逐件显示成�
     const results = wrapper.get('[data-testid="upload-results"]').findAll('li')
     expect(results[0].text()).toContain('policy.pdf')
     expect(results[0].text()).toContain('已受理')
-    expect(results[0].text()).toContain('上传成功：文档 #201')
+    expect(results[0].text()).toContain('上传成功：《policy》（候选版本 v1，待解析）')
+    expect(results[0].text()).not.toContain('#201')
+    expect(results[0].text()).not.toContain('文档 #')
+    expect(results[0].text()).toContain('查看')
     expect(results[1].text()).toContain('notes.txt')
     expect(results[1].text()).toContain('未通过')
     expect(results[1].text()).toContain('文件类型不支持')
-    expect(document.body.textContent).toContain('policy.pdf：上传成功：文档 #201')
+    expect(document.body.textContent).toContain(
+      'policy.pdf：上传成功：《policy》（候选版本 v1，待解析）',
+    )
     expect(document.body.textContent).toContain('notes.txt：上传失败：文件类型不支持')
   } finally {
     wrapper.unmount()
@@ -1271,6 +1276,175 @@ test('主题字典加载失败禁用主题下拉并提供重试恢复', async ()
     await flushPromises()
     expect(wrapper.get('select[aria-label="上传主题"]').attributes('disabled')).toBeUndefined()
     expect(wrapper.get('select[aria-label="上传主题"]').findAll('option')).toHaveLength(3)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('重复文件显示中性已跳过提示、按批次获取标题并可跳转详情且保留筛选', async () => {
+  let detailCalls = 0
+  const listCalls: string[] = []
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json(TOPICS)
+    if (url.pathname === '/api/v1/admin/documents' && method === 'GET') {
+      listCalls.push(`${url.pathname}${url.search}`)
+      return Response.json({ items: [], total: 0 })
+    }
+    if (url.pathname === '/api/v1/admin/documents/129' && method === 'GET') {
+      detailCalls += 1
+      return Response.json({ id: '129', title: '学籍管理规定' })
+    }
+    if (url.pathname === '/api/v1/admin/documents/upload' && method === 'POST') {
+      return Response.json(
+        {
+          items: [
+            { index: 0, code: 'DUPLICATE_FILE', existingId: '129' },
+            { index: 1, code: 'DUPLICATE_FILE', existingId: '129' },
+          ],
+        },
+        { status: 202 },
+      )
+    }
+    throw new Error(`unexpected request ${method} ${url.pathname}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const router = makeRouter()
+  await router.push('/admin/docs')
+  const wrapper = mount(AdminDocsView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    await wrapper.get('select[aria-label="上传责任部门"]').setValue('7')
+    await wrapper.get('select[aria-label="上传主题"]').setValue('3')
+    await wrapper.get('select[aria-label="解析状态"]').setValue('processing')
+    const fileInput = wrapper.get('input[type="file"]')
+    Object.defineProperty(fileInput.element, 'files', {
+      value: [
+        new File(['duplicate content'], 'dup-a.docx'),
+        new File(['duplicate content'], 'dup-b.docx'),
+      ],
+      configurable: true,
+    })
+    await fileInput.trigger('change')
+    await flushPromises()
+
+    expect(detailCalls).toBe(1)
+    const results = wrapper.get('[data-testid="upload-results"]').findAll('li')
+    expect(results).toHaveLength(2)
+    for (const result of results) {
+      expect(result.text()).toContain('已跳过重复文件')
+      expect(result.text()).toContain('《学籍管理规定》')
+      expect(result.text()).toContain('跳过重复上传')
+      expect(result.text()).not.toContain('#129')
+      expect(result.text()).not.toContain('上传失败')
+      expect(result.text()).not.toContain('未通过')
+    }
+    expect(listCalls.at(-1)).toContain('status=processing')
+    const viewButton = wrapper.get('[data-testid="upload-outcome-view"]')
+    expect(viewButton.text()).toContain('查看该文档')
+    await viewButton.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/admin/docs/129')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('成功上传提示使用文件名与版本且不暴露数字文档 ID，可跳转查看', async () => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json(TOPICS)
+    if (url.pathname === '/api/v1/admin/documents' && method === 'GET') {
+      return Response.json({ items: [], total: 0 })
+    }
+    if (url.pathname === '/api/v1/admin/documents/upload' && method === 'POST') {
+      return Response.json(
+        { items: [{ index: 0, documentId: '201', versionNo: 2, status: 'pending' }] },
+        { status: 202 },
+      )
+    }
+    throw new Error(`unexpected request ${method} ${url.pathname}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const router = makeRouter()
+  await router.push('/admin/docs')
+  const wrapper = mount(AdminDocsView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    await wrapper.get('select[aria-label="上传责任部门"]').setValue('7')
+    await wrapper.get('select[aria-label="上传主题"]').setValue('3')
+    const fileInput = wrapper.get('input[type="file"]')
+    Object.defineProperty(fileInput.element, 'files', {
+      value: [new File(['%PDF-1.4 new'], '转专业申请指南.pdf', { type: 'application/pdf' })],
+      configurable: true,
+    })
+    await fileInput.trigger('change')
+    await flushPromises()
+    const result = wrapper.get('[data-testid="upload-outcome-0"]')
+    expect(result.text()).toContain('已受理')
+    expect(result.text()).toContain('上传成功：《转专业申请指南》（候选版本 v2，待解析）')
+    expect(result.text()).not.toContain('#201')
+    expect(result.text()).not.toContain('文档 #')
+    const viewButton = result.get('[data-testid="upload-outcome-view"]')
+    expect(viewButton.text()).toContain('查看')
+    expect(viewButton.text()).not.toContain('查看该文档')
+    await viewButton.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/admin/docs/201')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('重复文件标题查询失败时仍保持中性提示、无数字 ID 且查看入口可用', async () => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json(TOPICS)
+    if (url.pathname === '/api/v1/admin/documents' && method === 'GET') {
+      return Response.json({ items: [], total: 0 })
+    }
+    if (url.pathname === '/api/v1/admin/documents/130' && method === 'GET') {
+      return Response.json({ code: 'NOT_FOUND', message: '文档不存在' }, { status: 404 })
+    }
+    if (url.pathname === '/api/v1/admin/documents/upload' && method === 'POST') {
+      return Response.json(
+        { items: [{ index: 0, code: 'DUPLICATE_FILE', existingId: '130' }] },
+        { status: 202 },
+      )
+    }
+    throw new Error(`unexpected request ${method} ${url.pathname}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const router = makeRouter()
+  await router.push('/admin/docs')
+  const wrapper = mount(AdminDocsView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    await wrapper.get('select[aria-label="上传责任部门"]').setValue('7')
+    await wrapper.get('select[aria-label="上传主题"]').setValue('3')
+    const fileInput = wrapper.get('input[type="file"]')
+    Object.defineProperty(fileInput.element, 'files', {
+      value: [new File(['duplicate content'], 'dup.docx')],
+      configurable: true,
+    })
+    await fileInput.trigger('change')
+    await flushPromises()
+    const result = wrapper.get('[data-testid="upload-outcome-0"]')
+    expect(result.text()).toContain('已跳过重复文件')
+    expect(result.text()).toContain('内容与已有文档完全相同，已为你跳过重复上传')
+    expect(result.text()).not.toContain('#130')
+    expect(result.text()).not.toContain('上传失败')
+    const viewButton = result.get('[data-testid="upload-outcome-view"]')
+    expect(viewButton.text()).toContain('查看该文档')
+    await viewButton.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/admin/docs/130')
   } finally {
     wrapper.unmount()
   }
