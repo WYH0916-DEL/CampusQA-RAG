@@ -37,6 +37,7 @@ from app.modules.experiments.repository import (
 )
 from app.modules.experiments.schemas import (
     CurrentSnapshotOut,
+    CustomArmOut,
     ExperimentAcceptedOut,
     ExperimentCancelOut,
     ExperimentCreateRequest,
@@ -173,6 +174,7 @@ class ExperimentService:
         request_hash = compute_create_request_hash(
             question=body.question,
             groups=body.groups,
+            custom_arms=body.normalized_custom_arms(),
             as_of=body.as_of,
             snapshot_id=body.snapshot_id,
             parent_run_id=body.parent_run_id,
@@ -187,7 +189,8 @@ class ExperimentService:
                     path=path,
                     request_hash=request_hash,
                     question=body.question,
-                    groups=body.groups,
+                    groups=list(body.groups) if body.groups is not None else [],
+                    custom_arms=body.normalized_custom_arms(),
                     as_of=body.as_of,
                     snapshot_id=body.snapshot_id,
                     parent_run_id=parent_int,
@@ -210,6 +213,23 @@ class ExperimentService:
             run_id=str(result.run_id),
             status=result.status,
             kind="sandbox",
+            mode=result.mode,
+            custom_arms=(
+                [
+                    CustomArmOut.model_validate(
+                        {
+                            "armKey": arm["armKey"],
+                            "label": arm["label"],
+                            "scheme": arm["scheme"],
+                            "enabled": arm.get("enabled", True),
+                            "unavailableReason": arm.get("unavailableReason"),
+                        }
+                    )
+                    for arm in result.custom_arms
+                ]
+                if result.custom_arms is not None
+                else None
+            ),
             groups=result.groups,
             target_groups=result.target_groups,
             estimated_calls=result.estimated_calls,

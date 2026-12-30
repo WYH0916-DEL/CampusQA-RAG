@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import {
   ARM_OPTIONS,
+  CUSTOM_ARM_UNIT_CALLS,
   estimateCallsPreview,
+  estimateCustomArmCallsPreview,
   extractFieldErrors,
   formatNullableCost,
   formatStageMs,
@@ -16,6 +18,9 @@ import {
   UNIT_CALLS,
 } from '@/api/experiments'
 import {
+  buildDetailBody,
+  buildFrozenSpecBody,
+  buildItemBody,
   buildListBody,
   buildSummaryBody,
   TEST_SNAP,
@@ -47,9 +52,11 @@ describe('experiments.ts 纯解析器与预估函数', () => {
 
   it('UNIT_CALLS 与预估调用数/费用上限公式精确', () => {
     expect(UNIT_CALLS).toEqual({ B: 1, C: 2, D: 2, E: 3, F: 3 })
+    expect(CUSTOM_ARM_UNIT_CALLS).toEqual({ disabled: 2, bm25_rrf: 2, bge_reranker_v2_m3: 3 })
     expect(estimateCallsPreview(['D', 'E', 'F'])).toBe(8)
     expect(estimateCallsPreview(['D', 'E'])).toBe(5)
     expect(estimateCallsPreview([])).toBe(0)
+    expect(estimateCustomArmCallsPreview(['disabled', 'bm25_rrf', 'bge_reranker_v2_m3'])).toBe(7)
     expect(previewMaxLlmCalls(2)).toBe(2)
     expect(
       previewMaxCost({
@@ -84,9 +91,107 @@ describe('experiments.ts 纯解析器与预估函数', () => {
     ).toThrow()
     expect(() =>
       parseExperimentList(buildListBody({ items: [buildSummaryBody({ mode: 'sandbox' })] })),
-    ).not.toThrow() // 多余字段被忽略但不会被当成 kind
+    ).toThrow()
+    const legacy = parseExperimentList(buildListBody({ items: [buildSummaryBody()] }))
+    expect(legacy.items[0]?.mode).toBe('legacy')
+    expect(legacy.items[0]?.customArms).toBeNull()
+    expect(legacy.items[0]?.offlineReferences).toBeNull()
     expect(() =>
       parseExperimentList(buildListBody({ items: [buildSummaryBody({ kind: undefined })] })),
+    ).toThrow()
+  })
+
+  it('parseExperimentList 严格解析 custom 模式、armKey/方案与离线归档列', () => {
+    const customArms = [
+      {
+        armKey: 'arm_alpha',
+        label: '禁用重排',
+        scheme: { retrieval: 'rrf', rerankEngine: 'disabled', topK: 5, bm25Alpha: null },
+        enabled: true,
+        unavailableReason: null,
+      },
+      {
+        armKey: 'arm_beta',
+        label: 'BM25 RRF',
+        scheme: { retrieval: 'rrf', rerankEngine: 'bm25_rrf', topK: 8, bm25Alpha: 0.35 },
+        enabled: true,
+        unavailableReason: null,
+      },
+    ]
+    const offlineReferences = [
+      {
+        armKey: 'E2',
+        label: 'E2 原型离线归档',
+        source: 'archive',
+        online: false,
+        metricBasis: 'fixed_pool10',
+        note: '仅离线归档参考',
+      },
+    ]
+    const parsed = parseExperimentList(
+      buildListBody({
+        items: [
+          buildSummaryBody({
+            mode: 'custom',
+            groups: [],
+            groupCount: 2,
+            customArms,
+            offlineReferences,
+          }),
+        ],
+      }),
+    )
+    expect(parsed.items[0]?.mode).toBe('custom')
+    expect(parsed.items[0]?.groups).toEqual([])
+    expect(parsed.items[0]?.customArms?.[1]?.scheme).toMatchObject({
+      retrieval: 'rrf',
+      rerankEngine: 'bm25_rrf',
+      topK: 8,
+      bm25Alpha: 0.35,
+    })
+    expect(parsed.items[0]?.offlineReferences?.[0]).toMatchObject({
+      armKey: 'E2',
+      online: false,
+      metricBasis: 'fixed_pool10',
+    })
+
+    const withCustom = (overrides: Record<string, unknown>) =>
+      buildListBody({ items: [buildSummaryBody({ mode: 'custom', groups: [], customArms, ...overrides })] })
+    expect(() => parseExperimentList(withCustom({ customArms: 'bad' }))).toThrow()
+    expect(() =>
+      parseExperimentList(
+        withCustom({
+          customArms: [{ ...customArms[0], scheme: { ...customArms[0]!.scheme, rerankEngine: 'e4_colbert' } }],
+        }),
+      ),
+    ).toThrow()
+    expect(() =>
+      parseExperimentList(
+        withCustom({
+          customArms: [{ ...customArms[0], scheme: { ...customArms[0]!.scheme, topK: 21 } }],
+        }),
+      ),
+    ).toThrow()
+    expect(() =>
+      parseExperimentList(
+        withCustom({
+          customArms: [{ ...customArms[0], scheme: { ...customArms[0]!.scheme, bm25Alpha: 0.3 } }],
+        }),
+      ),
+    ).toThrow()
+    expect(() =>
+      parseExperimentList(
+        withCustom({
+          customArms: [customArms[0], { ...customArms[1], armKey: 'arm_alpha' }],
+        }),
+      ),
+    ).toThrow()
+    expect(() =>
+      parseExperimentList(
+        withCustom({
+          offlineReferences: [{ armKey: 'E2', label: '缺字段', online: false }],
+        }),
+      ),
     ).toThrow()
   })
 
@@ -121,6 +226,38 @@ describe('experiments.ts 纯解析器与预估函数', () => {
     })
     expect(accepted.runId).toBe('555')
     expect(accepted.parentRunId).toBe('99')
+    expect(accepted.mode).toBe('legacy')
+
+    const acceptedCustom = parseExperimentAccepted({
+      runId: '556',
+      status: 'queued',
+      kind: 'sandbox',
+      mode: 'custom',
+      groups: [],
+      targetGroups: ['arm_a', 'arm_b'],
+      customArms: [
+        {
+          armKey: 'arm_a',
+          label: '禁用重排',
+          scheme: { retrieval: 'rrf', rerankEngine: 'disabled', topK: 5 },
+        },
+        {
+          armKey: 'arm_b',
+          label: 'BGE 重排',
+          scheme: { retrieval: 'rrf', rerankEngine: 'bge_reranker_v2_m3', topK: 5, bm25Alpha: null },
+        },
+      ],
+      estimatedCalls: 5,
+      configVersionNo: 1,
+      snapshotId: SNAP,
+      parentRunId: null,
+      replayed: false,
+      createdAt: NOW,
+    })
+    expect(acceptedCustom.mode).toBe('custom')
+    expect(acceptedCustom.groups).toEqual([])
+    expect(acceptedCustom.targetGroups).toEqual(['arm_a', 'arm_b'])
+    expect(acceptedCustom.customArms?.map((arm) => arm.armKey)).toEqual(['arm_a', 'arm_b'])
   })
 
   it('parseExperimentDetail 解析盲测匿名与 frozenSpec 白名单字段', () => {
@@ -179,7 +316,68 @@ describe('experiments.ts 纯解析器与预估函数', () => {
     expect(parsed.groupMasked).toBe(true)
     expect(parsed.frozenSpec.corpus.snapshotId).toBe(SNAP)
     expect(parsed.blindNotice).toBe('盲测封存中')
+    expect(parsed.mode).toBe('legacy')
+    expect(parsed.frozenSpec.mode).toBe('legacy')
+    expect(parsed.frozenSpec.customArms).toEqual([])
     expect(() => parseExperimentDetail({ ...detailRaw, notice: 123 })).toThrow()
+  })
+
+  it('parseExperimentDetail 解析 custom 模式直接使用 armKey 作为 items.groupCode', () => {
+    const customArms = [
+      {
+        armKey: 'arm_a',
+        label: '禁用重排',
+        scheme: { retrieval: 'rrf', rerankEngine: 'disabled', topK: 5, bm25Alpha: null },
+        enabled: true,
+        unavailableReason: null,
+      },
+      {
+        armKey: 'arm_b',
+        label: 'BM25 RRF',
+        scheme: { retrieval: 'rrf', rerankEngine: 'bm25_rrf', topK: 7, bm25Alpha: 0.3 },
+        enabled: true,
+        unavailableReason: null,
+      },
+    ]
+    const detail = parseExperimentDetail(
+      buildDetailBody({
+        runId: '1202',
+        mode: 'custom',
+        groups: [],
+        groupCount: 2,
+        customArms,
+        offlineReferences: [
+          {
+            armKey: 'E4',
+            label: 'ColBERT E4 原型离线归档',
+            source: 'archive',
+            online: false,
+            metricBasis: 'fixed_pool10',
+            note: '仅离线只读归档',
+          },
+        ],
+        frozenSpec: buildFrozenSpecBody({
+          mode: 'custom',
+          customSchemaVersion: 'custom-arm-v1',
+          customArms,
+        }),
+        items: [
+          buildItemBody({
+            itemId: '9201',
+            groupCode: 'arm_b',
+            armAlias: 'BM25 RRF',
+            groupLabel: 'BM25 RRF',
+          }),
+        ],
+      }),
+    )
+    expect(detail.mode).toBe('custom')
+    expect(detail.groups).toEqual([])
+    expect(detail.items[0]?.groupCode).toBe('arm_b')
+    expect(detail.frozenSpec.mode).toBe('custom')
+    expect(detail.frozenSpec.customSchemaVersion).toBe('custom-arm-v1')
+    expect(detail.frozenSpec.customArms?.map((arm) => arm.armKey)).toEqual(['arm_a', 'arm_b'])
+    expect(detail.offlineReferences?.[0]?.online).toBe(false)
   })
 
   it('格式化与字段错误提取零假值兜底', () => {

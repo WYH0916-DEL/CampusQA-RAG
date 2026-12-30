@@ -8,7 +8,7 @@ import re
 import time
 from collections.abc import Mapping, Sequence
 from contextlib import aclosing, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
@@ -31,9 +31,11 @@ from campusqa_shared.rag.frame import FrameResolver
 from campusqa_shared.rag.generate import build_prompt_messages
 from campusqa_shared.rag.policy import BasicPolicyJudge, classify_scope_question
 from campusqa_shared.rag.rerank import (
+    RerankDegradedFailure,
     RerankUnavailableError,
     UnavailableReranker,
     apply_experiment_rerank,
+    apply_rerank,
 )
 from campusqa_shared.rag.retrieve import (
     fulltext_search_sa,
@@ -46,7 +48,11 @@ from campusqa_shared.rag.verify import GroundingVerifier, decide_final_outcome
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.modules.experiments.constants import ERROR_MESSAGES, STAGE_ORDER
+from app.modules.experiments.constants import (
+    CUSTOM_SCHEMA_VERSION,
+    ERROR_MESSAGES,
+    STAGE_ORDER,
+)
 from app.modules.experiments.freeze import corpus_state_from_rows
 from app.modules.experiments.repository import CORPUS_SNAPSHOT_SQL
 
@@ -62,6 +68,41 @@ class ArmRunResult:
     error_code: str | None
     citations_snapshot: dict[str, Any]
     stage_metrics: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class ArmSpec:
+    """请求级自定义臂执行上下文，不依赖或修改全局 Settings/env。"""
+
+    arm_key: str
+    label: str
+    mode: str = "custom"
+    scheme: Mapping[str, Any] = field(default_factory=dict)
+    schema_version: str = CUSTOM_SCHEMA_VERSION
+
+
+def arm_spec_from_frozen(frozen: Mapping[str, Any], arm_key: str) -> ArmSpec | None:
+    if frozen.get("mode") != "custom":
+        return None
+    raw_arms = frozen.get("customArms")
+    if not isinstance(raw_arms, list):
+        return None
+    for raw in raw_arms:
+        if not isinstance(raw, Mapping) or str(raw.get("armKey")) != str(arm_key):
+            continue
+        scheme = raw.get("scheme")
+        if not isinstance(scheme, Mapping):
+            return None
+        return ArmSpec(
+            arm_key=str(raw.get("armKey") or ""),
+            label=str(raw.get("label") or raw.get("armKey") or ""),
+            mode="custom",
+            scheme=dict(scheme),
+            schema_version=str(
+                frozen.get("customSchemaVersion") or CUSTOM_SCHEMA_VERSION
+            ),
+        )
+    return None
 
 
 class ActiveExperimentRegistry:
@@ -174,6 +215,9 @@ def build_candidates_snapshot(
     rank_kind: str,
     rerank_threshold: float | None = None,
     rerank_ran: bool = False,
+    rerank_engine: str | None = None,
+    scheme_version: str | None = None,
+    bm25_alpha: float | None = None,
 ) -> list[dict[str, Any]]:
     """按 6.3 规则生成前 20 候选快照（纯函数，名次取快照防原地合并污染）。"""
 
@@ -246,6 +290,9 @@ def build_candidates_snapshot(
                 "kept": kept,
                 "inputRank": input_rank,
                 "dropReason": drop_reason,
+                "rerankEngine": rerank_engine,
+                "schemeVersion": scheme_version,
+                "bm25Alpha": bm25_alpha,
             }
         )
     return out
@@ -303,6 +350,9 @@ class _MetricsBuilder:
             "beforeCount": None,
             "keptCount": None,
             "modelId": None,
+            "engine": None,
+            "schemeVersion": None,
+            "bm25Alpha": None,
         }
         self.verify: dict[str, Any] = {
             "executed": False,
@@ -510,21 +560,28 @@ class ExperimentArmRunner:
         self,
         *,
         question: str,
-        group_code: str,
+        group_code: str | None = None,
+        arm_spec: ArmSpec | None = None,
         frozen: Mapping[str, Any],
         cancel_event: asyncio.Event,
         request_id: str,
     ) -> ArmRunResult:
+        if (group_code is None) == (arm_spec is None):
+            raise ValueError("run_one 必须且只能提供 group_code 或 arm_spec 之一")
         try:
             async with asyncio.timeout(float(self._settings.experiment_item_timeout_seconds)):
                 return await self._run_inner(
                     question=question,
                     group_code=group_code,
+                    arm_spec=arm_spec,
                     frozen=frozen,
                     cancel_event=cancel_event,
                     request_id=request_id,
                 )
         except TimeoutError:
+            if arm_spec is not None:
+                return self._timeout_fallback_custom(arm_spec, frozen)
+            assert group_code is not None
             return self._timeout_fallback(group_code, frozen)
         except asyncio.CancelledError:
             raise
@@ -532,8 +589,11 @@ class ExperimentArmRunner:
             logger.warning(
                 "experiment arm unexpected failure type=%s item_group=%s",
                 type(exc).__name__,
-                group_code,
+                arm_spec.arm_key if arm_spec is not None else group_code,
             )
+            if arm_spec is not None:
+                return self._fallback_by_exception_custom(arm_spec, frozen)
+            assert group_code is not None
             return self._fallback_by_exception(group_code, frozen, "UNAVAILABLE")
 
     def _timeout_fallback(self, group_code: str, frozen: Mapping[str, Any]) -> ArmRunResult:
@@ -575,21 +635,96 @@ class ExperimentArmRunner:
         )
         return self._failed_result(group_code=group_code, mb=mb, error_code=code)
 
+    def _timeout_fallback_custom(
+        self, arm: ArmSpec, frozen: Mapping[str, Any]
+    ) -> ArmRunResult:
+        mb = _MetricsBuilder(group_code=arm.arm_key, frozen=frozen, settings=self._settings)
+        for name in STAGE_ORDER:
+            mb.set_stage(name, "unknown", None, "stage_not_recorded")
+        mb.set_stage("scope", "completed", None, None)
+        mb.set_stage("retrieve", "error", 0, "experiment_timeout")
+        engine = str(arm.scheme.get("rerankEngine") or "disabled")
+        mb.set_stage(
+            "rerank",
+            "skipped" if engine != "disabled" else "not_applicable",
+            None,
+            "upstream_timeout",
+        )
+        mb.set_stage("generate", "skipped", None, "experiment_timeout")
+        mb.set_stage("verify", "not_applicable", None, "custom_arm_no_sentence_verify")
+        return self._failed_result(
+            group_code=arm.arm_key, mb=mb, error_code="EXPERIMENT_TIMEOUT"
+        )
+
+    def _fallback_by_exception_custom(
+        self, arm: ArmSpec, frozen: Mapping[str, Any]
+    ) -> ArmRunResult:
+        mb = _MetricsBuilder(group_code=arm.arm_key, frozen=frozen, settings=self._settings)
+        mb.set_stage("scope", "completed", None, None)
+        mb.set_stage("retrieve", "error", 0, "unexpected_failure")
+        engine = str(arm.scheme.get("rerankEngine") or "disabled")
+        mb.set_stage(
+            "rerank",
+            "skipped" if engine != "disabled" else "not_applicable",
+            None,
+            "upstream_failure",
+        )
+        mb.set_stage("generate", "skipped", None, "upstream_failure")
+        mb.set_stage("verify", "not_applicable", None, "custom_arm_no_sentence_verify")
+        return self._failed_result(
+            group_code=arm.arm_key, mb=mb, error_code="UNAVAILABLE"
+        )
+
     async def _run_inner(
         self,
         *,
         question: str,
-        group_code: str,
+        group_code: str | None,
+        arm_spec: ArmSpec | None,
         frozen: Mapping[str, Any],
         cancel_event: asyncio.Event,
         request_id: str,
     ) -> ArmRunResult:
-        if group_code == "A":
+        is_custom = arm_spec is not None
+        if not is_custom and group_code == "A":
+            assert group_code is not None
             return self._fallback_by_exception(group_code, frozen, "UNAVAILABLE")
-        mb = _MetricsBuilder(group_code=group_code, frozen=frozen, settings=self._settings)
-        r_kind = _rank_kind_of(group_code)
-        chain_mode = _chain_mode_of(group_code)
+        assert arm_spec is not None or group_code is not None
+        work_code = arm_spec.arm_key if arm_spec is not None else str(group_code)
+        legacy_code = str(group_code) if group_code is not None and arm_spec is None else ""
+        full_verify = (not is_custom) and legacy_code == "F"
+        custom_engine = (
+            str(arm_spec.scheme.get("rerankEngine") or "disabled")
+            if arm_spec is not None
+            else None
+        )
+        if custom_engine not in (None, "disabled", "bm25_rrf", "bge_reranker_v2_m3"):
+            raise ValueError(f"unsupported custom rerank engine: {custom_engine}")
+        custom_alpha = (
+            float(arm_spec.scheme.get("bm25Alpha", 0.3))
+            if arm_spec is not None and custom_engine == "bm25_rrf"
+            else None
+        )
+        custom_top_k = (
+            int(arm_spec.scheme.get("topK", 5)) if arm_spec is not None else None
+        )
+        mb = _MetricsBuilder(group_code=work_code, frozen=frozen, settings=self._settings)
+        r_kind = "fusion_rrf" if is_custom else _rank_kind_of(legacy_code)
+        chain_mode = "baseline_unverified" if is_custom else _chain_mode_of(legacy_code)
         cfg = RagConfig.model_validate(frozen["configSnapshot"])
+        if is_custom:
+            cfg = cfg.model_copy(
+                update={
+                    "top_k": custom_top_k,
+                    "rerank_enabled": custom_engine != "disabled",
+                }
+            )
+        is_rerank_arm = (
+            (custom_engine != "disabled") if is_custom else _is_rerank_arm(legacy_code)
+        )
+        verify_na_reason = (
+            "custom_arm_no_sentence_verify" if is_custom else "sentence_verify_only_in_f_arm"
+        )
         as_of = date.fromisoformat(str(frozen["asOf"]))
 
         # 1. scope
@@ -598,10 +733,10 @@ class ExperimentArmRunner:
         mb.set_stage("scope", "completed", mb.ms_now(t_scope), None)
         if scope_res == "unsupported":
             for name in STAGE_ORDER[1:]:
-                if name == "rerank" and not _is_rerank_arm(group_code):
+                if name == "rerank" and not is_rerank_arm:
                     mb.set_stage(name, "not_applicable", None, "arm_no_rerank")
-                elif name == "verify" and group_code != "F":
-                    mb.set_stage(name, "not_applicable", None, "sentence_verify_only_in_f_arm")
+                elif name == "verify" and not full_verify:
+                    mb.set_stage(name, "not_applicable", None, verify_na_reason)
                 else:
                     mb.set_stage(name, "skipped", None, "unsupported_scope_short_circuit")
             cs = mb.citations_dict(
@@ -664,9 +799,9 @@ class ExperimentArmRunner:
         }
         mb.set_stage("rewrite", "completed", mb.ms_now(t_rw), None)
 
-        vec_exec = _uses_vector(group_code)
-        ft_exec = _uses_fulltext(group_code)
-        rank_kind = _rank_kind_of(group_code)
+        vec_exec = True if is_custom else _uses_vector(legacy_code)
+        ft_exec = True if is_custom else _uses_fulltext(legacy_code)
+        rank_kind = "fusion_rrf" if is_custom else _rank_kind_of(legacy_code)
         mb.retrieval["vectorExecuted"] = vec_exec
         mb.retrieval["fulltextExecuted"] = ft_exec
         mb.retrieval["embeddingModelId"] = getattr(self._embedder, "model_id", None)
@@ -678,12 +813,12 @@ class ExperimentArmRunner:
             mb.retrieval["embeddingSpaceMatched"] = False
             mb.set_stage("retrieve", "error", mb.ms_now(t_ret), "embedding_model_mismatch")
             mb.skip_remaining("retrieve", reason="upstream_stage_failed")
-            if not _is_rerank_arm(group_code):
+            if not is_rerank_arm:
                 mb.set_stage("rerank", "not_applicable", None, "arm_no_rerank")
-            if group_code != "F":
-                mb.set_stage("verify", "not_applicable", None, "sentence_verify_only_in_f_arm")
+            if not full_verify:
+                mb.set_stage("verify", "not_applicable", None, verify_na_reason)
             return self._failed_result(
-                group_code=group_code, mb=mb, error_code="EMBEDDING_MODEL_MISMATCH"
+                group_code=work_code, mb=mb, error_code="EMBEDDING_MODEL_MISMATCH"
             )
 
         query_vec: Sequence[float] | None = None
@@ -693,12 +828,12 @@ class ExperimentArmRunner:
             except (EmbeddingUnavailableError, OSError, TimeoutError):
                 mb.set_stage("retrieve", "error", mb.ms_now(t_ret), "embedding_unavailable")
                 mb.skip_remaining("retrieve", reason="upstream_stage_failed")
-                if not _is_rerank_arm(group_code):
+                if not is_rerank_arm:
                     mb.set_stage("rerank", "not_applicable", None, "arm_no_rerank")
-                if group_code != "F":
-                    mb.set_stage("verify", "not_applicable", None, "sentence_verify_only_in_f_arm")
+                if not full_verify:
+                    mb.set_stage("verify", "not_applicable", None, verify_na_reason)
                 return self._failed_result(
-                    group_code=group_code, mb=mb, error_code="EMBEDDING_UNAVAILABLE"
+                    group_code=work_code, mb=mb, error_code="EMBEDDING_UNAVAILABLE"
                 )
 
         async def _vec_call() -> tuple[list[EvidenceCandidate], str]:
@@ -738,12 +873,12 @@ class ExperimentArmRunner:
             if isinstance(vec_res, BaseException) or isinstance(ft_res, BaseException):
                 mb.set_stage("retrieve", "error", mb.ms_now(t_ret), "retrieve_sql_failed")
                 mb.skip_remaining("retrieve", reason="upstream_stage_failed")
-                if not _is_rerank_arm(group_code):
+                if not is_rerank_arm:
                     mb.set_stage("rerank", "not_applicable", None, "arm_no_rerank")
-                if group_code != "F":
-                    mb.set_stage("verify", "not_applicable", None, "sentence_verify_only_in_f_arm")
+                if not full_verify:
+                    mb.set_stage("verify", "not_applicable", None, verify_na_reason)
                 return self._failed_result(
-                    group_code=group_code, mb=mb, error_code="RETRIEVE_UNAVAILABLE"
+                    group_code=work_code, mb=mb, error_code="RETRIEVE_UNAVAILABLE"
                 )
             vec_hits, snap_v = vec_res
             ft_hits, snap_f = ft_res
@@ -754,10 +889,10 @@ class ExperimentArmRunner:
             except Exception:
                 mb.set_stage("retrieve", "error", mb.ms_now(t_ret), "retrieve_sql_failed")
                 mb.skip_remaining("retrieve", reason="upstream_stage_failed")
-                if group_code != "F":
-                    mb.set_stage("verify", "not_applicable", None, "sentence_verify_only_in_f_arm")
+                if not full_verify:
+                    mb.set_stage("verify", "not_applicable", None, verify_na_reason)
                 return self._failed_result(
-                    group_code=group_code, mb=mb, error_code="RETRIEVE_UNAVAILABLE"
+                    group_code=work_code, mb=mb, error_code="RETRIEVE_UNAVAILABLE"
                 )
         else:
             try:
@@ -765,9 +900,9 @@ class ExperimentArmRunner:
             except Exception:
                 mb.set_stage("retrieve", "error", mb.ms_now(t_ret), "retrieve_sql_failed")
                 mb.skip_remaining("retrieve", reason="upstream_stage_failed")
-                mb.set_stage("verify", "not_applicable", None, "sentence_verify_only_in_f_arm")
+                mb.set_stage("verify", "not_applicable", None, verify_na_reason)
                 return self._failed_result(
-                    group_code=group_code, mb=mb, error_code="RETRIEVE_UNAVAILABLE"
+                    group_code=work_code, mb=mb, error_code="RETRIEVE_UNAVAILABLE"
                 )
 
         mb.retrieval["vectorCount"] = len(vec_hits) if vec_exec else None
@@ -796,8 +931,10 @@ class ExperimentArmRunner:
         rerank_scores: Mapping[int, float] | None = None
         rerank_ran = False
 
-        if group_code in ("B", "C"):
-            raw_pool = ft_hits if group_code == "B" else vec_hits
+        custom_scheme_version = arm_spec.schema_version if arm_spec is not None else None
+        snapshot_threshold: float | None = None
+        if not is_custom and legacy_code in ("B", "C"):
+            raw_pool = ft_hits if legacy_code == "B" else vec_hits
             pool = raw_pool[:20]
             policy_allowed_ids = {int(c.chunk_id) for c in raw_pool if _policy_ok(c)}
             policy_kept_ids = policy_allowed_ids
@@ -816,78 +953,133 @@ class ExperimentArmRunner:
             pool = list(fused_raw)
             mb.retrieval["rrfTopCount"] = len(fused_kept)
             mb.retrieval["policyExcludedCount"] = len(fused_raw) - len(fused_kept)
-            if group_code == "D":
+            no_rerank = (not is_custom and legacy_code == "D") or (
+                is_custom and custom_engine == "disabled"
+            )
+            if no_rerank:
                 selected = fused_kept[: int(cfg.top_k)]
                 mb.set_stage("rerank", "not_applicable", None, "arm_no_rerank")
+                if is_custom:
+                    mb.rerank.update(
+                        {
+                            "engine": "disabled",
+                            "schemeVersion": custom_scheme_version,
+                            "bm25Alpha": None,
+                        }
+                    )
             else:
                 t_rr = time.monotonic()
                 rr_before = len(fused_kept)
-                try:
-                    rr = await apply_experiment_rerank(
-                        rewritten_query,
-                        fused_kept,
-                        top_k=int(cfg.top_k),
-                        rerank_threshold=float(cfg.rerank_threshold),
-                        reranker=self._reranker,
+                is_bm25 = is_custom and custom_engine == "bm25_rrf"
+                trace_threshold = (
+                    None
+                    if is_bm25
+                    else (
+                        float(cfg.rerank_threshold)
+                        if (is_custom or legacy_code in ("E", "F"))
+                        else None
                     )
-                except RerankUnavailableError:
+                )
+                try:
+                    if is_bm25:
+                        rr = await apply_rerank(
+                            rewritten_query,
+                            fused_kept,
+                            config=cfg,
+                            reranker=self._reranker,
+                            score_kind="bm25_rrf",
+                            bm25_alpha=float(custom_alpha if custom_alpha is not None else 0.3),
+                            score_threshold_version="bm25-rrf-v1",
+                        )
+                    else:
+                        rr = await apply_experiment_rerank(
+                            rewritten_query,
+                            fused_kept,
+                            top_k=int(cfg.top_k),
+                            rerank_threshold=float(cfg.rerank_threshold),
+                            reranker=self._reranker,
+                        )
+                except (RerankUnavailableError, RerankDegradedFailure, ValueError):
                     mb.set_stage("rerank", "error", mb.ms_now(t_rr), "rerank_service_unavailable")
                     mb.rerank.update(
                         {
                             "executed": True,
-                            "threshold": float(cfg.rerank_threshold),
+                            "threshold": trace_threshold,
                             "beforeCount": rr_before,
                             "keptCount": None,
-                            "modelId": getattr(self._reranker, "model_id", "bge-reranker-v2-m3"),
+                            "modelId": (
+                                "bm25_rrf"
+                                if is_bm25
+                                else getattr(self._reranker, "model_id", "bge-reranker-v2-m3")
+                            ),
+                            "engine": custom_engine if is_custom else "bge_reranker_v2_m3",
+                            "schemeVersion": custom_scheme_version,
+                            "bm25Alpha": custom_alpha if is_bm25 else None,
                         }
                     )
                     mb.skip_remaining("rerank", reason="upstream_stage_failed")
-                    if group_code != "F":
-                        mb.set_stage(
-                            "verify", "not_applicable", None, "sentence_verify_only_in_f_arm"
-                        )
+                    if not full_verify:
+                        mb.set_stage("verify", "not_applicable", None, verify_na_reason)
                     candidates_fail = build_candidates_snapshot(
-                        arm_group_code=group_code,
+                        arm_group_code=work_code,
                         pool=pool,
                         selected=[],
                         route_snap=route_snap,
                         policy_kept_ids=policy_kept_ids,
                         rerank_scores=None,
                         rank_kind=rank_kind,
-                        rerank_threshold=float(cfg.rerank_threshold),
+                        rerank_threshold=trace_threshold,
                         rerank_ran=False,
+                        rerank_engine=custom_engine if is_custom else None,
+                        scheme_version=custom_scheme_version,
+                        bm25_alpha=custom_alpha if is_bm25 else None,
                     )
                     return self._failed_result(
-                        group_code=group_code,
+                        group_code=work_code,
                         mb=mb,
                         error_code="RERANK_UNAVAILABLE",
                         candidates=candidates_fail,
                     )
                 rerank_ran = True
-                rerank_scores = dict(rr.candidate_scores)
+                rerank_scores = dict(rr.candidate_scores_all or rr.candidate_scores)
                 selected = list(rr.candidates)
+                snapshot_threshold = trace_threshold
                 mb.set_stage("rerank", "completed", mb.ms_now(t_rr), None)
                 mb.rerank.update(
                     {
                         "executed": True,
-                        "threshold": float(cfg.rerank_threshold),
+                        "threshold": trace_threshold,
                         "beforeCount": rr_before,
                         "keptCount": len(selected),
-                        "modelId": getattr(self._reranker, "model_id", "bge-reranker-v2-m3"),
+                        "modelId": (
+                            rr.engine_used
+                            if is_bm25
+                            else getattr(self._reranker, "model_id", "bge-reranker-v2-m3")
+                        ),
+                        "engine": custom_engine if is_custom else "bge_reranker_v2_m3",
+                        "schemeVersion": custom_scheme_version,
+                        "bm25Alpha": custom_alpha if is_bm25 else None,
                     }
                 )
 
         mb.set_stage("retrieve", "completed", mb.ms_now(t_ret), None)
         candidates_snap = build_candidates_snapshot(
-            arm_group_code=group_code,
+            arm_group_code=work_code,
             pool=pool,
             selected=selected,
             route_snap=route_snap,
             policy_kept_ids=policy_kept_ids,
             rerank_scores=rerank_scores,
             rank_kind=rank_kind,
-            rerank_threshold=float(cfg.rerank_threshold) if _is_rerank_arm(group_code) else None,
+            rerank_threshold=snapshot_threshold,
             rerank_ran=rerank_ran,
+            rerank_engine=(
+                custom_engine
+                if is_custom
+                else ("bge_reranker_v2_m3" if legacy_code in ("E", "F") else None)
+            ),
+            scheme_version=custom_scheme_version,
+            bm25_alpha=custom_alpha if (is_custom and custom_engine == "bm25_rrf") else None,
         )
 
         # 空入模证据：受控拒答（不调 LLM）
@@ -897,7 +1089,7 @@ class ExperimentArmRunner:
             cs = mb.citations_dict(
                 chain_mode=chain_mode,
                 outcome_basis="empty_evidence_controlled_refusal",
-                sentence_verification="not_applied" if group_code != "F" else "not_run",
+                sentence_verification="not_run" if full_verify else "not_applied",
                 citation_semantics="none",
                 rank_kind=rank_kind,
                 candidates=candidates_snap,
@@ -918,10 +1110,10 @@ class ExperimentArmRunner:
         if not model_configured and self._router_factory is None:
             mb.set_stage("generate", "error", 0, "llm_not_configured")
             mb.set_stage("verify", "skipped", None, "upstream_stage_failed")
-            if group_code != "F":
-                mb.set_stage("verify", "not_applicable", None, "sentence_verify_only_in_f_arm")
+            if not full_verify:
+                mb.set_stage("verify", "not_applicable", None, verify_na_reason)
             return self._failed_result(
-                group_code=group_code,
+                group_code=work_code,
                 mb=mb,
                 error_code="LLM_UNAVAILABLE",
                 candidates=candidates_snap,
@@ -954,12 +1146,12 @@ class ExperimentArmRunner:
             mb.set_stage("generate", "error", 0, "llm_not_configured")
             mb.set_stage(
                 "verify",
-                "skipped" if group_code == "F" else "not_applicable",
+                "skipped" if full_verify else "not_applicable",
                 None,
                 "upstream_stage_failed",
             )
             return self._failed_result(
-                group_code=group_code,
+                group_code=work_code,
                 mb=mb,
                 error_code="LLM_UNAVAILABLE",
                 candidates=candidates_snap,
@@ -1043,7 +1235,7 @@ class ExperimentArmRunner:
                         if cancel_event.is_set():
                             local_cancelled = True
                             break
-                        if group_code == "F":
+                        if full_verify:
                             verify_ran = True
                             tv0 = time.monotonic()
                             ver = verifier.verify_unit(unit, selected)
@@ -1071,10 +1263,10 @@ class ExperimentArmRunner:
             mb.set_stage("generate", "cancelled", mb.ms_now(t_gen), "turn_cancelled")
             mb.set_stage("verify", "cancelled" if verify_ran else "skipped", None, "turn_cancelled")
             return self._failed_result(
-                group_code=group_code,
+                group_code=work_code,
                 mb=mb,
                 error_code="UNAVAILABLE",
-                visible_answer="".join(verified_parts) if group_code == "F" else "".join(raw_parts),
+                visible_answer="".join(verified_parts) if full_verify else "".join(raw_parts),
                 candidates=candidates_snap,
             )
 
@@ -1087,17 +1279,17 @@ class ExperimentArmRunner:
                 "verify",
                 "completed"
                 if verify_ran
-                else ("skipped" if group_code == "F" else "not_applicable"),
+                else ("skipped" if full_verify else "not_applicable"),
                 None,
                 "upstream_stage_failed",
             )
             if isinstance(stream_error, LlmError) and getattr(stream_error, "attempts", None):
                 mb.model_attempts = serialize_model_attempts(stream_error.attempts)
             return self._failed_result(
-                group_code=group_code,
+                group_code=work_code,
                 mb=mb,
                 error_code=err_code,
-                visible_answer="".join(verified_parts) if group_code == "F" else "".join(raw_parts),
+                visible_answer="".join(verified_parts) if full_verify else "".join(raw_parts),
                 candidates=candidates_snap,
             )
 
@@ -1118,13 +1310,13 @@ class ExperimentArmRunner:
                         mb.model_route_name = att.get("routeName")
                         break
 
-        if group_code != "F":
+        if not full_verify:
             raw_text = "".join(raw_parts)
-            mb.set_stage("verify", "not_applicable", None, "sentence_verify_only_in_f_arm")
+            mb.set_stage("verify", "not_applicable", None, verify_na_reason)
             if not raw_text.strip():
                 mb.set_stage("generate", "error", mb.ms_now(t_gen), "llm_empty_response")
                 return self._failed_result(
-                    group_code=group_code,
+                    group_code=work_code,
                     mb=mb,
                     error_code="LLM_UNAVAILABLE",
                     candidates=candidates_snap,
@@ -1183,7 +1375,7 @@ class ExperimentArmRunner:
             if not raw_seen_any:
                 mb.set_stage("generate", "error", mb.ms_now(t_gen), "llm_empty_response")
                 return self._failed_result(
-                    group_code=group_code,
+                    group_code=work_code,
                     mb=mb,
                     error_code="LLM_UNAVAILABLE",
                     candidates=candidates_snap,

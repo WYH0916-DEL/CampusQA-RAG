@@ -20,6 +20,7 @@ from app.modules.experiments.constants import (
     BEIJING,
     GROUP_ORDER,
     TERMINAL_RUN_STATUSES,
+    prepare_custom_arms,
 )
 from app.modules.experiments.errors import (
     CorpusNotReadyError,
@@ -739,6 +740,8 @@ class CreateResult:
     parent_run_id: int | None
     replayed: bool
     created_at: datetime
+    mode: str = "legacy"
+    custom_arms: list[dict[str, Any]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -874,7 +877,16 @@ class PostgresExperimentRepository:
             items = (await s.execute(text(DETAIL_ITEMS_SQL), {"run_id": run_id})).mappings().all()
         frozen = _parse_json_dict(run_row["frozen_spec_text"])
         groups = sorted(str(g) for g in run_row["groups"])
-        target_groups = sorted({str(r["group_code"]) for r in items})
+        raw_target_groups = sorted({str(r["group_code"]) for r in items})
+        if frozen.get("mode") == "custom":
+            target_groups = raw_target_groups
+            groups = []
+            custom_arms = frozen.get("customArms")
+            mode = "custom"
+        else:
+            target_groups = raw_target_groups
+            custom_arms = None
+            mode = "legacy"
         return CreateResult(
             run_id=int(run_row["id"]),
             status=str(run_row["status"]),
@@ -889,6 +901,8 @@ class PostgresExperimentRepository:
             else None,
             replayed=True,
             created_at=run_row["created_at"],
+            mode=mode,
+            custom_arms=custom_arms if isinstance(custom_arms, list) else None,
         )
 
     async def create_experiment(
@@ -909,9 +923,16 @@ class PostgresExperimentRepository:
         embedder_dimension: int,
         topic_name_hint: str,
         request_id: str,
+        custom_arms: list[dict[str, Any]] | None = None,
     ) -> CreateResult:
         bj_today = datetime.now(BEIJING).date()
         day_start_utc, day_end_utc = beijing_day_bounds_utc(bj_today)
+        prepared_custom: list[dict[str, Any]] | None = None
+        if custom_arms is not None:
+            try:
+                prepared_custom = prepare_custom_arms(custom_arms)
+            except ValueError as exc:
+                raise _domain_422("customArms", str(exc)) from None
 
         # 创建写事务采用 READ COMMITTED：与项目已验证 operation_keys UPSERT 行锁协议一致，
         # 冲突提交后立即可读到最新 done 行；语料快照由单条 SQL 获取语句级一致性快照。
@@ -962,6 +983,8 @@ class PostgresExperimentRepository:
             corpus_block: dict[str, Any] | None = None
             topic_id: int | None = None
             effective_as_of = as_of
+            storage_groups: list[str] = []
+            target_storage_groups: list[str] = []
 
             if parent_run_id is None:
                 corpus_rows = (await s.execute(text(CORPUS_SNAPSHOT_SQL))).mappings().all()
@@ -977,7 +1000,12 @@ class PostgresExperimentRepository:
                     embedder_model_id=embedder_model_id,
                     embedder_dimension=embedder_dimension,
                 )
-                target_groups = list(groups)
+                if prepared_custom is not None:
+                    storage_groups = [str(arm["armKey"]) for arm in prepared_custom]
+                    target_storage_groups = list(storage_groups)
+                else:
+                    storage_groups = list(groups)
+                    target_storage_groups = list(groups)
                 topic_rows = (await s.execute(text(TOPICS_ENABLED_SQL))).mappings().all()
                 topic_id = resolve_topic_id(
                     topic_rows, question=question, topic_name_hint=topic_name_hint
@@ -995,12 +1023,15 @@ class PostgresExperimentRepository:
                 if parent["kind"] != "sandbox":
                     raise _domain_422("parentRunId", "在线派生重跑只能挂接在线沙盒父批次")
                 parent_frozen = _parse_json_dict(parent["frozen_spec_text"])
+                parent_is_custom = parent_frozen.get("mode") == "custom"
                 if question != str(parent["question"]):
                     raise _domain_422("question", "重跑子批次的题面须与父批次冻结题面一致")
                 if as_of != parent["as_of"]:
                     raise _domain_422("asOf", "重跑子批次的 asOf 须与父批次冻结日期一致")
-                if set(groups) != {str(g) for g in parent["groups"]}:
-                    raise _domain_422("groups", "重跑子批次 groups 须与父批次冻结方案集合一致")
+                if parent_is_custom != (prepared_custom is not None):
+                    raise _domain_422(
+                        "customArms", "重跑子批次须沿用父批次 legacy 或 custom 模式"
+                    )
                 parent_corpus = (
                     parent_frozen.get("corpus")
                     if isinstance(parent_frozen.get("corpus"), Mapping)
@@ -1010,22 +1041,91 @@ class PostgresExperimentRepository:
                     raise _domain_422(
                         "snapshotId", "重跑子批次 snapshotId 须等于父批次冻结快照标识"
                     )
-                if rerun_groups is not None:
-                    if not set(rerun_groups) <= {str(g) for g in parent["groups"]}:
-                        raise _domain_422("rerunGroups", "rerunGroups 超出父批次冻结方案范围")
-                    target_groups = list(rerun_groups)
-                else:
-                    failed_rows = (
-                        (await s.execute(text(PARENT_FAILED_GROUPS_SQL), {"run_id": parent_run_id}))
-                        .mappings()
-                        .all()
-                    )
-                    failed_set = {str(r["group_code"]) for r in failed_rows}
-                    target_groups = [g for g in GROUP_ORDER if g in failed_set]
-                    if not target_groups:
+                if parent_is_custom:
+                    parent_arms = parent_frozen.get("customArms")
+                    if not isinstance(parent_arms, list) or len(parent_arms) == 0:
+                        raise _domain_422("customArms", "父批次缺少冻结 customArms")
+                    parent_by_key = {
+                        str(a["armKey"]): a
+                        for a in parent_arms
+                        if isinstance(a, Mapping) and isinstance(a.get("armKey"), str)
+                    }
+                    req_by_key = {
+                        arm["armKey"]: arm for arm in (prepared_custom or [])
+                    }
+                    if set(parent_by_key) != set(req_by_key):
                         raise _domain_422(
-                            "rerunGroups", "父批次无失败或取消列，请显式指定 rerunGroups"
+                            "customArms", "重跑子批次 customArms 须与父批次冻结方案集合一致"
                         )
+                    for key, req_arm in req_by_key.items():
+                        parent_arm = parent_by_key[key]
+                        if (
+                            str(parent_arm.get("label") or "") != req_arm["label"]
+                            or parent_arm.get("scheme") != req_arm["scheme"]
+                        ):
+                            raise _domain_422(
+                                "customArms", "重跑子批次自定义臂标签与方案须与父批次冻结一致"
+                            )
+                    storage_groups = [
+                        str(arm["armKey"])
+                        for arm in parent_arms
+                        if isinstance(arm, Mapping)
+                    ]
+                    if rerun_groups is not None:
+                        if not set(rerun_groups) <= set(parent_by_key):
+                            raise _domain_422(
+                                "rerunGroups", "rerunGroups 超出父批次冻结自定义臂范围"
+                            )
+                        target_storage_groups = list(rerun_groups)
+                    else:
+                        failed_rows = (
+                            (
+                                await s.execute(
+                                    text(PARENT_FAILED_GROUPS_SQL), {"run_id": parent_run_id}
+                                )
+                            )
+                            .mappings()
+                            .all()
+                        )
+                        failed_set = {str(r["group_code"]) for r in failed_rows}
+                        target_storage_groups = [
+                            key for key in storage_groups if key in failed_set
+                        ]
+                        if not target_storage_groups:
+                            raise _domain_422(
+                                "rerunGroups", "父批次无失败或取消列，请显式指定 rerunGroups"
+                            )
+                else:
+                    if set(groups) != {str(g) for g in parent["groups"]}:
+                        raise _domain_422(
+                            "groups", "重跑子批次 groups 须与父批次冻结方案集合一致"
+                        )
+                    storage_groups = list(groups)
+                    if rerun_groups is not None:
+                        if not set(rerun_groups) <= {str(g) for g in parent["groups"]}:
+                            raise _domain_422(
+                                "rerunGroups", "rerunGroups 超出父批次冻结方案范围"
+                            )
+                        target_storage_groups = list(rerun_groups)
+                    else:
+                        failed_rows = (
+                            (
+                                await s.execute(
+                                    text(PARENT_FAILED_GROUPS_SQL), {"run_id": parent_run_id}
+                                )
+                            )
+                            .mappings()
+                            .all()
+                        )
+                        failed_set = {str(r["group_code"]) for r in failed_rows}
+                        target_storage_groups = [
+                            g for g in GROUP_ORDER if g in failed_set
+                        ]
+                        if not target_storage_groups:
+                            raise _domain_422(
+                                "rerunGroups",
+                                "父批次无失败或取消列，请显式指定 rerunGroups",
+                            )
                 parent_vno = parent_frozen.get("configVersionNo")
                 if isinstance(parent_vno, int) and parent_vno > 0:
                     config_version_no = parent_vno
@@ -1040,14 +1140,15 @@ class PostgresExperimentRepository:
                 )
                 or 0
             )
-            max_llm_calls = len(target_groups)
+            max_llm_calls = len(target_storage_groups)
             limit = int(settings.experiment_daily_llm_call_limit)
             if used_llm + max_llm_calls > limit:
                 raise DailyBudgetExceededError(limit, used_llm, max_llm_calls)
 
             frozen_spec = build_frozen_spec(
-                groups=groups,
-                target_groups=target_groups,
+                groups=storage_groups,
+                target_groups=target_storage_groups,
+                custom_arms=prepared_custom if prepared_custom is not None else None,
                 as_of=effective_as_of,
                 question=question,
                 topic_id=topic_id,
@@ -1074,7 +1175,7 @@ class PostgresExperimentRepository:
                         {
                             "kind": "sandbox",
                             "question": question,
-                            "groups": list(groups),
+                            "groups": list(storage_groups),
                             "as_of": as_of,
                             "frozen_spec": frozen_json,
                             "parent_run_id": parent_run_id,
@@ -1088,12 +1189,12 @@ class PostgresExperimentRepository:
             )
             new_run_id = int(run_row["id"])
 
-            target_set = set(target_groups)
+            target_set = set(target_storage_groups)
             run_order = frozen_spec.get("runOrder")
             insert_order = (
                 [c for c in run_order if c in target_set]
                 if isinstance(run_order, list)
-                else list(target_groups)
+                else list(target_storage_groups)
             )
             for code in insert_order:
                 await s.execute(text(INSERT_ITEM_SQL), {"run_id": new_run_id, "group_code": code})
@@ -1108,8 +1209,9 @@ class PostgresExperimentRepository:
                     "requestId": request_id,
                     "kind": "sandbox",
                     "status": "queued",
-                    "groupCount": len(groups),
-                    "targetCount": len(target_groups),
+                    "groupCount": len(storage_groups),
+                    "targetCount": len(target_storage_groups),
+                    "mode": "custom" if prepared_custom is not None else "legacy",
                     "estimatedCalls": estimated_calls,
                     "configVersionNo": config_version_no,
                     "parentRunId": str(parent_run_id) if parent_run_id is not None else None,
@@ -1128,18 +1230,30 @@ class PostgresExperimentRepository:
             if marked is None:
                 raise ExperimentStoreError("operation key mark done failed")
 
+        if prepared_custom is not None:
+            target_labels = sorted(target_storage_groups)
+            result_groups: list[str] = []
+            custom_out: list[dict[str, Any]] | None = prepared_custom
+            mode = "custom"
+        else:
+            target_labels = sorted(target_storage_groups)
+            result_groups = list(groups)
+            custom_out = None
+            mode = "legacy"
         return CreateResult(
             run_id=new_run_id,
             status="queued",
             kind="sandbox",
-            groups=list(groups),
-            target_groups=sorted(target_groups),
+            groups=result_groups,
+            target_groups=target_labels,
             estimated_calls=estimated_calls,
             config_version_no=int(frozen_spec["configVersionNo"]),
             snapshot_id=str(frozen_spec["corpus"]["snapshotId"]),
             parent_run_id=parent_run_id,
             replayed=False,
             created_at=run_row["created_at"],
+            mode=mode,
+            custom_arms=custom_out,
         )
 
     async def cancel_experiment(

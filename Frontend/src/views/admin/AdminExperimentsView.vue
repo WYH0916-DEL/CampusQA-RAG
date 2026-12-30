@@ -6,8 +6,11 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { apiGet, apiPost, ApiError } from '@/api/http'
 import {
   ARM_OPTIONS,
+  CUSTOM_ARM_ENGINE_OPTIONS,
+  CUSTOM_ARM_UNIT_CALLS,
   DROP_REASON_LABELS,
   estimateCallsPreview,
+  estimateCustomArmCallsPreview,
   extractFieldErrors,
   formatNullableCost,
   formatNullableMs,
@@ -31,13 +34,19 @@ import {
   STAGE_STATUS_LABELS,
   VERDICT_LABELS,
   VERDICT_OPTIONS,
+  type CustomArm,
+  type CustomArmRequest,
+  type CustomArmScheme,
+  type CustomRerankEngine,
   type CurrentSnapshot,
   type ExperimentDetail,
   type ExperimentItem,
   type ExperimentListResult,
   type ExperimentSummary,
+  type OfflineReference,
   type Rating,
   type RunKind,
+  type RunMode,
   type RunStatus,
   type RuntimeDefaults,
   type Verdict,
@@ -66,6 +75,32 @@ const PREVIEW_ARM_LABELS: Record<string, string> = {
 }
 const PREVIEW_ALIASES = ['方案甲', '方案乙', '方案丙', '方案丁', '方案戊']
 const PREVIEW_SNAPSHOT_ID = `csnap_${'a'.repeat(64)}`
+const PREVIEW_OFFLINE_REFERENCES: OfflineReference[] = [
+  {
+    armKey: 'E2',
+    label: 'E2 原型离线归档',
+    source: 'archive',
+    online: false,
+    metricBasis: 'fixed_pool10',
+    note: '仅离线归档参考，不计入本轮在线预算、延迟或排行榜',
+  },
+  {
+    armKey: 'E3',
+    label: 'E3 原型离线归档',
+    source: 'archive',
+    online: false,
+    metricBasis: 'fixed_pool10',
+    note: '仅离线归档参考，不可与本轮在线延迟直接比较',
+  },
+  {
+    armKey: 'E4',
+    label: 'ColBERT E4 原型离线归档',
+    source: 'archive',
+    online: false,
+    metricBasis: 'fixed_pool10',
+    note: '仅离线只读归档，不可与本轮在线延迟直接比较',
+  },
+]
 
 interface RatingDraft {
   verdict: '' | Verdict
@@ -79,6 +114,43 @@ interface RatingDraft {
   saving: boolean
 }
 
+interface CustomArmDraft {
+  armKey: string
+  label: string
+  rerankEngine: CustomRerankEngine
+  topK: string
+  bm25Alpha: string
+}
+
+interface CreatePayloadBase {
+  question: string
+  asOf: string
+  snapshotId: string
+}
+
+type CreatePayload =
+  | (CreatePayloadBase & { groups: string[] })
+  | (CreatePayloadBase & { customArms: CustomArmRequest[] })
+
+function defaultCustomArms(): CustomArmDraft[] {
+  return [
+    {
+      armKey: 'arm_a',
+      label: '方案 A · 禁用重排',
+      rerankEngine: 'disabled',
+      topK: '5',
+      bm25Alpha: '0.3',
+    },
+    {
+      armKey: 'arm_b',
+      label: '方案 B · BM25_RRF',
+      rerankEngine: 'bm25_rrf',
+      topK: '5',
+      bm25Alpha: '0.3',
+    },
+  ]
+}
+
 const auth = useAuthStore()
 const statusFilter = ref<'' | RunStatus>('')
 const kindFilter = ref<'' | RunKind>('')
@@ -89,14 +161,39 @@ const pageNotice = ref('')
 
 const modalOpen = ref(false)
 const saving = ref(false)
-const createForm = reactive({ question: '', asOf: todayString(), snapshotId: '', groups: [] as string[] })
+const createForm = reactive({
+  question: '',
+  asOf: todayString(),
+  snapshotId: '',
+  groups: [] as string[],
+  mode: 'legacy' as RunMode,
+  customArms: defaultCustomArms(),
+})
 const createAttempt = reactive({ key: createUuid(), fingerprint: '' })
 const rerunAttempt = reactive({ key: createUuid(), fingerprint: '' })
 const createErrors = ref<Record<string, string>>({})
+const customArmsError = computed(() =>
+  ['customArms', 'armKey', 'label', 'scheme', 'retrieval', 'rerankEngine', 'topK', 'bm25Alpha']
+    .map((key) => createErrors.value[key])
+    .filter((value): value is string => Boolean(value))
+    .join('；'),
+)
 const createWarning = ref('')
 const lastSnapshotHint = ref<string | null>(null)
 
 const detail = ref<ExperimentDetail | null>(null)
+const detailCustomMode = computed(() => isCustomExperiment(detail.value))
+const detailCustomArms = computed(() => collectCustomArms(detail.value))
+const detailOfflineReferences = computed(() => detail.value?.offlineReferences ?? [])
+const detailArmSummary = computed(() => {
+  const current = detail.value
+  if (!current) return '—'
+  if (current.groupMasked) return current.items.map((entry) => entry.armAlias).join('、') || '—'
+  if (detailCustomMode.value) {
+    return detailCustomArms.value.map((arm) => `${arm.armKey} · ${arm.label}`).join('；') || '—'
+  }
+  return current.groups.join('、') || '—'
+})
 const detailLoading = ref(false)
 const detailError = ref('')
 const pollWarning = ref('')
@@ -177,13 +274,19 @@ const previewMode = computed(() => auth.isPreview)
 const latestSnapshot = computed(() => result.data.value?.currentSnapshot ?? null)
 const runtimeDefaults = computed(() => result.data.value?.runtimeDefaults ?? null)
 
-const previewEstimatedCalls = computed(() => estimateCallsPreview(createForm.groups))
-const previewLlmLimit = computed(() => previewMaxLlmCalls(createForm.groups.length))
+const previewEstimatedCalls = computed(() =>
+  createForm.mode === 'custom'
+    ? estimateCustomArmCallsPreview(createForm.customArms.map((arm) => arm.rerankEngine))
+    : estimateCallsPreview(createForm.groups),
+)
+const previewLlmLimit = computed(() =>
+  previewMaxLlmCalls(createForm.mode === 'custom' ? createForm.customArms.length : createForm.groups.length),
+)
 const previewCostValue = computed(() => {
   const rt = runtimeDefaults.value
   if (!rt || !rt.pricesConfigured) return null
   return previewMaxCost({
-    groupsCount: createForm.groups.length,
+    groupsCount: previewLlmLimit.value,
     inputPricePerMillion: rt.inputPricePerMillionTokens,
     outputPricePerMillion: rt.outputPricePerMillionTokens,
     inputTokenBudgetPerCall: rt.inputTokenBudgetPerCall,
@@ -204,9 +307,17 @@ function isAbortError(error: unknown): boolean {
 function buildPreviewDetail(summary: ExperimentSummary): ExperimentDetail {
   const cached = previewDetails.get(summary.runId)
   if (cached) return plainCopy(cached)
-  const codes = summary.groupMasked ? ['B', 'C', 'D', 'E', 'F'].slice(0, summary.groupCount) : summary.groups
+  const customArms = summary.customArms ?? []
+  const customMode = summary.mode === 'custom' || customArms.length > 0
+  const codes = summary.groupMasked
+    ? ['B', 'C', 'D', 'E', 'F'].slice(0, summary.groupCount)
+    : customMode
+      ? customArms.map((arm) => arm.armKey)
+      : summary.groups
   const items: ExperimentItem[] = codes.map((code, idx) => {
-    const isA = code === 'A'
+    const customArm = customMode ? customArms.find((arm) => arm.armKey === code) : undefined
+    const isA = !customMode && code === 'A'
+    const itemLabel = customArm?.label ?? PREVIEW_ARM_LABELS[code] ?? code
     const failedSample = summary.status === 'partial_failed' && idx === 1
     const itemStatus = failedSample ? 'failed' : summary.status === 'cancelled' ? 'cancelled' : 'succeeded'
     const outcome = itemStatus === 'succeeded' ? 'answered' : null
@@ -214,8 +325,8 @@ function buildPreviewDetail(summary: ExperimentSummary): ExperimentDetail {
       itemId: `${summary.runId}${idx + 1}`.padStart(6, '9'),
       runId: summary.runId,
       groupCode: summary.groupMasked ? null : code,
-      armAlias: summary.groupMasked ? (PREVIEW_ALIASES[idx] ?? `方案${idx + 1}`) : PREVIEW_ARM_LABELS[code] ?? code,
-      groupLabel: summary.groupMasked ? (PREVIEW_ALIASES[idx] ?? `方案${idx + 1}`) : PREVIEW_ARM_LABELS[code] ?? code,
+      armAlias: summary.groupMasked ? (PREVIEW_ALIASES[idx] ?? `方案${idx + 1}`) : itemLabel,
+      groupLabel: summary.groupMasked ? (PREVIEW_ALIASES[idx] ?? `方案${idx + 1}`) : itemLabel,
       status: itemStatus,
       outcome,
       visibleAnswer: itemStatus === 'succeeded' ? `本地预览示意回答（非实测结果，方案 ${idx + 1}）。` : '',
@@ -277,6 +388,9 @@ function buildPreviewDetail(summary: ExperimentSummary): ExperimentDetail {
     items,
     frozenSpec: {
       schemaVersion: 1,
+      mode: customMode ? 'custom' : 'legacy',
+      customSchemaVersion: customMode ? 'custom-arm-v1' : null,
+      customArms: customMode ? plainCopy(customArms) : [],
       blind: summary.blind,
       asOf: summary.createdAt.slice(0, 10),
       snapshotId: PREVIEW_SNAPSHOT_ID,
@@ -322,7 +436,16 @@ function buildPreviewDetail(summary: ExperimentSummary): ExperimentDetail {
         pricesConfigured: false,
         maxEstimatedCost: null,
       },
-      arms: [],
+      arms: customMode
+        ? customArms.map((arm) => ({
+            groupCode: arm.armKey,
+            groupLabel: arm.label,
+            params: {
+              rerankExecuted: arm.scheme.rerankEngine !== 'disabled',
+              topK: arm.scheme.topK,
+            },
+          }))
+        : [],
     },
     rerunInfo: summary.parentRunId ? { parentRunId: summary.parentRunId, targetGroups: codes } : null,
     corpusDrifted: null,
@@ -338,6 +461,8 @@ function openCreate(): void {
   createForm.asOf = todayString()
   createForm.snapshotId = latestSnapshot.value?.snapshotId ?? ''
   createForm.groups = []
+  createForm.mode = 'legacy'
+  createForm.customArms = defaultCustomArms()
   createAttempt.key = createUuid()
   createAttempt.fingerprint = ''
   createErrors.value = {}
@@ -357,6 +482,143 @@ function syncSnapshotNow(): void {
   }
 }
 
+function nextCustomArmKey(): string {
+  const used = new Set(createForm.customArms.map((arm) => arm.armKey.trim()))
+  for (const suffix of 'cdefghijklmnopqrstuvwxyz') {
+    const candidate = `arm_${suffix}`
+    if (!used.has(candidate)) return candidate
+  }
+  return `arm_${createForm.customArms.length + 1}`
+}
+
+function addCustomArm(): void {
+  if (createForm.customArms.length >= 6) return
+  const index = createForm.customArms.length
+  createForm.customArms.push({
+    armKey: nextCustomArmKey(),
+    label: `方案 ${String.fromCharCode(65 + index)} · 自定义重排`,
+    rerankEngine: 'disabled',
+    topK: '5',
+    bm25Alpha: '0.3',
+  })
+}
+
+function removeCustomArm(index: number): void {
+  if (createForm.customArms.length <= 2) return
+  createForm.customArms.splice(index, 1)
+}
+
+function hasControlChars(value: string): boolean {
+  for (const char of value) {
+    const code = char.codePointAt(0)
+    if (code !== undefined && (code < 32 || code === 127)) return true
+  }
+  return false
+}
+
+function buildCreateCustomArms(): CustomArmRequest[] | null {
+  const drafts = createForm.customArms
+  if (drafts.length < 2 || drafts.length > 6) {
+    createErrors.value = { customArms: 'customArms 至少 2 个且最多 6 个' }
+    return null
+  }
+  const keys = new Set<string>()
+  const out: CustomArmRequest[] = []
+  for (let index = 0; index < drafts.length; index += 1) {
+    const draft = drafts[index]!
+    const armKey = draft.armKey.trim()
+    if (!/^[a-z][a-z0-9_-]{1,31}$/.test(armKey)) {
+      createErrors.value = { customArms: `第 ${index + 1} 个方案臂 armKey 须匹配小写字母开头的 2～32 位标识` }
+      return null
+    }
+    if (keys.has(armKey)) {
+      createErrors.value = { customArms: `customArms 存在重复 armKey：${armKey}` }
+      return null
+    }
+    keys.add(armKey)
+    const label = draft.label.trim()
+    if (!label || label.length > 80 || hasControlChars(label)) {
+      createErrors.value = { customArms: `第 ${index + 1} 个方案臂标签长度须为 1～80 字且不含控制字符` }
+      return null
+    }
+    const topKText = draft.topK.trim()
+    const topK = Number(topKText)
+    if (!/^\d+$/.test(topKText) || !Number.isInteger(topK) || topK < 1 || topK > 20) {
+      createErrors.value = { customArms: `第 ${index + 1} 个方案臂 topK 须为 1～20 的整数` }
+      return null
+    }
+    const scheme: CustomArmScheme = {
+      retrieval: 'rrf',
+      rerankEngine: draft.rerankEngine,
+      topK,
+    }
+    if (draft.rerankEngine === 'bm25_rrf') {
+      const alphaText = draft.bm25Alpha.trim()
+      const bm25Alpha = Number(alphaText)
+      if (!alphaText || !Number.isFinite(bm25Alpha) || bm25Alpha < 0 || bm25Alpha > 1) {
+        createErrors.value = { customArms: `第 ${index + 1} 个方案臂 bm25Alpha 须为 0～1 的有限数值` }
+        return null
+      }
+      scheme.bm25Alpha = bm25Alpha
+    }
+    out.push({ armKey, label, scheme })
+  }
+  return out.sort((left, right) => left.armKey.localeCompare(right.armKey))
+}
+
+function customArmsToRequest(arms: readonly CustomArm[]): CustomArmRequest[] {
+  return [...arms]
+    .sort((left, right) => left.armKey.localeCompare(right.armKey))
+    .map((arm) => {
+      const scheme: CustomArmScheme = {
+        retrieval: 'rrf',
+        rerankEngine: arm.scheme.rerankEngine,
+        topK: arm.scheme.topK,
+      }
+      if (arm.scheme.rerankEngine === 'bm25_rrf') {
+        scheme.bm25Alpha = arm.scheme.bm25Alpha ?? 0.3
+      }
+      return { armKey: arm.armKey, label: arm.label, scheme }
+    })
+}
+
+function collectCustomArms(detailValue: ExperimentDetail | null): CustomArm[] {
+  if (!detailValue) return []
+  if (detailValue.customArms?.length) return detailValue.customArms
+  return detailValue.frozenSpec.customArms ?? []
+}
+
+function isCustomExperiment(detailValue: ExperimentDetail | null): boolean {
+  return Boolean(
+    detailValue &&
+      (detailValue.mode === 'custom' ||
+        (detailValue.customArms?.length ?? 0) > 0 ||
+        (detailValue.frozenSpec.customArms?.length ?? 0) > 0),
+  )
+}
+
+function customArmSchemeText(arm: CustomArm): string {
+  const parts = [`rerankEngine=${arm.scheme.rerankEngine}`, `topK=${arm.scheme.topK}`]
+  if (arm.scheme.rerankEngine === 'bm25_rrf') parts.push(`bm25Alpha=${arm.scheme.bm25Alpha ?? 0.3}`)
+  if (arm.enabled === false) parts.push(`不可用${arm.unavailableReason ? `：${arm.unavailableReason}` : ''}`)
+  return parts.join(' · ')
+}
+
+function summaryCustomArmsText(item: ExperimentSummary): string {
+  return (item.customArms ?? []).map((arm) => `${arm.armKey} · ${arm.label}`).join('；')
+}
+
+function customArmByCode(code: string | null): CustomArm | null {
+  if (!code) return null
+  return detailCustomArms.value.find((arm) => arm.armKey === code) ?? null
+}
+
+function itemArmSchemeText(item: ExperimentItem): string {
+  if (!detailCustomMode.value) return ''
+  const arm = customArmByCode(item.groupCode)
+  return arm ? customArmSchemeText(arm) : ''
+}
+
 async function createExperiment(): Promise<void> {
   if (saving.value) return
   const question = createForm.question.trim()
@@ -373,15 +635,22 @@ async function createExperiment(): Promise<void> {
     createErrors.value = { asOf: '请填写固定的业务日期 asOf' }
     return
   }
-  if (createForm.groups.length < 2) {
-    createErrors.value = { groups: '至少选择 B～F 中两个对照分组' }
-    return
-  }
-  const payload = {
-    question,
-    groups: sortedGroups(createForm.groups),
-    asOf: createForm.asOf,
-    snapshotId,
+  let payload: CreatePayload
+  if (createForm.mode === 'custom') {
+    const customArms = buildCreateCustomArms()
+    if (!customArms) return
+    payload = { question, customArms, asOf: createForm.asOf, snapshotId }
+  } else {
+    if (createForm.groups.length < 2) {
+      createErrors.value = { groups: '至少选择 B～F 中两个对照分组' }
+      return
+    }
+    payload = {
+      question,
+      groups: sortedGroups(createForm.groups),
+      asOf: createForm.asOf,
+      snapshotId,
+    }
   }
   const fingerprint = JSON.stringify(payload)
   if (fingerprint !== createAttempt.fingerprint) {
@@ -394,20 +663,35 @@ async function createExperiment(): Promise<void> {
   if (auth.isPreview) {
     const nextNum = previewList.value.length + 900001
     const nowIso = new Date().toISOString()
+    const customArmPayload = 'customArms' in payload ? payload.customArms : null
+    const groupPayload = 'groups' in payload ? payload.groups : []
     const created: ExperimentSummary = {
       runId: String(nextNum),
       question: payload.question,
       kind: 'sandbox',
       status: 'queued',
-      groups: payload.groups,
-      groupCount: payload.groups.length,
+      mode: customArmPayload ? 'custom' : 'legacy',
+      customArms: customArmPayload
+        ? customArmPayload.map((arm) => ({
+            armKey: arm.armKey,
+            label: arm.label,
+            scheme: { ...arm.scheme },
+            enabled: true,
+            unavailableReason: null,
+          }))
+        : null,
+      offlineReferences: customArmPayload ? plainCopy(PREVIEW_OFFLINE_REFERENCES) : null,
+      groups: groupPayload,
+      groupCount: customArmPayload ? customArmPayload.length : groupPayload.length,
       blind: false,
       groupMasked: false,
       unlockedAt: null,
       parentRunId: null,
-      estimatedCalls: estimateCallsPreview(payload.groups),
+      estimatedCalls: customArmPayload
+        ? estimateCustomArmCallsPreview(customArmPayload.map((arm) => arm.scheme.rerankEngine))
+        : estimateCallsPreview(groupPayload),
       revision: 1,
-      itemCount: payload.groups.length,
+      itemCount: customArmPayload ? customArmPayload.length : groupPayload.length,
       succeededItemCount: 0,
       failedItemCount: 0,
       cancelledItemCount: 0,
@@ -734,21 +1018,30 @@ function manualRefreshDetail(): void {
 }
 
 function canRerunItem(item: ExperimentItem): boolean {
-  const kind = detail.value?.kind
-  return (
-    kind === 'sandbox' &&
-    (item.status === 'failed' || item.status === 'cancelled') &&
-    item.groupCode !== null &&
-    ONLINE_GROUP_CODES.has(item.groupCode)
-  )
+  const current = detail.value
+  if (
+    !current ||
+    current.kind !== 'sandbox' ||
+    (item.status !== 'failed' && item.status !== 'cancelled') ||
+    item.groupCode === null
+  ) {
+    return false
+  }
+  if (isCustomExperiment(current)) {
+    return collectCustomArms(current).some((arm) => arm.armKey === item.groupCode)
+  }
+  return ONLINE_GROUP_CODES.has(item.groupCode)
 }
 
 async function rerunSingleItem(item: ExperimentItem): Promise<void> {
   if (!detail.value || !canRerunItem(item) || item.groupCode === null || busyId.value) return
   const parent = detail.value
+  const customMode = isCustomExperiment(parent)
+  const customArms = customMode ? collectCustomArms(parent) : []
+  const targetLabel = customMode ? `${item.groupCode} 自定义方案臂` : `${item.groupCode} 组`
   try {
     await ElMessageBox.confirm(
-      `将基于父批次 #${parent.runId} 冻结参数与快照重跑 ${item.groupCode} 组，创建独立子批次，不修改父批次原结果。`,
+      `将基于父批次 #${parent.runId} 冻结参数与快照重跑 ${targetLabel}，创建独立子批次，不修改父批次原结果。`,
       '单列重跑确认',
       { type: 'info', confirmButtonText: '创建重跑批次', cancelButtonText: '取消' },
     )
@@ -756,9 +1049,15 @@ async function rerunSingleItem(item: ExperimentItem): Promise<void> {
     return
   }
   if (busyId.value) return
+  if (customMode && customArms.length < 2) {
+    ElMessage.error('父批次缺少完整的 customArms 冻结方案，无法重跑自定义方案臂')
+    return
+  }
   const body = {
     question: parent.question,
-    groups: [...parent.groups],
+    ...(customMode
+      ? { customArms: customArmsToRequest(customArms) }
+      : { groups: [...parent.groups] }),
     asOf: parent.frozenSpec.asOf,
     snapshotId: parent.frozenSpec.snapshotId,
     parentRunId: parent.runId,
@@ -767,10 +1066,19 @@ async function rerunSingleItem(item: ExperimentItem): Promise<void> {
   if (auth.isPreview) {
     const childId = String(Number(parent.runId) + 1000)
     const nowIso = new Date().toISOString()
+    const rerunEngine = customMode
+      ? customArms.find((arm) => arm.armKey === item.groupCode)?.scheme.rerankEngine
+      : null
     const childSummary: ExperimentSummary = {
       ...plainCopy(parent),
       runId: childId,
       status: 'queued',
+      groups: customMode ? [] : [...parent.groups],
+      mode: customMode ? 'custom' : (parent.mode ?? 'legacy'),
+      customArms: customMode ? plainCopy(customArms) : (parent.customArms ?? null),
+      offlineReferences: customMode
+        ? plainCopy(parent.offlineReferences ?? PREVIEW_OFFLINE_REFERENCES)
+        : (parent.offlineReferences ?? null),
       itemCount: 1,
       succeededItemCount: 0,
       failedItemCount: 0,
@@ -781,7 +1089,7 @@ async function rerunSingleItem(item: ExperimentItem): Promise<void> {
       updatedAt: nowIso,
       startedAt: null,
       finishedAt: null,
-      estimatedCalls: 3,
+      estimatedCalls: rerunEngine ? CUSTOM_ARM_UNIT_CALLS[rerunEngine] : 3,
     }
     previewList.value = [childSummary, ...previewList.value]
     previewDetails.delete(childId)
@@ -826,7 +1134,7 @@ function retrieveStageText(item: ExperimentItem): string {
 function firstCheckedSentenceText(item: ExperimentItem): string {
   const ms = item.stageMetrics.firstTokenMs
   if (ms !== null) return `首个已校验句 ${ms} ms`
-  return item.groupCode === 'F' ? '句级校验未执行' : '—（未启用句级校验）'
+  return !detailCustomMode.value && item.groupCode === 'F' ? '句级校验未执行' : '—（未启用句级校验）'
 }
 
 async function checkOnlineChunk(cand: { chunkId: string; versionNo: number }): Promise<void> {
@@ -1096,7 +1404,7 @@ onUnmounted(() => {
       <div class="ap-panel ex-stat"><span>批次总数</span><strong>{{ totalCount }}</strong><small>当前获授权可见批次</small></div>
       <div class="ap-panel ex-stat"><span>排队 / 运行中</span><strong>{{ runningCount }}</strong><small>沙盒未完成批次可取消</small></div>
       <div class="ap-panel ex-stat"><span>全部成功</span><strong>{{ succeededCount }}</strong><small>部分失败与失败批次不混入</small></div>
-      <div class="ap-panel ex-stat ex-stat--wide"><span>隔离原则</span><strong>A 组仅离线</strong><small>在线只接受 B～F 且至少两组；不写入正式业务数据</small></div>
+      <div class="ap-panel ex-stat ex-stat--wide"><span>隔离原则</span><strong>A 组仅离线</strong><small>在线支持 B～F 标准组或 2～6 个自定义方案臂；不写入正式业务数据</small></div>
     </div>
 
     <div class="ap-toolbar">
@@ -1126,18 +1434,28 @@ onUnmounted(() => {
         <div v-if="experiments.length" class="table-scroll">
           <table class="data-table ex-table">
             <thead>
-              <tr><th>实验批次</th><th>状态</th><th>类型 / 盲测</th><th>创建人</th><th>创建 / 完成时间</th><th>进度与调用</th><th><span class="sr-only">操作</span></th></tr>
+              <tr><th>实验批次</th><th>状态</th><th>类型 / 盲测</th><th>离线归档</th><th>创建人</th><th>创建 / 完成时间</th><th>进度与调用</th><th><span class="sr-only">操作</span></th></tr>
             </thead>
             <tbody>
               <tr v-for="item in experiments" :key="item.runId">
                 <td>
                   <strong>{{ item.question }}</strong>
                   <small class="ap-mono">#{{ item.runId }} · 预计调用 {{ item.estimatedCalls }} 次</small>
+                  <small v-if="item.mode === 'custom' && item.customArms?.length" class="ex-custom-list-summary">自定义方案：{{ summaryCustomArmsText(item) }}</small>
                 </td>
                 <td><StatusChip :label="RUN_STATUS_LABELS[item.status]" :tone="RUN_STATUS_TONES[item.status]" /></td>
                 <td>
                   <StatusChip :label="KIND_LABELS[item.kind]" :tone="item.kind === 'sandbox' ? 'info' : 'gold'" />
                   <small>{{ item.groupMasked ? '盲测封存中' : item.blind ? '盲测已解封' : '非盲测' }}</small>
+                </td>
+                <td class="ex-offline-col">
+                  <template v-if="item.offlineReferences?.length">
+                    <div v-for="ref in item.offlineReferences" :key="ref.armKey" class="ex-offline-ref">
+                      <span><strong>{{ ref.armKey }}</strong> {{ ref.label }}</span>
+                      <small>归档/不与在线延迟比较</small>
+                    </div>
+                  </template>
+                  <span v-else class="ap-muted">—</span>
                 </td>
                 <td>{{ item.createdByName }}</td>
                 <td>
@@ -1164,7 +1482,7 @@ onUnmounted(() => {
         <div v-else class="empty-block">
           <AppIcon name="flask" :size="32" class="empty-block__icon" />
           <h3>{{ kindFilter === 'offline' ? '暂无已归档离线批次' : '暂无可见实验批次' }}</h3>
-          <p>可调整筛选条件，或先冻结语料与配置创建 B～F 至少两组对照批次。</p>
+          <p>可调整筛选条件，或先冻结语料与配置创建标准 B～F 或自定义方案臂对照批次。</p>
         </div>
       </ApiState>
       <div v-if="result.data.value && result.data.value.total > pageSize" class="ex-pager">
@@ -1206,13 +1524,62 @@ onUnmounted(() => {
           <button type="button" class="btn btn-ghost btn-sm" @click="syncSnapshotNow">同步最新快照</button>
           <span class="ap-muted">当前服务端最新快照：{{ latestSnapshot ? latestSnapshot.snapshotId : '—（请先刷新列表获取）' }}</span>
         </div>
-        <fieldset class="ex-groups">
+        <div class="ex-mode-switch" role="radiogroup" aria-label="对照模式">
+          <label>
+            <input v-model="createForm.mode" type="radio" value="legacy" />
+            <span>标准 B～F 对照</span>
+          </label>
+          <label>
+            <input v-model="createForm.mode" type="radio" value="custom" />
+            <span>自定义方案臂（customArms）</span>
+          </label>
+        </div>
+        <fieldset v-if="createForm.mode === 'legacy'" class="ex-groups">
           <legend>对照分组（B～F 至少选两组，A 组仅允许离线归档只读查看）</legend>
           <label v-for="option in ARM_OPTIONS" :key="option.id" class="ex-group-check">
             <input v-model="createForm.groups" type="checkbox" :value="option.id" />
             <span>{{ option.label }}<small class="ex-arm-summary">{{ option.summary }}</small></span>
           </label>
           <small v-if="createErrors.groups" class="ex-field-error">{{ createErrors.groups }}</small>
+        </fieldset>
+        <fieldset v-else class="ex-groups ex-custom-arms-editor">
+          <legend>自定义方案臂（2～6 个，与标准 groups 互斥）</legend>
+          <p class="ap-muted">检索固定为 rrf；支持 disabled、bm25_rrf、bge_reranker_v2_m3 三种在线重排引擎。</p>
+          <div
+            v-for="(arm, index) in createForm.customArms"
+            :key="index"
+            class="ex-custom-arm-row"
+            :data-arm-index="index"
+          >
+            <label class="field">
+              <span>armKey</span>
+              <input v-model="arm.armKey" class="input ex-mono ex-custom-arm-key" type="text" maxlength="32" aria-label="自定义臂 armKey" />
+            </label>
+            <label class="field">
+              <span>标签</span>
+              <input v-model="arm.label" class="input ex-custom-arm-label" type="text" maxlength="80" aria-label="自定义臂 label" />
+            </label>
+            <label class="field">
+              <span>重排引擎</span>
+              <select v-model="arm.rerankEngine" class="select ex-custom-arm-engine" aria-label="自定义臂 rerankEngine">
+                <option v-for="opt in CUSTOM_ARM_ENGINE_OPTIONS" :key="opt.id" :value="opt.id">{{ opt.label }}</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>topK</span>
+              <input v-model="arm.topK" class="input ex-custom-arm-topk" type="number" min="1" max="20" step="1" aria-label="自定义臂 topK" />
+            </label>
+            <label v-if="arm.rerankEngine === 'bm25_rrf'" class="field">
+              <span>bm25Alpha</span>
+              <input v-model="arm.bm25Alpha" class="input ex-custom-arm-alpha" type="number" min="0" max="1" step="0.05" aria-label="自定义臂 bm25Alpha" />
+            </label>
+            <button type="button" class="btn btn-ghost btn-sm" :disabled="createForm.customArms.length <= 2" @click="removeCustomArm(index)">移除</button>
+          </div>
+          <div class="ex-custom-arm-actions">
+            <button type="button" class="btn btn-ghost btn-sm" :disabled="createForm.customArms.length >= 6" @click="addCustomArm">添加自定义臂</button>
+            <span class="ap-muted">当前 {{ createForm.customArms.length }} 个方案臂</span>
+          </div>
+          <small v-if="customArmsError" class="ex-field-error">{{ customArmsError }}</small>
         </fieldset>
 
         <section class="ex-run-preview" aria-label="运行前预览">
@@ -1270,12 +1637,13 @@ onUnmounted(() => {
           </div>
 
           <div v-if="detail.rerunInfo" class="ex-rerun-bar">
-            <span>派生重跑批次 · 父批次 #{{ detail.rerunInfo.parentRunId }} · 实际重跑组：{{ detail.rerunInfo.targetGroups.join('、') }}</span>
+            <span>派生重跑批次 · 父批次 #{{ detail.rerunInfo.parentRunId }} · 实际重跑{{ detailCustomMode ? '方案臂' : '组' }}：{{ detail.rerunInfo.targetGroups.join('、') }}</span>
             <button type="button" class="btn btn-ghost btn-sm" @click="openDetailById(detail.rerunInfo.parentRunId)">查看父批次</button>
           </div>
 
           <h3 class="ex-section-title">冻结条件</h3>
           <div class="ex-conditions">
+            <div><span>对照模式</span><code>{{ detailCustomMode ? 'custom · 自定义方案臂' : 'legacy · 标准 B～F' }}</code></div>
             <div><span>固定业务日期 asOf</span><code>{{ detail.frozenSpec.asOf }}</code></div>
             <div><span>语料快照 ID</span><code>{{ detail.frozenSpec.snapshotId }}</code></div>
             <div><span>A07 参数版本</span><code>v{{ detail.frozenSpec.configVersionNo }}</code></div>
@@ -1285,7 +1653,7 @@ onUnmounted(() => {
             <div><span>向量嵌入模型空间</span><code>{{ detail.frozenSpec.corpus.embeddingModelId || '—' }}<template v-if="detail.frozenSpec.corpus.embeddingModelId === 'local-hash-v1'">（本地哈希替身）</template></code></div>
             <div><span>语料规模</span><code>{{ detail.frozenSpec.corpus.documentCount }} 篇文档 / {{ detail.frozenSpec.corpus.chunkCount }} 块</code></div>
             <div><span>对象身份</span><code>{{ detail.items[0]?.stageMetrics.frameEffective.audience || detail.frozenSpec.context.baseFrame.audience || '未限定' }}</code></div>
-            <div><span>冻结组别 / 匿名方案</span><code>{{ detail.groupMasked ? detail.items.map((entry) => entry.armAlias).join('、') : (detail.groups.join('、') || '—') }}</code></div>
+            <div><span>冻结组别 / 匿名方案</span><code>{{ detailArmSummary }}</code></div>
             <div><span>冻结预计调用数（权威值）</span><code>{{ detail.frozenSpec.budget.estimatedCalls }} 次</code></div>
             <div><span>冻结费用上限（权威值）</span><code>{{ detail.frozenSpec.budget.pricesConfigured ? formatNullableCost(detail.frozenSpec.budget.maxEstimatedCost, detail.frozenSpec.budget.currency) : '单价未配置，不可折算' }}</code></div>
           </div>
@@ -1294,6 +1662,24 @@ onUnmounted(() => {
             <p v-if="!detail.frozenSpec.context.fixedTurns.length" class="ap-muted">无固定上文（单轮独立问题）</p>
             <p v-for="turn in detail.frozenSpec.context.fixedTurns" :key="turn.userSeq" class="ap-muted">#{{ turn.userSeq }} 问：{{ turn.question }} / 答：{{ turn.answer }}</p>
           </div>
+          <section v-if="detailCustomMode" class="ex-custom-arms-panel" aria-label="自定义方案臂">
+            <h3 class="ex-section-title">自定义方案臂</h3>
+            <ul class="ex-custom-arm-list">
+              <li v-for="arm in detailCustomArms" :key="arm.armKey">
+                <strong>{{ arm.armKey }}</strong> · {{ arm.label }}
+                <small>{{ customArmSchemeText(arm) }}</small>
+              </li>
+            </ul>
+          </section>
+          <section v-if="detailOfflineReferences.length" class="ex-custom-arms-panel" aria-label="离线归档参考">
+            <h3 class="ex-section-title">离线归档参考</h3>
+            <ul class="ex-custom-arm-list">
+              <li v-for="ref in detailOfflineReferences" :key="ref.armKey">
+                <strong>{{ ref.armKey }}</strong> · {{ ref.label }}
+                <small>归档/不与在线延迟比较 · {{ ref.note }}</small>
+              </li>
+            </ul>
+          </section>
 
           <h3 class="ex-section-title">方案列执行结果与评分（{{ detail.items.length }} 列）</h3>
           <div v-if="detail.items.length" class="ex-items">
@@ -1301,7 +1687,8 @@ onUnmounted(() => {
               <header>
                 <div class="ex-item-tags">
                   <StatusChip :label="item.groupLabel || item.armAlias" tone="gold" :dot="false" />
-                  <span v-if="!detail.groupMasked && item.groupCode" class="ex-group-code">{{ item.groupCode }} 组</span>
+                  <span v-if="!detail.groupMasked && item.groupCode" class="ex-group-code">{{ detailCustomMode ? item.groupCode : `${item.groupCode} 组` }}</span>
+                  <span v-if="itemArmSchemeText(item)" class="ap-muted">{{ itemArmSchemeText(item) }}</span>
                   <StatusChip :label="ITEM_STATUS_LABELS[item.status]" :tone="item.status === 'succeeded' ? 'ok' : item.status === 'failed' ? 'warn' : 'neutral'" />
                   <span v-if="item.outcome" class="ap-muted">终态：{{ OUTCOME_LABELS[item.outcome] }}</span>
                 </div>
@@ -1472,7 +1859,7 @@ onUnmounted(() => {
 }
 
 .ex-table {
-  min-width: 60rem;
+  min-width: 72rem;
 }
 
 .ex-table strong {
@@ -1571,10 +1958,108 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
+.ex-mode-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin: 0 0 0.55rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+
+.ex-mode-switch label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--ink-soft);
+  font-size: 0.68rem;
+  cursor: pointer;
+}
+
+.ex-mode-switch input {
+  accent-color: var(--forest);
+}
+
 .ex-arm-summary {
   display: block;
   color: var(--muted);
   font-size: 0.62rem;
+}
+
+.ex-custom-arms-editor {
+  gap: 0.5rem;
+}
+
+.ex-custom-arms-editor > p {
+  margin: 0;
+  font-size: 0.64rem;
+}
+
+.ex-custom-arm-row {
+  display: grid;
+  grid-template-columns: minmax(6rem, 0.9fr) minmax(9rem, 1.4fr) minmax(10rem, 1.3fr) minmax(4rem, 0.5fr) minmax(6rem, 0.7fr) auto;
+  gap: 0.4rem;
+  align-items: end;
+  padding: 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fffef9;
+}
+
+.ex-custom-arm-row .field {
+  margin: 0;
+}
+
+.ex-custom-arm-row .field span {
+  font-size: 0.6rem;
+}
+
+.ex-custom-arm-row .input,
+.ex-custom-arm-row .select {
+  padding: 0.4rem 0.45rem;
+  font-size: 0.64rem;
+}
+
+.ex-custom-arm-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.ex-custom-arm-actions .ap-muted {
+  font-size: 0.62rem;
+}
+
+.ex-offline-col {
+  min-width: 9.5rem;
+}
+
+.ex-offline-ref {
+  display: grid;
+  gap: 0.1rem;
+  margin-bottom: 0.25rem;
+  font-size: 0.62rem;
+}
+
+.ex-offline-ref:last-child {
+  margin-bottom: 0;
+}
+
+.ex-offline-ref span {
+  color: var(--ink-soft);
+}
+
+.ex-offline-ref small {
+  color: var(--muted);
+  font-size: 0.58rem;
+}
+
+.ex-custom-list-summary {
+  color: var(--ink-soft);
 }
 
 .ex-run-preview {
@@ -1725,6 +2210,43 @@ onUnmounted(() => {
 .ex-fixed-turns {
   margin-top: 0.45rem;
   font-size: 0.68rem;
+}
+
+.ex-custom-arms-panel {
+  margin-top: 0.55rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+
+.ex-custom-arms-panel .ex-section-title {
+  margin-top: 0;
+}
+
+.ex-custom-arm-list {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.66rem;
+}
+
+.ex-custom-arm-list li {
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fffef9;
+  color: var(--ink-soft);
+}
+
+.ex-custom-arm-list small {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--muted);
+  font-size: 0.6rem;
+  overflow-wrap: anywhere;
 }
 
 .ex-items {
@@ -1923,6 +2445,10 @@ onUnmounted(() => {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .ex-custom-arm-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .ex-filter-hint {
     margin-left: 0;
     flex-basis: 100%;
@@ -1933,7 +2459,8 @@ onUnmounted(() => {
 @media (max-width: 600px) {
   .ex-form-grid,
   .ex-conditions,
-  .ex-score-grid {
+  .ex-score-grid,
+  .ex-custom-arm-row {
     grid-template-columns: 1fr;
   }
 }

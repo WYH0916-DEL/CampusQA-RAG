@@ -10,6 +10,7 @@ import AdminExperimentsView from '@/views/admin/AdminExperimentsView.vue'
 import {
   buildAcceptedBody,
   buildDetailBody,
+  buildFrozenSpecBody,
   buildItemBody,
   buildListBody,
   buildRatingBody,
@@ -1148,5 +1149,298 @@ describe('AdminExperimentsView G4-A13 真实接线', () => {
       expect(posts()).toHaveLength(1)
       expect(confirmSpy).toHaveBeenCalledTimes(2)
     })
+  })
+})
+
+describe('AdminExperimentsView customArms 自定义方案臂', () => {
+  function customArmsFixture() {
+    return [
+      {
+        armKey: 'arm_a',
+        label: '方案 A · 禁用重排',
+        scheme: { retrieval: 'rrf', rerankEngine: 'disabled', topK: 5, bm25Alpha: null },
+        enabled: true,
+        unavailableReason: null,
+      },
+      {
+        armKey: 'arm_b',
+        label: '方案 B · BM25_RRF',
+        scheme: { retrieval: 'rrf', rerankEngine: 'bm25_rrf', topK: 7, bm25Alpha: 0.35 },
+        enabled: true,
+        unavailableReason: null,
+      },
+    ]
+  }
+
+  function offlineRefsFixture() {
+    return [
+      {
+        armKey: 'E2',
+        label: 'E2 原型离线归档',
+        source: 'archive',
+        online: false,
+        metricBasis: 'fixed_pool10',
+        note: '仅离线归档参考',
+      },
+      {
+        armKey: 'E4',
+        label: 'ColBERT E4 原型离线归档',
+        source: 'archive',
+        online: false,
+        metricBasis: 'fixed_pool10',
+        note: '仅离线只读归档',
+      },
+    ]
+  }
+
+  it('FE-C1 custom 模式展示/提交/预算/离线归档列与 armKey 明细', async () => {
+    const customArms = customArmsFixture()
+    const offlineReferences = offlineRefsFixture()
+    const { calls } = stubFetch(async (call) => {
+      if (listRoute(call)) {
+        return Response.json(
+          buildListBody({
+            items: [
+              buildSummaryBody({
+                runId: '1300',
+                mode: 'custom',
+                groups: [],
+                groupCount: 2,
+                customArms,
+                offlineReferences,
+              }),
+            ],
+            total: 1,
+          }),
+          { status: 200 },
+        )
+      }
+      if (call.method === 'POST' && call.url.pathname === '/api/v1/admin/experiments') {
+        return Response.json(
+          buildAcceptedBody({
+            runId: '1301',
+            mode: 'custom',
+            groups: [],
+            targetGroups: ['arm_a', 'arm_b'],
+            customArms,
+            estimatedCalls: 4,
+          }),
+          { status: 202 },
+        )
+      }
+      if (call.url.pathname === '/api/v1/admin/experiments/1301') {
+        return Response.json(
+          buildDetailBody({
+            runId: '1301',
+            mode: 'custom',
+            question: '自定义重排方案臂对照固定题面',
+            groups: [],
+            groupCount: 2,
+            customArms,
+            offlineReferences,
+            frozenSpec: buildFrozenSpecBody({
+              mode: 'custom',
+              customSchemaVersion: 'custom-arm-v1',
+              customArms,
+            }),
+            items: [
+              buildItemBody({
+                itemId: '13011',
+                runId: '1301',
+                groupCode: 'arm_a',
+                armAlias: '方案 A · 禁用重排',
+                groupLabel: '方案 A · 禁用重排',
+              }),
+              buildItemBody({
+                itemId: '13012',
+                runId: '1301',
+                groupCode: 'arm_b',
+                armAlias: '方案 B · BM25_RRF',
+                groupLabel: '方案 B · BM25_RRF',
+              }),
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      return Response.json({}, { status: 404 })
+    })
+    const w = mountView()
+    await flushPromises()
+    expect(w.text()).toContain('自定义方案：arm_a · 方案 A · 禁用重排')
+    expect(w.text()).toContain('归档/不与在线延迟比较')
+
+    await buttonByText(w, '新建实验批次').trigger('click')
+    const modal = w.get('[aria-label="新建实验批次"]')
+    await modal.get('input[type="radio"][value="custom"]').setValue(true)
+    await flushPromises()
+    expect(modal.find('input[type="checkbox"][value="B"]').exists()).toBe(false)
+    expect(modal.findAll('.ex-custom-arm-row')).toHaveLength(2)
+    const previewStrongs = modal.findAll('.ex-run-preview strong').map((node) => node.text())
+    expect(previewStrongs).toContain('4 次')
+    expect(previewStrongs).toContain('2 次')
+
+    await modal.get('textarea').setValue('自定义重排方案臂对照固定题面')
+    await buttonByText(w, '提交实验批次').trigger('click')
+    await flushPromises()
+
+    const posts = calls.filter((call) => call.method === 'POST' && call.url.pathname === '/api/v1/admin/experiments')
+    expect(posts).toHaveLength(1)
+    const post = posts[0]!
+    expect(Object.keys(post.body!).sort()).toEqual(['asOf', 'customArms', 'question', 'snapshotId'])
+    expect(post.body).not.toHaveProperty('groups')
+    expect(post.body!.customArms).toEqual([
+      {
+        armKey: 'arm_a',
+        label: '方案 A · 禁用重排',
+        scheme: { retrieval: 'rrf', rerankEngine: 'disabled', topK: 5 },
+      },
+      {
+        armKey: 'arm_b',
+        label: '方案 B · BM25_RRF',
+        scheme: { retrieval: 'rrf', rerankEngine: 'bm25_rrf', topK: 5, bm25Alpha: 0.3 },
+      },
+    ])
+    expect(post.headers.get('idempotency-key')).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    )
+
+    const detailModal = w.get('[aria-label="实验批次详情"]')
+    expect(detailModal.text()).toContain('custom · 自定义方案臂')
+    expect(detailModal.text()).toContain('arm_a · 方案 A · 禁用重排')
+    expect(detailModal.text()).toContain('rerankEngine=bm25_rrf')
+    expect(detailModal.text()).toContain('bm25Alpha=0.35')
+    expect(detailModal.text()).toContain('归档/不与在线延迟比较')
+    expect(cardByItemId(w, '13011').text()).toContain('arm_a')
+    expect(cardByItemId(w, '13012').text()).toContain('arm_b')
+  })
+
+  it('FE-C2 custom 单列重跑提交完整 customArms 与 rerunGroups:[armKey] 且不传 groups', async () => {
+    const customArms = customArmsFixture()
+    const offlineReferences = offlineRefsFixture()
+    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+    vi.spyOn(ElMessage, 'success').mockReturnValue({ close: () => undefined } as never)
+    const parentDetail = buildDetailBody({
+      runId: '1400',
+      mode: 'custom',
+      status: 'partial_failed',
+      groups: [],
+      groupCount: 2,
+      customArms,
+      offlineReferences,
+      frozenSpec: buildFrozenSpecBody({
+        mode: 'custom',
+        customSchemaVersion: 'custom-arm-v1',
+        customArms,
+      }),
+      items: [
+        buildItemBody({
+          itemId: '14001',
+          runId: '1400',
+          groupCode: 'arm_a',
+          armAlias: '方案 A · 禁用重排',
+          groupLabel: '方案 A · 禁用重排',
+          status: 'succeeded',
+        }),
+        buildItemBody({
+          itemId: '14002',
+          runId: '1400',
+          groupCode: 'arm_b',
+          armAlias: '方案 B · BM25_RRF',
+          groupLabel: '方案 B · BM25_RRF',
+          status: 'failed',
+          outcome: null,
+          visibleAnswer: '',
+          errorCode: 'RERANK_UNAVAILABLE',
+        }),
+      ],
+    })
+    const { calls } = stubFetch(async (call) => {
+      if (listRoute(call)) {
+        return Response.json(
+          buildListBody({
+            items: [
+              buildSummaryBody({
+                runId: '1400',
+                mode: 'custom',
+                status: 'partial_failed',
+                groups: [],
+                groupCount: 2,
+                customArms,
+                offlineReferences,
+              }),
+            ],
+            total: 1,
+          }),
+          { status: 200 },
+        )
+      }
+      if (call.method === 'GET' && call.url.pathname === '/api/v1/admin/experiments/1400') {
+        return Response.json(parentDetail, { status: 200 })
+      }
+      if (call.method === 'POST' && call.url.pathname === '/api/v1/admin/experiments') {
+        return Response.json(
+          buildAcceptedBody({
+            runId: '1401',
+            mode: 'custom',
+            parentRunId: '1400',
+            groups: [],
+            targetGroups: ['arm_b'],
+            customArms,
+            estimatedCalls: 2,
+          }),
+          { status: 202 },
+        )
+      }
+      if (call.url.pathname === '/api/v1/admin/experiments/1401') {
+        return Response.json(
+          {
+            ...parentDetail,
+            runId: '1401',
+            parentRunId: '1400',
+            status: 'queued',
+            items: [parentDetail.items[1]!],
+          },
+          { status: 200 },
+        )
+      }
+      return Response.json({}, { status: 404 })
+    })
+    const w = mountView()
+    await flushPromises()
+    await buttonByText(w, '查看详情').trigger('click')
+    await flushPromises()
+
+    expect(cardByItemId(w, '14001').text()).not.toContain('重跑此列')
+    expect(cardByItemId(w, '14002').text()).toContain('重跑此列')
+    await buttonByText(cardByItemId(w, '14002'), '重跑此列').trigger('click')
+    await flushPromises()
+
+    const posts = calls.filter((call) => call.method === 'POST' && call.url.pathname === '/api/v1/admin/experiments')
+    expect(posts).toHaveLength(1)
+    const post = posts[0]!
+    expect(Object.keys(post.body!).sort()).toEqual([
+      'asOf',
+      'customArms',
+      'parentRunId',
+      'question',
+      'rerunGroups',
+      'snapshotId',
+    ])
+    expect(post.body).not.toHaveProperty('groups')
+    expect(post.body!.rerunGroups).toEqual(['arm_b'])
+    expect(post.body!.customArms).toEqual([
+      {
+        armKey: 'arm_a',
+        label: '方案 A · 禁用重排',
+        scheme: { retrieval: 'rrf', rerankEngine: 'disabled', topK: 5 },
+      },
+      {
+        armKey: 'arm_b',
+        label: '方案 B · BM25_RRF',
+        scheme: { retrieval: 'rrf', rerankEngine: 'bm25_rrf', topK: 7, bm25Alpha: 0.35 },
+      },
+    ])
+    expect(post.headers.get('idempotency-key')).toBeTruthy()
   })
 })

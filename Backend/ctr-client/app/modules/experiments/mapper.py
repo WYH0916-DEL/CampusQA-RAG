@@ -21,6 +21,7 @@ from app.modules.experiments.constants import (
     NOTE_MASKED,
     NOTE_OFFLINE,
     NOTE_SANDBOX,
+    OFFLINE_REFERENCES,
     STAGE_ORDER,
     TERMINAL_RUN_STATUSES,
     VERDICTS,
@@ -37,6 +38,8 @@ from app.modules.experiments.schemas import (
     CorpusDocumentPublicOut,
     CorpusPublicOut,
     CostOut,
+    CustomArmOut,
+    CustomArmScheme,
     ExperimentItemOut,
     ExperimentSummaryOut,
     FixedTurnPublicOut,
@@ -44,6 +47,7 @@ from app.modules.experiments.schemas import (
     FrozenSpecPublicOut,
     ModelAttemptOut,
     ModelsPublicOut,
+    OfflineReferenceOut,
     RatingOut,
     RatingScoresOut,
     RerankMetricsOut,
@@ -142,6 +146,59 @@ def _pos_id_str(value: Any) -> str | None:
     return None
 
 
+def _custom_mode(frozen: Mapping[str, Any]) -> bool:
+    return frozen.get("mode") == "custom" and isinstance(frozen.get("customArms"), list)
+
+
+def _custom_entries(frozen: Mapping[str, Any]) -> list[dict[str, Any]]:
+    if not _custom_mode(frozen):
+        return []
+    raw_entries = frozen.get("customArms")
+    if not isinstance(raw_entries, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for entry in raw_entries:
+        if not isinstance(entry, Mapping):
+            continue
+        arm_key = _opt_text(entry.get("armKey"), 32)
+        label = _opt_text(entry.get("label"), 80)
+        raw_scheme = entry.get("scheme")
+        if arm_key is None or label is None or not isinstance(raw_scheme, Mapping):
+            continue
+        try:
+            scheme = CustomArmScheme.model_validate(dict(raw_scheme))
+        except ValueError:
+            continue
+        out.append(
+            {
+                "armKey": arm_key,
+                "label": label,
+                "scheme": scheme,
+                "enabled": entry.get("enabled") is not False,
+                "unavailableReason": _opt_text(entry.get("unavailableReason"), 160),
+            }
+        )
+    return sorted(out, key=lambda item: str(item["armKey"]))
+
+
+def _custom_arm_by_key(frozen: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    return {str(entry["armKey"]): entry for entry in _custom_entries(frozen)}
+
+
+def _custom_arm_out(entry: Mapping[str, Any]) -> CustomArmOut:
+    return CustomArmOut(
+        arm_key=str(entry["armKey"]),
+        label=str(entry["label"]),
+        scheme=entry["scheme"],
+        enabled=entry.get("enabled") is not False,
+        unavailable_reason=entry.get("unavailableReason"),
+    )
+
+
+def _offline_reference_outs() -> list[OfflineReferenceOut]:
+    return [OfflineReferenceOut(**item) for item in OFFLINE_REFERENCES]
+
+
 def compute_snapshot_id(
     documents: Sequence[Mapping[str, Any]],
     embedding_models: Sequence[str],
@@ -234,6 +291,8 @@ def project_summary(
 ) -> ExperimentSummaryOut:
     groups_raw = run_row.get("groups")
     groups = [str(g) for g in groups_raw] if isinstance(groups_raw, list) else []
+    custom_mode = _custom_mode(frozen)
+    custom_entries = _custom_entries(frozen) if custom_mode else []
     blind = frozen.get("blind") is True
     group_masked = blind and run_row.get("unlocked_at") is None
     status = str(run_row["status"])
@@ -259,10 +318,17 @@ def project_summary(
         question=_clean_text(run_row.get("question"), 1000),
         kind=kind,
         status=status,
+        mode="custom" if custom_mode else "legacy",
+        custom_arms=[_custom_arm_out(entry) for entry in custom_entries]
+        if custom_mode
+        else None,
+        offline_references=_offline_reference_outs() if custom_mode else None,
         groups=[]
-        if group_masked
-        else sorted(groups, key=lambda g: ALL_GROUP_ORDER.index(g) if g in ALL_GROUP_ORDER else 99),
-        group_count=len(groups),
+        if group_masked or custom_mode
+        else sorted(
+            groups, key=lambda g: ALL_GROUP_ORDER.index(g) if g in ALL_GROUP_ORDER else 99
+        ),
+        group_count=len(custom_entries) if custom_mode else len(groups),
         blind=blind,
         group_masked=group_masked,
         unlocked_at=run_row.get("unlocked_at"),
@@ -405,9 +471,24 @@ def project_frozen_spec(
         max_estimated_cost=_nonneg_float(budget_raw.get("maxEstimatedCost")),
     )
 
+    custom_mode = _custom_mode(frozen)
+    custom_entries = _custom_entries(frozen) if custom_mode else []
     codes = [c for c in all_group_codes if c in ALL_GROUP_ORDER]
     arms_items: list[ArmParamsPublicItemOut] = []
-    if group_masked:
+    if custom_mode:
+        for entry in custom_entries:
+            arm_key = str(entry["armKey"])
+            raw_params = arms_raw.get(arm_key)
+            if not isinstance(raw_params, Mapping):
+                raw_params = {}
+            arms_items.append(
+                ArmParamsPublicItemOut(
+                    group_code=str(entry["armKey"]),
+                    group_label=str(entry["label"]),
+                    params=_project_arm_params(raw_params),
+                )
+            )
+    elif group_masked:
         pairs = []
         for code in codes:
             alias = blind_alias_for_item.get(code)
@@ -438,6 +519,11 @@ def project_frozen_spec(
     ctx_turns = config_snapshot.get("contextTurns", 5)
     return FrozenSpecPublicOut(
         schema_version=1,
+        mode="custom" if custom_mode else "legacy",
+        custom_schema_version=(
+            _opt_text(frozen.get("customSchemaVersion"), 40) if custom_mode else None
+        ),
+        custom_arms=[_custom_arm_out(entry) for entry in custom_entries],
         blind=frozen.get("blind") is True,
         as_of=as_of_raw,
         snapshot_id=_opt_text(corpus_raw.get("snapshotId"), 80) or "",
@@ -548,6 +634,9 @@ def project_citations_snapshot(
                     drop_reason=(
                         drop_reason if (not kept and drop_reason in _DROP_REASONS) else None
                     ),
+                    rerank_engine=_opt_text(entry.get("rerankEngine"), 40),
+                    scheme_version=_opt_text(entry.get("schemeVersion"), 40),
+                    bm25_alpha=_ratio_float(entry.get("bm25Alpha")),
                 )
             )
 
@@ -713,6 +802,9 @@ def project_stage_metrics(
             before_count=_opt_int(rr_raw.get("beforeCount"), minimum=0) if rr_exec else None,
             kept_count=_opt_int(rr_raw.get("keptCount"), minimum=0) if rr_exec else None,
             model_id=_opt_text(rr_raw.get("modelId"), 80),
+            engine=_opt_text(rr_raw.get("engine"), 40),
+            scheme_version=_opt_text(rr_raw.get("schemeVersion"), 40),
+            bm25_alpha=_ratio_float(rr_raw.get("bm25Alpha")),
         ),
         verify=VerifyMetricsOut(
             executed=vf_exec,
@@ -775,13 +867,21 @@ def project_item(
     needs_arbitration: bool,
 ) -> ExperimentItemOut:
     group_code = str(item_row["group_code"])
+    custom_entry = _custom_arm_by_key(frozen).get(group_code)
     blind_map = (
         frozen.get("blindAliasMap") if isinstance(frozen.get("blindAliasMap"), Mapping) else {}
     )
     alias_raw = blind_map.get(group_code)
-    fallback_alias = ARM_LABELS.get(group_code, group_code) if not group_masked else "匿名方案"
+    custom_label = str(custom_entry["label"]) if custom_entry is not None else None
+    fallback_alias = (
+        (custom_label or group_code) if not group_masked else "匿名方案"
+    )
     arm_alias = alias_raw if isinstance(alias_raw, str) and alias_raw else fallback_alias
-    group_label = arm_alias if group_masked else ARM_LABELS.get(group_code, "未知方案")
+    group_label = (
+        arm_alias
+        if group_masked
+        else (custom_label or ARM_LABELS.get(group_code, "未知方案"))
+    )
 
     status = str(item_row["status"])
     raw_cs = item_row.get("citations_snapshot")
@@ -792,7 +892,9 @@ def project_item(
             cs_dict = {}
     else:
         cs_dict = raw_cs if isinstance(raw_cs, Mapping) else {}
-    cs_out = project_citations_snapshot(cs_dict, item_status=status, arm_group_code=group_code)
+    cs_out = project_citations_snapshot(
+        cs_dict, item_status=status, arm_group_code=group_code
+    )
     raw_sm = item_row.get("stage_metrics")
     if isinstance(raw_sm, str):
         try:
@@ -847,7 +949,8 @@ def project_item(
 
 
 def project_rerun_info(
-    run_row: Mapping[str, Any], items_rows: Sequence[Mapping[str, Any]]
+    run_row: Mapping[str, Any],
+    items_rows: Sequence[Mapping[str, Any]],
 ) -> RerunInfoOut | None:
     parent_id = run_row.get("parent_run_id")
     if parent_id is None:
