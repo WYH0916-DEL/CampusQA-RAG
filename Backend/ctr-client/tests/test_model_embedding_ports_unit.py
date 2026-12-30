@@ -165,7 +165,7 @@ async def test_remote_embedding_batches_of_32_in_order() -> None:
         out = await embed_texts_async(
             texts, _settings(embedding_base_url="http://m:8081"), client=client
         )
-    assert [len(b) for b in batches] == [32, 32, 6]
+    assert [len(b) for b in batches] == [8, 8, 8, 8, 8, 8, 8, 8, 6]
     assert [text for batch in batches for text in batch] == texts
     assert [row.index(1.0) for row in out] == list(range(70))
 
