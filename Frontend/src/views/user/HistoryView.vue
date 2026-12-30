@@ -81,6 +81,11 @@ const hasFilters = computed(() =>
   auth.isPreview ? Boolean(keyword.value.trim()) || scope.value !== 'all' : Boolean(appliedKeyword.value),
 )
 
+watch(() => auth.user?.id, () => {
+  keywordError.value = ''
+  void reload()
+})
+
 watch(data, (result) => {
   if (result && page.value > totalPages.value) goPage(totalPages.value)
 })

@@ -54,7 +54,7 @@ watch(
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
 
-watch([currentPage, typeFilter, appliedKeyword], () => {
+watch([currentPage, typeFilter, appliedKeyword, () => auth.user?.id], () => {
   void reload()
 })
 
@@ -281,9 +281,16 @@ async function remove(item: FavoriteItem): Promise<void> {
 }
 
 .search-box .input {
+  flex: 1 1 0;
   min-width: 0;
   padding-left: 2.35rem;
   background: var(--surface-soft);
+}
+
+.search-box button {
+  flex: none;
+  white-space: nowrap;
+  min-height: 2.5rem;
 }
 
 .segmented {

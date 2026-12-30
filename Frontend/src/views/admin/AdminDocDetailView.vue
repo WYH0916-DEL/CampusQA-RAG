@@ -409,6 +409,15 @@ function publishedVersionLabel(document: AdminDocumentDetail): string {
     : `线上版本 v${document.publishedVersionNo}`
 }
 
+function versionSummary(doc: AdminDocumentDetail) {
+  if (doc.versionNo == null) return candidateVersionLabel(doc)
+  if (doc.versionNo === doc.publishedVersionNo) {
+    return doc.publishStatus === 'published' ? publishedVersionLabel(doc) : `第 ${doc.versionNo} 版`
+  }
+  if (!doc.publishedVersionNo || doc.publishStatus !== 'published') return candidateVersionLabel(doc)
+  return `${candidateVersionLabel(doc)} · ${publishedVersionLabel(doc)}`
+}
+
 function isRecordValue(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -765,10 +774,11 @@ const chunkSize = 20
 const chunksPanel = ref<HTMLElement | null>(null)
 const chunksResult = useApiData(async () => {
   const page = chunkPage.value
+  const id = documentId.value
   if (auth.isPreview) {
     const found = findDocument(documentId.value)
     const items = found ? buildPreviewChunks(found) : []
-    return { items, total: items.length, page }
+    return { items, total: items.length, page, id }
   }
   const payload = await apiGet<{ total?: number }>(
     `/admin/documents/${documentId.value}/chunks?page=${page}&pageSize=${chunkSize}`,
@@ -782,12 +792,17 @@ const chunksResult = useApiData(async () => {
     charCount: Array.from(String(item.content ?? '')).length,
     enabled: item.enabled !== false,
   }))
-  return { items, total: payload.total ?? items.length, page }
+  return { items, total: payload.total ?? items.length, page, id }
 }, { immediate: false })
-const chunkTotal = computed(() => chunksResult.data.value?.total ?? document.value?.chunkCount ?? 0)
+const chunkTotal = computed(() => {
+  const result = chunksResult.data.value
+  return result?.id === documentId.value ? result.total : document.value?.chunkCount ?? 0
+})
 const chunkPages = computed(() => auth.isPreview ? 1 : Math.max(1, Math.ceil(chunkTotal.value / chunkSize)))
 watch(chunksResult.data, result => {
-  if (result && result.page > chunkPages.value) void showChunks(chunkPages.value)
+  if (result?.id === documentId.value && activeTab.value === 'chunks' && result.page > chunkPages.value) {
+    void showChunks(chunkPages.value)
+  }
 })
 async function showChunks(page: number) {
   const paging = activeTab.value === 'chunks' && page !== chunkPage.value
@@ -1556,7 +1571,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
       back-label="返回文档工作台"
       eyebrow="Document review"
       :title="document?.title || '文档详情'"
-      :description="document ? `${departmentLabel(document.deptId)} · ${topicLabel(document.topicId) || '—'} · ${candidateVersionLabel(document)} · ${publishedVersionLabel(document)}` : '查看处理稿状态、分块候选与版本记录。'"
+      :description="document ? `${departmentLabel(document.deptId)} · ${topicLabel(document.topicId) || '—'} · ${versionSummary(document)}` : ''"
     >
       <template #actions>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="actionBusy === 'reprocess'" @click="reprocessDocument">
@@ -1581,8 +1596,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
             <StatusChip :label="publishLabel(document.publishStatus)" :tone="publishTone(document.publishStatus)" />
             <StatusChip :label="DOC_KIND_LABELS[document.docKind]" :tone="DOC_KIND_TONES[document.docKind]" :dot="false" />
             <span class="doc-status-strip__meta">
-              {{ document.fileName || '文件名未返回' }} · {{ document.fileType || '文件类型未返回' }} ·
-              {{ document.chunkCount ?? '—' }} 个分块
+              {{ [document.fileName, document.fileType].filter(Boolean).join(' · ') }}
             </span>
           </div>
           <div v-if="document.errorMsg || parseProgress != null" class="doc-status-strip__message">
@@ -1787,11 +1801,10 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
           <div class="chunks-head">
             <div>
               <span class="eyebrow">Candidate chunks</span>
-              <h2>候选分块审核</h2>
-              <p v-if="readOnlyVersion">已发布的分块仅供查阅。</p>
+              <h2>{{ readOnlyVersion ? '分块预览' : '候选分块审核' }}</h2>
+              <p v-if="readOnlyVersion">当前版本仅供查阅。</p>
               <p v-else>请逐段核对原文。修改时请填写原因。</p>
             </div>
-            <StatusChip :label="`${chunkTotal} 个候选块`" tone="neutral" />
           </div>
           <ApiState :state="chunksResult.state" :api-ids="['API-040']" :hint="'文档分块加载失败，请重试。'" @retry="chunksResult.reload">
             <div v-if="chunksResult.data.value?.items.length" class="chunk-list">
@@ -2566,23 +2579,6 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
 
 .field--full {
   margin-bottom: 0.8rem;
-}
-
-.detail-version-summary {
-  margin-top: 0;
-}
-
-.detail-version-summary span {
-  display: block;
-  margin-bottom: 0.15rem;
-  color: var(--muted);
-  font-size: 0.64rem;
-}
-
-.detail-version-summary strong {
-  color: var(--ink-soft);
-  font-size: 0.72rem;
-  font-weight: 600;
 }
 
 .policy-audiences {
