@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import asyncpg
 import pytest
+from campusqa_platform import seed as platform_seed
 from campusqa_platform.db import TestDatabaseSuite, normalize_database_url
 
 from app.core.config import get_settings
@@ -263,3 +264,169 @@ async def test_fr_u04_ac01_topic_enabled_visibility_real_pg(
     topic_ids = {int(t.id) for t in await service.list_topics()}
     assert kb_fr_env["topic_new"] in topic_ids
     assert kb_fr_env["topic_off"] not in topic_ids
+
+
+async def test_fr_u04_ac01_seed_new_topic_visible_after_refresh_real_pg(
+    kb_fr_env: dict[str, Any],
+    migrated_user_database: TestDatabaseSuite,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner: asyncpg.Connection = kb_fr_env["owner"]
+    service = KnowledgeService(PostgresKnowledgeRepository(kb_fr_env["runtime_url"]))
+    suffix = uuid4().hex[:8]
+    initial_topic = f"FR图书种子_{suffix}"
+    added_topic = f"FR就业种子_{suffix}"
+    seed_department = f"FR种子部门_{suffix}"
+    seed_username = f"fr_u04_seed_{suffix}"
+    no_match_question = f"__FR_U04_NO_MATCH_{suffix}__"
+    monkeypatch.setattr(platform_seed, "DEPARTMENTS", (seed_department,))
+    monkeypatch.setattr(
+        platform_seed,
+        "STANDARD_QUESTIONS",
+        (("__FR_U04_NO_MATCH_TOPIC__", no_match_question),),
+    )
+    monkeypatch.setattr(platform_seed, "TOPICS", (initial_topic,))
+    seed_accounts = (
+        (seed_username, "admin", "unset", "FR-U04 种子测试管理员", "UNUSED_ENV"),
+    )
+    try:
+        await platform_seed._seed(
+            migrated_user_database.migration_url,
+            ("Synthetic-Password-Only-For-Test-2026",),
+            accounts=seed_accounts,
+        )
+        initial_names = {item.name for item in await service.list_topics()}
+        assert initial_topic in initial_names
+        assert added_topic not in initial_names
+
+        monkeypatch.setattr(platform_seed, "TOPICS", (initial_topic, added_topic))
+        await platform_seed._seed(
+            migrated_user_database.migration_url,
+            ("Synthetic-Password-Only-For-Test-2026",),
+            accounts=seed_accounts,
+        )
+        refreshed = [
+            (item.name, item.sort_order)
+            for item in await service.list_topics()
+            if item.name in {initial_topic, added_topic}
+        ]
+        assert refreshed == [(initial_topic, 1), (added_topic, 2)]
+    finally:
+        await owner.execute(
+            "DELETE FROM public.standard_questions WHERE question=$1",
+            no_match_question,
+        )
+        await owner.execute(
+            "DELETE FROM public.users WHERE username=$1", seed_username
+        )
+        await owner.execute(
+            "DELETE FROM public.departments WHERE name=$1", seed_department
+        )
+        await owner.execute(
+            "DELETE FROM public.topics WHERE name = ANY($1::text[])",
+            [initial_topic, added_topic],
+        )
+
+
+async def test_fr_u04_ac02_topic_filter_excludes_other_topic_file_real_pg(
+    kb_fr_env: dict[str, Any],
+) -> None:
+    owner: asyncpg.Connection = kb_fr_env["owner"]
+    service = KnowledgeService(PostgresKnowledgeRepository(kb_fr_env["runtime_url"]))
+    suffix = uuid4().hex[:8]
+    library_topic = int(
+        await owner.fetchval(
+            "INSERT INTO public.topics(name,sort_order,enabled) "
+            "VALUES($1,993,true) RETURNING id",
+            f"图书_{suffix}",
+        )
+    )
+    logistics_topic = int(
+        await owner.fetchval(
+            "INSERT INTO public.topics(name,sort_order,enabled) "
+            "VALUES($1,994,true) RETURNING id",
+            f"后勤_{suffix}",
+        )
+    )
+    created_docs: list[int] = []
+    try:
+        doc_ids: dict[str, int] = {}
+        for key, title, topic_id, hash_char in [
+            ("library", "图书馆借阅规则", library_topic, "c"),
+            ("logistics", "后勤宿舍报修流程", logistics_topic, "d"),
+        ]:
+            document_id = int(
+                await owner.fetchval(
+                    "INSERT INTO public.documents(title,dept_id,topic_id,uploaded_by,"
+                    "current_version,status,publish_status) "
+                    "VALUES($1,$2,$3,$4,NULL,'ready','published') RETURNING id",
+                    f"{title}_{suffix}",
+                    kb_fr_env["dept_b"],
+                    topic_id,
+                    kb_fr_env["uid"],
+                )
+            )
+            created_docs.append(document_id)
+            await owner.execute(
+                "INSERT INTO public.document_versions(document_id,version_no,change_type,"
+                "created_by,title,dept_id,topic_id,file_name,file_type,file_size,file_hash,"
+                "storage_path,status,stage,progress,chunk_count,valid_from,published_at) "
+                "VALUES($1,1,'upload',$2,$3,$4,$5,'fr.pdf','pdf',100,$6,$7,"
+                "'ready','ready',100,1,DATE '2020-01-01',now())",
+                document_id,
+                kb_fr_env["uid"],
+                f"{title}_{suffix}",
+                kb_fr_env["dept_b"],
+                topic_id,
+                hash_char * 64,
+                f"fr/{suffix}-{key}.pdf",
+            )
+            await owner.execute(
+                "UPDATE public.documents SET current_version=1 WHERE id=$1",
+                document_id,
+            )
+            await owner.execute(
+                "INSERT INTO public.chunks(document_id,version_no,chunk_index,section_title,"
+                "char_start,char_end,source_text,content,search_text,token_count) "
+                "VALUES($1,1,1,'正文',0,$2,$3,$3,$3,1)",
+                document_id,
+                len(title),
+                title,
+            )
+            doc_ids[key] = document_id
+
+        filtered = await service.list_documents(
+            dept_id=None,
+            topic_id=str(library_topic),
+            page=1,
+            page_size=20,
+        )
+        assert filtered.total == 1
+        assert {int(item.id) for item in filtered.items} == {doc_ids["library"]}
+        assert doc_ids["logistics"] not in {int(item.id) for item in filtered.items}
+
+        all_docs = await service.list_documents(
+            dept_id=None, topic_id=None, page=1, page_size=50
+        )
+        assert set(doc_ids.values()) <= {int(item.id) for item in all_docs.items}
+    finally:
+        for document_id in created_docs:
+            await owner.execute(
+                "DELETE FROM public.chunks WHERE document_id=$1", document_id
+            )
+            await owner.execute(
+                "UPDATE public.documents SET current_version=NULL, candidate_version=NULL "
+                "WHERE id=$1",
+                document_id,
+            )
+            await owner.execute(
+                "DELETE FROM public.document_versions WHERE document_id=$1",
+                document_id,
+            )
+            await owner.execute(
+                "DELETE FROM public.documents WHERE id=$1", document_id
+            )
+        await owner.execute(
+            "DELETE FROM public.topics WHERE id = ANY($1::bigint[])",
+            [library_topic, logistics_topic],
+        )

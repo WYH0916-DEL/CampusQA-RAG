@@ -51,6 +51,7 @@ const ALL_DOCS = makeDocs()
 interface HarnessOptions {
   topicsStatus?: number
   departmentsStatus?: number
+  topics?: Array<{ id: string; name: string; sortOrder: number }>
   onCreateFavorite?: (init?: RequestInit) => Promise<Response>
 }
 
@@ -84,6 +85,7 @@ function lastDocCall(fetchMock: ReturnType<typeof vi.fn>): URL {
 async function setupFetch(options: HarnessOptions = {}) {
   let topicsStatus = options.topicsStatus ?? 200
   let departmentsStatus = options.departmentsStatus ?? 200
+  let topics = options.topics ?? TOPICS
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input)
@@ -107,7 +109,7 @@ async function setupFetch(options: HarnessOptions = {}) {
       if (topicsStatus !== 200) {
         return Response.json({ code: 'NOT_IMPLEMENTED', message: '接口尚未实现' }, { status: topicsStatus })
       }
-      return Response.json(TOPICS)
+      return Response.json(topics)
     }
     if (url.pathname === '/api/v1/kb/documents') {
       const deptId = url.searchParams.get('deptId')
@@ -142,6 +144,9 @@ async function setupFetch(options: HarnessOptions = {}) {
     },
     setDepartmentsStatus(status: number) {
       departmentsStatus = status
+    },
+    setTopics(next: Array<{ id: string; name: string; sortOrder: number }>) {
+      topics = next
     },
   }
 }
@@ -210,6 +215,32 @@ test('挂载后加载真实部门与主题选项及文档卡片，ID 保持字�
     expect(wrapper.text()).toContain('共 20 份')
   } finally {
     wrapper.unmount()
+  }
+})
+
+test('AC-U04-01：初始化脚本新增主题后刷新页面重新拉取 API-026 并显示新主题', async () => {
+  const harness = await setupFetch()
+  const first = await mountKb()
+  expect(
+    first.wrapper
+      .get('select[aria-label="咨询主题"]')
+      .findAll('option')
+      .map((item) => item.attributes('value')),
+  ).toEqual(['', '10', '11'])
+  first.wrapper.unmount()
+
+  harness.setTopics([...TOPICS, { id: '12', name: '就业指导', sortOrder: 3 }])
+  const refreshed = await mountKb()
+  try {
+    expect(
+      refreshed.wrapper
+        .get('select[aria-label="咨询主题"]')
+        .findAll('option')
+        .map((item) => item.text()),
+    ).toEqual(['全部主题', '学籍与考务', '图书借阅', '就业指导'])
+    expect(findButton(refreshed.wrapper, '就业指导', true).exists()).toBe(true)
+  } finally {
+    refreshed.wrapper.unmount()
   }
 })
 
