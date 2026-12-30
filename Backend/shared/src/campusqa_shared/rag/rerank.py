@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from campusqa_shared.rag.bm25 import bm25_pool_scores, search_tokens
 from campusqa_shared.rag.config import RagConfig
 from campusqa_shared.rag.contracts import EvidenceCandidate, RerankPort
 
@@ -23,9 +24,17 @@ class RerankUnavailableError(RuntimeError):
 class RerankDegradedFailure(RuntimeError):
     """D-12：重排配置开启但故障且无独立佐证，按技术 UNAVAILABLE 终止。"""
 
-    def __init__(self, reason: str) -> None:
+    def __init__(
+        self,
+        reason: str,
+        *,
+        engine_attempted: str | None = None,
+        degrade_reason: str | None = None,
+    ) -> None:
         super().__init__(reason)
         self.reason = reason
+        self.engine_attempted = engine_attempted
+        self.degrade_reason = degrade_reason
 
 
 class UnavailableReranker:
@@ -322,6 +331,10 @@ class RerankResult:
     candidate_scores_all: dict[int, float] = field(default_factory=dict)
     score_kind: str = "sigmoid"
     score_threshold_version: str | None = None
+    engine_attempted: str | None = None
+    engine_used: str | None = None
+    degrade_reason: str | None = None
+    fusion_alpha: float | None = None
 
 
 def _sigmoid(x: float) -> float:
@@ -413,6 +426,85 @@ def has_independent_corroboration(query: str, candidate: EvidenceCandidate) -> b
     return matched >= 2 and matched >= len(terms) // 2
 
 
+async def _apply_bm25_rrf(
+    query: str,
+    pool: list[EvidenceCandidate],
+    *,
+    config: RagConfig,
+    reranker: RerankPort,
+    bm25_alpha: float,
+    score_threshold_version: str | None,
+) -> RerankResult:
+    version = score_threshold_version or "bm25-rrf-v1"
+    if not pool:
+        return RerankResult(
+            candidates=[],
+            ran_rerank_stage=False,
+            degraded=False,
+            score_source="bm25_rrf_fusion",
+            score_kind="bm25_rrf",
+            score_threshold_version=version,
+            engine_attempted="bm25_rrf",
+            engine_used="bm25_rrf",
+            fusion_alpha=bm25_alpha,
+        )
+    bm_scores = bm25_pool_scores(query, [str(cand.content) for cand in pool])
+    if not search_tokens(query) or max(bm_scores, default=0.0) <= 0.0:
+        # 终审第 6 项：无词元/全零词法信号 -> 整池回退原版 bge（硬编码 sigmoid 防递归）。
+        try:
+            fallback = await apply_rerank(
+                query,
+                pool,
+                config=config,
+                reranker=reranker,
+                candidate_limit=0,
+                score_kind="sigmoid",
+            )
+        except RerankDegradedFailure as exc:
+            raise RerankDegradedFailure(
+                exc.reason,
+                engine_attempted="bm25_rrf",
+                degrade_reason="no_lexical_terms",
+            ) from None
+        fallback.engine_attempted = "bm25_rrf"
+        fallback.engine_used = "bge_reranker_v2_m3"
+        fallback.degrade_reason = "no_lexical_terms"
+        fallback.fusion_alpha = bm25_alpha
+        return fallback
+
+    bm_max = max(bm_scores)
+    rrf_scores = [float(cand.rrf_score) for cand in pool]
+    rrf_max = max(rrf_scores) if rrf_scores else 0.0
+    fused_values = [
+        bm25_alpha * (bm_score / bm_max)
+        + (1.0 - bm25_alpha) * (rrf_score / rrf_max if rrf_max > 0 else 0.0)
+        for bm_score, rrf_score in zip(bm_scores, rrf_scores, strict=True)
+    ]
+    scored = list(zip(pool, fused_values, strict=True))
+    scored.sort(key=lambda pair: (-pair[1], pair[0].chunk_id))
+    selected = scored[: min(config.top_k, len(pool))]
+    result: list[EvidenceCandidate] = []
+    for cand, fused in selected:
+        cand.rerank_score = fused
+        cand.rerank_logit = None
+        result.append(cand)
+    return RerankResult(
+        candidates=result,
+        ran_rerank_stage=True,
+        degraded=False,
+        score_source="bm25_rrf_fusion",
+        candidate_logits={},
+        candidate_scores_all={
+            cand.chunk_id: fused for cand, fused in zip(pool, fused_values, strict=True)
+        },
+        score_kind="bm25_rrf",
+        score_threshold_version=version,
+        engine_attempted="bm25_rrf",
+        engine_used="bm25_rrf",
+        fusion_alpha=bm25_alpha,
+    )
+
+
 async def apply_rerank(
     query: str,
     fused_candidates: Sequence[EvidenceCandidate],
@@ -423,6 +515,7 @@ async def apply_rerank(
     score_kind: str = "sigmoid",
     applied_score_threshold: float | None = None,
     score_threshold_version: str | None = None,
+    bm25_alpha: float = 0.3,
 ) -> RerankResult:
     """执行配置关闭路径或 D-12 重排/降级分支；正常路径 score 只含真实映射分。
 
@@ -438,10 +531,24 @@ async def apply_rerank(
     - 打分服务异常（RerankUnavailableError/TimeoutError/OSError）或分数数量/数值异常时
       统一抛 RerankUnavailableError，不在本分支内走 D-12 兜底；由调用方（PR-4）捕获后
       将整池原子改调原版 bge sigmoid 重算并走原版 D-12 逻辑，禁止混池。
+
+    score_kind="bm25_rrf"（#192 阶段 A）：纯本地池内 BM25 与 rrf_score 按 max 归一后
+    线性融合（alpha 为 BM25 权重，默认 0.3）；不调用 _sigmoid / 不调用 reranker /
+    不套用 rerankThreshold，按 (-fused, chunk_id) 取 min(top_k, len(pool)) 且保底非空；
+    无有效词元或池内 BM25 全零时整池回退原版 bge sigmoid 路径（硬编码 sigmoid 防递归）。
     """
     _validate_int_param("candidate_limit", candidate_limit, 0)
-    if score_kind not in ("sigmoid", "maxsim_raw"):
-        raise ValueError(f"非法 score_kind：{score_kind!r}（仅支持 sigmoid / maxsim_raw）")
+    if (
+        isinstance(bm25_alpha, bool)
+        or not isinstance(bm25_alpha, (int, float))
+        or not math.isfinite(float(bm25_alpha))
+        or not 0.0 <= float(bm25_alpha) <= 1.0
+    ):
+        raise ValueError("bm25_alpha 必须为 [0, 1] 内有限数值")
+    if score_kind not in ("sigmoid", "maxsim_raw", "bm25_rrf"):
+        raise ValueError(
+            f"非法 score_kind：{score_kind!r}（仅支持 sigmoid / maxsim_raw / bm25_rrf）"
+        )
     if score_kind == "maxsim_raw":
         if (
             applied_score_threshold is None
@@ -466,6 +573,16 @@ async def apply_rerank(
             rerank_skipped_by_config=True,
             score_source="fusion_only_rerank_disabled",
             score_kind=score_kind,
+            score_threshold_version=score_threshold_version,
+        )
+
+    if score_kind == "bm25_rrf":
+        return await _apply_bm25_rrf(
+            query,
+            pool,
+            config=config,
+            reranker=reranker,
+            bm25_alpha=float(bm25_alpha),
             score_threshold_version=score_threshold_version,
         )
 

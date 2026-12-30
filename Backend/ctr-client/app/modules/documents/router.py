@@ -154,10 +154,13 @@ async def list_documents(
 
 
 @router.get("/documents/{id}", response_model=DocumentDetail)
-async def get_document(id: str = Path(description="文档 ID")) -> DocumentDetail:
+async def get_document(
+    id: str = Path(description="文档 ID"),
+    include_extracted_text: Annotated[bool, Query(alias="includeExtractedText")] = False,
+) -> DocumentDetail:
     """API-034：读取候选稿进度与线上发布版本。"""
 
-    return await service.get_document(id)
+    return await service.get_document(id, include_extracted_text=include_extracted_text)
 
 
 @router.patch("/documents/{id}", response_model=DocumentDetail)

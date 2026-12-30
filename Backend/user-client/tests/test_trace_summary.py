@@ -410,3 +410,31 @@ async def test_stream_turn_enhanced_trace_d12_failure_records_degraded_without_l
     assert trace["llmCalled"] is False
     assert isinstance(trace["stageTimingsMs"]["rerank"], int)
     assert "generate" not in trace["stageTimingsMs"]
+
+
+def test_snapshot_fusion_none_threshold_no_typeerror_and_no_rerank_passed() -> None:
+    c1 = _cand(1, "每季度开展双人检查。")
+    c2 = _cand(2, "宿舍门禁时间规定。")
+    for rank, cand in enumerate((c1, c2), start=1):
+        cand.vector_rank = rank
+        cand.vector_score = 0.9 - 0.1 * rank
+        cand.fulltext_rank = rank
+        cand.fulltext_score = 0.8 - 0.1 * rank
+    snapshot = snapshot_route_hits([c1, c2], [c1, c2])
+    fused = rrf_fuse([c1, c2], [c1, c2])
+    selected = fused[:1]
+    selected[0].rerank_score = 0.75
+    scores_all = {int(c.chunk_id): 0.75 for c in fused}
+    snaps = build_candidate_snapshots(
+        snapshot,
+        fused_raw=fused,
+        policy_kept_ids={int(c.chunk_id) for c in fused},
+        selected=selected,
+        rerank_skipped_by_config=False,
+        rerank_logits={},
+        rerank_scores_all=scores_all,
+        rerank_threshold=None,
+    )
+    assert snaps[0]["kept"] is True and snaps[0]["rerankScore"] == pytest.approx(0.75)
+    assert all(item["rerankPassed"] is None for item in snaps)
+    assert all(item["rerankLogit"] is None for item in snaps)
