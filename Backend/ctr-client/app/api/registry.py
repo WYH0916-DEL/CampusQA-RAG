@@ -133,9 +133,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G2',
   'owner': '梁展榕',
   'status': '已实现',
-  'notes': '8.4 收口：负责人曾谞炫确认 '
-           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217246027；独立复核人梁展榕确认 '
-           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217193408；PR #201 merge '
+  'notes': '8.4 收口：接口负责人梁展榕复核确认 '
+           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217193408；实现作者曾谞炫确认 '
+           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217246027；PR #201 merge '
            'main 96f592e / 精确 head 8d2eb88c CI 5/5（ctr 603 passed/0 skipped，user 1700 passed/0 '
            'skipped，platform 116 passed/0 skipped）；API-040～045 真实契约与 If-Match/Idempotency-Key/版本级 revision '
            '测试通过。'},
@@ -150,9 +150,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'owner': '梁展榕',
   'status': '已实现',
   'notes': '改动块在事务外重新向量化并核验一致后才可发布；本切片已落实 CRUD 事务内零嵌入 HTTP、Worker 事务外按 md5 守卫回填且不递增块 revision（G3-A '
-           '切量切片，实测证据待独立测试模型回填）；8.4 收口：负责人曾谞炫确认 '
-           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217246027；独立复核人梁展榕确认 '
-           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217193408；PR #201 merge '
+           '切量切片，实测证据待独立测试模型回填）；8.4 收口：接口负责人梁展榕复核确认 '
+           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217193408；实现作者曾谞炫确认 '
+           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217246027；PR #201 merge '
            'main 96f592e / 精确 head 8d2eb88c CI 5/5（ctr 603 passed/0 skipped，user 1700 passed/0 '
            'skipped，platform 116 passed/0 skipped）；API-040～045 真实契约与 If-Match/Idempotency-Key/版本级 revision '
            '测试通过。'},
@@ -167,9 +167,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'owner': '梁展榕',
   'status': '已实现',
   'notes': '改动块在事务外重新向量化并核验一致后才可发布；本切片已落实 CRUD 事务内零嵌入 HTTP、Worker 事务外按 md5 守卫回填且不递增块 revision（G3-A '
-           '切量切片，实测证据待独立测试模型回填）；8.4 收口：负责人曾谞炫确认 '
-           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217246027；独立复核人梁展榕确认 '
-           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217193408；PR #201 merge '
+           '切量切片，实测证据待独立测试模型回填）；8.4 收口：接口负责人梁展榕复核确认 '
+           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217193408；实现作者曾谞炫确认 '
+           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217246027；PR #201 merge '
            'main 96f592e / 精确 head 8d2eb88c CI 5/5（ctr 603 passed/0 skipped，user 1700 passed/0 '
            'skipped，platform 116 passed/0 skipped）；API-040～045 真实契约与 If-Match/Idempotency-Key/版本级 revision '
            '测试通过。'},
@@ -183,9 +183,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'stage': 'G2',
   'owner': '梁展榕',
   'status': '已实现',
-  'notes': '8.4 收口：负责人曾谞炫确认 '
-           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217246027；独立复核人梁展榕确认 '
-           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217193408；PR #201 merge '
+  'notes': '8.4 收口：接口负责人梁展榕复核确认 '
+           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217193408；实现作者曾谞炫确认 '
+           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217246027；PR #201 merge '
            'main 96f592e / 精确 head 8d2eb88c CI 5/5（ctr 603 passed/0 skipped，user 1700 passed/0 '
            'skipped，platform 116 passed/0 skipped）；API-040～045 真实契约与 If-Match/Idempotency-Key/版本级 revision '
            '测试通过。'},
@@ -200,9 +200,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'owner': '梁展榕',
   'status': '已实现',
   'notes': '改动块在事务外重新向量化并核验一致后才可发布；本切片已落实 CRUD 事务内零嵌入 HTTP、Worker 事务外按 md5 守卫回填且不递增块 revision（G3-A '
-           '切量切片，实测证据待独立测试模型回填）；8.4 收口：负责人曾谞炫确认 '
-           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217246027；独立复核人梁展榕确认 '
-           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217193408；PR #201 merge '
+           '切量切片，实测证据待独立测试模型回填）；8.4 收口：接口负责人梁展榕复核确认 '
+           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217193408；实现作者曾谞炫确认 '
+           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217246027；PR #201 merge '
            'main 96f592e / 精确 head 8d2eb88c CI 5/5（ctr 603 passed/0 skipped，user 1700 passed/0 '
            'skipped，platform 116 passed/0 skipped）；API-040～045 真实契约与 If-Match/Idempotency-Key/版本级 revision '
            '测试通过。'},
@@ -217,9 +217,9 @@ ENDPOINTS: tuple[Endpoint, ...] = ({'id': 'API-032',
   'owner': '梁展榕',
   'status': '已实现',
   'notes': '改动块在事务外重新向量化并核验一致后才可发布；本切片已落实 CRUD 事务内零嵌入 HTTP、Worker 事务外按 md5 守卫回填且不递增块 revision（G3-A '
-           '切量切片，实测证据待独立测试模型回填）；8.4 收口：负责人曾谞炫确认 '
-           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217246027；独立复核人梁展榕确认 '
-           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217193408；PR #201 merge '
+           '切量切片，实测证据待独立测试模型回填）；8.4 收口：接口负责人梁展榕复核确认 '
+           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217193408；实现作者曾谞炫确认 '
+           'https://github.com/WYH0916-DEL/CampusQA-RAG/issues/204#issuecomment-8217246027；PR #201 merge '
            'main 96f592e / 精确 head 8d2eb88c CI 5/5（ctr 603 passed/0 skipped，user 1700 passed/0 '
            'skipped，platform 116 passed/0 skipped）；API-040～045 真实契约与 If-Match/Idempotency-Key/版本级 revision '
            '测试通过。'},
