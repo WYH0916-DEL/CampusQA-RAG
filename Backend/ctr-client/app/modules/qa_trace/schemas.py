@@ -58,6 +58,13 @@ class TraceRerankOut(Schema):
     selected_count: int | None = Field(default=None, alias="selectedCount")
     reason: str | None = None
     rerank_model_id: str | None = Field(default=None, alias="rerankModelId")
+    score_kind: str | None = Field(default=None, alias="scoreKind")
+    score_threshold_applied: bool | None = Field(default=None, alias="scoreThresholdApplied")
+    applied_score_threshold: float | None = Field(default=None, alias="appliedScoreThreshold")
+    engine_attempted: str | None = Field(default=None, alias="engineAttempted")
+    engine_used: str | None = Field(default=None, alias="engineUsed")
+    bm25_alpha: float | None = Field(default=None, alias="bm25Alpha")
+    degrade_reason: str | None = Field(default=None, alias="degradeReason")
 
 
 class TraceCandidateOut(Schema):
