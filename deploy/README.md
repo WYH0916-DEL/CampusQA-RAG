@@ -95,8 +95,7 @@ docker compose up -d
 
 `bge-reranker` 仅使用 CPU，默认 2 线程；4 GB 内存服务器建议保持默认 `BGE_CPU_THREADS=2`，不要在同机运行前后端。BGE 权重下载失败时检查服务器访问 `modelscope.cn` / `hf-mirror.com` 的出站网络和磁盘空间。不要把 `.env` 或真实口令提交到 Git。
 
-## 独立 8082 重排迁移（#187）
+## 独立 8082 重排容器（#187）
 
-仅当按 #187 将独立 ONNX 重排服务迁至腾讯云主机时参考 [rerank-8082.md](rerank-8082.md) 和
-[campusqa-rerank-8082.service](campusqa-rerank-8082.service)。该服务不替换本目录的 8000 TEI，
-模板未部署；须先完成安全组白名单核对，由机器所有者手动启动。不要把临时 SSH 公钥或私钥提交到 Git。
+按 [rerank-8082.md](rerank-8082.md) 记录的独立 Docker 容器运行，不替换本目录的 8000 TEI 或数据库。
+8082 只允许应用机 `8.138.168.223/32` 入站，不设置应用层鉴权；不要把临时 SSH 公钥或私钥提交到 Git。
