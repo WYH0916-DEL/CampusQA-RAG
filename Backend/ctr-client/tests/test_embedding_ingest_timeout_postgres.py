@@ -30,62 +30,86 @@ async def _insert_docx_fixture(
     owner: asyncpg.Connection, storage_root: Path, suffix: str
 ) -> tuple[int, int, int, int, int]:
     sort_base = int(suffix[:4], 16) % 100000
-    dept_id = int(
-        await owner.fetchval(
-            "INSERT INTO public.departments (name, sort_order, enabled) "
-            "VALUES ($1, $2, true) RETURNING id",
-            f"EMB超时测试部门-{suffix}",
-            300000 + sort_base,
-        )
-    )
-    topic_id = int(
-        await owner.fetchval(
-            "INSERT INTO public.topics (name, sort_order, enabled) "
-            "VALUES ($1, $2, true) RETURNING id",
-            f"EMB超时测试主题-{suffix}",
-            400000 + sort_base,
-        )
-    )
-    user_id = int(
-        await owner.fetchval(
-            "INSERT INTO public.users (username, password_hash, role, nickname) "
-            "VALUES ($1, 'pw-hash', 'admin', 'EMB测试员') RETURNING id",
-            f"emb-user-{suffix}",
-        )
-    )
     rel_docx = f"sample-{suffix}.docx"
     docx_path = storage_root / rel_docx
     docx_path.write_bytes(b"fake-office-bytes-for-stubbed-parser")
-    doc_id = int(
-        await owner.fetchval(
-            "INSERT INTO public.documents (title, dept_id, topic_id, uploaded_by, "
-            "candidate_version) VALUES ($1, $2, $3, $4, NULL) RETURNING id",
-            f"EMB超时测试文档-{suffix}",
-            dept_id,
-            topic_id,
-            user_id,
+    async with owner.transaction():
+        # 前序测试可能显式插入固定 id（OVERRIDING SYSTEM VALUE）或 TRUNCATE RESTART IDENTITY
+        # 导致序列落后于 MAX(id)，夹具内先按 MAX(id) 校准本批用到的 identity 序列。
+        for seq_tbl in (
+            "departments",
+            "topics",
+            "users",
+            "documents",
+            "document_versions",
+            "chunks",
+        ):
+            await owner.execute(
+                f"SELECT setval(pg_get_serial_sequence('public.{seq_tbl}', 'id'), "
+                f"GREATEST(1, (SELECT COALESCE(MAX(id), 0) FROM public.{seq_tbl})))"
+            )
+        dept_id = int(
+            await owner.fetchval(
+                "SELECT COALESCE(MAX(id), 0) + 1 FROM public.departments"
+            )
         )
-    )
-    version_id = int(
-        await owner.fetchval(
-            "INSERT INTO public.document_versions ("
-            "document_id, version_no, created_by, title, dept_id, topic_id, "
-            "file_name, file_type, file_size, file_hash, storage_path, status, stage"
-            ") VALUES ($1, 1, $2, $3, $4, $5, 'sample.docx', 'docx', $6, $7, $8, "
-            "'pending', 'queued') RETURNING id",
-            doc_id,
-            user_id,
-            f"EMB超时测试文档-{suffix}",
+        await owner.execute(
+            "INSERT INTO public.departments (id, name, sort_order, enabled) "
+            "OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, true)",
             dept_id,
-            topic_id,
-            docx_path.stat().st_size,
-            "b" * 64,
-            rel_docx,
+            f"EMB超时测试部门-{suffix}",
+            300000 + sort_base,
         )
-    )
-    await owner.execute(
-        "UPDATE public.documents SET candidate_version=1 WHERE id=$1", doc_id
-    )
+        topic_id = int(
+            await owner.fetchval("SELECT COALESCE(MAX(id), 0) + 1 FROM public.topics")
+        )
+        await owner.execute(
+            "INSERT INTO public.topics (id, name, sort_order, enabled) "
+            "OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, true)",
+            topic_id,
+            f"EMB超时测试主题-{suffix}",
+            400000 + sort_base,
+        )
+        user_id = int(
+            await owner.fetchval("SELECT COALESCE(MAX(id), 0) + 1 FROM public.users")
+        )
+        await owner.execute(
+            "INSERT INTO public.users (id, username, password_hash, role, nickname) "
+            "OVERRIDING SYSTEM VALUE VALUES ($1, $2, 'pw-hash', 'admin', $3)",
+            user_id,
+            f"emb-user-{suffix}",
+            "EMB测试员",
+        )
+        doc_id = int(
+            await owner.fetchval(
+                "INSERT INTO public.documents (title, dept_id, topic_id, uploaded_by, "
+                "candidate_version) VALUES ($1, $2, $3, $4, NULL) RETURNING id",
+                f"EMB超时测试文档-{suffix}",
+                dept_id,
+                topic_id,
+                user_id,
+            )
+        )
+        version_id = int(
+            await owner.fetchval(
+                "INSERT INTO public.document_versions ("
+                "document_id, version_no, created_by, title, dept_id, topic_id, "
+                "file_name, file_type, file_size, file_hash, storage_path, status, stage"
+                ") VALUES ($1, 1, $2, $3, $4, $5, 'sample.docx', 'docx', $6, $7, $8, "
+                "'pending', 'queued') RETURNING id",
+                doc_id,
+                user_id,
+                f"EMB超时测试文档-{suffix}",
+                dept_id,
+                topic_id,
+                docx_path.stat().st_size,
+                "b" * 64,
+                rel_docx,
+            )
+        )
+        await owner.execute(
+            "UPDATE public.documents SET candidate_version=1 WHERE id=$1", doc_id
+        )
     return dept_id, topic_id, user_id, doc_id, version_id
 
 
