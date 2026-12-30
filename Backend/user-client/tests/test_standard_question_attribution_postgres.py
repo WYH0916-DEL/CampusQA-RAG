@@ -92,7 +92,7 @@ async def test_api010_attribution_feeds_api012_and_soft_delete_real_pg(
     )
     await ask_env.add_policy_chunk(
         title="国家励志奖学金办法",
-        content="国家励志奖学金申请条件为绩点不低于 3.0。",
+        content="申请条件为绩点不低于 3.0。",
         topic_name="学工",
     )
 
@@ -100,10 +100,7 @@ async def test_api010_attribution_feeds_api012_and_soft_delete_real_pg(
     answered_request_id = str(uuid4())
     _override_ask(
         ask_env.app,
-        ask_env.make_service(
-            script=_default_steps("国家励志奖学金申请条件为绩点不低于 3.0。[1]"),
-            similarity_threshold=0.0,
-        ),
+        ask_env.make_service(script=_default_steps("申请条件为绩点不低于 3.0。[1]")),
     )
     answered_request_id, answered_done = _ask_done(
         ask_env,
@@ -118,10 +115,10 @@ async def test_api010_attribution_feeds_api012_and_soft_delete_real_pg(
         ask_env.app,
         ask_env.make_service(
             script=_default_steps(
-                "国家励志奖学金申请条件为绩点不低于 3.0。[1]"
+                "申请条件为绩点不低于 3.0。[1]"
                 "另外条件是不高于 3.0 才行。[1]"
-            ),
-            similarity_threshold=0.0,
+                "还有 2027 年才开放申请。[1]"
+            )
         ),
     )
     partial_request_id, partial_done = _ask_done(
@@ -278,8 +275,7 @@ async def test_clarify_attribution_not_counted_and_followup_not_inherited_real_p
     _override_ask(
         ask_env.app,
         ask_env.make_service(
-            script=_default_steps("本科生申请蓝桥奖门槛为绩点 3.0。[1]"),
-            similarity_threshold=0.0,
+            script=_default_steps("本科生申请蓝桥奖门槛为绩点 3.0。[1]")
         ),
     )
     followup_request_id, followup_done = _ask_done(
