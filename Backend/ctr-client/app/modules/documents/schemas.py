@@ -167,6 +167,34 @@ class DocumentSummary(Schema):
     doc_kind: DocKind = Field(default="policy", alias="docKind")
 
 
+class PageReportPageOut(Schema):
+    # 数据库 page_report 的 JSONB 键为 camelCase，Python 属性保持 snake_case + alias 风格。
+    page_no: int = Field(alias="pageNo")
+    char_count: int = Field(alias="charCount")
+    block_count: int = Field(alias="blockCount")
+
+
+class PageReportFurnitureItemOut(Schema):
+    page_no: int = Field(alias="pageNo")
+    bbox: list[float]
+    text: str
+    reason: str
+
+
+class PageReportOut(Schema):
+    layout_version: str = Field(alias="layoutVersion")
+    parser_engine: str = Field(alias="parserEngine")
+    page_count: int = Field(alias="pageCount")
+    char_count: int = Field(alias="charCount")
+    no_text_pages: list[int] = Field(alias="noTextPages")
+    pages: list[PageReportPageOut]
+    furniture_count: int = Field(alias="furnitureCount")
+    furniture_char_count: int = Field(alias="furnitureCharCount")
+    furniture_items: list[PageReportFurnitureItemOut] = Field(alias="furnitureItems")
+    layout_fallback: bool = Field(alias="layoutFallback")
+    layout_fallback_pages: list[int] = Field(alias="layoutFallbackPages")
+
+
 class DocumentDetail(DocumentSummary):
     uploaded_by: str = Field(alias="uploadedBy")
     file_name: str = Field(alias="fileName")
@@ -181,6 +209,7 @@ class DocumentDetail(DocumentSummary):
     source_url: str | None = Field(default=None, alias="sourceUrl")
     issued_on: date | None = Field(default=None, alias="issuedOn")
     chunk_count: int = Field(alias="chunkCount")
+    page_report: PageReportOut | None = Field(default=None, alias="pageReport")
 
 
 class DocumentPage(Page[DocumentSummary]):
