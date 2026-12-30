@@ -86,7 +86,9 @@ MESSAGE_SELECT_COLUMNS = """
     COALESCE(m.client_request_id, q.client_request_id) AS client_request_id,
     m.role, m.content, m.status, m.created_at,
     CASE WHEN m.role = 'user' THEN m.topic_id ELSE q.topic_id END AS topic_id,
-    m.outcome, m.error_code
+    m.outcome, m.error_code,
+    m.trace->>'cancelReason' = 'client_disconnect' AS interrupted,
+    m.trace->>'truncated' = 'true' AS truncated
 """
 
 MESSAGE_FROM_JOIN = """

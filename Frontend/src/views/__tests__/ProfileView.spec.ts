@@ -1,4 +1,4 @@
-﻿import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { ElMessage } from 'element-plus'
 import { createPinia } from 'pinia'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -40,7 +40,7 @@ const correctionItems = [
     messageId: '9001',
     status: 'accepted',
     reply: '已核对原文并修订引用版本。',
-    updatedAt: '2026-12-10T10:00:00+08:00',
+    updatedAt: '2026-12-10T02:00:00Z',
   },
   {
     id: '300',
@@ -100,11 +100,11 @@ test('真实资料与纠错 DTO 直接渲染，不展示 undefined 且通知 501
     const text = wrapper.text()
     expect(text).toContain('已采纳')
     expect(text).toContain('待审核')
-    expect(text).toContain('关联消息 #9001')
+    expect(text).not.toContain('关联消息 #9001')
     expect(text).toContain('已核对原文并修订引用版本。')
     expect(text).toContain('2026-12-10 10:00')
     expect(text).toContain('正在等待工作人员核对')
-    expect(text).toContain('通知接口尚未接入')
+    expect(text).toContain('通知暂时无法加载')
   } finally {
     wrapper.unmount()
   }
@@ -154,7 +154,7 @@ test('已加载纠错缓存后进入个人中心强制刷新，刚提交的新�
   try {
     await flushPromises()
     expect(correctionCalls).toBe(2)
-    expect(wrapper.text()).toContain('关联消息 #9001')
+    expect(wrapper.text()).not.toContain('关联消息 #9001')
     expect(wrapper.text()).toContain('待审核')
   } finally {
     wrapper.unmount()
@@ -518,7 +518,7 @@ test('通知按 summary/readAt/correctionId DTO 渲染，点击在本人纠错�
     expect(wrapper.text()).toContain('关联纠错清理后的历史摘要')
     expect(wrapper.text()).toContain('2 条未读')
     expect(wrapper.text()).not.toContain('undefined')
-    expect(wrapper.text()).not.toContain('通知接口尚未接入')
+    expect(wrapper.text()).not.toContain('通知暂时无法加载')
     expect(wrapper.findAll('.mark-read-btn')).toHaveLength(2)
 
     const openBtn = wrapper.get('[data-test="open-notification-701"]')
@@ -528,7 +528,7 @@ test('通知按 summary/readAt/correctionId DTO 渲染，点击在本人纠错�
 
     expect(wrapper.get('#correction-301').classes()).toContain('is-highlighted')
     expect(wrapper.get('#correction-300').classes()).not.toContain('is-highlighted')
-    expect(wrapper.get('.locate-hint').text()).toContain('已定位本人对应纠错（#301）的处理结果')
+    expect(wrapper.get('.locate-hint').text()).toContain('已高亮对应的纠错记录')
     expect(wrapper.text()).not.toContain('请前往管理端')
     expect(window.location.pathname).not.toContain('/admin')
 
@@ -700,7 +700,7 @@ test('仅看未读模式下标记已读成功后重新拉取未读列表', async
     expect(patchBodies).toEqual([{ read: true }])
     expect(unreadGetCount).toBe(2)
     expect(wrapper.findAll('.notification-item')).toHaveLength(0)
-    expect(wrapper.text()).toContain('暂时没有通知。')
+    expect(wrapper.text()).toContain('没有未读通知。')
   } finally {
     wrapper.unmount()
   }
@@ -964,8 +964,11 @@ test('上传头像 deferred 挂起期间禁用按钮并忽略重复触发，完�
     await flushPromises()
     expect(postCount).toBe(1)
 
+    const nickname = wrapper.get('input.input:not([disabled])')
+    await nickname.setValue('尚未保存')
     gate.resolve(Response.json({ avatarUrl: null }))
     await flushPromises()
+    expect((nickname.element as HTMLInputElement).value).toBe('尚未保存')
     expect(btn().text()).toContain('更换头像')
     expect(btn().attributes('disabled')).toBeUndefined()
   } finally {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { campusTime } from '@/utils/campusTime'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
@@ -56,12 +57,6 @@ function normalizeIdentity(raw: unknown): ProfileIdentity {
     : 'unset'
 }
 
-function formatMinute(iso: string): string {
-  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(iso)
-    ? `${iso.slice(0, 10)} ${iso.slice(11, 16)}`
-    : iso
-}
-
 const auth = useAuthStore()
 const profileActivity = useProfileActivityStore()
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -116,25 +111,27 @@ const { state, data, reload } = profileData
 const correctionsData = useApiData<CorrectionRecord[]>(async () => {
   if (auth.isPreview) return previewCorrections
   await profileActivity.ensureCorrections(true)
-  return profileActivity.corrections.map((item) => ({
-    ...item,
-    updatedAt: formatMinute(item.updatedAt),
-  }))
+  return profileActivity.corrections
 })
 
+const noticePage = ref(1)
+const noticeSize = 20
+const noticeTotal = ref(0)
+let noticeRequest = 0
 const notificationsData = useApiData<NotificationItem[]>(async () => {
+  const request = ++noticeRequest
+  const owner = auth.user?.id
   if (auth.isPreview) {
     return previewNotifications
       .filter((item) => !unreadOnly.value || item.readAt === null)
       .map((item) => ({ ...item }))
   }
   const query = unreadOnly.value ? 'unreadOnly=true&' : ''
-  const payload = await apiGet<unknown>(`/notifications?${query}page=1&pageSize=100`)
-  if (unreadOnly.value && payload && typeof payload === 'object') {
-    const total = (payload as Record<string, unknown>).total
-    if (typeof total === 'number') profileActivity.setUnreadTotal(total)
-  }
+  const payload = await apiGet<{ total?: number }>(`/notifications?${query}page=${noticePage.value}&pageSize=${noticeSize}`)
+  if (request !== noticeRequest || owner !== auth.user?.id) return []
   const items = extractItems<Record<string, unknown>>(payload)
+  noticeTotal.value = payload.total ?? items.length
+  if (unreadOnly.value) profileActivity.setUnreadTotal(noticeTotal.value)
   return items.map((item) => ({
     id: String(item.id ?? ''),
     kind: 'correction_result' as const,
@@ -143,12 +140,13 @@ const notificationsData = useApiData<NotificationItem[]>(async () => {
         ? String(item.correctionId)
         : null,
     summary: typeof item.summary === 'string' ? item.summary : '',
-    createdAt: formatMinute(String(item.createdAt ?? '')),
+    createdAt: String(item.createdAt ?? ''),
     readAt: typeof item.readAt === 'string' && item.readAt ? item.readAt : null,
   }))
 })
 
 const unreadCount = computed(() => {
+  if (!auth.isPreview && noticeTotal.value > noticeSize) return profileActivity.unreadTotal
   return (notificationsData.data.value ?? []).filter((item) => item.readAt === null).length
 })
 
@@ -164,8 +162,9 @@ const form = reactive<{
 
 watch(
   data,
-  (value) => {
+  (value, previous) => {
     if (!value) return
+    if (previous && uploading.value && !saving.value) return
     form.nickname = value.nickname
     form.identity = value.identity
     form.notifications = value.notifications
@@ -388,10 +387,15 @@ async function onAvatarChange(event: Event): Promise<void> {
   }
 }
 
+function showNotices(page: number): void {
+  noticePage.value = page
+  void notificationsData.reload()
+}
+
 function setUnreadFilter(value: boolean): void {
   if (unreadOnly.value === value) return
   unreadOnly.value = value
-  void notificationsData.reload()
+  showNotices(1)
 }
 
 function focusNotification(item: NotificationItem): void {
@@ -405,7 +409,7 @@ function focusNotification(item: NotificationItem): void {
     locateHint.value = '对应纠错不在当前已加载列表中，请在下方“我的纠错记录”核对处理状态。'
     return
   }
-  locateHint.value = `已定位本人对应纠错（#${target.id}）的处理结果，未跳至管理端。`
+  locateHint.value = '已高亮对应的纠错记录。'
   const el = document.getElementById(`correction-${item.correctionId}`)
   el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
 }
@@ -427,6 +431,7 @@ async function markRead(item: NotificationItem): Promise<void> {
       typeof updated?.readAt === 'string' && updated.readAt ? updated.readAt : item.createdAt
     notificationsData.data.value = [...(notificationsData.data.value ?? [])]
     if (unreadOnly.value) {
+      if (noticePage.value > 1 && notificationsData.data.value.length === 1) noticePage.value--
       await notificationsData.reload()
     } else {
       void profileActivity.refreshUnread().catch(() => undefined)
@@ -448,7 +453,7 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
 <template>
   <div class="profile-page">
     <PageHeader
-      eyebrow="Your CampusQ account"
+      eyebrow="Your CampusQA account"
       title="个人中心"
       description="管理你的称呼与咨询偏好，查看纠错处理进度和站内通知。"
     />
@@ -522,7 +527,7 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
         <ApiState
           :state="state"
           :api-ids="['API-019']"
-          hint="个人资料接口尚未接入。"
+          hint="个人资料暂时无法加载，请重试。"
           @retry="reload"
         >
           <section class="panel panel-pad">
@@ -644,7 +649,7 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
             <ApiState
               :state="notificationsData.state"
               :api-ids="['API-023']"
-              hint="通知接口尚未接入。"
+              hint="通知暂时无法加载，请重试。"
               @retry="notificationsData.reload"
             >
               <ul v-if="notificationsData.data.value?.length" class="record-list">
@@ -666,7 +671,7 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
                       <p v-if="item.correctionId" class="notification-locate-note">
                         纠错处理结果 · 点击定位下方对应记录
                       </p>
-                      <time>{{ item.createdAt }}</time>
+                      <time>{{ campusTime(item.createdAt) }}</time>
                     </button>
                   </div>
                   <button
@@ -682,8 +687,13 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
               </ul>
               <div v-else class="mini-empty">
                 <AppIcon name="bell" :size="22" class="icon-fallback" />
-                <p>暂时没有通知。</p>
+                <p>{{ unreadOnly ? '没有未读通知。' : '暂时没有通知。' }}</p>
               </div>
+              <nav v-if="noticeTotal > noticeSize" class="filter-tabs" aria-label="通知分页">
+                <button type="button" class="filter-tab" :disabled="noticePage === 1" @click="showNotices(noticePage - 1)">上一页</button>
+                {{ noticePage }} / {{ Math.ceil(noticeTotal / noticeSize) }}
+                <button type="button" class="filter-tab" :disabled="noticePage * noticeSize >= noticeTotal" @click="showNotices(noticePage + 1)">下一页</button>
+              </nav>
             </ApiState>
           </section>
 
@@ -697,7 +707,7 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
             <ApiState
               :state="correctionsData.state"
               :api-ids="['API-022']"
-              hint="纠错记录接口尚未接入。"
+              hint="纠错记录暂时无法加载，请重试。"
               @retry="correctionsData.reload"
             >
               <p v-if="locateHint" class="locate-hint" role="status">{{ locateHint }}</p>
@@ -711,16 +721,12 @@ function correctionTone(status: string): 'ok' | 'warn' | 'neutral' {
                 >
                   <div class="correction-head">
                     <StatusChip
-                      :label="item.messageId ? `关联消息 #${item.messageId}` : '纠错记录'"
-                      tone="neutral"
-                    />
-                    <StatusChip
                       :label="item.statusLabel"
                       :tone="correctionTone(item.statusLabel)"
                     />
-                    <time>{{ item.updatedAt }}</time>
+                    <time>{{ campusTime(item.updatedAt) }}</time>
                   </div>
-                  <p v-if="!item.reply" class="correction-pending-note">
+                  <p v-if="!item.reply && item.statusLabel === '待审核'" class="correction-pending-note">
                     正在等待工作人员核对，处理回复会更新在这里。
                   </p>
                   <div v-if="item.reply" class="correction-reply">

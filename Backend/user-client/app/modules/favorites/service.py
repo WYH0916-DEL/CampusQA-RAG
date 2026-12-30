@@ -63,13 +63,23 @@ class FavoritesService:
         target_type: TargetType | None,
         page: int,
         page_size: int,
+        keyword: str = "",
+        target_ids: list[str] | None = None,
     ) -> FavoritePage:
+        ids: list[int] = []
+        for raw in target_ids or []:
+            parsed = _parse_row_id(raw) if raw.isascii() else None
+            if parsed is None:
+                raise AppError(422, "VALIDATION_ERROR", "收藏目标编号无效")
+            ids.append(parsed)
         try:
             rows, total = await self._repository.list_user_favorites(
                 user_id=actor_id,
                 target_type=target_type,
                 page=page,
                 page_size=page_size,
+                target_ids=ids or None,
+                keyword=keyword,
                 today=self._today_provider(),
                 now=self._now_provider(),
             )

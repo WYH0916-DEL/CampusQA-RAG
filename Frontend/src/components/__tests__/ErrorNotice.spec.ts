@@ -64,7 +64,7 @@ test('501 TODO 展示信息态提示', () => {
     },
   })
   expect(wrapper.text()).toContain('功能尚未开放')
-  expect(wrapper.text()).toContain('「读取主题」的后端接口尚未实现')
+  expect(wrapper.text()).toContain('「读取主题」暂不可用')
   expect(wrapper.find('button').exists()).toBe(false)
 })
 

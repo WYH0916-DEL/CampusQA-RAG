@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { campusTime } from '@/utils/campusTime'
+import { computed, nextTick, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
 import { ApiError, apiGet, apiPatch, apiPost } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import GapEvidence from '@/components/GapEvidence.vue'
+import GapAnswerPicker from '@/components/GapAnswerPicker.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
 import { PREVIEW_GAPS, type AdminGap } from '@/data/adminFixtures'
-import { TOPICS, topicName } from '@/data/fixtures'
+import { useDocumentTopics } from '@/composables/useDocumentTopics'
 import { useAuthStore } from '@/stores/auth'
 import { notifyApiError } from '@/utils/feedback'
 import { createUuid } from '@/utils/uuid'
@@ -60,11 +63,13 @@ interface GapDetail extends GapRow {
 }
 
 interface GapPage {
+  owners?: { id: string; name: string }[]
   items: GapRow[]
   total: number
 }
 
 const auth = useAuthStore()
+const { topics, topicLabel: findTopic, topicError, loadTopics } = useDocumentTopics(auth.isPreview)
 const keyword = ref('')
 const appliedKeyword = ref('')
 const status = ref('')
@@ -72,11 +77,12 @@ const filterTopicId = ref('')
 const fromDate = ref('')
 const toDate = ref('')
 const page = ref(1)
-const pageSize = 100
+const pageSize = 12
 const createOpen = ref(false)
 const saving = ref(false)
 const updatingId = ref('')
 const selectedGapId = ref('')
+const detailPanel = ref<HTMLElement>()
 const selectedDetail = ref<GapDetail | null>(null)
 const detailLoading = ref(false)
 const detailError = ref('')
@@ -221,6 +227,7 @@ const result = useApiData<GapPage>(async () => {
     page: String(page.value),
     pageSize: String(pageSize),
   })
+  if (appliedKeyword.value) params.set('keyword', appliedKeyword.value)
   if (status.value) params.set('status', status.value)
   if (filterTopicId.value.trim()) params.set('topicId', filterTopicId.value.trim())
   if (fromDate.value) params.set('from', fromDate.value)
@@ -230,21 +237,14 @@ const result = useApiData<GapPage>(async () => {
   const rawTotal = isRecord(payload) ? payload.total : undefined
   const total =
     typeof rawTotal === 'number' && Number.isFinite(rawTotal) ? rawTotal : items.length
-  return { items, total }
+  const owners = (payload as GapPage).owners ?? []
+  return { items, total, owners }
 })
 
 const loadedGaps = computed(() => result.data.value?.items ?? [])
-const gaps = computed(() => {
-  const rows = loadedGaps.value
-  if (auth.isPreview) return rows
-  const query = appliedKeyword.value.trim().toLowerCase()
-  if (!query) return rows
-  return rows.filter((item) => item.title.toLowerCase().includes(query))
-})
+const gaps = loadedGaps
+const owners = computed(() => result.data.value?.owners ?? [])
 const total = computed(() => result.data.value?.total ?? 0)
-const openCount = computed(
-  () => gaps.value.filter((item) => ['open', 'working', 'new', 'investigating'].includes(item.status)).length,
-)
 const selectedGap = computed<GapRow | GapDetail | null>(() => {
   if (!selectedGapId.value) return null
   if (selectedDetail.value?.id === selectedGapId.value) return selectedDetail.value
@@ -253,12 +253,21 @@ const selectedGap = computed<GapRow | GapDetail | null>(() => {
 
 function topicLabel(value: string): string {
   if (!value) return '—'
-  return auth.isPreview ? topicName(value) : `主题 #${value}`
+  return findTopic(value) ?? '—'
 }
 
 function ownerLabel(item: GapRow): string {
   if (auth.isPreview) return item.owner || '待指派'
-  return item.ownerId ? `管理员 #${item.ownerId}` : '未指派'
+  return item.ownerId ? owners.value.find(o => o.id === item.ownerId)?.name ?? '原负责人' : '未指派'
+}
+
+const actionLabels: Record<string, string> = {
+  'gap.create': '登记缺口', 'gap.transition': '状态变更', 'gap.contribute': '补充问答',
+  'gap.contribute_duplicate': '重复登记', 'gap.verify': '复测核验',
+}
+
+function adminName(id: unknown) {
+  return owners.value.find(owner => owner.id === String(id))?.name ?? '管理员'
 }
 
 function historySummary(entry: GapHistory): string {
@@ -270,8 +279,8 @@ function historySummary(entry: GapHistory): string {
     )
   }
   if (typeof detail.note === 'string' && detail.note) parts.push(`处置说明：${detail.note}`)
-  if (typeof detail.ownerId === 'string' && detail.ownerId) {
-    parts.push(`负责人 #${detail.ownerId}`)
+  if (detail.ownerId) {
+    parts.push(`负责人 ${adminName(detail.ownerId)}`)
   }
   const before = isRecord(detail.before) ? detail.before : null
   if (before) {
@@ -280,44 +289,18 @@ function historySummary(entry: GapHistory): string {
     }
     if (typeof before.resolution === 'string' && before.resolution) {
       parts.push(`变更前处置结论：${before.resolution}`)
-    } else {
-      parts.push('变更前处置结论：无')
     }
-    const verification = isRecord(before.verification) ? before.verification : null
-    if (verification) {
-      const evidence: string[] = []
-      if (verification.messageId != null && verification.messageId !== '') {
-        evidence.push(`复测消息 #${String(verification.messageId)}`)
-      }
-      if (typeof verification.outcome === 'string' && verification.outcome) {
-        evidence.push(`结论 ${verification.outcome}`)
-      }
-      if (typeof verification.note === 'string' && verification.note) {
-        evidence.push(`验证说明：${verification.note}`)
-      }
-      if (typeof verification.verifiedAt === 'string' && verification.verifiedAt) {
-        evidence.push(`验证时间 ${verification.verifiedAt}`)
-      }
-      parts.push(`变更前验证结论/复测消息出处：${evidence.join('，') || '无'}`)
-    } else {
-      parts.push('变更前验证结论/复测消息出处：无')
+    if (isRecord(before.verification)) {
+      parts.push(`上次复测：${verificationText(before.verification)}`)
     }
   }
-  if (typeof detail.verificationMessageId === 'string' && detail.verificationMessageId) {
-    parts.push(`本次复测消息 #${detail.verificationMessageId}`)
-  }
-  return parts.join(' · ') || entry.action
+  return parts.join(' · ')
 }
 
-function verificationText(verification: Record<string, unknown> | null | undefined): string {
-  if (!verification) return '—'
+function verificationText(verification: Record<string, unknown>): string {
   const parts: string[] = []
-  if (verification.messageId != null && verification.messageId !== '') {
-    parts.push(`复测消息 #${String(verification.messageId)}`)
-  }
-  if (typeof verification.outcome === 'string' && verification.outcome) {
-    parts.push(`结论 ${verification.outcome}`)
-  }
+  if (verification.outcome === 'answered') parts.push('完整回答')
+  if (verification.outcome === 'partial') parts.push('部分回答')
   if (typeof verification.citationCount === 'number') {
     parts.push(`引用 ${verification.citationCount}`)
   }
@@ -325,7 +308,7 @@ function verificationText(verification: Record<string, unknown> | null | undefin
     parts.push(`说明：${verification.note}`)
   }
   if (typeof verification.verifiedAt === 'string' && verification.verifiedAt) {
-    parts.push(`时间 ${verification.verifiedAt}`)
+    parts.push(`时间 ${campusTime(verification.verifiedAt)}`)
   }
   return parts.join(' · ') || '—'
 }
@@ -333,15 +316,16 @@ function verificationText(verification: Record<string, unknown> | null | undefin
 function search(): void {
   appliedKeyword.value = keyword.value.trim()
   page.value = 1
-  if (auth.isPreview) void result.reload()
+  void result.reload()
 }
 
-function applyLocalKeyword(): void {
-  if (!auth.isPreview) appliedKeyword.value = keyword.value.trim()
+function changePage(next: number) {
+  page.value = next
+  void result.reload()
 }
 
 function onFilterChange(): void {
-  if (auth.isPreview) appliedKeyword.value = keyword.value.trim()
+  appliedKeyword.value = keyword.value.trim()
   page.value = 1
   void result.reload()
 }
@@ -358,7 +342,8 @@ function reset(): void {
 }
 
 function selectGap(item: GapRow): void {
-  if (auth.isPreview) return
+  if (auth.isPreview || updatingId.value || selectedGapId.value === item.id) return
+  if (actionNote.value.trim() && !window.confirm('切换缺口会放弃未提交的处置说明，继续吗？')) return
   selectedGapId.value = item.id
   selectedDetail.value = null
   detailError.value = ''
@@ -366,6 +351,7 @@ function selectGap(item: GapRow): void {
   actionOwnerId.value = ''
   actionVerificationMessageId.value = ''
   void loadGapDetail(item.id)
+  void nextTick(() => detailPanel.value?.scrollIntoView?.({ block: 'nearest' }))
 }
 
 async function loadGapDetail(gapId: string): Promise<void> {
@@ -399,6 +385,8 @@ function retryLoadDetail(): void {
 }
 
 function openCreate(): void {
+  if (updatingId.value) return
+  if (actionNote.value.trim() && !window.confirm('登记新缺口后会切换记录，继续吗？')) return
   form.messageId = ''
   form.title = ''
   form.topicId = auth.isPreview ? 'academic' : ''
@@ -407,14 +395,14 @@ function openCreate(): void {
 }
 
 async function createGap(): Promise<void> {
-  if (saving.value) return
+  if (saving.value || updatingId.value) return
   const title = form.title.trim()
   if (!title) {
     ElMessage.warning('请填写缺口标题')
     return
   }
-  if (title.length > 500) {
-    ElMessage.warning('缺口标题不能超过 500 字')
+  if (title.length > 200) {
+    ElMessage.warning('缺口标题不能超过 200 字')
     return
   }
   if (auth.isPreview) {
@@ -442,11 +430,11 @@ async function createGap(): Promise<void> {
   const messageId = form.messageId.trim()
   const topicId = form.topicId.trim()
   if (!isPositiveId(messageId)) {
-    ElMessage.warning('来源回答消息 ID 必须为正整数字符串')
+    ElMessage.warning('请选择来源回答')
     return
   }
-  if (!isPositiveId(topicId)) {
-    ElMessage.warning('咨询主题 ID 必须为正整数字符串')
+  if (!findTopic(topicId)) {
+    ElMessage.warning('请选择咨询主题')
     return
   }
   const payload = { messageId, title, topicId }
@@ -484,7 +472,7 @@ function changeStatus(item: GapRow, event: Event): void {
   const next = (event.target as HTMLSelectElement).value
   if (next === item.status) return
   if (!auth.isPreview) {
-    ElMessage.warning('真实模式请使用合法状态机的处置按钮')
+    ElMessage.warning('请在缺口详情中进行处置')
     return
   }
   const rows = (result.data.value?.items ?? []).map((gap) =>
@@ -502,7 +490,7 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
   }
   const note = actionNote.value.trim()
   if (!note) {
-    ElMessage.warning('请填写处置说明（note 必填）')
+    ElMessage.warning('请填写处置说明')
     return
   }
   if (note.length > 1000) {
@@ -511,14 +499,14 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
   }
   const ownerId = actionOwnerId.value.trim()
   if (ownerId && !isPositiveId(ownerId)) {
-    ElMessage.warning('负责人 ID 必须为正整数字符串')
+    ElMessage.warning('请重新选择负责人')
     return
   }
   let verificationMessageId = ''
   if (target === 'verified') {
     verificationMessageId = actionVerificationMessageId.value.trim()
     if (!isPositiveId(verificationMessageId)) {
-      ElMessage.warning('提交验证必须填写复测回答的消息 ID（正整数字符串）')
+      ElMessage.warning('请选择复测回答')
       return
     }
   }
@@ -532,7 +520,8 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
     ownerId?: string
     verificationMessageId?: string
   } = { status: target, note }
-  if (ownerId) payload.ownerId = ownerId
+  if (target === 'working' && ownerId) payload.ownerId = ownerId
+  else if (target === 'working' && !gap.ownerId && auth.user?.id) payload.ownerId = auth.user.id
   if (target === 'verified') payload.verificationMessageId = verificationMessageId
   updatingId.value = gap.id
   try {
@@ -549,29 +538,14 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
     actionOwnerId.value = ''
     actionVerificationMessageId.value = ''
     await Promise.all([result.reload(), loadGapDetail(detailId)])
-    ElMessage.success('缺口状态已更新')
   } catch (error) {
     if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') {
-      ElMessage.warning('缺口版本已变化（REVISION_CONFLICT），已刷新列表与选中记录，请重新确认后重试')
+      ElMessage.warning('其他人已更新这条缺口，请核对最新内容后重试')
+      actionVerificationMessageId.value = ''
+      actionOwnerId.value = ''
+      await Promise.all([result.reload(), loadGapDetail(gap.id)])
     } else {
       notifyApiError(error, '更新缺口状态')
-    }
-    const previousHistory = selectedDetail.value?.history ?? []
-    const previousId = selectedGapId.value
-    selectedDetail.value = null
-    await result.reload()
-    const refreshed = loadedGaps.value.find((item) => item.id === previousId)
-    if (refreshed && previousHistory.length) {
-      selectedDetail.value = {
-        ...refreshed,
-        messageIds: [],
-        resolution: null,
-        verification: null,
-        verifiedBy: null,
-        verifiedAt: null,
-        closedAt: null,
-        history: previousHistory,
-      }
     }
   } finally {
     updatingId.value = ''
@@ -582,9 +556,7 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
 <template>
   <div>
     <PageHeader
-      eyebrow="Knowledge gaps"
       title="知识缺口"
-      description="汇总证据不足、口径冲突或反复被问到的问题，再交由责任部门补充文档或标准问；知识缺口本身不是回答依据。"
     >
       <template #actions>
         <button type="button" class="btn btn-ghost btn-sm" @click="result.reload">
@@ -604,22 +576,18 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
         <input
           v-model="keyword"
           type="search"
-          :placeholder="auth.isPreview ? '搜索缺口标题、说明或编号' : '筛选当前页标题（本地）'"
-          :aria-label="auth.isPreview ? '搜索知识缺口' : '筛选当前页标题（本地）'"
-          @input="applyLocalKeyword"
+          placeholder="搜索缺口标题"
+          aria-label="搜索知识缺口"
+          maxlength="200"
         />
+        <button type="submit" class="btn btn-ghost btn-sm">搜索</button>
       </form>
       <template v-if="!auth.isPreview">
-        <input
-          v-model="filterTopicId"
-          class="input gap-filter-input"
-          type="text"
-          inputmode="numeric"
-          maxlength="19"
-          placeholder="主题数字 ID"
-          aria-label="筛选主题 ID"
-          @change="onFilterChange"
-        />
+        <select v-model="filterTopicId" class="select" aria-label="筛选主题" @change="onFilterChange">
+          <option value="">全部主题</option>
+          <option v-for="topic in topics" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
+        </select>
+        <button v-if="topicError" type="button" class="btn btn-ghost btn-sm" @click="loadTopics">重新加载主题</button>
         <input
           v-model="fromDate"
           class="input gap-filter-date"
@@ -645,17 +613,15 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
         <AppIcon name="x" :size="14" />
         重置
       </button>
-      <span class="ap-count">{{ openCount }} 条待跟进 / {{ total }} 条</span>
+      <span class="ap-count">共 {{ total }} 条</span>
     </div>
 
-    <section v-if="!auth.isPreview && selectedGap" class="ap-panel gap-detail-panel" data-testid="gap-detail-panel">
+    <section v-if="!auth.isPreview && selectedGap" ref="detailPanel" class="ap-panel gap-detail-panel" data-testid="gap-detail-panel">
       <header class="gap-detail-head">
         <div>
-          <span class="eyebrow">Gap workflow</span>
           <h2>{{ selectedGap.title }}</h2>
           <p class="ap-muted">
-            {{ topicLabel(selectedGap.topicId) }} · 缺口 #{{ selectedGap.id }} · 修订号
-            {{ selectedGap.revision ?? '—' }}
+            {{ topicLabel(selectedGap.topicId) }}
           </p>
         </div>
         <StatusChip
@@ -669,7 +635,7 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
         role="status"
         data-testid="gap-detail-loading"
       >
-        正在加载缺口详情（含关联消息、历史处置与复测出处）…
+        正在加载详情…
       </div>
       <div
         v-else-if="detailError"
@@ -685,27 +651,26 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
       <dl class="gap-detail-meta">
         <div><dt>出现次数</dt><dd>{{ selectedGap.count ?? '—' }}</dd></div>
         <div><dt>负责人</dt><dd>{{ ownerLabel(selectedGap) }}</dd></div>
-        <div><dt>最近出现</dt><dd>{{ selectedGap.lastSeenAt || '—' }}</dd></div>
-        <div><dt>创建 / 更新</dt><dd>{{ selectedGap.createdAt || '—' }} / {{ selectedGap.updatedAt || '—' }}</dd></div>
+        <div><dt>最近出现</dt><dd>{{ campusTime(selectedGap.lastSeenAt) }}</dd></div>
+        <div><dt>创建 / 更新</dt><dd>{{ campusTime(selectedGap.createdAt) }} / {{ campusTime(selectedGap.updatedAt) }}</dd></div>
       </dl>
       <p v-if="selectedGap.resolution" class="gap-resolution">当前处置结论：{{ selectedGap.resolution }}</p>
-      <p v-if="selectedGap.messageIds?.length" class="gap-resolution">
-        关联消息：<span class="ap-mono">{{ selectedGap.messageIds.join('、') }}</span>
-      </p>
+      <GapEvidence v-if="selectedGap.messageIds?.length" :key="selectedGap.messageIds.join(',')" :ids="selectedGap.messageIds" label="查看来源问答" />
+      <GapEvidence v-if="selectedGap.verification?.messageId" :key="`verify-${selectedGap.verification.messageId}`" :ids="[String(selectedGap.verification.messageId)]" label="查看复测依据" />
       <p v-if="selectedGap.verification" class="gap-resolution">
         当前验证记录：{{ verificationText(selectedGap.verification) }}
       </p>
       <p v-if="selectedGap.verifiedBy" class="gap-resolution">
-        验证人：管理员 #{{ selectedGap.verifiedBy }}
-        <template v-if="selectedGap.verifiedAt"> · {{ selectedGap.verifiedAt }}</template>
+        验证人：{{ adminName(selectedGap.verifiedBy) }}
+        <template v-if="selectedGap.verifiedAt"> · {{ campusTime(selectedGap.verifiedAt) }}</template>
       </p>
       <p v-if="selectedGap.closedAt" class="gap-resolution">
-        关闭时间：{{ selectedGap.closedAt }}
+        关闭时间：{{ campusTime(selectedGap.closedAt) }}
       </p>
 
-      <div class="gap-action-form">
+      <fieldset v-if="selectedDetail && !detailLoading" class="gap-action-form" :disabled="!!updatingId" style="border: 0; min-width: 0; padding: 0">
         <label class="field field--full">
-          <span>处置说明（note，必填，≤1000 字）</span>
+          <span>处置说明（必填）</span>
           <textarea
             v-model="actionNote"
             class="textarea"
@@ -716,30 +681,14 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
           ></textarea>
         </label>
         <div class="form-grid form-grid--pair">
-          <label class="field">
-            <span>负责人 ID（可选，管理员账号数字 ID）</span>
-            <input
-              v-model="actionOwnerId"
-              class="input"
-              type="text"
-              inputmode="numeric"
-              maxlength="19"
-              aria-label="负责人 ID"
-              placeholder="可选：仅填写管理员 ID"
-            />
+          <label v-if="selectedGap.status === 'open' || selectedGap.status === 'verified'" class="field">
+            <span>{{ selectedGap.status === 'verified' ? '复测不通过时转交给' : '负责人' }}</span>
+            <select v-model="actionOwnerId" class="select" aria-label="负责人">
+              <option value="">{{ selectedGap.ownerId ? '保留原负责人' : '由我领取' }}</option>
+              <option v-for="owner in owners" :key="owner.id" :value="owner.id">{{ owner.name }}</option>
+            </select>
           </label>
-          <label v-if="selectedGap.status === 'working'" class="field">
-            <span>复测回答消息 ID（提交验证必填）</span>
-            <input
-              v-model="actionVerificationMessageId"
-              class="input"
-              type="text"
-              inputmode="numeric"
-              maxlength="19"
-              aria-label="复测回答消息 ID"
-              placeholder="有引用的 answered/partial 回答 messageId"
-            />
-          </label>
+          <GapAnswerPicker v-if="selectedGap.status === 'working'" :key="selectedGap.id" v-model="actionVerificationMessageId" :verify-gap="selectedGap.id" />
         </div>
         <div class="gap-action-buttons">
           <button
@@ -789,14 +738,14 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
           </button>
           <span v-else class="ap-muted">当前状态不支持处置操作。</span>
         </div>
-      </div>
+      </fieldset>
 
       <section v-if="selectedGap.history?.length" class="gap-history" data-testid="gap-history">
-        <h3>处置历史（旧处置记录）</h3>
+        <h3>处置历史</h3>
         <ul>
           <li v-for="(entry, index) in selectedGap.history" :key="`${entry.createdAt}-${index}`">
-            <strong>{{ entry.action }}</strong>
-            <span>{{ entry.createdAt }} · {{ entry.actorId ? `管理员 #${entry.actorId}` : '系统' }}</span>
+            <strong>{{ actionLabels[entry.action] ?? '处理记录' }}</strong>
+            <span>{{ campusTime(entry.createdAt) }} · {{ entry.actorId ? adminName(entry.actorId) : '系统' }}</span>
             <p>{{ historySummary(entry) }}</p>
           </li>
         </ul>
@@ -805,7 +754,7 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
     </section>
 
     <section class="ap-panel">
-      <ApiState :state="result.state" :api-ids="['API-058', 'API-059', 'API-060', 'API-061']" hint="知识缺口接口尚未接入。" :rows="4" @retry="result.reload">
+      <ApiState :state="result.state" :api-ids="['API-058', 'API-059', 'API-060', 'API-061']" hint="知识缺口加载失败，请重试。" :rows="4" @retry="result.reload">
         <div v-if="gaps.length" class="gap-grid">
           <article
             v-for="item in gaps"
@@ -821,20 +770,18 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
             <header>
               <StatusChip :label="STATUS_LABELS[item.status] || item.status" :tone="STATUS_TONES[item.status] || 'neutral'" />
               <span class="chip">{{ topicLabel(item.topicId) }}</span>
-              <span class="ap-mono">{{ item.id }}</span>
             </header>
             <h3>{{ item.title }}</h3>
             <p v-if="auth.isPreview">{{ item.description || '尚未补充说明' }}</p>
             <dl>
               <div><dt>出现次数</dt><dd>{{ item.count ?? '—' }}</dd></div>
               <div><dt>负责人</dt><dd>{{ ownerLabel(item) }}</dd></div>
-              <div><dt>最近出现</dt><dd>{{ item.lastSeenAt || '—' }}</dd></div>
-              <div v-if="auth.isPreview"><dt>更新时间</dt><dd>{{ item.updatedAt || '—' }}</dd></div>
-              <div v-else><dt>修订号</dt><dd>r{{ item.revision ?? '—' }}</dd></div>
+              <div><dt>最近出现</dt><dd>{{ campusTime(item.lastSeenAt) }}</dd></div>
+              <div v-if="auth.isPreview"><dt>更新时间</dt><dd>{{ campusTime(item.updatedAt) }}</dd></div>
             </dl>
             <footer>
               <span v-if="auth.isPreview" class="ap-muted">关联消息 <span class="ap-mono">{{ item.relatedMessageId || '—' }}</span></span>
-              <span v-else class="ap-muted">创建 {{ item.createdAt || '—' }}</span>
+              <span v-else class="ap-muted">创建 {{ campusTime(item.createdAt) }}</span>
               <label v-if="auth.isPreview" class="gap-status">
                 <span class="sr-only">更新缺口状态</span>
                 <select class="select" :value="item.status" :disabled="updatingId === item.id" @change="changeStatus(item, $event)">
@@ -860,60 +807,40 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
           <p>可登记新的缺口，或调整状态筛选查看已解决记录。</p>
         </div>
       </ApiState>
-      <p class="ap-note">
-        <AppIcon name="info" :size="15" />
-        缺口状态变化不会触发模型自动学习。补充依据需通过文档发布或 FAQ 审核流程完成，并在上线后复查。
-      </p>
+      <nav v-if="!auth.isPreview && total > pageSize" class="gap-action-buttons" aria-label="知识缺口分页">
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="page <= 1 || result.state.loading" @click="changePage(page - 1)">上一页</button>
+        {{ page }} / {{ Math.ceil(total / pageSize) }}
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="page * pageSize >= total || result.state.loading" @click="changePage(page + 1)">下一页</button>
+      </nav>
     </section>
 
-    <div v-if="createOpen" class="ap-layer" @click.self="createOpen = false">
+    <div v-if="createOpen" class="ap-layer" @click.self="!saving && (createOpen = false)">
       <section class="ap-modal" role="dialog" aria-modal="true" aria-label="登记知识缺口">
         <header>
           <h2>登记知识缺口</h2>
-          <button type="button" class="ap-icon-button" aria-label="关闭登记窗口" @click="createOpen = false">
+          <button type="button" :disabled="saving" class="ap-icon-button" aria-label="关闭登记窗口" @click="createOpen = false">
             <AppIcon name="x" :size="17" />
           </button>
         </header>
-        <label v-if="!auth.isPreview" class="field">
-          <span>来源回答消息 ID <em class="ap-required">*</em></span>
-          <input
-            v-model="form.messageId"
-            class="input"
-            type="text"
-            inputmode="numeric"
-            maxlength="19"
-            aria-label="来源回答消息 ID"
-            placeholder="已完成回答的助手消息数字 ID"
-          />
-        </label>
+        <GapAnswerPicker v-if="!auth.isPreview" v-model="form.messageId" @select="id => { if (id && findTopic(id)) form.topicId = id }" />
         <label class="field">
           <span>缺口标题 <em class="ap-required">*</em></span>
-          <input v-model="form.title" class="input" type="text" maxlength="500" placeholder="概括反复出现但缺少依据的问题" />
+          <input v-model="form.title" class="input" type="text" maxlength="200" placeholder="概括反复出现但缺少依据的问题" />
         </label>
-        <label v-if="auth.isPreview" class="field">
-          <span>咨询主题</span>
-          <select v-model="form.topicId" class="select">
-            <option v-for="topic in TOPICS" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
+        <label class="field">
+          <span>咨询主题 <em class="ap-required">*</em></span>
+          <select v-model="form.topicId" class="select" aria-label="咨询主题">
+            <option disabled value="">请选择主题</option>
+            <option v-for="topic in topics" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
           </select>
-        </label>
-        <label v-else class="field">
-          <span>咨询主题 ID <em class="ap-required">*</em></span>
-          <input
-            v-model="form.topicId"
-            class="input"
-            type="text"
-            inputmode="numeric"
-            maxlength="19"
-            aria-label="咨询主题 ID"
-            placeholder="启用主题的数字 ID"
-          />
+          <small v-if="topicError" role="alert">{{ topicError }} <button type="button" @click="loadTopics">重试</button></small>
         </label>
         <label v-if="auth.isPreview" class="field">
           <span>问题说明 <em class="ap-required">*</em></span>
           <textarea v-model="form.description" class="textarea" rows="4" placeholder="描述缺少的依据、冲突口径或需要补充的文档；不要填写个人敏感信息。"></textarea>
         </label>
         <footer>
-          <button type="button" class="btn btn-ghost btn-sm" @click="createOpen = false">取消</button>
+          <button type="button" class="btn btn-ghost btn-sm" :disabled="saving" @click="createOpen = false">取消</button>
           <button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="createGap">{{ saving ? '提交中…' : '确认登记' }}</button>
         </footer>
       </section>
@@ -922,6 +849,8 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
 </template>
 
 <style scoped>
+:deep(.page-heading__action) { display: flex; gap: .5rem; }
+.gap-detail-panel { scroll-margin-top: 5rem; overflow-wrap: anywhere; }
 .gap-filter-input {
   width: 9rem;
 }
@@ -1011,7 +940,7 @@ async function transitionGap(gap: GapRow | GapDetail, target: GapStatus): Promis
 
 .form-grid--pair {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.65rem;
 }
 

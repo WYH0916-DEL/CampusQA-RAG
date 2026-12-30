@@ -275,6 +275,8 @@ class FakeFavoritesRepository:
         *,
         user_id: int,
         target_type: TargetType | None,
+        keyword: str = "",
+        target_ids: list[int] | None = None,
         page: int,
         page_size: int,
         today: date,
@@ -285,8 +287,12 @@ class FakeFavoritesRepository:
             for row in self.rows
             if row["user_id"] == user_id
             and (target_type is None or row["target_type"] == target_type)
+            and (target_ids is None or row["target_id"] in target_ids)
         ]
         matched.sort(key=lambda r: (r["created_at"], r["id"]), reverse=True)
+        if keyword:
+            matched = [row for row in matched if (item := self._record(row, now)).available
+                       and keyword.lower() in f"{item.title} {item.summary or ''}".lower()]
         chunk = matched[(page - 1) * page_size : page * page_size]
         return [self._record(row, now) for row in chunk], len(matched)
 

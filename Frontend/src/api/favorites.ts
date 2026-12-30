@@ -1,6 +1,7 @@
 import { apiDelete, apiGet, apiPost } from '@/api/http'
 import type { FavoriteItem } from '@/types/domain'
 import { createUuid } from '@/utils/uuid'
+import { campusTime } from '@/utils/campusTime'
 
 export type FavoriteTargetType = 'message' | 'document'
 
@@ -23,8 +24,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** 将后端 RFC3339 时间转为页面既有的 YYYY-MM-DD HH:mm 展示格式。 */
 export function formatSavedAt(raw: unknown): string {
   if (typeof raw !== 'string' || !raw) return ''
-  const match = raw.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/)
-  return match ? `${match[1]} ${match[2]}` : raw
+  return campusTime(raw)
 }
 
 /**
@@ -73,12 +73,14 @@ export function mapFavoriteItem(payload: unknown): FavoriteViewRecord {
 }
 
 export async function listFavorites(
-  options: { targetType?: FavoriteTargetType; page?: number; pageSize?: number } = {},
+  options: { targetType?: FavoriteTargetType; targetIds?: string[]; keyword?: string; page?: number; pageSize?: number } = {},
 ): Promise<FavoritePageResult> {
   const page = options.page ?? 1
   const pageSize = Math.min(Math.max(options.pageSize ?? 100, 1), 100)
   const query = new URLSearchParams()
   if (options.targetType) query.set('targetType', options.targetType)
+  if (options.keyword) query.set('keyword', options.keyword)
+  for (const id of options.targetIds ?? []) query.append('targetId', id)
   query.set('page', String(page))
   query.set('pageSize', String(pageSize))
   const suffix = query.toString()

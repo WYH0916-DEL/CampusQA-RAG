@@ -1,7 +1,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 
-import { extractItems } from '@/api/adapters'
+import { collectPages } from '@/api/collectPages'
 import { ApiError, apiGet } from '@/api/http'
 import type { ApiViewState } from '@/composables/useApiData'
 import { useAuthStore } from '@/stores/auth'
@@ -188,10 +188,10 @@ export const useProfileActivityStore = defineStore('profileActivity', () => {
     correctionsState.requestId = null
     correctionsState.status = null
     correctionsState.rawError = undefined
-    const promise = apiGet<unknown>('/profile/corrections?page=1&pageSize=100')
+    const promise = collectPages('/profile/corrections', 100, () => request === correctionRequest && requestGeneration === generation)
       .then((payload) => {
         if (request !== correctionRequest || requestGeneration !== generation) return
-        const records = extractItems<unknown>(payload)
+        const records = payload
           .map(readCorrection)
           .filter((record): record is ProfileCorrectionRecord => record !== null)
         corrections.value = records
@@ -223,6 +223,9 @@ export const useProfileActivityStore = defineStore('profileActivity', () => {
 
   function setUnreadTotal(total: number): void {
     if (!owner() || !Number.isInteger(total) || total < 0) return
+    unreadRequest++
+    unreadPromise = null
+    Object.assign(unreadState, initialState())
     unreadTotal.value = total
     unreadLoadedOwner = owner()
   }

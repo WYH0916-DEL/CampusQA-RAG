@@ -100,8 +100,10 @@ test('文档列表使用 API-025 真实字典与 DocumentSummary 字段并保留
     const publishedRow = rows[0]
     expect(publishedRow.text()).toContain('真实文档标题')
     expect(publishedRow.text()).toContain('教务部（招生办公室）')
-    expect(publishedRow.text()).toContain('主题 #3')
-    expect(publishedRow.text()).toContain('修订号 8')
+    expect(publishedRow.text()).toContain('学工')
+    expect(publishedRow.text()).toContain('2026-12-22 11:00')
+    expect(publishedRow.text()).not.toContain('主题 #')
+    expect(publishedRow.text()).not.toContain('修订号')
     expect(publishedRow.text()).toContain('解析就绪')
     expect(publishedRow.text()).toContain('已发布')
     expect(publishedRow.text()).toContain('候选版本 v4')
@@ -116,7 +118,7 @@ test('文档列表使用 API-025 真实字典与 DocumentSummary 字段并保留
     expect(draftRow.text()).toContain('解析中')
     expect(draftRow.text()).toContain('草稿')
     expect(draftRow.text()).toContain('候选版本 v5')
-    expect(draftRow.text()).toContain('线上：未发布')
+    expect(draftRow.text()).not.toContain('线上版本')
     expect(draftRow.text()).not.toContain('待生成候选稿')
 
     await deptFilter.setValue('7')
@@ -153,10 +155,10 @@ test('部门字典失败时显示明确 API 状态且不伪造部门名称', asy
   const wrapper = mount(AdminDocsView, { global: { plugins: [adminPinia(), router] } })
   try {
     await flushPromises()
-    expect(wrapper.get('[data-testid="department-dict-status"]').text()).toContain('部门字典加载失败')
-    expect(wrapper.get('[data-testid="department-dict-status"]').text()).toContain('UNAVAILABLE')
+    expect(wrapper.get('[data-testid="department-dict-status"]').text()).toContain('加载部门失败')
+    expect(wrapper.get('[data-testid="department-dict-status"]').text()).not.toContain('UNAVAILABLE')
     expect(wrapper.get('select[aria-label="责任部门"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('tbody tr').text()).toContain('部门 #7（部门字典不可用）')
+    expect(wrapper.get('tbody tr').text()).toContain('部门暂不可用')
     expect(wrapper.get('tbody tr').text()).not.toContain('财务处')
     expect(wrapper.findAll('button').find((button) => button.text().includes('上传文档'))?.attributes('disabled')).toBeDefined()
   } finally {
@@ -245,7 +247,7 @@ test('保存元数据保留真实 policy 数组并发送真实 deptId/topicId', 
     const url = requestUrl(input)
     const method = init?.method ?? 'GET'
     if (url.pathname === '/api/v1/kb/departments') return Response.json(DEPARTMENTS)
-    if (url.pathname === '/api/v1/kb/topics') return Response.json(TOPICS)
+    if (url.pathname === '/api/v1/kb/topics') return Response.json([...TOPICS, { id: '4', name: '后勤' }])
     if (url.pathname === '/api/v1/admin/documents/101/chunks') return Response.json({ items: [] })
     if (url.pathname === '/api/v1/admin/documents/101/versions') return Response.json({ items: [] })
     if (url.pathname === '/api/v1/admin/documents/101' && method === 'GET') return Response.json(detail)
@@ -266,15 +268,15 @@ test('保存元数据保留真实 policy 数组并发送真实 deptId/topicId', 
     expect(wrapper.text()).toContain('原始标题')
     expect(wrapper.text()).toContain('教务部（招生办公室）')
     expect(wrapper.text()).toContain('候选版本 v4')
-    expect(wrapper.text()).toContain('线上：未发布')
+    expect(wrapper.text()).not.toContain('线上版本')
     expect(wrapper.get('form select[aria-label="责任部门"]').element).toHaveProperty('value', '7')
-    expect(wrapper.get('form input[aria-label="咨询主题 ID"]').element).toHaveProperty('value', '3')
+    expect(wrapper.get('form select[aria-label="咨询主题"]').element).toHaveProperty('value', '3')
     expect(wrapper.find('form input[placeholder*="2026 修订"]').exists()).toBe(false)
     expect(wrapper.find('form textarea').exists()).toBe(false)
 
     await wrapper.get('form input[maxlength="200"]').setValue('更新后的标题')
     await wrapper.get('form select[aria-label="责任部门"]').setValue('9')
-    await wrapper.get('form input[aria-label="咨询主题 ID"]').setValue('4')
+    await wrapper.get('form select[aria-label="咨询主题"]').setValue('4')
     const dateInputs = wrapper.findAll('form input[type="date"]')
     await dateInputs[1].setValue('2026-10-01')
     await wrapper.get('form').trigger('submit')
@@ -299,6 +301,43 @@ test('保存元数据保留真实 policy 数组并发送真实 deptId/topicId', 
         campuses: ['松山湖校区', '莞城校区'], supersedesId: '88',
       },
     })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('查看已发布稿时按需加载分块，不能将解析完成标为人工复核', async () => {
+  const pages: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = requestUrl(input)
+    if (url.pathname.endsWith('/chunks')) {
+      const page = url.searchParams.get('page') ?? ''
+      pages.push(page)
+      return Response.json({ total: 21, items: [{ id: '99876', content: `第${page}页正文` }] })
+    }
+    if (url.pathname.endsWith('/documents/101')) return Response.json({
+      id: '101', title: '只读文档', status: 'ready', publishStatus: 'published',
+      versionNo: 2, publishedVersionNo: 2, chunkCount: 21, deptId: '7', topicId: '3', revision: 3,
+    })
+    return Response.json({ items: [] })
+  }))
+  const router = makeRouter()
+  await router.push('/admin/docs/101')
+  const wrapper = mount(AdminDocDetailView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    expect(pages).toEqual([])
+    expect(wrapper.text()).not.toContain('已人工复核')
+    expect(wrapper.find('form button[type="submit"]').exists()).toBe(false)
+    await wrapper.get('.detail-tabs button:nth-child(2)').trigger('click')
+    await flushPromises()
+    expect(pages).toEqual(['1'])
+    expect(wrapper.find('.chunk-item__actions').exists()).toBe(false)
+    await wrapper.get('.chunk-pagination button:last-child').trigger('click')
+    await flushPromises()
+    expect(pages).toEqual(['1', '2'])
+    expect(wrapper.get('.chunk-list').text()).toContain('第2页正文')
+    expect(wrapper.get('.chunk-list').text()).not.toContain('99876')
   } finally {
     wrapper.unmount()
   }
@@ -371,11 +410,9 @@ test('已发布文档存在未上线新候选版本时允许调用发布接口�
     expect(document.body.textContent).toContain('发布成功')
     expect(wrapper.find('[data-testid="publish-dialog"]').exists()).toBe(false)
 
-    await publishButton().trigger('click')
-    await flushPromises()
-    expect(wrapper.find('[data-testid="publish-dialog"]').exists()).toBe(false)
+    expect(wrapper.findAll('button').some(item => item.text().includes('发布当前稿'))).toBe(false)
+    expect(wrapper.get('.metadata-fields').attributes('disabled')).toBeDefined()
     expect(publishBodies).toHaveLength(1)
-    expect(document.body.textContent).toContain('当前候选版本已是线上版本，无需重复发布')
   } finally {
     wrapper.unmount()
   }
@@ -636,7 +673,7 @@ test('真实版本列表区分解析状态，点击对比请求正确 from/to �
     expect(rows[0]!.findAll('.chip')[0]?.text()).toBe('解析就绪')
     expect(rows[0]!.text()).not.toContain('已发布记录')
     expect(rows[1]!.findAll('.chip')[0]?.text()).toBe('解析就绪')
-    expect(rows[1]!.text()).toContain('已发布记录：2026-12-21T10:00:00+08:00')
+    expect(rows[1]!.text()).toContain('已发布记录：2026-12-21 10:00')
 
     await rows[1]!.findAll('button').find((button) => button.text() === '对比')?.trigger('click')
     await flushPromises()
@@ -1228,7 +1265,7 @@ test('主题字典加载失败禁用主题下拉并提供重试恢复', async ()
     await flushPromises()
     const select = wrapper.get('select[aria-label="上传主题"]')
     expect(select.attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-testid="topic-dict-status"]').text()).toContain('UNAVAILABLE')
+    expect(wrapper.get('[data-testid="topic-dict-status"]').text()).toContain('加载主题失败')
     topicOk = true
     await wrapper.get('[data-testid="retry-topics"]').trigger('click')
     await flushPromises()

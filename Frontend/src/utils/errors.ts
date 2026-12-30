@@ -391,7 +391,7 @@ export function normalizeApiError(error: unknown, action = '操作'): Normalized
       status,
       code,
       title: '功能尚未开放',
-      message: `「${action}」的后端接口尚未实现（TODO），请查看接口契约。`,
+      message: `「${action}」暂不可用，请稍后再试。`,
       rawMessage: error.message,
       requestId: error.requestId,
       retryAfterSeconds: null,
