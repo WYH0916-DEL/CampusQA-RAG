@@ -16,7 +16,12 @@ afterEach(() => {
   vi.resetModules()
 })
 
-test('普通用户访问管理端路由在渲染前被守卫重定向到 forbidden', async () => {
+test.each([
+  '/admin/docs',
+  '/admin/docs/101',
+  '/admin/model-routes',
+  '/admin/experiments',
+])('普通用户直达 %s 在渲染前被守卫重定向到 forbidden', async (path) => {
   const pinia = createPinia()
   setActivePinia(pinia)
   const auth = useAuthStore()
@@ -27,9 +32,9 @@ test('普通用户访问管理端路由在渲染前被守卫重定向到 forbidd
     user: { id: '1', username: 'demo01', nickname: '普通用户', role: 'user' },
   })
   const { default: router } = await import('@/router')
-  await router.push('/admin/docs')
+  await router.push(path)
   expect(router.currentRoute.value.name).toBe('forbidden')
-  expect(router.currentRoute.value.query.from).toBe('/admin/docs')
+  expect(router.currentRoute.value.query.from).toBe(path)
   expect(router.currentRoute.value.path).toBe('/forbidden')
 }, 15000)
 

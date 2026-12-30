@@ -90,6 +90,29 @@ def test_regular_user_is_forbidden_on_admin_routes(authenticated_client) -> None
     assert response.json()["requestId"] == response.headers["X-Request-Id"]
 
 
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/api/v1/admin/documents/101/versions"),
+        ("GET", "/api/v1/admin/documents/101/versions/diff?from=1&to=2"),
+        ("POST", "/api/v1/admin/documents/101/versions/1/rollback"),
+    ],
+)
+def test_regular_user_cannot_read_or_restore_versions(
+    authenticated_client, method: str, path: str
+) -> None:
+    test_client, store, secret = authenticated_client
+    account = User(id=1, username="demo01", role="user", nickname="学生甲")
+    store.resolve.return_value = account
+    headers = _session_headers(account, secret)
+    if method == "POST":
+        headers.update({"If-Match": "1", "Idempotency-Key": str(uuid4())})
+    body = {"reason": "版本恢复权限测试"} if method == "POST" else None
+    response = test_client.request(method, path, headers=headers, json=body)
+    assert response.status_code == 403
+    assert response.json()["code"] == "FORBIDDEN"
+
+
 def test_admin_token_reaches_faq_handler_instead_of_todo_stub(authenticated_client) -> None:
     test_client, store, secret = authenticated_client
     account = User(id=3, username="admin", role="admin", nickname="管理员")
