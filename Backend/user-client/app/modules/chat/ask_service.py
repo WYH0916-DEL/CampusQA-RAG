@@ -128,7 +128,8 @@ def supplement_sibling_candidates(
     The reranker may discard every page of a multi-page table except one. The
     retrieval pool is already policy-filtered, so adding a small, same-version
     sibling set restores the document context without changing thresholds or
-    database content.
+    database content. Sibling slots are chosen by pool relevance order (RRF order),
+    while final display order stays sorted by page and chunk id.
     """
 
     seeds = list(selected) or list(pool[:5])
@@ -138,6 +139,10 @@ def supplement_sibling_candidates(
     supplemented = 0
     seen: set[int] = set()
     group_order: list[tuple[int, int]] = []
+    pool_position: dict[int, int] = {}
+    for position, pool_item in enumerate(pool):
+        if pool_item.chunk_id not in pool_position:
+            pool_position[pool_item.chunk_id] = position
     for item in seeds:
         key = (item.document_id, item.version_no)
         if key not in group_order:
@@ -158,7 +163,15 @@ def supplement_sibling_candidates(
             key=lambda item: (item.page_no or 0, item.chunk_id),
         )
         group_items = [item for item in ordered_group if item.chunk_id in selected_ids]
-        for item in ordered_group:
+        relevance_pool = sorted(
+            group_pool,
+            key=lambda item: (
+                pool_position.get(item.chunk_id, len(pool_position)),
+                -float(item.rrf_score or 0.0),
+                item.chunk_id,
+            ),
+        )
+        for item in relevance_pool:
             if item.chunk_id in selected_ids:
                 continue
             if supplemented >= max_supplemented:
@@ -199,6 +212,8 @@ ERROR_LLM_MESSAGE = "模型生成服务暂不可用，本次回答未完成。"
 ERROR_TECH_MESSAGE = "问答服务依赖暂时异常，本次回答未完成，请稍后重试。"
 CANCEL_LOCAL_GRACE_SECONDS = 1.5
 MODEL_UNAVAILABLE_MESSAGE = "模型生成服务暂不可用"
+_MAX_BLOCKED_UNIT_DETAILS = 32
+_UNIT_LABEL_RE = re.compile(r"\[(\d+)\]")
 
 
 class ActiveTurnRegistry:
@@ -268,6 +283,7 @@ class _StreamState:
     sent_unit_count: int = 0
     blocked_count: int = 0
     blocked_reasons: dict[str, int] = field(default_factory=dict)
+    blocked_details: list[dict[str, Any]] = field(default_factory=list)
     verify_stage_emitted: bool = False
     terminal_db_written: bool = False
     finished_event: LlmStreamEvent | None = None
@@ -876,7 +892,7 @@ class ChatAskService:
             async for chunk in self._finalize_done_frames(
                 reg, state, outcome=Outcome.CLARIFY, choices=None, frame=frame
             ):
-                yield chunk
+                yield frame
             return
 
         t_rewrite_start = time.monotonic()
@@ -1281,6 +1297,7 @@ class ChatAskService:
             ]
         else:
             rr.candidates = supplement_sibling_candidates(original_selected, fused)
+        original_selected_ids = {item.chunk_id for item in original_selected}
         rerank_trace = {
             "degraded": rr.degraded,
             "rerankSkippedDueToError": rr.rerank_skipped_due_to_error,
@@ -1288,6 +1305,13 @@ class ChatAskService:
             "scoreSource": rr.score_source,
             "selectedCount": reranked_count,
             "promptCandidateCount": len(rr.candidates),
+            "selectedChunkIds": [str(c.chunk_id) for c in original_selected],
+            "promptChunkIds": [str(c.chunk_id) for c in rr.candidates],
+            "siblingSupplementChunkIds": [
+                str(c.chunk_id)
+                for c in rr.candidates
+                if c.chunk_id not in original_selected_ids
+            ],
             "selectedBeforeSiblingSupplement": reranked_count,
             "siblingSupplementedCount": max(0, len(rr.candidates) - reranked_count),
             "rerankModelId": getattr(self._reranker, "model_id", None),
@@ -1636,6 +1660,20 @@ class ChatAskService:
         if not ver.ok:
             state.blocked_count += 1
             state.blocked_reasons[ver.reason] = state.blocked_reasons.get(ver.reason, 0) + 1
+            if len(state.blocked_details) < _MAX_BLOCKED_UNIT_DETAILS:
+                raw_indices = sorted({int(x) for x in _UNIT_LABEL_RE.findall(unit)})
+                valid_indices = [idx for idx in raw_indices if 1 <= idx <= len(evidence)]
+                state.blocked_details.append(
+                    {
+                        "seq": state.blocked_count,
+                        "reason": str(ver.reason),
+                        "labelIndices": raw_indices[:8],
+                        "evidenceChunkIds": [
+                            str(evidence[idx - 1].chunk_id)
+                            for idx in valid_indices[:8]
+                        ],
+                    }
+                )
             return None
 
         def _rank_of(evidence_idx: int) -> int:
@@ -1693,6 +1731,7 @@ class ChatAskService:
                 "passedCount": state.sent_unit_count,
                 "blockedCount": state.blocked_count,
                 "blockedReasons": dict(state.blocked_reasons),
+                "blockedUnits": list(state.blocked_details),
             },
             "upstreamUsage": upstream_usage,
             "finishReason": finish.finish_reason if finish is not None else None,
