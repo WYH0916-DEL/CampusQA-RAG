@@ -42,12 +42,19 @@ let loadSequence = 0
 let renderSequence = 0
 
 const zoomPercent = computed(() => `${Math.round(zoom.value * 100)}%`)
-const canGoPrev = computed(() => !loading.value && !error.value && currentPage.value > 1)
+const pageUnavailable = computed(() => totalPages.value > 0 && !hasPage(currentPage.value))
+const canGoPrev = computed(
+  () => !loading.value && !error.value && !pageUnavailable.value && currentPage.value > 1,
+)
 const canGoNext = computed(
-  () => !loading.value && !error.value && totalPages.value > 0 && currentPage.value < totalPages.value,
+  () => !loading.value && !error.value && !pageUnavailable.value && currentPage.value < totalPages.value,
 )
 const canZoomOut = computed(() => zoom.value > MIN_ZOOM)
 const canZoomIn = computed(() => zoom.value < MAX_ZOOM)
+
+function hasPage(page: number): boolean {
+  return Number.isInteger(page) && page >= 1 && page <= totalPages.value
+}
 
 function clampPage(value: number): number {
   if (!Number.isFinite(value) || totalPages.value < 1) return 1
@@ -98,12 +105,18 @@ async function renderCurrentPage(loadId: number): Promise<void> {
     }
     renderTask = null
   }
+  const pageNumber = currentPage.value
+  if (!hasPage(pageNumber)) {
+    rendering.value = false
+    return
+  }
   rendering.value = true
   try {
     await nextTick()
+    if (loadId !== loadSequence || renderId !== renderSequence) return
     const canvas = canvasRef.value
     if (!canvas) throw new Error('PDF preview canvas is unavailable')
-    const page = await doc.getPage(clampPage(currentPage.value))
+    const page = await doc.getPage(pageNumber)
     if (loadId !== loadSequence || renderId !== renderSequence) return
     const viewport = page.getViewport({ scale: zoom.value })
     const outputScale = Math.min(globalThis.devicePixelRatio || 1, 2)
@@ -155,7 +168,7 @@ async function loadDocument(): Promise<void> {
     }
     pdfDocument = doc
     totalPages.value = doc.numPages
-    currentPage.value = clampPage(props.page)
+    currentPage.value = props.page
     emit('loaded', doc.numPages)
     await renderCurrentPage(loadId)
   } catch (cause) {
@@ -221,13 +234,11 @@ watch(
 
 watch(
   () => props.page,
-  (value) => {
-    if (!Number.isInteger(value) || totalPages.value < 1 || loading.value || error.value) return
-    const page = clampPage(value)
-    if (page !== currentPage.value) {
-      currentPage.value = page
-      void renderCurrentPage(loadSequence)
-    }
+  (page) => {
+    if (!pdfDocument || page === currentPage.value) return
+    currentPage.value = page
+    if (retryMode.value === 'render') error.value = ''
+    void renderCurrentPage(loadSequence)
   },
 )
 
@@ -311,11 +322,14 @@ onBeforeUnmount(() => {
         重试
       </button>
     </div>
-    <div v-show="!error" class="pdf-preview__viewport" :aria-busy="rendering">
+    <p v-else-if="pageUnavailable" class="pdf-preview__state" role="status">
+      {{ currentPage > totalPages ? `无法定位第 ${currentPage} 页，PDF 共 ${totalPages} 页。` : '页码无效，无法定位原页。' }}
+    </p>
+    <div v-show="!loading && !error && !pageUnavailable" class="pdf-preview__viewport" :aria-busy="rendering">
       <div v-if="rendering && !loading" class="pdf-preview__rendering" role="status">正在渲染第 {{ currentPage }} 页…</div>
       <canvas ref="canvasRef" class="pdf-preview__canvas" aria-label="PDF 页面预览"></canvas>
     </div>
-    <p v-if="!loading && !error && totalPages" class="pdf-preview__caption">
+    <p v-if="!loading && !error && totalPages && !pageUnavailable" class="pdf-preview__caption">
       第 {{ currentPage }} / {{ totalPages }} 页 · 缩放 {{ zoomPercent }}
     </p>
   </section>

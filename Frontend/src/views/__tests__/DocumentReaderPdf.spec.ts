@@ -69,7 +69,12 @@ function detailPayload(id = '401', title = '本科生学籍管理办法') {
 
 async function mountReader(
   initialPath: string,
-  options: { previewStatus?: number; detail?: Record<string, unknown> } = {},
+  options: {
+    previewStatus?: number
+    detail?: Record<string, unknown>
+    chunk?: Record<string, unknown>
+    detailStatus?: number
+  } = {},
 ) {
   setActiveToken('reader-jwt')
   const previewCalls: Array<{ url: string; headers: Headers }> = []
@@ -77,6 +82,18 @@ async function mountReader(
     const url = String(input)
     if (url.includes('/kb/documents/') && url.includes('/preview')) {
       previewCalls.push({ url, headers: new Headers(init?.headers as HeadersInit) })
+      const requestedVersion = new URL(url, 'http://localhost').searchParams.get('versionNo')
+      if (requestedVersion !== null && Number(requestedVersion) !== detailPayload().versionNo) {
+        return Response.json(
+          {
+            code: 'VERSION_CHANGED',
+            message: '文档版本已变化，请刷新后查看当前版本',
+            requestId: 'r-version',
+            details: { currentVersion: String(detailPayload().versionNo) },
+          },
+          { status: 409 },
+        )
+      }
       if (options.previewStatus === 409) {
         return Response.json(
           { code: 'PREVIEW_UNAVAILABLE', message: '该文档暂无可用的 PDF 预览', requestId: 'r-1' },
@@ -92,7 +109,18 @@ async function mountReader(
       return Response.json({ items: [], page: 1, pageSize: 100, total: 0 })
     }
     if (url.endsWith('/kb/chunks/7?citationId=9'))
-      return Response.json({ content: '引用条款正文', snapshot: true, versionNo: 1 })
+      return Response.json({
+        documentId: '401',
+        chunkId: '7',
+        page: 2,
+        content: '引用条款正文',
+        snapshot: true,
+        versionNo: 1,
+        currentVersionNo: 2,
+        ...options.chunk,
+      })
+    if (url.endsWith('/api/v1/kb/documents/401') && options.detailStatus === 404)
+      return Response.json({ code: 'NOT_FOUND' }, { status: 404 })
     if (url.endsWith('/api/v1/kb/documents/401'))
       return Response.json({ ...detailPayload(), ...options.detail })
     if (url.endsWith('/api/v1/kb/documents/402')) return Response.json(detailPayload('402', '研究生奖助办法'))
@@ -123,12 +151,12 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-test('引用链接优先定位片段，保留历史快照警示与 PDF 页码', async () => {
+test('历史引用快照保留原文并明确提示无法定位原页，不以当前版 PDF 冒充', async () => {
   const scroll = vi.fn()
   const original = HTMLElement.prototype.scrollIntoView
   HTMLElement.prototype.scrollIntoView = scroll
   try {
-    const { wrapper } = await mountReader('/kb/401?page=2&chunk=7&citationId=9&session=31')
+    const { wrapper, previewCalls } = await mountReader('/kb/401?page=2&chunk=7&citationId=9&session=31')
     try {
       const banner = wrapper.get('.chunk-banner')
       expect(wrapper.get('.paper').element.firstElementChild).toBe(banner.element)
@@ -139,12 +167,118 @@ test('引用链接优先定位片段，保留历史快照警示与 PDF 页码', 
       expect(banner.text()).toContain('引用条款正文')
       expect(banner.text()).toContain('不代表当前有效政策')
       expect(scroll.mock.contexts).toContain(banner.element)
-      expect(wrapper.getComponent({ name: 'PdfPreview' }).props('page')).toBe(2)
+      expect(previewCalls).toHaveLength(0)
+      expect(wrapper.find('.pdf-preview-stub').exists()).toBe(false)
+      expect(wrapper.get('[data-test="locator-fallback"]').text()).toContain('第 1 版')
+      expect(wrapper.get('[data-test="locator-fallback"]').text()).toContain('第 2 版')
     } finally {
       wrapper.unmount()
     }
   } finally {
     HTMLElement.prototype.scrollIntoView = original
+  }
+})
+
+test('引用版本与当前线上版本不一致时携 versionNo 请求并在 409 后降级原文提示', async () => {
+  const { wrapper, previewCalls } = await mountReader(
+    '/kb/401?page=2&chunk=7&citationId=9&versionNo=1',
+    { detail: { versionNo: 1 }, chunk: { snapshot: false, currentVersionNo: 1 } },
+  )
+  try {
+    expect(previewCalls[0]?.url).toBe('/api/v1/kb/documents/401/preview?versionNo=1')
+    expect(wrapper.find('.pdf-preview-stub').exists()).toBe(false)
+    expect(wrapper.get('.chunk-banner').text()).toContain('引用条款正文')
+    const fallback = wrapper.get('[data-test="locator-fallback"]')
+    expect(fallback.text()).toContain('第 1 版')
+    expect(fallback.text()).toContain('第 2 版')
+    expect(fallback.attributes('role')).toBe('status')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('匹配引用版本且为当前原文时仍按 versionNo 请求并显示对应 PDF 页码', async () => {
+  const { wrapper, previewCalls } = await mountReader(
+    '/kb/401?page=2&chunk=7&citationId=9&versionNo=2',
+    { chunk: { snapshot: false, versionNo: 2, currentVersionNo: 2, pageEnd: 3 } },
+  )
+  try {
+    expect(previewCalls[0]?.url).toBe('/api/v1/kb/documents/401/preview?versionNo=2')
+    expect(wrapper.find('[data-test="locator-fallback"]').exists()).toBe(false)
+    expect(wrapper.get('.chunk-banner').text()).toContain('第 2–3 页')
+    expect(wrapper.getComponent({ name: 'PdfPreview' }).props('page')).toBe(2)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('旧链接按实时块版本锁定预览，相同文档切到无页码引用不跳首页', async () => {
+  const chunk = { snapshot: false, versionNo: 2, currentVersionNo: 2, page: 2 as number | null }
+  const { wrapper, router, previewCalls } = await mountReader('/kb/401?chunk=7&citationId=9', { chunk })
+  try {
+    expect(previewCalls[0]?.url).toBe('/api/v1/kb/documents/401/preview?versionNo=2')
+    expect(wrapper.getComponent({ name: 'PdfPreview' }).props('page')).toBe(2)
+    chunk.page = null
+    await router.push('/kb/401?chunk=7&citationId=9&versionNo=2')
+    await flushPromises()
+    expect(wrapper.find('.pdf-preview-stub').exists()).toBe(false)
+    expect(wrapper.get('[data-test="locator-fallback"]').text()).toContain('没有可靠的页码')
+    expect(wrapper.get('.chunk-banner').text()).toContain('引用条款正文')
+    expect(wrapper.get('.citation-tools').text()).not.toContain('第 1 页')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('已停用文档仅保留 API-030 授权快照，不发无版本预览请求', async () => {
+  const { wrapper, previewCalls } = await mountReader('/kb/401?chunk=7&citationId=9', { detailStatus: 404 })
+  try {
+    expect(previewCalls).toHaveLength(0)
+    expect(wrapper.find('.pdf-preview-stub').exists()).toBe(false)
+    expect(wrapper.text()).toContain('历史引用快照')
+    expect(wrapper.text()).toContain('引用条款正文')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('同文档换版后重新校验，非法版本号不能退回无版本预览', async () => {
+  const { wrapper, router, previewCalls } = await mountReader('/kb/401?versionNo=2&page=2')
+  try {
+    expect(wrapper.find('.pdf-preview-stub').exists()).toBe(true)
+    await router.push('/kb/401?versionNo=1&page=2')
+    await flushPromises()
+    expect(previewCalls.at(-1)?.url).toBe('/api/v1/kb/documents/401/preview?versionNo=1')
+    expect(wrapper.find('.pdf-preview-stub').exists()).toBe(false)
+    await router.push('/kb/401?versionNo=0&page=2')
+    await flushPromises()
+    expect(previewCalls).toHaveLength(2)
+    expect(wrapper.get('[data-test="locator-fallback"]').text()).toContain('版本号无效')
+    expect(wrapper.find('.pdf-preview-stub').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('引用页码超出 PDF 总页数时明确提示，不静默改写成末页', async () => {
+  const { wrapper, router } = await mountReader('/kb/401?page=9')
+  try {
+    const stub = wrapper.getComponent({ name: 'PdfPreview' })
+    stub.vm.$emit('loaded', 5)
+    await flushPromises()
+    expect(wrapper.find('.pdf-preview-stub').exists()).toBe(false)
+    const fallback = wrapper.get('[data-test="locator-fallback"]')
+    expect(fallback.text()).toContain('第 9 页')
+    expect(fallback.text()).toContain('共 5 页')
+    expect(router.currentRoute.value.query.page).toBe('9')
+
+    const chapters = wrapper.findAll('.toc-item')
+    await chapters.find((item) => item.text().includes('第二章 办理流程'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent({ name: 'PdfPreview' }).props('page')).toBe(4)
+    expect(router.currentRoute.value.query.page).toBe('4')
+  } finally {
+    wrapper.unmount()
   }
 })
 
