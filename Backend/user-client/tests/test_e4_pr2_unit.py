@@ -34,7 +34,13 @@ make_payload = _EXTENSION.make_payload
 
 class _Tokenizer:
     def encode_batch(self, texts: list[str]):
-        return [SimpleNamespace(ids=[101, 11, 102], attention_mask=[1, 1, 1]) for _ in texts]
+        return [
+            SimpleNamespace(
+                ids=[101, *([11] * max(1, len(text))), 102],
+                attention_mask=[1] * (len(text) + 2),
+            )
+            for text in texts
+        ]
 
 
 class _Session:
@@ -48,8 +54,11 @@ class _Session:
         return [SimpleNamespace(shape=["batch", "sequence", 1024])]
 
     def run(self, _names, feeds):
-        assert feeds["input_ids"].shape[0] == self.hidden.shape[0]
-        return [self.hidden]
+        seq = feeds["input_ids"].shape[1]
+        hidden = np.zeros((1, seq, 1024), dtype=np.float32)
+        hidden[:, 1, 0] = 1.0
+        hidden[:, -1, 1] = 1.0
+        return [hidden]
 
 
 def _embedder() -> ColbertEmbedder:
@@ -86,6 +95,11 @@ def test_embed_colbert_batch1_payload_is_compact_and_reversible() -> None:
     assert decoded[1, 1] == pytest.approx(1.0)
 
 
+def test_embed_colbert_handles_variable_token_lengths_without_cross_padding() -> None:
+    payload = make_payload(_embedder(), ["x", "a much longer text"])
+    assert [item["shape"][0] for item in payload["items"]] == [2, 19]
+
+
 def test_e4_client_rejects_bad_shape_without_network() -> None:
     async def run() -> None:
         async def handler(request: httpx.Request) -> httpx.Response:
@@ -96,6 +110,7 @@ def test_e4_client_rejects_bad_shape_without_network() -> None:
                         {
                             "vectors": "x",
                             "shape": [2, 128],
+                            "tokenCount": 2,
                             "weightSha256": "a",
                             "precomputeSpec": PRECOMPUTE_SPEC,
                         }

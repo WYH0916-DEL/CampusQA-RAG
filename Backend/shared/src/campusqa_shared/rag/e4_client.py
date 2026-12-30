@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 
+from campusqa_shared.rag.colbert import decode_fp16_vectors
 from campusqa_shared.rag.model_ports import validate_model_service_base_url
 
 
@@ -107,4 +108,13 @@ class E4Client:
                 or not isinstance(item.get("precomputeSpec"), str)
             ):
                 raise E4UnavailableError("bad_shape_or_metadata")
+            if item["precomputeSpec"] != "e4-pre-batch1-v1":
+                raise E4UnavailableError("precompute_spec_mismatch")
+            token_count = item.get("tokenCount")
+            if token_count != shape[0]:
+                raise E4UnavailableError("token_count_mismatch")
+            try:
+                decode_fp16_vectors(item["vectors"], token_count, dim=shape[1])
+            except (TypeError, ValueError, OverflowError):
+                raise E4UnavailableError("bad_vector_bytes") from None
         return items

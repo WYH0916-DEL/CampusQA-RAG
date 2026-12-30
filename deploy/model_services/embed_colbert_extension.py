@@ -96,19 +96,22 @@ class ColbertEmbedder:
             return []
         # Lock covers tokenizer + ONNX forward because the existing 8081 session is shared.
         with self.lock:
-            encoded = self.tokenizer.encode_batch([str(text) for text in texts])
-            ids = np.asarray([item.ids for item in encoded], dtype=np.int64)
-            mask = np.asarray([item.attention_mask for item in encoded], dtype=np.int64)
             input_names = {item.name for item in self.session.get_inputs()}
-            feeds = {"input_ids": ids, "attention_mask": mask}
-            feeds = {key: value for key, value in feeds.items() if key in input_names}
-            outputs = self.session.run(None, feeds)
-            hidden = np.asarray(outputs[self.output_index], dtype=np.float32)
             vectors = []
-            for index, item in enumerate(encoded):
+            # E4-PRE-01: encode each text independently. Never stack variable
+            # sequence lengths or add cross-text dynamic padding.
+            for text in texts:
+                encoded = self.tokenizer.encode_batch([str(text)])
+                item = encoded[0]
+                ids = np.asarray([item.ids], dtype=np.int64)
+                mask = np.asarray([item.attention_mask], dtype=np.int64)
+                feeds = {"input_ids": ids, "attention_mask": mask}
+                feeds = {key: value for key, value in feeds.items() if key in input_names}
+                outputs = self.session.run(None, feeds)
+                hidden = np.asarray(outputs[self.output_index], dtype=np.float32)
                 vectors.append(
                     extract_token_multi_vec(
-                        hidden[index], item.ids, item.attention_mask, self.weights
+                        hidden[0], item.ids, item.attention_mask, self.weights
                     )
                 )
         return [
