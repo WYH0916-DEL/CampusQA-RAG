@@ -1195,7 +1195,7 @@ class ChatAskService:
             yield encode_sse_event("stage", {"stage": "rerank", "ts": int(time.time())})
         t_rerank_start = time.monotonic()
         pool_limit = int(getattr(self._settings, "rerank_candidate_limit", 0) or 0)
-        rerank_pool, phrase_protected_ids = build_phrase_protected_pool(
+        rerank_pool, phrase_protected_ids, phrase_replaced_ids = build_phrase_protected_pool(
             original_query=reg.content,
             candidates=fused,
             limit=pool_limit,
@@ -1204,13 +1204,16 @@ class ChatAskService:
             state.trace_parts["retrieval"]["phraseProtectedChunkIds"] = (
                 phrase_protected_ids
             )
+            state.trace_parts["retrieval"]["phraseReplacedChunkIds"] = (
+                phrase_replaced_ids
+            )
         pool_trace_extra = {"rerankPoolLimit": pool_limit} if pool_limit > 0 else {}
         rerank_extra: dict[str, Any] = {}
         if getattr(self._settings, "rerank_engine", "bge_reranker_v2_m3") == "bm25_rrf":
             rerank_extra["score_kind"] = "bm25_rrf"
             rerank_extra["bm25_alpha"] = float(getattr(self._settings, "bm25_alpha", 0.3))
         try:
-            limit_kwargs = {"candidate_limit": len(rerank_pool)} if pool_limit > 0 else {}
+            limit_kwargs = {"candidate_limit": pool_limit} if pool_limit > 0 else {}
             rerank_task = asyncio.create_task(
                 apply_rerank(
                     rewritten_query,
@@ -1543,7 +1546,7 @@ class ChatAskService:
         self,
         reg: RegisteredTurn,
         *,
-        effective_frame: Any,
+        effective_frame: SemanticFrame,
         effective_date: date,
         config: Any,
         state: _StreamState,
@@ -1592,7 +1595,7 @@ class ChatAskService:
         self,
         result: faq_matcher.FaqMatchResult,
         *,
-        effective_frame: Any,
+        effective_frame: SemanticFrame,
         effective_date: date,
         state: _StreamState,
     ) -> bool:
