@@ -411,6 +411,7 @@ describe('ChatView 取消与断流恢复联调', () => {
             serverMsg({
               id: '701',
               status: settled ? 'cancelled' : 'streaming',
+              interrupted: settled,
               content: '已落库前半句',
               outcome: null,
               errorCode: null,
@@ -428,7 +429,8 @@ describe('ChatView 取消与断流恢复联调', () => {
 
       expect(h.askBodies).toHaveLength(1)
       expect(pollCount).toBeGreaterThanOrEqual(2)
-      expect(wrapper.text()).toContain('已停止生成')
+      expect(wrapper.text()).toContain('连接中断')
+      expect(wrapper.text()).not.toContain('已停止生成')
       expect(wrapper.text()).not.toContain('STREAM_INTERRUPTED')
       expect(wrapper.text()).toContain('已落库前半句')
     } finally {
@@ -436,7 +438,7 @@ describe('ChatView 取消与断流恢复联调', () => {
     }
   })
 
-  test('SSE 提前 EOF 但服务端已提交 done 时直接显示完整成功答案（AC-U02-04）', async () => {
+  test.each([false, true])('SSE 提前 EOF 后按已提交的回答恢复截断标记 %s', async (truncated) => {
     const { wrapper, h } = mountChat({
       onAsk: () => {
         const { response, handle } = makeSseStream()
@@ -446,7 +448,7 @@ describe('ChatView 取消与断流恢复联调', () => {
       onKeyHistory: (crid) => ({
         items: [
           serverMsg({ id: '600', role: 'user', status: 'done', content: '蓝桥奖怎么申请' }),
-          serverMsg({ id: '601', status: 'done', content: '完整落库答案[1]', outcome: 'answered' }),
+          serverMsg({ id: '601', status: 'done', content: '落库答案[1]', outcome: 'answered', truncated }),
         ].map((it) => ({ ...it, clientRequestId: crid })),
       }),
     })
@@ -457,7 +459,8 @@ describe('ChatView 取消与断流恢复联调', () => {
       await flushPromises()
 
       expect(h.askBodies).toHaveLength(1)
-      expect(wrapper.text()).toContain('完整落库答案[1]')
+      expect(wrapper.text()).toContain('落库答案[1]')
+      expect(wrapper.find('[data-test="answer-truncated-note"]').exists()).toBe(truncated)
       expect(wrapper.find('.message-actions').exists()).toBe(true)
       expect(wrapper.text()).not.toContain('STREAM_INTERRUPTED')
     } finally {

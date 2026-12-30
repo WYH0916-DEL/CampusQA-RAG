@@ -98,6 +98,8 @@ def message_out_from_row(
             if status == "error" and row["error_code"] is not None
             else None
         ),
+        interrupted=role == "assistant" and status == "cancelled" and bool(row.get("interrupted")),
+        truncated=is_done_assistant and bool(row.get("truncated")),
         citations=list(citations) if is_done_assistant else [],
     )
 

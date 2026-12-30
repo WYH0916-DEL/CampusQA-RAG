@@ -1019,6 +1019,7 @@ async def test_pg11_active_cancel_cooperation_no_done_or_error(ask_env: AskPgEnv
     hist = await ask_env.read_history_turn(sid, reg.client_request_id)
     ans = hist["items"][1]
     assert ans["status"] == "cancelled" and ans["citations"] == [] and ans["outcome"] is None
+    assert not ans["interrupted"]
 
 
 async def test_pg12_client_disconnect_cleanup_and_late_reap(
@@ -1062,6 +1063,9 @@ async def test_pg12_client_disconnect_cleanup_and_late_reap(
     assert row["status"] in ("cancelled", "done")  # 终态已先提交则保持 done，否则 cancelled
     assert row["status"] == "cancelled"
     assert row["outcome"] is None
+    history = await ask_env.read_history_turn(sid, reg.client_request_id)
+    assert history["items"][1]["interrupted"] is True
+    assert "trace" not in history["items"][1]
 
     # 场景 B：kill -9 遗留的超龄僵尸 streaming 由下次发问惰性回收（新 session 测）。
     s2 = ask_env.create_session()

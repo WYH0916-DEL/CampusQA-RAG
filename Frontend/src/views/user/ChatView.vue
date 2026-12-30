@@ -1435,7 +1435,7 @@ onBeforeUnmount(() => {
                     />
                     <StatusChip
                       v-else-if="message.status === 'cancelled'"
-                      label="已停止生成"
+                      :label="message.interrupted ? '连接中断' : '已停止生成'"
                       tone="warn"
                     />
                     <StatusChip
@@ -1458,7 +1458,7 @@ onBeforeUnmount(() => {
                   <template v-else-if="message.status === 'error' || message.status === 'cancelled'">
                     <p class="answer-error-note" role="alert">
                       <AppIcon name="alert-circle" :size="15" />
-                      本次回答没有完成，未完成内容不作为正式答案。
+                      {{ message.interrupted ? '连接中断，回答未完成。请在网络恢复后重试。' : '本次回答没有完成，未完成内容不作为正式答案。' }}
                       <button
                         type="button"
                         class="text-button"
