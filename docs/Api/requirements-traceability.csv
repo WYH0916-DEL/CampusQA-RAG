@@ -24,7 +24,7 @@ AC-U03-04 拒答不展示虚构依据。",未执行,2026-12-28 台账核对：�
 FR-U04,分类导航与问题归类,P0,G3,曾谞炫,/kb/topics,TC24,4,"AC-U04-01 初始化脚本新增主题后刷新可见。
 AC-U04-02 限制图书主题时排除后勤文件。
 AC-U04-03 无候选提问也有分类。
-AC-U04-04 清除条件后恢复全库。",未执行,工作簿《需求追踪》《逐项验收》V3.0（截至 2026-12-22，尚无运行证据）
+AC-U04-04 清除条件后恢复全库。",通过,独立复核签署 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/183#issuecomment-8208239910 ；基点 8e01aa25822e39fb876e3e699b8bd208c5bac3bc（真 PG16.16 campusqa_app CAMPUSQA_REQUIRE_DB_TESTS=1：test_kb_fr_u12_u04_postgres.py 5 passed、test_chat_ask_postgres.py 25 passed，共 30 passed/0 skipped；Node v24.24.0 KbView.spec.ts 13 passed/0 skipped）
 FR-U05,热门与个性化推荐,P0,G3,曾谞炫,/questions/hot,TC25 / TC26,4,"AC-U05-01 冷启动能见预置问题。
 AC-U05-02 手机号原文从不上榜。
 AC-U05-03 相同标准问合并计数。
