@@ -1256,6 +1256,9 @@ class ChatAskService:
             degraded_trace = {
                 "degraded": True,
                 "rerankSkippedDueToError": True,
+                "promptCandidateChunkIds": [],
+                "promptChunkIds": [],
+                "promptSubmitted": False,
                 "reason": exc.reason,
                 "rerankModelId": getattr(self._reranker, "model_id", None),
                 "rerankThreshold": float(config.rerank_threshold),
@@ -1306,7 +1309,9 @@ class ChatAskService:
             "selectedCount": reranked_count,
             "promptCandidateCount": len(rr.candidates),
             "selectedChunkIds": [str(c.chunk_id) for c in original_selected],
-            "promptChunkIds": [str(c.chunk_id) for c in rr.candidates],
+            "promptCandidateChunkIds": [str(c.chunk_id) for c in rr.candidates],
+            "promptChunkIds": [],
+            "promptSubmitted": False,
             "siblingSupplementChunkIds": [
                 str(c.chunk_id)
                 for c in rr.candidates
@@ -1410,6 +1415,8 @@ class ChatAskService:
             evidence=rr.candidates,
             context_turns=context_window.turns,
         )
+        rerank_trace["promptChunkIds"] = [str(c.chunk_id) for c in rr.candidates]
+        rerank_trace["promptSubmitted"] = True
         buffer = SentenceBuffer()
 
         def _on_stream_failover(_from_route: str, _to_route: str) -> None:
