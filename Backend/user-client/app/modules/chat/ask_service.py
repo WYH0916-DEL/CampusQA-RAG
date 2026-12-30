@@ -1259,6 +1259,7 @@ class ChatAskService:
                 "promptCandidateChunkIds": [],
                 "promptChunkIds": [],
                 "promptSubmitted": False,
+                "promptNotSentReason": "rerank_degraded_error",
                 "reason": exc.reason,
                 "rerankModelId": getattr(self._reranker, "model_id", None),
                 "rerankThreshold": float(config.rerank_threshold),
@@ -1312,6 +1313,7 @@ class ChatAskService:
             "promptCandidateChunkIds": [str(c.chunk_id) for c in rr.candidates],
             "promptChunkIds": [],
             "promptSubmitted": False,
+            "promptNotSentReason": None,
             "siblingSupplementChunkIds": [
                 str(c.chunk_id)
                 for c in rr.candidates
@@ -1368,6 +1370,7 @@ class ChatAskService:
             ),
         )
         if not rr.candidates:
+            rerank_trace["promptNotSentReason"] = "no_candidates_after_rerank"
             async for frame in self._emit_controlled_token(state, NO_EVIDENCE_REPLY):
                 yield frame
             async for frame in self._finalize_done_frames(
@@ -1378,6 +1381,7 @@ class ChatAskService:
 
         conflict = assess_conflicts(original_selected)
         if conflict.has_verifiable_conflict:
+            rerank_trace["promptNotSentReason"] = "policy_conflict"
             yield encode_sse_event("stage", {"stage": "verify", "ts": int(time.time())})
             state.trace_parts["policyConflict"] = {"kind": conflict.details}
             quotes = []

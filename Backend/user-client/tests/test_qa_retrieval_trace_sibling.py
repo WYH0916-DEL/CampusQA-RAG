@@ -114,6 +114,7 @@ async def test_stream_trace_records_prompt_chunk_ids_and_blocked_units_without_r
     assert rerank_trace["promptCandidateChunkIds"] == ["101", "102", "103"]
     assert rerank_trace["promptChunkIds"] == ["101", "102", "103"]
     assert rerank_trace["promptSubmitted"] is True
+    assert rerank_trace["promptNotSentReason"] is None
     assert prompt_evidence_ids == [["101", "102", "103"]]
     # 直接核对 router 实际收到的 prompt 中 <evidence> 块顺序与 promptChunkIds 一一对应。
     blocks = re.findall(
@@ -198,6 +199,11 @@ async def test_stream_trace_policy_conflict_early_return_leaves_prompt_unsent(
     assert rerank_trace["promptCandidateChunkIds"] == ["101", "102"]
     assert rerank_trace["promptChunkIds"] == []
     assert rerank_trace["promptSubmitted"] is False
+    assert rerank_trace["promptNotSentReason"] == "policy_conflict"
+    # 冲突引用仍对应原始冲突块（101、102），不受未送模影响。
+    assert [d["chunkId"] for name, d in events if name == "citation"] == ["101", "102"]
+    full_text = "".join(d["delta"] for name, d in events if name == "token")
+    assert "[1]" in full_text and "[2]" in full_text
 
 
 async def test_stream_trace_all_below_threshold_early_return_leaves_prompt_unsent(
@@ -236,3 +242,4 @@ async def test_stream_trace_all_below_threshold_early_return_leaves_prompt_unsen
     assert rerank_trace["promptCandidateChunkIds"] == []
     assert rerank_trace["promptChunkIds"] == []
     assert rerank_trace["promptSubmitted"] is False
+    assert rerank_trace["promptNotSentReason"] == "no_candidates_after_rerank"
