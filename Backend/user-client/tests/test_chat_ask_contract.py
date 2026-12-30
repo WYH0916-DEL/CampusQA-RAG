@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing, asynccontextmanager
 from datetime import UTC, date, datetime
@@ -297,11 +298,59 @@ def test_sentence_buffer_newline_and_forced_comma_split() -> None:
     assert out[0] == "第一行" and out[1] == "\n" + "第" * 40 + "，"
 
 
-def test_sentence_buffer_preserves_line_breaks_and_drops_label_only_units() -> None:
+def test_sentence_buffer_preserves_line_breaks_and_attaches_label_only_units() -> None:
     buf = SentenceBuffer()
     out = buf.feed("第一句。[1]\n- 第二句。[1]\n[1]")
     out.extend(buf.flush())
-    assert out == ["第一句。[1]", "\n- 第二句。[1]"]
+    assert out == ["第一句。[1]", "\n- 第二句。[1][1]"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "松山湖图书馆开放时间为8:30到22:30。 [1]\n",
+        "松山湖图书馆开放时间为8:30到22:30。\n[1]\n",
+        "松山湖图书馆开放时间为8:30到22:30 [1]\n",
+        "松山湖图书馆开放时间为8:30到22:30。[1][2]\n",
+        "松山湖图书馆开放时间为8:30到22:30\n[1]\n",
+        "第一句。\n第二句。 [2]\n第三句。[3]",
+        "第一句。[1] \n[2] 第二句。[3]",
+    ],
+)
+def test_sentence_buffer_label_conservation_all_split_points(text: str) -> None:
+    expected_labels = re.findall(r"\[\d+\]", text)
+    expected_body = re.sub(r"\s|\[\d+\]", "", text)
+    for split in range(len(text) + 1):
+        buf = SentenceBuffer()
+        out = buf.feed(text[:split]) + buf.feed(text[split:]) + buf.flush()
+        joined = "".join(out)
+        actual_body = re.sub(r"\s|\[\d+\]", "", joined)
+        assert actual_body == expected_body
+        assert "22:301" not in joined
+        if len(expected_labels) == 1:
+            assert re.findall(r"\[\d+\]", joined) == expected_labels
+        assert all(re.sub(r"\[\d+\]", "", unit).strip() for unit in out)
+
+
+def test_sentence_buffer_unpunctuated_newline_and_multi_label_chunk() -> None:
+    buf = SentenceBuffer()
+    out = buf.feed("松山湖开放时间为22:30\n[1]\n") + buf.flush()
+    assert "22:30[1]" in "".join(out)
+    assert "22:301" not in "".join(out)
+
+    text = "松山湖图书馆开放时间为8:30到22:30。[1][2]\n"
+    cut = text.index("[2]")
+    buf = SentenceBuffer()
+    multi_out = buf.feed(text[:cut]) + buf.feed(text[cut:]) + buf.flush()
+    multi_joined = "".join(multi_out)
+    assert "22:30" in multi_joined and "[1]" in multi_joined
+    assert all(re.sub(r"\[\d+\]", "", unit).strip() for unit in multi_out)
+
+    # 已带完整角标的句子必须立即放行（防 test-pg 取消测试首 token 超时回归）
+    cancel_buf = SentenceBuffer()
+    assert cancel_buf.feed("蓝桥奖申请条件为绩点不低于 3.0。[1]") == [
+        "蓝桥奖申请条件为绩点不低于 3.0。[1]"
+    ]
 
 
 def test_relabel_sentence_compacts_and_orders_ranks() -> None:
@@ -2906,7 +2955,7 @@ _TRUNC_FIRST = "蓝桥奖申请绩点不低于 3.0 可申请。[1]"
 
 def test_sentence_buffer_discard_tail_drops_unclosed_and_reports_chars() -> None:
     buf = SentenceBuffer()
-    assert buf.feed("第一句。[1]") == ["第一句。[1]"]
+    assert buf.feed("第一句。[1]") + buf.flush() == ["第一句。[1]"]
     assert buf.feed("未闭合的尾句") == []
     assert buf.discard_tail() == len("未闭合的尾句")
     # 丢弃后缓冲区为空，后续 flush 不得再吐出被丢弃的半句。

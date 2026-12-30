@@ -42,42 +42,69 @@ class SentenceBuffer:
         self._pending_prefix = ""
         return dropped
 
+    def _absorb_labels(self, end: int) -> int:
+        pos = end
+        while pos < len(self._buf):
+            j = pos
+            while j < len(self._buf) and self._buf[j] in " \t\r\n":
+                j += 1
+            lm = re.match(r"\[\d+\]", self._buf[j:])
+            if lm is None:
+                break
+            pos = j + lm.end()
+        return pos
+
+    def _safe_to_cut(self, raw: str, pos: int, final: bool) -> bool:
+        if final:
+            return True
+        if _LABEL_GROUP_RE.search(raw):
+            rest = self._buf[pos:]
+            if rest and "[" in rest and re.fullmatch(r"[\s\[]*\d*", rest):
+                return False
+            return True
+        rest_no_full = re.sub(r"\[\d+\]", "", self._buf[pos:]).strip()
+        return not (rest_no_full == "" or re.fullmatch(r"\[\d*", rest_no_full) is not None)
+
     def _drain(self, *, final: bool) -> list[str]:
         units: list[str] = []
         while self._buf:
-            match = _SENTENCE_BOUNDARY_RE.search(self._buf)
-            if match is not None:
-                raw = self._buf[: match.end()]
-                self._buf = self._buf[match.end() :]
-                if raw.endswith("\n"):
-                    text = raw[:-1].strip()
-                    newline = "\n"
+            pos = None
+            m = re.search(r"[。！？]|\n", self._buf)
+            if m is not None:
+                p = self._absorb_labels(m.end())
+                rp = re.sub(r"[ \t\r\n]+(?=\[\d+\])", "", self._buf[:p]).strip()
+                if self._safe_to_cut(rp, p, final):
+                    pos = p
+                elif len(self._buf) <= self._max:
+                    break
+            if pos is None:
+                if final:
+                    pos = len(self._buf)
+                elif len(self._buf) > self._max:
+                    window = self._buf[: self._max]
+                    cut = max(window.rfind("，"), window.rfind(","))
+                    if cut >= self._max // 3:
+                        p = self._absorb_labels(cut + 1)
+                        rp = re.sub(r"[ \t\r\n]+(?=\[\d+\])", "", self._buf[:p]).strip()
+                        if self._safe_to_cut(rp, p, False):
+                            pos = p
+                    if pos is None:
+                        break
                 else:
-                    text = raw.strip()
-                    newline = ""
-                if text:
-                    unit = self._pending_prefix + text
-                    if _LABEL_GROUP_RE.sub("", unit).strip():
-                        units.append(unit)
+                    break
+            raw = self._buf[:pos]
+            self._buf = self._buf[pos:]
+            text = re.sub(r"[ \t\r\n]+(?=\[\d+\])", "", raw).strip()
+            newline = "\n" if raw.endswith("\n") else ""
+            if not text:
+                if newline:
+                    self._pending_prefix = newline
+                continue
+            if _LABEL_GROUP_RE.fullmatch(text):
                 self._pending_prefix = newline
                 continue
-            if len(self._buf) > self._max:
-                window = self._buf[: self._max]
-                cut = max(window.rfind("，"), window.rfind(","))
-                if cut >= self._max // 3:
-                    unit = self._buf[: cut + 1].strip()
-                    self._buf = self._buf[cut + 1 :]
-                    if unit and _LABEL_GROUP_RE.sub("", unit).strip():
-                        units.append(self._pending_prefix + unit)
-                        self._pending_prefix = ""
-                    continue
-            if final:
-                unit = self._buf.strip()
-                self._buf = ""
-                if unit and _LABEL_GROUP_RE.sub("", unit).strip():
-                    units.append(self._pending_prefix + unit)
-                    self._pending_prefix = ""
-            break
+            units.append(self._pending_prefix + text)
+            self._pending_prefix = newline
         return units
 
 
