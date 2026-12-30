@@ -12,6 +12,8 @@ export interface ApiHistoryMessage {
   outcome?: Outcome | null
   errorCode?: string | null
   interrupted?: boolean
+  conversational?: boolean
+  choices?: string[]
   truncated?: boolean
   citations?: Citation[]
   createdAt: string
@@ -23,6 +25,7 @@ export interface CancelTurnResult {
 }
 
 export interface TurnPair {
+  title?: string
   user: ApiHistoryMessage | null
   assistant: ApiHistoryMessage | null
 }
@@ -101,6 +104,8 @@ export function parseTurnPair(payload: unknown): TurnPair {
       : []
   const items = rawItems.filter(isHistoryMessage)
   return {
+    ...(payload && typeof payload === 'object' && 'title' in payload && typeof payload.title === 'string'
+      ? { title: payload.title } : {}),
     user: items.find((item) => item.role === 'user') ?? null,
     assistant: items.find((item) => item.role === 'assistant') ?? null,
   }
@@ -173,6 +178,8 @@ export function applyTurnPairToLocal(
     local.status = server.status
     local.interrupted = server.status === 'cancelled' && server.interrupted === true
     local.truncated = server.status === 'done' && server.truncated === true
+    local.conversational = server.status === 'done' && server.conversational === true
+    local.choices = server.status === 'done' ? server.choices : undefined
     local.content = server.content
     local.outcome = server.status === 'done' ? (server.outcome ?? null) : null
     local.errorCode = server.status === 'error' ? (server.errorCode ?? null) : null

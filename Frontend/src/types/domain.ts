@@ -67,6 +67,8 @@ export interface ChatMessage {
   errorCode?: string | null
   requestId?: string | null
   interrupted?: boolean
+  conversational?: boolean
+  choices?: string[]
   /** 实时回答与历史回读都要提示用户内容被截断。 */
   truncated?: boolean
   finishReason?: string | null

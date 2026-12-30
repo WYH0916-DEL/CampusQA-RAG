@@ -110,8 +110,13 @@ class ChatMessageOut(Schema):
     error_code: str | None = Field(default=None, alias="errorCode")
     interrupted: bool = False
     truncated: bool = False
+    conversational: bool = False
+    choices: list[str] = Field(default_factory=list)
     citations: list[CitationOut] = Field(default_factory=list)
 
 
 class ChatMessagePage(Page[ChatMessageOut]):
     """消息分页响应。"""
+
+    title: str | None = None
+    is_pinned: bool = Field(default=False, alias="isPinned")

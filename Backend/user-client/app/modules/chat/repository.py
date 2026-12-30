@@ -28,10 +28,16 @@ INSERT_SESSION_SQL = f"""
 """
 
 LOCK_OWNED_SESSION_SQL = """
-    SELECT id, title, is_pinned, revision, created_at, updated_at
-    FROM public.chat_sessions
-    WHERE id = $1 AND user_id = $2 AND is_deleted = false
-    FOR UPDATE
+    SELECT s.id, s.title, s.is_pinned, s.revision, s.created_at, s.updated_at,
+           u.frame->>'autoTitle' AS auto_title, u.frame->>'autoRevision' AS auto_revision,
+           (SELECT content FROM public.chat_messages WHERE session_id=s.id AND seq_no=1) AS opening
+    FROM public.chat_sessions s
+    LEFT JOIN LATERAL (
+        SELECT frame FROM public.chat_messages WHERE session_id=s.id AND role='user'
+        ORDER BY seq_no DESC LIMIT 1
+    ) u ON true
+    WHERE s.id = $1 AND s.user_id = $2 AND s.is_deleted = false
+    FOR UPDATE OF s
 """
 
 GET_OWNED_SESSION_SQL = """
@@ -52,7 +58,7 @@ UPDATE_SESSION_SQL = f"""
 TOUCH_SESSION_FOR_TURN_SQL = f"""
     UPDATE public.chat_sessions
     SET title = CASE
-            WHEN $2::varchar IS NOT NULL AND title = '新会话' THEN $2
+            WHEN $2::varchar IS NOT NULL AND title = $3 THEN $2
             ELSE title
         END,
         revision = revision + 1
@@ -88,7 +94,10 @@ MESSAGE_SELECT_COLUMNS = """
     CASE WHEN m.role = 'user' THEN m.topic_id ELSE q.topic_id END AS topic_id,
     m.outcome, m.error_code,
     m.trace->>'cancelReason' = 'client_disconnect' AS interrupted,
-    m.trace->>'truncated' = 'true' AS truncated
+    m.trace->>'truncated' = 'true' AS truncated,
+    m.trace->>'path' = 'conversation_prompt' AS conversational,
+    CASE WHEN m.outcome = 'clarify' AND jsonb_typeof(m.trace->'clarifyChoices') = 'array'
+         THEN ARRAY(SELECT jsonb_array_elements_text(m.trace->'clarifyChoices')) END AS choices
 """
 
 MESSAGE_FROM_JOIN = """
@@ -244,11 +253,12 @@ async def update_session(
 
 
 async def touch_session_for_turn(
-    conn: asyncpg.Connection, *, session_id: int, auto_title: str | None
+    conn: asyncpg.Connection, *, session_id: int, auto_title: str | None,
+    expected_title: str = "新会话",
 ) -> asyncpg.Record:
-    """供 API-010 首问在会话锁内调用：仍为默认标题时自动改名，并 bump revision。"""
+    """锁内核对标题后更新会话活跃时间和版本。"""
 
-    row = await conn.fetchrow(TOUCH_SESSION_FOR_TURN_SQL, session_id, auto_title)
+    row = await conn.fetchrow(TOUCH_SESSION_FOR_TURN_SQL, session_id, auto_title, expected_title)
     assert row is not None
     return row
 

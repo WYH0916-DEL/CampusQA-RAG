@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import time
-import unicodedata
 import weakref
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import aclosing
@@ -49,7 +47,8 @@ from app.modules.chat.ask_schemas import (
     AskRequest,
     CancelTurnResponse,
 )
-from app.modules.chat.repository import citation_from_row, make_auto_title
+from app.modules.chat.conversation import infer_intent, local_intent, render_reply, summarize
+from app.modules.chat.repository import citation_from_row
 from app.modules.chat.sse import (
     SentenceBuffer,
     encode_sse_comment,
@@ -90,7 +89,7 @@ from app.schemas.common import BEIJING_TZ
 logger = logging.getLogger(__name__)
 
 NO_EVIDENCE_REPLY = (
-    "未在现行已发布的政策资料中找到足以支撑该问题的依据，建议补充对象或事项条件后再咨询。"
+    "我还没找到能确认答案的学校文件。可以补充具体事项、年级或校区，也可以到知识库查阅原文。"
 )
 TRUNCATED_NOTICE_REPLY = (
     "本次回答因长度上限被截断，未形成可核验的完整结论，请缩短问题范围后重新提问。"
@@ -98,39 +97,14 @@ TRUNCATED_NOTICE_REPLY = (
 
 
 def conversational_reply(content: str) -> str | None:
-    """只匹配整句寒暄，带具体问题的问候仍须经过政策检索与核验。"""
-    text = unicodedata.normalize("NFKC", content).casefold()
-    text = re.sub(r"[\s。.!?~…，,、👋🏻🏼🏽🏾🏿🙏😊]", "", text)
-    greeting = (
-        r"(?:你好|您好|嗨|哈[喽啰]|在[吗么]|hi|hello|早安|早上好|中午好|下午好|晚上好)"
-        r"[呀啊哦嘛]?"
-    )
-    text = re.sub(r"^(?:campusqa|校园助手|小助手|助手)", "", text)
-    if re.fullmatch(rf"(?:{greeting}){{1,3}}(?:小助手|助手)?", text):
-        return "你好！我是 CampusQA 校园助手，可以帮你查学校制度和办事流程。你想了解什么？"
-    text = re.sub(rf"^(?:{greeting})?(?:请问|我想问一下)?", "", text)
-    if re.fullmatch(
-        r"(?:你是谁|介绍一下你自己|你(?:可以|能|能帮我|可以帮我)(?:做|查|回答|解决|帮我做)"
-        r"(?:哪些|什么|点什么)(?:问题|事情|事|内容)?|你有什么功能|怎么使用你|help)[呢呀吗]?", text
-    ):
-        return (
-            "我是 CampusQA 校园助手，可以查学校制度和办事流程。试试问“缓考怎么申请？”"
-            "有校区或年级限制时，也可以一起告诉我。"
-        )
-    if re.fullmatch(
-        r"(?:好的|好|嗯嗯|明白了|知道了)?(?:谢谢|多谢|感谢|辛苦了|thanks|thankyou)"
-        r"(?:你|您)?[啦呀啊了]?", text
-    ):
-        return "不客气！还有其他校园事务需要了解吗？"
-    if text in {"再见", "拜拜", "晚安", "bye", "goodbye"}:
-        return "再见！有校园事务需要了解时，随时来问我。"
-    return None
+    intent = local_intent(content)
+    return render_reply(intent) if intent else None
 
 
 class EmbeddingSpaceChangedDuringTurn(RuntimeError):
     """读取指针到向量查询之间发生空间切换，按本轮向量路降级处理。"""
 UNSUPPORTED_REPLY = (
-    "该问题涉及个人学业等私人信息查询，超出校园公开规则咨询范围，请前往对应校内业务系统查询。"
+    "我无法查看你的个人记录。请登录学校对应的业务系统查询，也可以问我查询步骤。"
 )
 ERROR_LLM_MESSAGE = "模型生成服务暂不可用，本次回答未完成。"
 ERROR_TECH_MESSAGE = "问答服务依赖暂时异常，本次回答未完成，请稍后重试。"
@@ -189,6 +163,8 @@ class RegisteredTurn:
     router: LlmRouter | None
     config_snapshot: RagConfigSnapshot
     resolved_topic_id: int | None = None
+    intent: str | None = None
+    session_title: str | None = None
 
 
 @dataclass(slots=True)
@@ -443,14 +419,15 @@ class ChatAskService:
 
         # 模型预检放在 DB 事务外执行，避免持会话行锁做健康探测 HTTP 调用。
         router = None
-        if (
-            conversational_reply(data.content) is None
-            and classify_scope_question(data.content) is None
-        ):
+        intent = local_intent(data.content)
+        if intent is None and classify_scope_question(data.content) is None:
             router, _reason = await self._models.acquire_router()
             if router is None:
                 raise AppError(503, "LLM_UNAVAILABLE", MODEL_UNAVAILABLE_MESSAGE)
         try:
+            constrained = data.topic_id or data.as_of or data.clarifies_message_id
+            if router is not None and not constrained:
+                intent = await infer_intent(router, data.content)
             async with repository._chat_db(self._settings) as conn:
                 rows = await self._register_checks_and_optional_insert(
                     conn,
@@ -458,6 +435,7 @@ class ChatAskService:
                     user_id=user_id,
                     data=data,
                     do_insert=True,
+                    intent=intent,
                 )
         except BaseException:
             await _close_router_quietly(router)
@@ -478,6 +456,8 @@ class ChatAskService:
             user_identity=pre["user_identity"],
             router=router,
             config_snapshot=pre["cfg_snap"],
+            intent=intent,
+            session_title=rows.get("title"),
         )
 
     async def _register_checks_and_optional_insert(
@@ -488,6 +468,7 @@ class ChatAskService:
         user_id: int,
         data: AskRequest,
         do_insert: bool,
+        intent: str | None = None,
     ) -> dict[str, Any]:
         locked = await repository.lock_owned_session(conn, session_id=session_id, user_id=user_id)
         if locked is None:
@@ -578,6 +559,22 @@ class ChatAskService:
             as_of=data.as_of,
         )
         max_seq = await ask_repository.get_max_seq_no(conn, session_id=session_id)
+        previous = str(locked["title"])
+        revision = int(locked.get("revision", 1))
+        # 仅继续维护上轮自动命名且未被用户编辑的标题。旧会话只接管可确认的首句寒暄。
+        managed = (
+            (not max_seq and previous == "新会话" and revision == 1)
+            or (previous == locked.get("auto_title")
+                and str(revision) == locked.get("auto_revision"))
+            or (revision == max_seq // 2 + 1 and previous == locked.get("opening")
+                and local_intent(previous) is not None)
+        )
+        auto_title = None
+        user_frame = raw_frame.to_dict()
+        if managed:
+            prior = previous if locked.get("auto_title") else ""
+            auto_title = summarize(prior, data.content, intent)
+            user_frame.update(autoTitle=auto_title, autoRevision=revision + 1)
         u_row = await ask_repository.insert_user_message(
             conn,
             session_id=session_id,
@@ -587,7 +584,7 @@ class ChatAskService:
             topic_id=tid,
             as_of=data.as_of,
             clarifies_message_id=clarifies_id,
-            frame=raw_frame.to_dict(),
+            frame=user_frame,
         )
         a_row = await ask_repository.insert_assistant_placeholder(
             conn,
@@ -595,9 +592,13 @@ class ChatAskService:
             seq_no=max_seq + 2,
             reply_to=int(u_row["id"]),
         )
-        auto_title = make_auto_title(data.content) if max_seq == 0 else None
-        await repository.touch_session_for_turn(conn, session_id=session_id, auto_title=auto_title)
-        return {"u_row": u_row, "a_row": a_row, "resolved_tid": resolved_tid}
+        touched = await repository.touch_session_for_turn(
+            conn, session_id=session_id, auto_title=auto_title, expected_title=previous
+        )
+        return {
+            "u_row": u_row, "a_row": a_row, "resolved_tid": resolved_tid,
+            "title": touched.get("title"),
+        }
 
     def request_cancel_turn(self, assistant_id: int) -> bool:
         """进程内取消加速信号（供断流与未来 API-011 调用）。"""
@@ -718,10 +719,11 @@ class ChatAskService:
         request_id: str,
     ) -> AsyncGenerator[bytes]:
         config = reg.config_snapshot.config
-        reply = conversational_reply(reg.content)
+        reply = render_reply(reg.intent) if reg.intent else None
         if reply is not None:
             # 引导用户提出具体问题，无政策结论、引用或知识缺口。
             state.path = "conversation_prompt"
+            state.trace_parts["conversationIntent"] = reg.intent
             frame, _ = self._frame_resolver.resolve_turn(
                 content=reg.content, explicit_topic_id=reg.explicit_topic_id,
                 effective_topic_id=reg.resolved_topic_id, explicit_as_of=reg.as_of,
@@ -1528,6 +1530,8 @@ class ChatAskService:
         frame_effective = frame.to_dict(with_rule_version=True)
         trace = self._build_trace(state, reg, {})
         trace["frame_effective"] = frame_effective
+        if choices and outcome is Outcome.CLARIFY:
+            trace["clarifyChoices"] = list(choices)
         trace["clarifyRuleVersion"] = frame_effective["clarifyRuleVersion"]
 
         citation_rows: list[Any] = []
@@ -1599,6 +1603,10 @@ class ChatAskService:
             "latencyMs": latency_ms,
             "tokenCount": token_count,
         }
+        if reg.session_title:
+            done_payload["sessionTitle"] = reg.session_title
+        if reg.intent:
+            done_payload["conversational"] = True
         if outcome is Outcome.CLARIFY and choices:
             done_payload["choices"] = list(choices)
         if state.truncated:

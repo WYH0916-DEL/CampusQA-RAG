@@ -177,7 +177,7 @@ async function loadSession(): Promise<LoadedSession | null> {
   const latest = lastPage === 1 ? first : await historyPage(requestedId, lastPage)
   return {
     id: requestedId,
-    title: first.title || '历史会话',
+    title: latest.title || first.title || '',
     isPinned: Boolean(first.isPinned),
     topicId: first.topicId,
     firstPage: lastPage,
@@ -190,7 +190,7 @@ async function loadSession(): Promise<LoadedSession | null> {
 
 const { state, data, reload } = useApiData<LoadedSession | null>(loadSession)
 const sessionTitle = computed(() =>
-  recents.recentSessions.find(item => item.id === session.value?.id)?.title || session.value?.title,
+  session.value?.title || recents.recentSessions.find(item => item.id === session.value?.id)?.title || '历史会话',
 )
 const sessionTopic = computed(() => topics.value.find(item => item.id === session.value?.topicId)?.name)
 
@@ -343,6 +343,7 @@ function applyRecoveredToContext(ctx: ActiveTurnContext, pair: TurnPair): void {
   let targetAssistant = ctx.assistant
   const targetUser = ctx.userMessage
   const current = session.value
+  if (current?.id === ctx.sessionId && pair.title) current.title = pair.title
   if (current && current.id === ctx.sessionId && !current.messages.includes(targetAssistant)) {
     const found =
       current.messages.find((m) => m.role === 'assistant' && m.id === targetAssistant.id) ??
@@ -402,6 +403,8 @@ async function refreshTurnStatus(message: ChatMessage): Promise<void> {
       fetchMessages: makeTurnFetcher(meta.sessionId),
       signal,
     })
+    if (signal.aborted || session.value?.id !== meta.sessionId) return
+    if (poll.pair.title) session.value.title = poll.pair.title
     applyTurnPairToLocal({ user: meta.userMessage, assistant: message }, poll.pair)
     if (poll.settled) {
       markRecoveryPending(message, false)
@@ -415,6 +418,11 @@ async function refreshTurnStatus(message: ChatMessage): Promise<void> {
 
 function newRequestId(): string {
   return createUuid()
+}
+
+function followStream(): void {
+  const el = messagesEl.value
+  if (el && el.scrollHeight - el.clientHeight - el.scrollTop <= 64) scrollToBottom('auto')
 }
 
 function scrollToBottom(behavior: ScrollBehavior = 'smooth'): void {
@@ -595,7 +603,7 @@ async function runPreviewTurn(
       await pause(14, signal)
       written = Math.min(answer.content.length, written + 4)
       assistant.content = answer.content.slice(0, written)
-      scrollToBottom('auto')
+      followStream()
     }
     await pause(180, signal)
   })()
@@ -654,7 +662,7 @@ async function createRealSession(question: string, signal: AbortSignal): Promise
   return created
 }
 
-async function sendQuestion(rawQuestion: string, existingUserMessage = false): Promise<void> {
+async function sendQuestion(rawQuestion: string, existingUserMessage = false, clarifiesMessageId?: string): Promise<void> {
   const question = rawQuestion.trim()
   if (!question || generating.value) return
   if (question.length > 500) {
@@ -666,7 +674,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
   const draftToken = auth.token
   const clearSentDraft = () => {
     if (
-      !existingUserMessage &&
+      !existingUserMessage && !clarifiesMessageId &&
       auth.user?.id === draftOwner &&
       auth.getChatDraft(draftKey) === rawQuestion
     ) {
@@ -679,7 +687,6 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
   const localSequence = ++streamSequence
   generating.value = true
   let target = session.value
-  const wasNewSession = !target
   try {
     if (!target) {
       target = auth.isPreview
@@ -698,7 +705,6 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
       session.value = target
       target = session.value
       void router.replace({ name: 'chat', params: { sessionId: target.id } })
-      void recents.refreshRecentSessions()
     }
     if (!existingUserMessage) {
       target.messages.push(buildMessage(`user-${Date.now()}`, 'user', question, formatNow()))
@@ -716,7 +722,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
     target.preview = question
     target.updatedAt = now
     focusedMessageId.value = assistantId
-    scrollToBottom()
+    scrollToBottom('auto')
 
     if (auth.isPreview) {
       clearSentDraft()
@@ -735,7 +741,7 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
           streamController = null
         }
       }
-      scrollToBottom()
+      followStream()
       return
     }
 
@@ -769,7 +775,8 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
         body: {
           content: question,
           clientRequestId: requestId,
-          ...(selectedTopicId.value && /^[1-9]\d*$/.test(selectedTopicId.value)
+          ...(clarifiesMessageId ? { clarifiesMessageId } : {}),
+          ...(!clarifiesMessageId && selectedTopicId.value && /^[1-9]\d*$/.test(selectedTopicId.value)
             ? { topicId: selectedTopicId.value }
             : {}),
         },
@@ -802,10 +809,17 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
             }
           } else if (event.event === 'token' && typeof payload.delta === 'string') {
             assistant.content += payload.delta
-            scrollToBottom('auto')
+            followStream()
           } else if (event.event === 'done') {
             terminal = true
             assistant.status = 'done'
+            assistant.conversational = payload.conversational === true
+            if (Array.isArray(payload.choices)) {
+              assistant.choices = payload.choices.filter((item): item is string => typeof item === 'string' && !!item.trim())
+            }
+            if (session.value && typeof payload.sessionTitle === 'string' && payload.sessionTitle) {
+              session.value.title = payload.sessionTitle
+            }
             assistant.outcome = (payload.outcome as Outcome | undefined) ?? 'answered'
             // #140 Top 1：后端仅在 finish_reason=length 时下发截断增量字段，必须真正写进响应式消息状态。
             assistant.truncated = payload.truncated === true
@@ -816,7 +830,11 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
               if (stage.state === 'active') stage.state = 'done'
               if (stage.state === 'pending') stage.state = 'skipped'
             })
-            focusedMessageId.value = assistant.id
+            if (focusedMessageId.value === assistantId) {
+              focusedMessageId.value = assistant.id
+              if (assistant.conversational) asideOpen.value = false
+            }
+            followStream()
           } else if (event.event === 'error') {
             terminal = true
             assistant.status = 'error'
@@ -835,8 +853,6 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
       } else if (terminal) {
         markRecoveryPending(assistant, false)
       }
-      // 首轮完成后只刷新侧栏。重新加载整段历史会丢掉流式阶段，也可能用旧快照覆盖回答。
-      if (wasNewSession && terminal && isCurrentTurnScope(ctx)) void recents.refreshRecentSessions()
     } catch (error) {
       // 传输层也可能抛出 AbortError。只有主动停止才走取消流程，其他断流按请求号查询。
       if (terminal || ctx.userCancelled || controller.signal.aborted || !isCurrentTurnScope(ctx)) return
@@ -872,12 +888,13 @@ async function sendQuestion(rawQuestion: string, existingUserMessage = false): P
       }
     } finally {
       if (localSequence === streamSequence) {
+        void recents.refreshRecentSessions()
         generating.value = false
         streamController = null
         currentRequestId.value = null
       }
     }
-    scrollToBottom()
+    if (localSequence === streamSequence) followStream()
   } catch (error) {
     if (localSequence === streamSequence) {
       generating.value = false
@@ -1358,11 +1375,12 @@ onBeforeUnmount(() => {
       <section class="chat-card panel" :class="{ 'is-welcome': welcomeVisible }" aria-label="问答区域">
         <div v-if="!welcomeVisible && session" class="conversation-head">
           <div>
-            <h1>{{ sessionTitle }}</h1>
+            <h1 :title="sessionTitle">{{ sessionTitle }}</h1>
           </div>
           <div class="conversation-head__meta">
             <StatusChip v-if="sessionTopic" :label="sessionTopic" tone="neutral" />
             <button
+              v-if="activeAssistant && !activeAssistant.conversational"
               type="button"
               class="btn btn-ghost btn-sm chat-insight-toggle"
               @click="asideOpen = true"
@@ -1415,7 +1433,11 @@ onBeforeUnmount(() => {
                 </div>
               </template>
               <template v-else>
+                <span v-if="message.conversational" class="assistant-mark" aria-hidden="true">
+                  <BrandMark :compact="true" />
+                </span>
                 <button
+                  v-else
                   type="button"
                   class="assistant-mark"
                   aria-label="定位到这一轮回答"
@@ -1479,6 +1501,14 @@ onBeforeUnmount(() => {
                     @click="followReference($event, message)"
                     v-html="renderMarkdown(message.content, message.status === 'done' ? message.citations : undefined)"
                   ></div>
+                  <RouterLink v-if="message.status === 'done' && message.outcome === 'refused'"
+                    class="btn btn-ghost btn-sm" to="/kb">查阅知识库</RouterLink>
+                  <div v-if="message.outcome === 'clarify' && message.choices?.length && session?.messages.at(-1)?.id === message.id"
+                    class="clarify-options" role="group" aria-label="补充信息">
+                    <button v-for="choice in message.choices" :key="choice" type="button"
+                      class="btn btn-ghost btn-sm" :disabled="generating"
+                      @click="sendQuestion(choice, false, message.id)">{{ choice }}</button>
+                  </div>
                   <p
                     v-if="message.status === 'done' && message.truncated"
                     class="answer-truncated-note"
@@ -1555,7 +1585,7 @@ onBeforeUnmount(() => {
                     </button>
                   </div>
 
-                  <div v-if="message.status === 'done'" class="message-actions">
+                  <div v-if="message.status === 'done' && !message.conversational" class="message-actions">
                     <span
                       v-if="correctionReceipt(message.id)"
                       class="message-receipt"
@@ -2430,6 +2460,13 @@ onBeforeUnmount(() => {
   font-size: 0.7rem;
   line-height: 1.2;
   text-align: right;
+}
+
+.clarify-options {
+  display: flex;
+  gap: .5rem;
+  flex-wrap: wrap;
+  margin-top: .75rem;
 }
 
 .assistant-mark {

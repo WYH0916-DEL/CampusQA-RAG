@@ -435,7 +435,7 @@ def test_internal_turn_helpers_sql_shape() -> None:
     update_set = repository.UPDATE_SESSION_SQL.split("SET")[1].split("WHERE")[0]
     assert "updated_at" not in update_set
     assert "updated_at" not in repository.SOFT_DELETE_SESSION_SQL
-    assert "title = '新会话'" in repository.TOUCH_SESSION_FOR_TURN_SQL
+    assert "title = $3 THEN $2" in repository.TOUCH_SESSION_FOR_TURN_SQL
     assert "FOR UPDATE" in repository.LOCK_OWNED_SESSION_SQL
     assert "statement_timestamp()" in repository.SOFT_DELETE_SESSION_SQL
     assert "public.chat_sessions" in repository.INSERT_SESSION_SQL
@@ -928,7 +928,10 @@ def test_http_router_auth_headers_whitelist_and_envelopes() -> None:
 
         ok_msg = client.get("/api/v1/chat/sessions/101/messages")
         assert ok_msg.status_code == 200 and ok_msg.headers["Cache-Control"] == "no-store"
-        assert ok_msg.json() == {"items": [], "page": 1, "pageSize": 20, "total": 0}
+        assert ok_msg.json() == {
+            "items": [], "page": 1, "pageSize": 20, "total": 0,
+            "title": "缓考申请", "isPinned": True,
+        }
 
 
 class SimpleStubService:
@@ -942,5 +945,7 @@ class SimpleStubService:
         self.update_session = AsyncMock(return_value=session)
         self.delete_session = AsyncMock(return_value=None)
         self.list_messages = AsyncMock(
-            return_value=ChatMessagePage(items=[], page=1, page_size=20, total=0)
+            return_value=ChatMessagePage(
+                items=[], page=1, page_size=20, total=0, title="缓考申请", is_pinned=True
+            )
         )
