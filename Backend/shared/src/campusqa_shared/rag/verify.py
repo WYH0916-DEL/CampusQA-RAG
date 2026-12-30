@@ -64,10 +64,7 @@ _SUBJECT_MODIFIER_RE = re.compile(
 )
 _TRAILING_FUNCTION_RE = re.compile(r"(?:达到|达|有|需|须|应|要|为|是)$")
 _SUBJECT_GENERIC = frozenset(
-    {
-        "学分", "学分要求", "金额", "费用", "期限", "要求", "标准",
-        "上限", "下限", "时间", "数量", "总学分", "成绩", "绩点",
-    }
+    {"学分", "学分要求", "金额", "费用", "期限", "要求", "标准", "上限", "下限", "时间", "数量", "总学分", "成绩", "绩点"}
 )
 _GENERIC_SUFFIXES = ("金额", "费用", "期限", "要求", "标准", "上限", "下限", "数量", "时间")
 _SUBJECT_STRIPPABLE_UNITS = (
@@ -241,9 +238,7 @@ _TIME_CUE_RE = re.compile(rf"(?P<before>{_TIME_BEFORE})|(?P<after>{_TIME_AFTER})
 # 命名 _TIME_DATE_RE 以区分 ClaimBinder 抽取日期用的 _DATE_RE（不动 ClaimBinder 的 _DATE_RE）。
 _TIME_DATE_RE = re.compile(r"\d{1,2}\s*月\s*\d{1,2}\s*[日号]|\d{4}\s*年\s*\d{1,2}\s*月")
 _SUBCLAUSE_RE = re.compile(r"[，,。；;！!？?\n]+")
-_MODAL_STRIP_RE = re.compile(
-    r"不得晚于|不得早于|不晚于|不早于|早于|晚于|应当|必须|须在|需|须|应|在|于"
-)
+_MODAL_STRIP_RE = re.compile(r"不得晚于|不得早于|不晚于|不早于|早于|晚于|应当|必须|须在|需|须|应|在|于")
 _WS_RE = re.compile(r"\s+")
 
 
@@ -252,11 +247,7 @@ def _time_key(sub: str, m: re.Match[str]) -> tuple[str, str]:
     if dates:
         nd = min(
             dates,
-            key=lambda dm: (
-                abs(dm.end() - m.start())
-                if dm.end() <= m.start()
-                else abs(dm.start() - m.end())
-            ),
+            key=lambda dm: abs(dm.end() - m.start()) if dm.end() <= m.start() else abs(dm.start() - m.end()),
         )
         dk = _WS_RE.sub("", nd.group(0)).replace("号", "日")
         tag = _MODAL_STRIP_RE.sub("", sub[:nd.start()]).strip(" \t的了，,：:")
@@ -306,7 +297,7 @@ _SEG_SPLIT_RE = re.compile(r"[，,。；;！!？?\n]+|但是|但")
 def _extract_deontic_frames(text: str) -> dict[str, str]:
     """提取 {去 cue 动作框架: 极性 obligation/exemption/ambiguous}。
 
-    先掩蔽豁免词区间防“无须”里的“须”被判义务；段内豁免与义务混有、或同框架多极性标 ambiguous 跳过。
+    先掩蔽豁免词区间防“无须”里的“须”被判义务；段内豁免与义务混有、或同一框架多极性标 ambiguous 跳过。
     """
     out: dict[str, str] = {}
     for seg in _SEG_SPLIT_RE.split(text):
@@ -472,9 +463,7 @@ def _biz_numbers(text: str) -> set[float]:
 
 def _qualifier_restriction_conflict(claim_without_labels: str, cited_texts: list[str]) -> bool:
     """限制核心与绑定数值须在同一条被引 chunk 内共现（Snorkel 弃权纪律：无 cue/无数值即放行）。"""
-    if not _Q_CLAIM_CUE_RE.search(claim_without_labels) or (
-        not _NUMBER_RE.search(claim_without_labels)
-    ):
+    if not _Q_CLAIM_CUE_RE.search(claim_without_labels) or not _NUMBER_RE.search(claim_without_labels):
         return False
     ev_prepared = []
     for raw in cited_texts:
@@ -496,10 +485,7 @@ def _qualifier_restriction_conflict(claim_without_labels: str, cited_texts: list
             if not bind_nums:
                 continue
             for cc in c_cores:
-                if not any(
-                    cc in ev_cores and bind_nums <= ev_nums
-                    for ev_cores, ev_nums in ev_prepared
-                ):
+                if not any(cc in ev_cores and bind_nums <= ev_nums for ev_cores, ev_nums in ev_prepared):
                     return True
     return False
 

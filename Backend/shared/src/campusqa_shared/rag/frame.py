@@ -36,9 +36,7 @@ _MATTER_RE = re.compile(
     r"([\u4e00-\u9fff]{2,8}奖学金|[\u4e00-\u9fff]{1,6}奖|缓考|借书|还书|选课|重修|补考|宿舍报修)"
 )
 _FOLLOWUP_LEAD_RE = re.compile(r"^(?:那|那么|这个|这种|这项|这|此|其|该|它|上述)")
-_OMITTED_SUBJECT_QUESTION_RE = re.compile(
-    r"^(?:什么时候|何时|怎么办|怎样|怎么|多少|几天|多久|在哪|哪里|哪儿)"
-)
+_OMITTED_SUBJECT_QUESTION_RE = re.compile(r"^(?:什么时候|何时|怎么办|怎样|怎么|多少|几天|多久|在哪|哪里|哪儿)")
 _COMPARISON_FOLLOWUP_RE = re.compile(r"(?:和|与|及).{1,12}(?:有什么区别|有何区别)")
 _GRADE_RE = re.compile(r"(20\d{2})\s*(?:级|年入学)")
 _CAMPUS_RE = re.compile(r"([\u4e00-\u9fff]+)校区")
