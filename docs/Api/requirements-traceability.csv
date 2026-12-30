@@ -28,7 +28,7 @@ AC-U04-04 清除条件后恢复全库。",未执行,工作簿《需求追踪》�
 FR-U05,热门与个性化推荐,P0,G3,曾谞炫,/questions/hot,TC25 / TC26,4,"AC-U05-01 冷启动能见预置问题。
 AC-U05-02 手机号原文从不上榜。
 AC-U05-03 相同标准问合并计数。
-AC-U05-04 删除会话后只扣本会话贡献。",未执行,工作簿《需求追踪》《逐项验收》V3.0（截至 2026-12-22，尚无运行证据）
+AC-U05-04 删除会话后只扣本会话贡献。",通过,8.4 双签：负责人曾谞炫 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/186#issuecomment-8209667939 确认 + 独立复核人梁展榕 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/186#issuecomment-8209667939（origin/main=fb284764；隔离 PG16 campusqa_app CAMPUSQA_REQUIRE_DB_TESTS=1 五文件 58 passed/0 skipped；Node24 前端 2 files/4 passed；详见 #186 签署评论）
 FR-U06,点赞、点踩与改票,P0,G3,梁展榕,/messages/{id}/feedback,TC27,4,"AC-U06-01 赞改踩后仅一条踩。
 AC-U06-02 撤票后分母减少一。
 AC-U06-03 重复请求不出现两票。
