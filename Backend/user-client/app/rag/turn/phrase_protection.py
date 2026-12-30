@@ -48,60 +48,81 @@ def build_phrase_protected_pool(
     original_query: str,
     candidates: Sequence[EvidenceCandidate],
     limit: int,
-    max_extra: int = 3,
-) -> tuple[list[EvidenceCandidate], list[str]]:
-    """返回（送入精排的候选池, 额外保护块 ID 字符串列表）。
+    max_replace: int = 2,
+) -> tuple[list[EvidenceCandidate], list[str], list[str]]:
+    """在 ``limit`` 精排预算硬上限内做“替换式”原词短语保护，绝不扩池。
 
-    - 只从已通过策略过滤的 ``candidates`` 尾部（第 ``limit`` 名之后）挑选保护块，
-      不绕过权限/有效期/适用范围过滤，也不挤掉原 top-``limit`` 任何候选；
-    - 仅保护在当前候选池内具区分度的原词短语（命中候选数在 ``1..max(2, N//4)`` 之间），
-      避免泛词触发扩池；最多额外追加 ``max_extra`` 个候选；
-    - 追加候选仍需经后续 ``apply_rerank`` 正常打分并满足 ``rerank_threshold`` 与 ``top_k``。
+    返回 ``(送入精排的候选池, 保护进入精排池的尾部块ID, 被替换的原池块ID)``：
+    - ``limit <= 0`` 表示配置不截断，原样返回全部候选、不做替换；
+    - 返回池长度严格 ``<= limit``，``candidate_limit`` 配置语义不变；
+    - 只从第 ``limit`` 名之后（原本进不了精排池的尾部）挑稀有原词命中块，优先替换 base 中
+      自身不含原词短语、且同文档占位较多 / 池内排名靠后的冗余候选；最多替换 ``max_replace`` 个；
+    - base 中自身已命中原词短语的候选受保护不被替换；调用方须先完成权限/有效期过滤，
+      本函数只从已过滤的 ``candidates`` 中选取；后续仍走原 ``rerank_threshold`` 与 ``top_k``。
     """
 
-    base = list(candidates[:limit] if limit > 0 else candidates)
-    if limit <= 0 or max_extra <= 0 or len(candidates) <= limit:
-        return base, []
+    if limit <= 0:
+        return list(candidates), [], []
+    base = list(candidates[:limit])
+    if not base or len(candidates) <= limit or max_replace <= 0:
+        return base, [], []
 
     phrases = extract_original_phrases(original_query)
     if not phrases:
-        return base, []
+        return base, [], []
 
     pool_size = len(candidates)
     max_specific_df = max(2, pool_size // 4)
-    specific_positions: list[tuple[str, list[int]]] = []
+    specific_df: list[tuple[str, int]] = []
     for phrase in phrases:
         folded = phrase.lower()
-        positions = [
-            idx for idx, cand in enumerate(candidates) if folded in str(cand.content).lower()
-        ]
-        if 1 <= len(positions) <= max_specific_df:
-            specific_positions.append((phrase, positions))
+        df = sum(1 for cand in candidates if folded in str(cand.content).lower())
+        if 1 <= df <= max_specific_df:
+            specific_df.append((folded, df))
 
-    if not specific_positions:
-        return base, []
+    if not specific_df:
+        return base, [], []
 
     base_ids = {c.chunk_id for c in base}
+    base_matches: list[bool] = [
+        any(pf in str(cand.content).lower() for pf, _ in specific_df) for cand in base
+    ]
+    doc_counts: dict[object, int] = {}
+    for cand in base:
+        doc_counts[cand.document_id] = doc_counts.get(cand.document_id, 0) + 1
+
     tail_ranked: list[tuple[int, int, int, EvidenceCandidate]] = []
     for idx in range(limit, pool_size):
         cand = candidates[idx]
         if cand.chunk_id in base_ids:
             continue
-        matched_lens: list[int] = []
-        matched_dfs: list[int] = []
         content_folded = str(cand.content).lower()
-        for phrase, positions in specific_positions:
-            if phrase.lower() in content_folded:
-                matched_lens.append(len(phrase))
-                matched_dfs.append(len(positions))
+        matched_lens = [len(pf) for pf, _ in specific_df if pf in content_folded]
         if not matched_lens:
             continue
-        # 依次偏好：命中最长短语更长、匹配稀有度更高（命中数更少）、池内名次更靠前。
+        matched_dfs = [df for pf, df in specific_df if pf in content_folded]
         tail_ranked.append((-max(matched_lens), min(matched_dfs), idx, cand))
 
+    if not tail_ranked:
+        return base, [], []
     tail_ranked.sort(key=lambda item: (item[0], item[1], item[2]))
-    extras = [item[3] for item in tail_ranked[:max_extra]]
-    return base + extras, [str(c.chunk_id) for c in extras]
+
+    # 替换槽位：优先替换不含原词短语、同文档占位多、池内名次靠后（索引大）的候选。
+    replaceable = [i for i in range(len(base)) if not base_matches[i]]
+    replaceable.sort(key=lambda i: (-doc_counts[base[i].document_id], -i))
+    count = min(len(tail_ranked), len(replaceable), max_replace)
+    if count <= 0:
+        return base, [], []
+
+    slots = sorted(replaceable[:count])
+    slot_set = set(slots)
+    chosen_tail = [item[3] for item in tail_ranked[:count]]
+    new_pool = [cand for i, cand in enumerate(base) if i not in slot_set] + chosen_tail
+    return (
+        new_pool,
+        [str(c.chunk_id) for c in chosen_tail],
+        [str(base[i].chunk_id) for i in slots],
+    )
 
 
 __all__ = ["build_phrase_protected_pool", "extract_original_phrases"]
