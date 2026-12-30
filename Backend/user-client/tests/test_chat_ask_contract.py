@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing, asynccontextmanager
 from datetime import UTC, date, datetime
@@ -243,6 +244,37 @@ def test_sentence_buffer_decimal_and_split_across_chunks() -> None:
     assert not any(u.endswith("3.") for u in out)
 
 
+def _sentence_labels(values: list[str]) -> list[str]:
+    return re.findall(r"\[\d+\]", "".join(values))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "松山湖图书馆开放时间为8:30到22:30。 [1]\n",
+        "松山湖图书馆开放时间为8:30到22:30。\n[1]\n",
+        "松山湖图书馆开放时间为8:30到22:30 [1]\n",
+        "松山湖图书馆开放时间为8:30到22:30。[1][2]\n",
+    ],
+)
+def test_sentence_buffer_preserves_labels_after_whitespace(text: str) -> None:
+    buf = SentenceBuffer()
+    out = buf.feed(text) + buf.flush()
+
+    assert _sentence_labels(out) == _sentence_labels([text])
+    assert any("[1]" in unit for unit in out)
+    assert all(not re.fullmatch(r"\s*(?:\[\d+\])+\s*", unit) for unit in out)
+
+
+@pytest.mark.parametrize("split", range(len("松山湖图书馆开放时间为8:30到22:30。 [1]\n") + 1))
+def test_sentence_buffer_preserves_labels_across_delta_boundaries(split: int) -> None:
+    text = "松山湖图书馆开放时间为8:30到22:30。 [1]\n"
+    buf = SentenceBuffer()
+    out = buf.feed(text[:split]) + buf.feed(text[split:]) + buf.flush()
+
+    assert _sentence_labels(out) == _sentence_labels([text])
+
+
 def test_ordinal_prefix_not_treated_as_fact_number() -> None:
     ev = [_candidate(1, "申请条件为绩点不低于 3.0。")]
     res = GroundingVerifier().verify_unit("第3轮问绩点不低于 3.0。[1]", ev)
@@ -297,11 +329,11 @@ def test_sentence_buffer_newline_and_forced_comma_split() -> None:
     assert out[0] == "第一行" and out[1] == "\n" + "第" * 40 + "，"
 
 
-def test_sentence_buffer_preserves_line_breaks_and_drops_label_only_units() -> None:
+def test_sentence_buffer_preserves_line_breaks_and_attaches_label_only_units() -> None:
     buf = SentenceBuffer()
     out = buf.feed("第一句。[1]\n- 第二句。[1]\n[1]")
     out.extend(buf.flush())
-    assert out == ["第一句。[1]", "\n- 第二句。[1]"]
+    assert out == ["第一句。[1]", "\n- 第二句。[1][1]"]
 
 
 def test_relabel_sentence_compacts_and_orders_ranks() -> None:

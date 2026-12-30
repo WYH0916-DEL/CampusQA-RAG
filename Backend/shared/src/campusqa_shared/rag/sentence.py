@@ -11,6 +11,17 @@ _SENTENCE_BOUNDARY_RE = re.compile(r"[。！？](?:\[\d+\])*|\n")
 _LABEL_GROUP_RE = re.compile(r"(?:\[\d+\])+")
 
 
+_LABEL_TAIL_RE = re.compile(
+    r"(?:[ \t\r]*(?:\n[ \t\r]*)?)(?:\[\d+\](?:[ \t\r]*(?:\n[ \t\r]*)?)?)+"
+)
+
+
+_LABEL_PREFIX_WS_RE = re.compile(r"[ \t\r\n]+(?=\[\d+\])")
+
+
+_PARTIAL_LABEL_TAIL_RE = re.compile(r"[ \t\r\n]*(?:\[\d+\])*\[\d*$")
+
+
 _LABEL_RE = re.compile(r"\[(\d+)\]")
 
 
@@ -44,21 +55,42 @@ class SentenceBuffer:
 
     def _drain(self, *, final: bool) -> list[str]:
         units: list[str] = []
+
+        def append_unit(text: str, prefix: str = "") -> None:
+            unit = prefix + text
+            if not unit:
+                return
+            if _LABEL_GROUP_RE.sub("", unit).strip():
+                units.append(unit)
+                return
+            labels = "".join(_LABEL_RE.findall(unit))
+            if labels and units:
+                units[-1] += labels
+
         while self._buf:
             match = _SENTENCE_BOUNDARY_RE.search(self._buf)
             if match is not None:
-                raw = self._buf[: match.end()]
-                self._buf = self._buf[match.end() :]
+                end = match.end()
+                if self._buf[match.start()] in "。！？":
+                    suffix = self._buf[end:]
+                    label_tail = _LABEL_TAIL_RE.match(suffix)
+                    if label_tail is not None:
+                        end += label_tail.end()
+                    elif (
+                        not final
+                        and not _LABEL_RE.search(match.group(0)[1:])
+                        and (not suffix.strip() or _PARTIAL_LABEL_TAIL_RE.fullmatch(suffix))
+                    ):
+                        break
+                raw = _LABEL_PREFIX_WS_RE.sub("", self._buf[:end])
+                self._buf = self._buf[end:]
                 if raw.endswith("\n"):
                     text = raw[:-1].strip()
                     newline = "\n"
                 else:
                     text = raw.strip()
                     newline = ""
-                if text:
-                    unit = self._pending_prefix + text
-                    if _LABEL_GROUP_RE.sub("", unit).strip():
-                        units.append(unit)
+                append_unit(text, self._pending_prefix)
                 self._pending_prefix = newline
                 continue
             if len(self._buf) > self._max:
@@ -67,16 +99,14 @@ class SentenceBuffer:
                 if cut >= self._max // 3:
                     unit = self._buf[: cut + 1].strip()
                     self._buf = self._buf[cut + 1 :]
-                    if unit and _LABEL_GROUP_RE.sub("", unit).strip():
-                        units.append(self._pending_prefix + unit)
-                        self._pending_prefix = ""
+                    append_unit(unit, self._pending_prefix)
+                    self._pending_prefix = ""
                     continue
             if final:
                 unit = self._buf.strip()
                 self._buf = ""
-                if unit and _LABEL_GROUP_RE.sub("", unit).strip():
-                    units.append(self._pending_prefix + unit)
-                    self._pending_prefix = ""
+                append_unit(unit, self._pending_prefix)
+                self._pending_prefix = ""
             break
         return units
 
