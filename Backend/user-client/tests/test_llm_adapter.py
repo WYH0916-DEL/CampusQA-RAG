@@ -136,6 +136,16 @@ def test_sse_parser_handles_multiline_data_and_comments() -> None:
     assert frames == ['{"a":\n1}']
 
 
+def test_owned_client_accepts_windows_loopback_bypass(monkeypatch) -> None:
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,[::1]")
+
+    async def run():
+        async with OpenAICompatibleChatClient(make_route()) as client:
+            assert client._get_client().follow_redirects is False
+
+    asyncio.run(run())
+
+
 def test_complete_success_captures_actual_model_and_usage() -> None:
     captured: list[httpx.Request] = []
 
