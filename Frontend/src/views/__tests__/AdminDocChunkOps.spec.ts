@@ -124,6 +124,7 @@ async function mountPage(options: {
   revision?: number
   sourceText?: string
   onApi?: (call: RecordedCall, callIndex: number) => Response | Promise<Response> | null
+  onGet?: (path: string, search: string) => Response | Promise<Response> | null
 } = {}) {
   const detail = detailFixture(options.detail)
   const chunkItems = structuredClone(options.chunks ?? BASE_CHUNKS)
@@ -136,6 +137,8 @@ async function mountPage(options: {
     const method = init?.method ?? 'GET'
     if (method === 'GET') {
       getCalls.push(`${url.pathname}${url.search}`)
+      const custom = await options.onGet?.(url.pathname, url.search)
+      if (custom) return custom
     } else {
       const record: RecordedCall = {
         method,
@@ -364,6 +367,45 @@ test.each(['成功', '失败'])('切换文档后旧提交晚到%s不影响新弹
     expect(page.wrapper.get('[data-testid="chunk-add-submit"]').attributes('disabled')).toBeUndefined()
     expect(page.getCalls).toHaveLength(before)
     expect(page.calls).toHaveLength(1)
+  } finally {
+    page.wrapper.unmount()
+  }
+})
+
+test('修订预查挂起期间切换文档，不向新文档发送旧选区写请求', async () => {
+  const refresh = Promise.withResolvers<Response>()
+  let holdNextChunks = false
+  const page = await mountPage({
+    onGet: (path) => {
+      if (holdNextChunks && path === '/api/v1/admin/documents/101/chunks') {
+        holdNextChunks = false
+        return refresh.promise
+      }
+      return null
+    },
+  })
+  try {
+    await openChunks(page.wrapper)
+    await openAddDialog(page.wrapper)
+    await selectSourceRange(page.wrapper, 1, 5)
+    holdNextChunks = true
+    await page.wrapper.get('[data-testid="chunk-add-submit"]').trigger('click')
+    await flushPromises()
+    expect(page.calls).toHaveLength(0)
+    await page.router.push('/admin/docs/102')
+    await flushPromises()
+    refresh.resolve(
+      Response.json({
+        items: BASE_CHUNKS,
+        page: 1,
+        pageSize: 20,
+        total: BASE_CHUNKS.length,
+        versionNo: 1,
+        revision: 7,
+      }),
+    )
+    await flushPromises()
+    expect(page.calls).toHaveLength(0)
   } finally {
     page.wrapper.unmount()
   }

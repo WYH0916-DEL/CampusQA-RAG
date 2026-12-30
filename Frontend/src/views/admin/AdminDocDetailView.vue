@@ -1874,8 +1874,11 @@ async function submitChunkAdd(payload: {
   addChunkSubmitting.value = true
   addChunkError.value = ''
   const requestGeneration = documentRouteGeneration
+  const requestDocumentId = documentId.value
+  const requestVersionNo = doc.versionNo
   try {
     const freshRevision = await refreshChunkRevision()
+    if (requestGeneration !== documentRouteGeneration || documentId.value !== requestDocumentId) return
     if (freshRevision == null) {
       addChunkError.value = '候选稿状态已变化，已刷新最新数据，请核对后重新选择原文'
       addChunkExpectedRevision = currentChunkRevision()
@@ -1886,17 +1889,16 @@ async function submitChunkAdd(payload: {
       addChunkError.value = '候选稿已被更新，已加载最新修订号；请核对原文选区后手动再次提交'
       return
     }
-    const versionNo = doc.versionNo
     const body = {
-      versionNo,
+      versionNo: requestVersionNo,
       charStart: payload.charStart,
       charEnd: payload.charEnd,
       ...(payload.sectionTitle ? { sectionTitle: payload.sectionTitle } : {}),
     }
-    const signature = JSON.stringify(['add', documentId.value, versionNo, expected, body])
+    const signature = JSON.stringify(['add', requestDocumentId, requestVersionNo, expected, body])
     const key = chunkOps.keyFor(signature)
     try {
-      await apiPost(`/admin/documents/${encodeURIComponent(documentId.value)}/chunks`, body, {
+      await apiPost(`/admin/documents/${encodeURIComponent(requestDocumentId)}/chunks`, body, {
         headers: { 'If-Match': String(expected), 'Idempotency-Key': key },
       })
       if (requestGeneration !== documentRouteGeneration) return
@@ -1957,8 +1959,10 @@ async function submitChunkMerge(payload: {
   }
   mergeSubmitting.value = true
   mergeError.value = ''
+  const requestGeneration = documentRouteGeneration
   try {
     const freshRevision = await refreshChunkRevision()
+    if (requestGeneration !== documentRouteGeneration) return
     if (freshRevision == null) {
       mergeError.value = '候选稿状态已变化，已刷新最新数据，请核对所选块后重试'
       mergeExpectedRevision = currentChunkRevision()
@@ -2031,8 +2035,10 @@ async function submitChunkSplit(payload: { offset: number; reason?: string }): P
   }
   splitSubmitting.value = true
   splitError.value = ''
+  const requestGeneration = documentRouteGeneration
   try {
     const freshRevision = await refreshChunkRevision()
+    if (requestGeneration !== documentRouteGeneration) return
     if (freshRevision == null) {
       splitError.value = '候选稿状态已变化，已刷新最新数据，请核对后重试'
       splitExpectedRevision = currentChunkRevision()
