@@ -58,11 +58,14 @@ interface DocumentPage {
   total: number
 }
 
+type UploadOutcomeKind = 'success' | 'duplicate' | 'failed'
+
 interface UploadOutcome {
   index: number
   fileName: string
-  ok: boolean
+  kind: UploadOutcomeKind
   message: string
+  targetId?: string
 }
 
 const DECIMAL_ID = /^[1-9][0-9]{0,18}$/
@@ -361,6 +364,23 @@ function uploadFailureLabel(code: string): string {
   return labels[code] ?? code
 }
 
+function displayNameFromFile(fileName: string): string {
+  const name = fileName.trim()
+  const stem = name.replace(/\.[^./\\]+$/, '').trim()
+  return stem || name || '未命名文档'
+}
+
+function duplicateOutcomeMessage(title?: string | null): string {
+  const label = title?.trim()
+  return label
+    ? `内容与已有文档《${label}》完全相同，已为你跳过重复上传`
+    : '内容与已有文档完全相同，已为你跳过重复上传'
+}
+
+function knownDocumentTitle(id: string): string | undefined {
+  return documents.value.find((item) => item.id === id)?.title
+}
+
 function buildUploadOutcomes(items: unknown[], files: File[]): UploadOutcome[] {
   if (!Array.isArray(items) || !items.length) return []
   const byIndex = new Map<number, Record<string, unknown>>()
@@ -382,7 +402,12 @@ function buildUploadOutcomes(items: unknown[], files: File[]): UploadOutcome[] {
     const fileName = file.name || `第 ${index + 1} 个文件`
     const item = byIndex.get(index)
     if (!item) {
-      return { index, fileName, ok: false, message: '上传失败：服务端未返回该文件处理结果' }
+      return {
+        index,
+        fileName,
+        kind: 'failed',
+        message: '上传失败：服务端未返回该文件处理结果',
+      }
     }
     const documentId = typeof item.documentId === 'string' ? item.documentId : ''
     if (documentId) {
@@ -394,19 +419,92 @@ function buildUploadOutcomes(items: unknown[], files: File[]): UploadOutcome[] {
       return {
         index,
         fileName,
-        ok: true,
-        message: `上传成功：文档 #${documentId}${detail ? `（${detail}）` : ''}`,
+        kind: 'success',
+        targetId: documentId,
+        message: `上传成功：《${displayNameFromFile(fileName)}》${detail ? `（${detail}）` : ''}`,
       }
     }
     const code = typeof item.code === 'string' && item.code ? item.code : 'UNKNOWN'
-    const existingId = typeof item.existingId === 'string' ? item.existingId : ''
+    if (code === 'DUPLICATE_FILE') {
+      const rawExistingId = item.existingId
+      const existingId =
+        typeof rawExistingId === 'string'
+          ? rawExistingId.trim()
+          : typeof rawExistingId === 'number'
+            ? String(rawExistingId)
+            : ''
+      return {
+        index,
+        fileName,
+        kind: 'duplicate',
+        targetId: existingId || undefined,
+        message: duplicateOutcomeMessage(
+          existingId ? knownDocumentTitle(existingId) : undefined,
+        ),
+      }
+    }
     return {
       index,
       fileName,
-      ok: false,
-      message: `上传失败：${uploadFailureLabel(code)}${existingId ? `（已有文档 #${existingId}）` : ''}`,
+      kind: 'failed',
+      message: `上传失败：${uploadFailureLabel(code)}`,
     }
   })
+}
+
+async function hydrateDuplicateOutcomes(outcomes: UploadOutcome[]): Promise<UploadOutcome[]> {
+  const ids = Array.from(
+    new Set(
+      outcomes
+        .filter((outcome) => outcome.kind === 'duplicate' && outcome.targetId)
+        .map((outcome) => outcome.targetId as string),
+    ),
+  )
+  const unresolved = ids.filter((id) => !knownDocumentTitle(id))
+  if (!unresolved.length) return outcomes
+  const titles = new Map<string, string>()
+  await Promise.all(
+    unresolved.map(async (id) => {
+      try {
+        const payload = await apiGet<unknown>(`/admin/documents/${encodeURIComponent(id)}`)
+        const record =
+          payload && typeof payload === 'object'
+            ? (payload as Record<string, unknown>)
+            : {}
+        const nested =
+          record.document && typeof record.document === 'object'
+            ? (record.document as Record<string, unknown>)
+            : record
+        const title = typeof nested.title === 'string' ? nested.title.trim() : ''
+        if (title) titles.set(id, title)
+      } catch {
+        // 标题查询失败时保留不暴露内部编号的中性文案，查看入口仍可用。
+      }
+    }),
+  )
+  if (!titles.size) return outcomes
+  return outcomes.map((outcome) =>
+    outcome.kind === 'duplicate' && outcome.targetId && titles.has(outcome.targetId)
+      ? { ...outcome, message: duplicateOutcomeMessage(titles.get(outcome.targetId)) }
+      : outcome,
+  )
+}
+
+function outcomeChipLabel(outcome: UploadOutcome): string {
+  if (outcome.kind === 'success') return '已受理'
+  if (outcome.kind === 'duplicate') return '已跳过重复文件'
+  return '未通过'
+}
+
+function outcomeChipTone(outcome: UploadOutcome): ChipTone {
+  if (outcome.kind === 'success') return 'ok'
+  if (outcome.kind === 'duplicate') return 'info'
+  return 'danger'
+}
+
+function viewUploadOutcome(outcome: UploadOutcome): void {
+  if (!outcome.targetId) return
+  void router.push(`/admin/docs/${encodeURIComponent(outcome.targetId)}`)
 }
 
 function hasPerFileDetails(details: unknown[]): boolean {
@@ -419,7 +517,8 @@ function hasPerFileDetails(details: unknown[]): boolean {
 function reportUploadOutcomes(outcomes: UploadOutcome[]): void {
   for (const outcome of outcomes) {
     const message = `${outcome.fileName}：${outcome.message}`
-    if (outcome.ok) ElMessage.success(message)
+    if (outcome.kind === 'success') ElMessage.success(message)
+    else if (outcome.kind === 'duplicate') ElMessage.info(message)
     else ElMessage.warning(message)
   }
 }
@@ -484,8 +583,9 @@ async function uploadFiles(event: Event): Promise<void> {
       headers: { 'Idempotency-Key': idempotencyKey },
     })
     uploadAttempt = undefined
-    const outcomes = buildUploadOutcomes(extractItems<unknown>(payload), files)
+    let outcomes = buildUploadOutcomes(extractItems<unknown>(payload), files)
     if (!outcomes.length) throw new Error('上传接口未返回逐件结果')
+    outcomes = await hydrateDuplicateOutcomes(outcomes)
     uploadResults.value = outcomes
     reportUploadOutcomes(outcomes)
     page.value = 1
@@ -497,7 +597,7 @@ async function uploadFiles(event: Event): Promise<void> {
       Array.isArray(error.details) &&
       hasPerFileDetails(error.details)
     ) {
-      const outcomes = buildUploadOutcomes(error.details, files)
+      const outcomes = await hydrateDuplicateOutcomes(buildUploadOutcomes(error.details, files))
       if (outcomes.length) {
         uploadAttempt = undefined
         uploadResults.value = outcomes
@@ -672,16 +772,26 @@ async function uploadFiles(event: Event): Promise<void> {
           <li
             v-for="outcome in uploadResults"
             :key="`${outcome.index}-${outcome.fileName}`"
-            :class="outcome.ok ? 'is-ok' : 'is-failed'"
+            :class="`is-${outcome.kind}`"
+            :data-testid="`upload-outcome-${outcome.index}`"
           >
             <StatusChip
-              :label="outcome.ok ? '已受理' : '未通过'"
-              :tone="outcome.ok ? 'ok' : 'danger'"
+              :label="outcomeChipLabel(outcome)"
+              :tone="outcomeChipTone(outcome)"
             />
             <span>
               <strong>{{ outcome.fileName }}</strong>
               <small>{{ outcome.message }}</small>
             </span>
+            <button
+              v-if="outcome.targetId"
+              type="button"
+              class="btn btn-ghost btn-sm"
+              data-testid="upload-outcome-view"
+              @click="viewUploadOutcome(outcome)"
+            >
+              {{ outcome.kind === 'duplicate' ? '查看该文档' : '查看' }}
+            </button>
           </li>
         </ul>
       </div>
@@ -973,6 +1083,19 @@ async function uploadFiles(event: Event): Promise<void> {
   margin-top: 0.1rem;
   color: var(--muted);
   font-size: 0.64rem;
+}
+
+.docs-upload-results li > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.docs-upload-results li > button {
+  flex: 0 0 auto;
+}
+
+.docs-upload-results li.is-duplicate {
+  color: var(--ink);
 }
 
 .docs-toolbar {
