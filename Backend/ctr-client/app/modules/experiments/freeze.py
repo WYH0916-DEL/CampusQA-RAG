@@ -16,11 +16,15 @@ from campusqa_shared.rag.generate import PROMPT_VERSION, SYSTEM_RULES
 
 from app.modules.experiments.constants import (
     BEIJING,
+    CUSTOM_SCHEMA_VERSION,
     INDEX_VERSION,
     INPUT_TOKEN_BUDGET_PER_CALL,
     UNIT_CALLS,
     build_arms_map,
     compute_max_estimated_cost,
+    custom_arm_params_for,
+    custom_arm_unit_calls,
+    prepare_custom_arms,
 )
 from app.modules.experiments.mapper import (
     build_blind_alias_map,
@@ -95,9 +99,16 @@ def compute_budget_block(
     input_price: float | None,
     output_price: float | None,
     price_date: str | None,
+    custom_arms: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    estimated_calls = sum(UNIT_CALLS[g] for g in target_groups)
-    max_llm_calls = len(target_groups)
+    if custom_arms is not None:
+        estimated_calls = sum(
+            custom_arm_unit_calls(arm["scheme"]) for arm in custom_arms
+        )
+        max_llm_calls = len(custom_arms)
+    else:
+        estimated_calls = sum(UNIT_CALLS[g] for g in target_groups)
+        max_llm_calls = len(target_groups)
     prices_configured = input_price is not None and output_price is not None
     max_cost = compute_max_estimated_cost(
         max_llm_calls,
@@ -135,6 +146,7 @@ def build_frozen_spec(
     *,
     groups: list[str],
     target_groups: list[str],
+    custom_arms: Sequence[Mapping[str, Any]] | None = None,
     as_of: date,
     question: str,
     topic_id: int | None,
@@ -148,6 +160,7 @@ def build_frozen_spec(
 ) -> dict[str, Any]:
     """普通创建全新构建 frozen_spec；派生重跑深拷贝父冻结参数并重算执行随机量与预算。"""
 
+    prepared_custom = prepare_custom_arms(custom_arms) if custom_arms is not None else None
     seed = secrets.randbits(63)
     run_order = build_run_order(groups, seed=seed)
     alias_map = build_blind_alias_map(groups)
@@ -158,9 +171,16 @@ def build_frozen_spec(
         frozen["blindAliasMap"] = alias_map
         frozen["runOrderSeed"] = seed
         frozen["runOrder"] = run_order
+        if prepared_custom is not None:
+            frozen["mode"] = "custom"
+            frozen["customSchemaVersion"] = CUSTOM_SCHEMA_VERSION
+            frozen["customArms"] = prepared_custom
+            rerun_targets = sorted(str(group) for group in target_groups)
+        else:
+            rerun_targets = sorted(target_groups)
         frozen["rerun"] = {
             "parentRunId": str(parent_run_id),
-            "targetGroups": sorted(target_groups),
+            "targetGroups": rerun_targets,
         }
         return frozen
 
@@ -195,9 +215,10 @@ def build_frozen_spec(
         input_price=settings.experiment_llm_input_price_per_million,
         output_price=settings.experiment_llm_output_price_per_million,
         price_date=settings.experiment_llm_price_date,
+        custom_arms=prepared_custom,
     )
 
-    return {
+    frozen: dict[str, Any] = {
         "schemaVersion": 1,
         "blind": False,
         "blindAliasMap": alias_map,
@@ -221,15 +242,28 @@ def build_frozen_spec(
         "runOrderSeed": seed,
         "runOrder": run_order,
         "budget": budget,
-        "arms": build_arms_map(groups, config),
+        "arms": (
+            {
+                arm["armKey"]: custom_arm_params_for(arm["scheme"], config)
+                for arm in prepared_custom
+            }
+            if prepared_custom is not None
+            else build_arms_map(groups, config)
+        ),
         "rerun": None,
     }
+    if prepared_custom is not None:
+        frozen["mode"] = "custom"
+        frozen["customSchemaVersion"] = CUSTOM_SCHEMA_VERSION
+        frozen["customArms"] = prepared_custom
+    return frozen
 
 
 def compute_create_request_hash(
     *,
     question: str,
-    groups: list[str],
+    groups: list[str] | None,
+    custom_arms: list[dict[str, Any]] | None = None,
     as_of: date,
     snapshot_id: str,
     parent_run_id: str | None,
@@ -243,6 +277,8 @@ def compute_create_request_hash(
         "parentRunId": parent_run_id,
         "targetGroups": rerun_groups,
     }
+    if custom_arms is not None:
+        payload["customArms"] = custom_arms
     canonical = json.dumps(
         payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
     )

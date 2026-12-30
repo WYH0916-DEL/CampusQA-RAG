@@ -33,7 +33,7 @@ from app.core.config import get_settings
 from app.main import create_app
 from app.modules.documents import service
 
-_HEAD = "0019_doc_page_confirm"
+_HEAD = "0020_experiment_custom_arms"
 _PREV_0018 = "0018_doc_page_report"
 _NEW_COLUMNS = ("page_confirmed_by", "page_confirmed_at", "page_confirm_reason")
 _ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"

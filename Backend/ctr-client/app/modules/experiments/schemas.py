@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import date, datetime
 from typing import Any, Literal
 
@@ -11,9 +12,13 @@ from app.modules.experiments.validation import (
     ensure_clean_string,
     positive_id_value,
     validate_as_of,
+    validate_custom_arm_key,
+    validate_custom_arm_label,
+    validate_custom_rerun_subset,
     validate_groups,
     validate_question_text,
     validate_rerun_groups,
+    validate_rerun_groups_loose,
     validate_snapshot_id,
 )
 from app.schemas.common import Schema
@@ -28,11 +33,101 @@ StageStatus = Literal["completed", "skipped", "not_applicable", "error", "cancel
 ChainMode = Literal["verified_full", "baseline_unverified", "archived_offline", "not_run"]
 SentenceVerification = Literal["applied", "not_applied", "not_run", "unknown"]
 CitationSemantics = Literal["verified_used", "model_labels_unverified", "archived_snapshot", "none"]
+CustomRerankEngine = Literal["disabled", "bge_reranker_v2_m3", "bm25_rrf"]
+RunMode = Literal["legacy", "custom"]
+
+
+class CustomArmScheme(Schema):
+    retrieval: Literal["rrf"] = "rrf"
+    rerank_engine: CustomRerankEngine = Field(alias="rerankEngine")
+    bm25_alpha: float | None = Field(default=None, alias="bm25Alpha")
+    top_k: int = Field(default=5, alias="topK")
+
+    @field_validator("top_k", mode="before")
+    @classmethod
+    def check_top_k(cls, value: Any) -> int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("topK 必须为整数")
+        if not 1 <= value <= 20:
+            raise ValueError("topK 取值范围须为 1～20")
+        return value
+
+    @field_validator("bm25_alpha", mode="before")
+    @classmethod
+    def check_bm25_alpha(cls, value: Any) -> float | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("bm25Alpha 必须为 [0,1] 内有限数值")
+        number = float(value)
+        if not math.isfinite(number) or not 0.0 <= number <= 1.0:
+            raise ValueError("bm25Alpha 必须为 [0,1] 内有限数值")
+        return number
+
+    @model_validator(mode="after")
+    def normalize_engine_fields(self) -> CustomArmScheme:
+        if self.rerank_engine == "bm25_rrf":
+            if self.bm25_alpha is None:
+                self.bm25_alpha = 0.3
+        elif self.bm25_alpha is not None:
+            raise ValueError("bm25Alpha 仅适用于 bm25_rrf")
+        return self
+
+    def normalized(self) -> dict[str, Any]:
+        data: dict[str, Any] = {
+            "retrieval": self.retrieval,
+            "rerankEngine": self.rerank_engine,
+            "topK": self.top_k,
+        }
+        if self.rerank_engine == "bm25_rrf":
+            data["bm25Alpha"] = float(self.bm25_alpha if self.bm25_alpha is not None else 0.3)
+        return data
+
+
+class CustomArmRequest(Schema):
+    arm_key: str = Field(alias="armKey")
+    label: str
+    scheme: CustomArmScheme
+
+    @field_validator("arm_key", mode="before")
+    @classmethod
+    def check_arm_key(cls, value: Any) -> str:
+        return validate_custom_arm_key(value)
+
+    @field_validator("label", mode="before")
+    @classmethod
+    def check_label(cls, value: Any) -> str:
+        return validate_custom_arm_label(value)
+
+    def normalized(self) -> dict[str, Any]:
+        return {
+            "armKey": self.arm_key,
+            "label": self.label,
+            "scheme": self.scheme.normalized(),
+        }
+
+
+class CustomArmOut(Schema):
+    arm_key: str = Field(alias="armKey")
+    label: str
+    scheme: CustomArmScheme
+    enabled: bool = True
+    unavailable_reason: str | None = Field(default=None, alias="unavailableReason")
+
+
+class OfflineReferenceOut(Schema):
+    arm_key: str = Field(alias="armKey")
+    label: str
+    source: str
+    online: bool
+    metric_basis: str = Field(alias="metricBasis")
+    note: str
 
 
 class ExperimentCreateRequest(Schema):
     question: str
-    groups: list[str]
+    groups: list[str] | None = None
+    custom_arms: list[CustomArmRequest] | None = Field(default=None, alias="customArms")
     as_of: date = Field(alias="asOf")
     snapshot_id: str = Field(alias="snapshotId")
     parent_run_id: str | None = Field(default=None, alias="parentRunId")
@@ -45,8 +140,19 @@ class ExperimentCreateRequest(Schema):
 
     @field_validator("groups", mode="before")
     @classmethod
-    def check_groups(cls, value: Any) -> list[str]:
+    def check_groups(cls, value: Any) -> list[str] | None:
+        if value is None:
+            return None
         return validate_groups(value)
+
+    @field_validator("custom_arms", mode="before")
+    @classmethod
+    def check_custom_arms_shape(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if not isinstance(value, list):
+            raise ValueError("customArms 必须为数组")
+        return value
 
     @field_validator("as_of", mode="before")
     @classmethod
@@ -71,13 +177,36 @@ class ExperimentCreateRequest(Schema):
     def check_rerun_groups(cls, value: Any) -> list[str] | None:
         if value is None:
             return None
-        return validate_rerun_groups(value)
+        return validate_rerun_groups_loose(value)
 
     @model_validator(mode="after")
-    def check_parent_rerun_pair(self) -> ExperimentCreateRequest:
+    def check_mode_and_parent_rerun_pair(self) -> ExperimentCreateRequest:
+        if self.groups is None and self.custom_arms is None:
+            raise ValueError("groups 与 customArms 至少提供一个")
+        if self.groups is not None and self.custom_arms is not None:
+            raise ValueError("groups 与 customArms 互斥，只能二选一")
+        if self.custom_arms is not None:
+            if not 2 <= len(self.custom_arms) <= 6:
+                raise ValueError("customArms 至少 2 个且最多 6 个")
+            keys = [arm.arm_key for arm in self.custom_arms]
+            if len(set(keys)) != len(keys):
+                raise ValueError("customArms 的 armKey 不可重复")
+            self.custom_arms = sorted(self.custom_arms, key=lambda arm: arm.arm_key)
+            validate_custom_rerun_subset(self.rerun_groups, set(keys))
+        elif self.rerun_groups is not None:
+            self.rerun_groups = validate_rerun_groups(self.rerun_groups)
         if self.parent_run_id is None and self.rerun_groups is not None:
             raise ValueError("rerunGroups 仅随 parentRunId 一起使用")
         return self
+
+    @property
+    def mode(self) -> RunMode:
+        return "custom" if self.custom_arms is not None else "legacy"
+
+    def normalized_custom_arms(self) -> list[dict[str, Any]] | None:
+        if self.custom_arms is None:
+            return None
+        return [arm.normalized() for arm in self.custom_arms]
 
 
 class CancelRequest(Schema):
@@ -168,6 +297,11 @@ class ExperimentSummaryOut(Schema):
     question: str
     kind: RunKind
     status: RunStatus
+    mode: RunMode = "legacy"
+    custom_arms: list[CustomArmOut] | None = Field(default=None, alias="customArms")
+    offline_references: list[OfflineReferenceOut] | None = Field(
+        default=None, alias="offlineReferences"
+    )
     groups: list[str]
     group_count: int = Field(ge=0, alias="groupCount")
     blind: bool
@@ -203,6 +337,8 @@ class ExperimentAcceptedOut(Schema):
     run_id: str = Field(alias="runId")
     status: RunStatus
     kind: RunKind
+    mode: RunMode = "legacy"
+    custom_arms: list[CustomArmOut] | None = Field(default=None, alias="customArms")
     groups: list[str]
     target_groups: list[str] = Field(alias="targetGroups")
     estimated_calls: int = Field(alias="estimatedCalls")
@@ -334,6 +470,9 @@ class ArmParamsPublicItemOut(Schema):
 
 class FrozenSpecPublicOut(Schema):
     schema_version: int = Field(alias="schemaVersion")
+    mode: RunMode = "legacy"
+    custom_schema_version: str | None = Field(default=None, alias="customSchemaVersion")
+    custom_arms: list[CustomArmOut] = Field(default_factory=list, alias="customArms")
     blind: bool
     as_of: date = Field(alias="asOf")
     snapshot_id: str = Field(alias="snapshotId")
@@ -371,6 +510,9 @@ class CandidateEvidenceOut(Schema):
     kept: bool
     input_rank: int | None = Field(alias="inputRank")
     drop_reason: str | None = Field(alias="dropReason")
+    rerank_engine: str | None = Field(default=None, alias="rerankEngine")
+    scheme_version: str | None = Field(default=None, alias="schemeVersion")
+    bm25_alpha: float | None = Field(default=None, alias="bm25Alpha")
 
 
 class CitationRefOut(Schema):
@@ -417,6 +559,9 @@ class RerankMetricsOut(Schema):
     before_count: int | None = Field(alias="beforeCount")
     kept_count: int | None = Field(alias="keptCount")
     model_id: str | None = Field(alias="modelId")
+    engine: str | None = None
+    scheme_version: str | None = Field(default=None, alias="schemeVersion")
+    bm25_alpha: float | None = Field(default=None, alias="bm25Alpha")
 
 
 class VerifyMetricsOut(Schema):

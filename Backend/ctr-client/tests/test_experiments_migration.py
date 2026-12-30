@@ -26,7 +26,43 @@ from app.modules.experiments.freeze import (
 _EXP_TABLES = {"experiment_runs", "experiment_items", "experiment_ratings"}
 _RAG_REVISION = "0011_rag_configs"
 _EXP_REVISION = "0012_experiment_tables"
-_HEAD_REVISION = "0019_doc_page_confirm"
+_HEAD_REVISION = "0020_experiment_custom_arms"
+
+
+def test_0020_migration_sql_contract_offline() -> None:
+    import importlib.util
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "migrations"
+        / "versions"
+        / "0020_experiment_custom_arms.py"
+    )
+    spec = importlib.util.spec_from_file_location("migration_0020", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    statements: list[str] = []
+
+    class _Op:
+        @staticmethod
+        def execute(sql: str) -> None:
+            statements.append(sql)
+
+    module.op = _Op()
+    module.upgrade()
+    up_sql = "\n".join(statements)
+    assert "DROP CONSTRAINT ck_experiment_runs_groups" in up_sql
+    assert "array_to_string(groups, ',')" in up_sql
+    assert "group_code ~ '^[a-z][a-z0-9_-]{1,31}$'" in up_sql
+    assert "SELECT" not in up_sql.upper()
+    statements.clear()
+    module.downgrade()
+    down_sql = "\n".join(statements)
+    assert "ck_experiment_runs_groups" in down_sql
+    assert "cardinality(groups) BETWEEN 2 AND 5" in down_sql
+    assert "NOT ('A' = ANY(groups))" in down_sql
 
 
 def _sample_frozen_spec() -> str:
@@ -53,6 +89,48 @@ def _sample_frozen_spec() -> str:
     frozen = build_frozen_spec(
         groups=["B", "C"],
         target_groups=["B", "C"],
+        as_of=date(2026, 12, 25),
+        question="学生奖学金申请条件",
+        topic_id=None,
+        config=RagConfig(),
+        config_version_no=1,
+        corpus_block=corpus_block,
+        models_block={
+            "provider": "deepseek",
+            "modelId": "m",
+            "modelConfigured": False,
+            "maxTokens": 2048,
+            "allowFailover": False,
+        },
+        settings=Settings(jwt_secret="s" * 40, database_url=""),
+    )
+    return json.dumps(frozen, ensure_ascii=False)
+
+
+def _sample_custom_frozen_spec(arm_keys: list[str]) -> str:
+    custom_arms = [
+        {
+            "armKey": key,
+            "label": f"自定义臂 {key}",
+            "scheme": {"retrieval": "rrf", "rerankEngine": "disabled", "topK": 5},
+        }
+        for key in arm_keys
+    ]
+    corpus_block = {
+        "snapshotId": "csnap_" + "a" * 64,
+        "indexVersion": "test",
+        "embeddingModelId": "m",
+        "embeddingDimension": 1024,
+        "embeddingModels": ["m"],
+        "embeddingSpaceMatched": True,
+        "documentCount": 1,
+        "chunkCount": 2,
+        "documents": [],
+    }
+    frozen = build_frozen_spec(
+        groups=arm_keys,
+        target_groups=arm_keys,
+        custom_arms=custom_arms,
         as_of=date(2026, 12, 25),
         question="学生奖学金申请条件",
         topic_id=None,
@@ -197,5 +275,116 @@ async def test_0012_migration_roundtrip_privileges_and_guards() -> None:
             await owner.execute("DELETE FROM public.users WHERE id = $1", uid)
         assert await owner.fetchval("SELECT count(*) FROM public.experiment_runs") == 0
         assert await owner.fetchval("SELECT version_num FROM alembic_version") == _HEAD_REVISION
+        await runtime.close()
+        await owner.close()
+
+
+async def test_0020_custom_arms_constraints_runtime_and_roundtrip() -> None:
+    missing = missing_test_database_environments("migration")
+    if missing:
+        message = f"缺少 {', '.join(missing)}，需要隔离的 migration 测试库"
+        if is_db_tests_required():
+            pytest.fail(message, pytrace=False)
+        pytest.skip(message)
+    suite = load_test_database_suite("migration")
+    migration_url = suite.migration_url
+    owner, _ = await connect_test_database("migration", role="migration")
+    runtime, _ = await connect_test_database("migration", role="runtime")
+    uid: int | None = None
+    try:
+        assert await runtime.fetchval("SELECT current_user") == "campusqa_app"
+        await asyncio.to_thread(run_alembic, migration_url, "upgrade", "head")
+        assert await owner.fetchval("SELECT version_num FROM alembic_version") == _HEAD_REVISION
+        uid = await owner.fetchval(
+            "INSERT INTO public.users(username, password_hash, role) "
+            "VALUES ('exp_mig_custom_test', 'x', 'admin') RETURNING id"
+        )
+        arm_keys = [f"arm0{i}" for i in range(1, 7)]
+        frozen_json = _sample_custom_frozen_spec(arm_keys)
+        run_id = await runtime.fetchval(
+            "INSERT INTO public.experiment_runs "
+            "(kind, status, question, groups, as_of, frozen_spec, "
+            "estimated_calls, created_by, revision) "
+            "VALUES ('sandbox', 'queued', '学生奖学金申请条件', "
+            "$1::text[], $2, $3::jsonb, 12, $4, 1) "
+            "RETURNING id",
+            arm_keys,
+            date(2026, 12, 25),
+            frozen_json,
+            uid,
+        )
+        for key in arm_keys:
+            await runtime.execute(
+                "INSERT INTO public.experiment_items "
+                "(run_id, group_code, status, citations_snapshot, stage_metrics) "
+                "VALUES ($1, $2, 'queued', '{}', '{}')",
+                run_id,
+                key,
+            )
+        assert await owner.fetchval(
+            "SELECT count(*) FROM public.experiment_items WHERE run_id=$1", run_id
+        ) == 6
+
+        invalid_groups = (
+            arm_keys + ["arm07"],
+            ["arm01", "arm02", "arm03", "arm04", "arm05", "arm06", "arm07"],
+            ["arm01", "arm01"],
+            ["UPPER"],
+            ["has space"],
+            ["arm01,arm02"],
+            ["A", "B"],
+        )
+        for groups in invalid_groups:
+            with pytest.raises(asyncpg.CheckViolationError):
+                await owner.execute(
+                    "INSERT INTO public.experiment_runs "
+                    "(kind, status, question, groups, as_of, frozen_spec, "
+                    "estimated_calls, created_by) "
+                    "VALUES ('sandbox', 'queued', '约束负例', $1::text[], $2, $3::jsonb, 3, $4)",
+                    groups,
+                    date(2026, 12, 25),
+                    frozen_json,
+                    uid,
+                )
+        for bad_item_code in ("Bad", "has space", "arm01,arm02"):
+            with pytest.raises(asyncpg.CheckViolationError):
+                await owner.execute(
+                    "INSERT INTO public.experiment_items "
+                    "(run_id, group_code, status, citations_snapshot, stage_metrics) "
+                    "VALUES ($1, $2, 'queued', '{}', '{}')",
+                    run_id,
+                    bad_item_code,
+                )
+        # 清理 custom 行后可回退到 0019 再升级回 0020（无 custom 行时回环）
+        await owner.execute(
+            "DELETE FROM public.experiment_items WHERE run_id=$1", run_id
+        )
+        await owner.execute("DELETE FROM public.experiment_runs WHERE id=$1", run_id)
+        await asyncio.to_thread(run_alembic, migration_url, "downgrade", "0019_doc_page_confirm")
+        assert (
+            await owner.fetchval("SELECT version_num FROM alembic_version")
+            == "0019_doc_page_confirm"
+        )
+        await asyncio.to_thread(run_alembic, migration_url, "upgrade", "head")
+        assert await owner.fetchval("SELECT version_num FROM alembic_version") == _HEAD_REVISION
+    finally:
+        try:
+            cur = await owner.fetchval("SELECT version_num FROM alembic_version")
+        except Exception:
+            cur = None
+        if cur != _HEAD_REVISION:
+            await asyncio.to_thread(run_alembic, migration_url, "upgrade", "head")
+        if uid is not None:
+            await owner.execute(
+                "DELETE FROM public.experiment_items WHERE run_id IN "
+                "(SELECT id FROM public.experiment_runs WHERE created_by=$1)",
+                uid,
+            )
+            await owner.execute(
+                "DELETE FROM public.experiment_runs WHERE created_by=$1", uid
+            )
+            await owner.execute("DELETE FROM public.audit_logs WHERE actor_id=$1", uid)
+            await owner.execute("DELETE FROM public.users WHERE id=$1", uid)
+        assert await owner.fetchval("SELECT count(*) FROM public.experiment_runs") == 0
         await runtime.close()
         await owner.close()

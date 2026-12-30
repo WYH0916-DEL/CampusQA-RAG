@@ -6,6 +6,35 @@ export type ItemStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancel
 export type Verdict = 'correct' | 'partial' | 'incorrect' | 'ungrounded'
 export type OutcomeCode = 'answered' | 'partial' | 'clarify' | 'refused' | 'unsupported'
 export type RankKind = 'fusion_rrf' | 'single_fulltext' | 'single_vector' | 'not_applicable'
+export type RunMode = 'legacy' | 'custom'
+export type CustomRerankEngine = 'disabled' | 'bge_reranker_v2_m3' | 'bm25_rrf'
+
+export interface CustomArmScheme {
+  retrieval: 'rrf'
+  rerankEngine: CustomRerankEngine
+  topK: number
+  bm25Alpha?: number | null
+}
+
+export interface CustomArmRequest {
+  armKey: string
+  label: string
+  scheme: CustomArmScheme
+}
+
+export interface CustomArm extends CustomArmRequest {
+  enabled?: boolean
+  unavailableReason?: string | null
+}
+
+export interface OfflineReference {
+  armKey: string
+  label: string
+  source: string
+  online: boolean
+  metricBasis: string
+  note: string
+}
 
 export const UNIT_CALLS: Record<'B' | 'C' | 'D' | 'E' | 'F', number> = {
   B: 1,
@@ -14,6 +43,18 @@ export const UNIT_CALLS: Record<'B' | 'C' | 'D' | 'E' | 'F', number> = {
   E: 3,
   F: 3,
 }
+
+export const CUSTOM_ARM_UNIT_CALLS: Record<CustomRerankEngine, number> = {
+  disabled: 2,
+  bm25_rrf: 2,
+  bge_reranker_v2_m3: 3,
+}
+
+export const CUSTOM_ARM_ENGINE_OPTIONS: { id: CustomRerankEngine; label: string }[] = [
+  { id: 'disabled', label: 'disabled · 不执行重排' },
+  { id: 'bm25_rrf', label: 'bm25_rrf · 本地 BM25/RRF 重排' },
+  { id: 'bge_reranker_v2_m3', label: 'bge_reranker_v2_m3 · BGE 重排模型' },
+]
 
 export const ARM_OPTIONS = [
   { id: 'B', label: 'B 组 · 仅全文检索', summary: '仅启用全文检索单路召回，不执行向量与重排。' },
@@ -134,6 +175,9 @@ export interface ExperimentSummary {
   question: string
   kind: RunKind
   status: RunStatus
+  mode?: RunMode
+  customArms?: CustomArm[] | null
+  offlineReferences?: OfflineReference[] | null
   groups: string[]
   groupCount: number
   blind: boolean
@@ -169,6 +213,8 @@ export interface ExperimentAccepted {
   runId: string
   status: RunStatus
   kind: RunKind
+  mode?: RunMode
+  customArms?: CustomArm[] | null
   groups: string[]
   targetGroups: string[]
   estimatedCalls: number
@@ -359,6 +405,9 @@ export interface ExperimentItem {
 
 export interface FrozenSpecPublic {
   schemaVersion: number
+  mode?: RunMode
+  customSchemaVersion?: string | null
+  customArms?: CustomArm[]
   blind: boolean
   asOf: string
   snapshotId: string
@@ -474,11 +523,21 @@ function reqStrArray(value: unknown, label: string): string[] {
   return value.map((entry) => reqStr(entry, label))
 }
 
+function hasControlChars(value: string): boolean {
+  for (const char of value) {
+    const code = char.codePointAt(0)
+    if (code !== undefined && (code < 32 || code === 127)) return true
+  }
+  return false
+}
+
 const RUN_STATUSES = new Set<string>(['queued', 'running', 'succeeded', 'partial_failed', 'failed', 'cancelled'])
 const ITEM_STATUSES = new Set<string>(['queued', 'running', 'succeeded', 'failed', 'cancelled'])
 const VERDICTS = new Set<string>(['correct', 'partial', 'incorrect', 'ungrounded'])
 const OUTCOMES = new Set<string>(['answered', 'partial', 'clarify', 'refused', 'unsupported'])
 const RANK_KINDS = new Set<string>(['fusion_rrf', 'single_fulltext', 'single_vector', 'not_applicable'])
+const CUSTOM_RERANK_ENGINES = new Set<string>(['disabled', 'bge_reranker_v2_m3', 'bm25_rrf'])
+const CUSTOM_ARM_KEY_RE = /^[a-z][a-z0-9_-]{1,31}$/
 
 function parseRunKind(value: unknown): RunKind {
   if (value !== 'sandbox' && value !== 'offline') throw new Error('实验 kind 枚举非法')
@@ -508,6 +567,90 @@ function parseOutcome(value: unknown): OutcomeCode | null {
 
 function parseRankKind(value: unknown): RankKind {
   return typeof value === 'string' && RANK_KINDS.has(value) ? (value as RankKind) : 'not_applicable'
+}
+
+function parseRunMode(value: unknown, label: string): RunMode {
+  if (value === null || value === undefined) return 'legacy'
+  if (value !== 'legacy' && value !== 'custom') {
+    throw new Error(`实验响应字段 ${label} 枚举非法`)
+  }
+  return value
+}
+
+function parseCustomRerankEngine(value: unknown, label: string): CustomRerankEngine {
+  if (typeof value !== 'string' || !CUSTOM_RERANK_ENGINES.has(value)) {
+    throw new Error(`实验响应字段 ${label} 枚举非法`)
+  }
+  return value as CustomRerankEngine
+}
+
+function parseCustomArmScheme(value: unknown, label: string): CustomArmScheme {
+  const raw = reqRecord(value, label)
+  if (raw.retrieval !== 'rrf') {
+    throw new Error(`实验响应字段 ${label}.retrieval 仅支持 rrf`)
+  }
+  const rerankEngine = parseCustomRerankEngine(raw.rerankEngine, `${label}.rerankEngine`)
+  const topK = reqInt(raw.topK, `${label}.topK`)
+  if (topK < 1 || topK > 20) throw new Error(`实验响应字段 ${label}.topK 超出 1～20`)
+  let bm25Alpha: number | null = null
+  if (raw.bm25Alpha !== null && raw.bm25Alpha !== undefined) {
+    bm25Alpha = reqNum(raw.bm25Alpha, `${label}.bm25Alpha`)
+    if (bm25Alpha < 0 || bm25Alpha > 1) {
+      throw new Error(`实验响应字段 ${label}.bm25Alpha 超出 0～1`)
+    }
+  }
+  if (rerankEngine !== 'bm25_rrf' && bm25Alpha !== null) {
+    throw new Error(`实验响应字段 ${label}.bm25Alpha 仅适用于 bm25_rrf`)
+  }
+  return { retrieval: 'rrf', rerankEngine, topK, bm25Alpha }
+}
+
+function parseCustomArm(value: unknown, label: string): CustomArm {
+  const raw = reqRecord(value, label)
+  const armKey = reqStr(raw.armKey, `${label}.armKey`)
+  if (!CUSTOM_ARM_KEY_RE.test(armKey)) throw new Error(`实验响应字段 ${label}.armKey 格式非法`)
+  const armLabel = reqStr(raw.label, `${label}.label`)
+  if (armLabel.trim().length < 1 || armLabel.trim().length > 80 || hasControlChars(armLabel)) {
+    throw new Error(`实验响应字段 ${label}.label 长度或字符非法`)
+  }
+  const enabled = raw.enabled === null || raw.enabled === undefined ? true : reqBool(raw.enabled, `${label}.enabled`)
+  return {
+    armKey,
+    label: armLabel,
+    scheme: parseCustomArmScheme(raw.scheme, `${label}.scheme`),
+    enabled,
+    unavailableReason: optStr(raw.unavailableReason, `${label}.unavailableReason`),
+  }
+}
+
+function parseOptionalCustomArms(value: unknown, label: string): CustomArm[] | null {
+  if (value === null || value === undefined) return null
+  if (!Array.isArray(value)) throw new Error(`实验响应字段 ${label} 不是数组`)
+  const parsed = value.map((entry, index) => parseCustomArm(entry, `${label}[${index}]`))
+  const keys = new Set<string>()
+  for (const arm of parsed) {
+    if (keys.has(arm.armKey)) throw new Error(`实验响应字段 ${label} 含重复 armKey`)
+    keys.add(arm.armKey)
+  }
+  return parsed
+}
+
+function parseOfflineReference(value: unknown, label: string): OfflineReference {
+  const raw = reqRecord(value, label)
+  return {
+    armKey: reqStr(raw.armKey, `${label}.armKey`),
+    label: reqStr(raw.label, `${label}.label`),
+    source: reqStr(raw.source, `${label}.source`),
+    online: reqBool(raw.online, `${label}.online`),
+    metricBasis: reqStr(raw.metricBasis, `${label}.metricBasis`),
+    note: reqStr(raw.note, `${label}.note`),
+  }
+}
+
+function parseOptionalOfflineReferences(value: unknown, label: string): OfflineReference[] | null {
+  if (value === null || value === undefined) return null
+  if (!Array.isArray(value)) throw new Error(`实验响应字段 ${label} 不是数组`)
+  return value.map((entry, index) => parseOfflineReference(entry, `${label}[${index}]`))
 }
 
 function parseNumBoolMap(value: unknown): Record<string, number | boolean> {
@@ -554,6 +697,9 @@ function parseSummaryFields(raw: Record<string, unknown>): ExperimentSummary {
     question: reqStr(raw.question, 'question'),
     kind: parseRunKind(raw.kind),
     status: parseRunStatus(raw.status),
+    mode: parseRunMode(raw.mode, 'mode'),
+    customArms: parseOptionalCustomArms(raw.customArms, 'customArms'),
+    offlineReferences: parseOptionalOfflineReferences(raw.offlineReferences, 'offlineReferences'),
     groups: reqStrArray(raw.groups, 'groups'),
     groupCount: reqInt(raw.groupCount, 'groupCount'),
     blind: reqBool(raw.blind, 'blind'),
@@ -596,6 +742,8 @@ export function parseExperimentAccepted(value: unknown): ExperimentAccepted {
     runId: reqStr(raw.runId, 'runId'),
     status: parseRunStatus(raw.status),
     kind: parseRunKind(raw.kind),
+    mode: parseRunMode(raw.mode, 'mode'),
+    customArms: parseOptionalCustomArms(raw.customArms, 'customArms'),
     groups: reqStrArray(raw.groups, 'groups'),
     targetGroups: reqStrArray(raw.targetGroups, 'targetGroups'),
     estimatedCalls: reqInt(raw.estimatedCalls, 'estimatedCalls'),
@@ -835,6 +983,9 @@ function parseFrozenSpec(value: unknown): FrozenSpecPublic {
   const arms = Array.isArray(raw.arms) ? raw.arms : []
   return {
     schemaVersion: reqInt(raw.schemaVersion, 'schemaVersion'),
+    mode: parseRunMode(raw.mode, 'frozenSpec.mode'),
+    customSchemaVersion: optStr(raw.customSchemaVersion, 'frozenSpec.customSchemaVersion'),
+    customArms: parseOptionalCustomArms(raw.customArms, 'frozenSpec.customArms') ?? [],
     blind: reqBool(raw.blind, 'blind'),
     asOf: reqStr(raw.asOf, 'asOf'),
     snapshotId: reqStr(raw.snapshotId, 'frozenSpec.snapshotId'),
@@ -928,6 +1079,12 @@ export function estimateCallsPreview(groups: readonly string[]): number {
     if (g !== 'B' && g !== 'C' && g !== 'D' && g !== 'E' && g !== 'F') continue
     sum += UNIT_CALLS[g]
   }
+  return sum
+}
+
+export function estimateCustomArmCallsPreview(engines: readonly CustomRerankEngine[]): number {
+  let sum = 0
+  for (const engine of engines) sum += CUSTOM_ARM_UNIT_CALLS[engine]
   return sum
 }
 

@@ -25,7 +25,7 @@ from app.core.config import get_settings
 from app.modules.documents import service
 
 # 当前最新 head；0018 列升降级通过 downgrade 到 0017 跨越 0018 完成验证。
-_CURRENT_HEAD = "0019_doc_page_confirm"
+_CURRENT_HEAD = "0020_experiment_custom_arms"
 _PREV = "0017_faq_embedding_model"
 
 

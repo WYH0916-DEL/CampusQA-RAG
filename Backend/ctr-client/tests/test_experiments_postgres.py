@@ -427,7 +427,7 @@ async def exp_pg(
         )
         assert (
             await port_owner.fetchval("SELECT version_num FROM public.alembic_version")
-            == "0019_doc_page_confirm"
+            == "0020_experiment_custom_arms"
         )
 
         await runtime_factory.kw["bind"].dispose()
@@ -799,6 +799,129 @@ async def test_pg_tc55_all_arms_execute_and_stage_fidelity(exp_pg: dict[str, Any
     # E/F 重排执行过且有真实 rerankScore
     assert by_group["E"]["stageMetrics"]["rerank"]["executed"] is True
     assert by_group["F"]["citationsSnapshot"]["sentenceVerification"] == "applied"
+
+
+async def test_pg_custom_rerank_arms_isolated_budget_trace_and_rerun(
+    exp_pg: dict[str, Any],
+) -> None:
+    uid, other = exp_pg["admin_a"], exp_pg["admin_b"]
+    client = exp_pg["client"]
+    owner = exp_pg["owner"]
+    snap = await _fresh_snapshot_id(exp_pg, uid)
+    custom_arms = [
+        {
+            "armKey": "bge_off",
+            "label": "关闭重排",
+            "scheme": {"retrieval": "rrf", "rerankEngine": "disabled", "topK": 2},
+        },
+        {
+            "armKey": "bm25a03",
+            "label": "BM25 α=0.3",
+            "scheme": {
+                "retrieval": "rrf",
+                "rerankEngine": "bm25_rrf",
+                "bm25Alpha": 0.3,
+                "topK": 2,
+            },
+        },
+    ]
+    payload: dict[str, Any] = {
+        "question": "学生奖学金申请条件是什么",
+        "asOf": _today_iso(),
+        "snapshotId": snap,
+        "customArms": custom_arms,
+    }
+    r = await client.post(
+        "/api/v1/admin/experiments",
+        json=payload,
+        headers=_h(exp_pg, uid, **{"Idempotency-Key": str(uuid4())}),
+    )
+    assert r.status_code == 202, r.text
+    accepted = r.json()
+    run_id = int(accepted["runId"])
+    exp_pg["run_ids"].append(run_id)
+    assert accepted["mode"] == "custom" and accepted["groups"] == []
+    assert accepted["targetGroups"] == ["bge_off", "bm25a03"]
+    assert len(accepted["customArms"]) == 2
+    assert accepted["estimatedCalls"] == 4
+
+    stored_run = await owner.fetchrow(
+        "SELECT groups FROM public.experiment_runs WHERE id=$1", run_id
+    )
+    assert list(stored_run["groups"]) == ["bge_off", "bm25a03"]
+    stored_codes = [
+        str(row["group_code"])
+        for row in await owner.fetch(
+            "SELECT group_code FROM public.experiment_items WHERE run_id=$1 ORDER BY group_code",
+            run_id,
+        )
+    ]
+    assert stored_codes == ["bge_off", "bm25a03"]
+
+    assert await _drive_worker(exp_pg) == 2
+    det_r = await client.get(
+        f"/api/v1/admin/experiments/{run_id}", headers=_h(exp_pg, uid)
+    )
+    assert det_r.status_code == 200, det_r.text
+    det = det_r.json()
+    assert det["status"] == "succeeded" and det["mode"] == "custom"
+    assert det["groups"] == [] and det["groupCount"] == 2
+    assert det["frozenSpec"]["mode"] == "custom"
+    assert det["frozenSpec"]["customSchemaVersion"] == "custom-arm-v1"
+    assert det["frozenSpec"]["budget"]["estimatedCalls"] == 4
+    assert len(det["frozenSpec"]["customArms"]) == 2
+    assert any(ref["armKey"] == "E4" and ref["online"] is False for ref in det["offlineReferences"])
+    by_key = {it["groupCode"]: it for it in det["items"]}
+    assert set(by_key) == {"bge_off", "bm25a03"}
+    assert by_key["bge_off"]["groupLabel"] == "关闭重排"
+    assert by_key["bm25a03"]["groupLabel"] == "BM25 α=0.3"
+    assert by_key["bm25a03"]["stageMetrics"]["rerank"]["executed"] is True
+    assert by_key["bm25a03"]["stageMetrics"]["rerank"]["engine"] == "bm25_rrf"
+    assert by_key["bm25a03"]["stageMetrics"]["rerank"]["threshold"] is None
+    assert by_key["bm25a03"]["stageMetrics"]["rerank"]["bm25Alpha"] == 0.3
+    assert by_key["bge_off"]["stageMetrics"]["rerank"]["executed"] is False
+    assert by_key["bge_off"]["stageMetrics"]["rerank"]["engine"] == "disabled"
+    bm_candidates = by_key["bm25a03"]["citationsSnapshot"]["candidates"]
+    off_candidates = by_key["bge_off"]["citationsSnapshot"]["candidates"]
+    assert bm_candidates and all(c["rerankEngine"] == "bm25_rrf" for c in bm_candidates)
+    assert off_candidates and all(c["rerankEngine"] == "disabled" for c in off_candidates)
+    assert all(c["rerankScore"] is None for c in off_candidates)
+    assert det["frozenSpec"]["arms"][0]["groupCode"] in {"bm25a03", "bge_off"}
+
+    other_r = await client.get(
+        f"/api/v1/admin/experiments/{run_id}", headers=_h(exp_pg, other)
+    )
+    assert other_r.status_code == 404
+
+    rerun_payload = {
+        **payload,
+        "parentRunId": str(run_id),
+        "rerunGroups": ["bm25a03"],
+    }
+    child_r = await client.post(
+        "/api/v1/admin/experiments",
+        json=rerun_payload,
+        headers=_h(exp_pg, uid, **{"Idempotency-Key": str(uuid4())}),
+    )
+    assert child_r.status_code == 202, child_r.text
+    child = child_r.json()
+    child_id = int(child["runId"])
+    exp_pg["run_ids"].append(child_id)
+    assert child["mode"] == "custom" and child["groups"] == []
+    assert child["targetGroups"] == ["bm25a03"]
+    child_det = (
+        await client.get(f"/api/v1/admin/experiments/{child_id}", headers=_h(exp_pg, uid))
+    ).json()
+    assert len(child_det["items"]) == 1
+    assert child_det["items"][0]["groupCode"] == "bm25a03"
+    assert child_det["rerunInfo"]["targetGroups"] == ["bm25a03"]
+    assert child_det["frozenSpec"]["mode"] == "custom"
+    assert await _drive_worker(exp_pg) == 1
+    child_done = (
+        await client.get(f"/api/v1/admin/experiments/{child_id}", headers=_h(exp_pg, uid))
+    ).json()
+    assert child_done["status"] == "succeeded"
+    assert child_done["items"][0]["stageMetrics"]["rerank"]["engine"] == "bm25_rrf"
 
 
 # TC57 部分失败与取消幂等、终态不可改写

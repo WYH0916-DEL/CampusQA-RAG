@@ -19,6 +19,7 @@ _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}")
 _APIKEY_RE = re.compile(r"sk-[A-Za-z0-9]{16,}")
 _LABELED_ID_RE = re.compile(r"(?:学号|工号|账号)\s*[:：#]?\s*\d{5,}")
+_ARM_KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 
 
 def ensure_clean_string(raw: Any) -> str:
@@ -75,6 +76,49 @@ def validate_rerun_groups(raw: Any) -> list[str]:
         raise ValueError("rerunGroups 分组代码不可重复")
     order_map = {g: idx for idx, g in enumerate(GROUP_ORDER)}
     return sorted(raw, key=lambda g: order_map[g])
+
+
+def validate_rerun_groups_loose(raw: Any) -> list[str]:
+    """先做与模式无关的结构校验，legacy/custom 白名单在模型 after 校验分流。"""
+
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("rerunGroups 必须为非空字符串数组")
+    normalized: list[str] = []
+    for item in raw:
+        cleaned = ensure_clean_string(item).strip()
+        if not cleaned:
+            raise ValueError("rerunGroups 元素不得为空字符串")
+        normalized.append(cleaned)
+    if len(set(normalized)) != len(normalized):
+        raise ValueError("rerunGroups 分组代码不可重复")
+    return sorted(normalized)
+
+
+def validate_custom_arm_key(raw: Any) -> str:
+    value = ensure_clean_string(raw).strip()
+    if not _ARM_KEY_RE.fullmatch(value):
+        raise ValueError("armKey 须匹配 ^[a-z][a-z0-9_-]{1,31}$")
+    return value
+
+
+def validate_custom_arm_label(raw: Any) -> str:
+    raw_value = ensure_clean_string(raw)
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_value):
+        raise ValueError("label 不得包含控制字符")
+    value = raw_value.strip()
+    if not 1 <= len(value) <= 80:
+        raise ValueError("label 去空白后长度须为 1～80 字")
+    return value
+
+
+def validate_custom_rerun_subset(rerun_groups: list[str] | None, arm_keys: set[str]) -> None:
+    if rerun_groups is None:
+        return
+    for item in rerun_groups:
+        if not _ARM_KEY_RE.fullmatch(item):
+            raise ValueError("custom 模式 rerunGroups 元素必须为合法 armKey")
+        if item not in arm_keys:
+            raise ValueError("custom 模式 rerunGroups 必须存在于 customArms 的 armKey 集合")
 
 
 def validate_snapshot_id(raw: Any) -> str:

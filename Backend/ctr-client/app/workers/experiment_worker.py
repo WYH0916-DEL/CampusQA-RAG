@@ -16,6 +16,7 @@ from app.modules.experiments.runner import (
     ActiveExperimentRegistry,
     ExperimentArmRunner,
     PostgresArmSearcher,
+    arm_spec_from_frozen,
 )
 
 logger = logging.getLogger(__name__)
@@ -77,13 +78,25 @@ async def _execute_claimed_item(
         name=f"experiment-hb-{item_id}",
     )
     try:
-        result = await runner.run_one(
-            question=str(ctx["question"]),
-            group_code=str(ctx["group_code"]),
-            frozen=ctx["frozen_spec"],
-            cancel_event=cancel_event,
-            request_id=f"{request_id_prefix}-{item_id}",
-        )
+        frozen = ctx["frozen_spec"]
+        group_code = str(ctx["group_code"])
+        arm_spec = arm_spec_from_frozen(frozen, group_code)
+        if arm_spec is not None:
+            result = await runner.run_one(
+                question=str(ctx["question"]),
+                arm_spec=arm_spec,
+                frozen=frozen,
+                cancel_event=cancel_event,
+                request_id=f"{request_id_prefix}-{item_id}",
+            )
+        else:
+            result = await runner.run_one(
+                question=str(ctx["question"]),
+                group_code=group_code,
+                frozen=frozen,
+                cancel_event=cancel_event,
+                request_id=f"{request_id_prefix}-{item_id}",
+            )
     finally:
         hb_task.cancel()
         await asyncio.gather(hb_task, return_exceptions=True)
