@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import tempfile
 from pathlib import Path
 from uuid import uuid4
 
@@ -142,7 +143,7 @@ async def test_0018_column_privileges_and_upgrade_downgrade_roundtrip() -> None:
                 priv,
             )
 
-        pdf_path = Path(os.environ["TEMP"]) / f"pg-priv-{suffix}.pdf"
+        pdf_path = Path(tempfile.gettempdir()) / f"pg-priv-{suffix}.pdf"
         pdf_path.write_bytes(_pdf("Priv"))
         ids = await _insert_fixture_rows(owner, suffix, pdf_path=pdf_path)
         version_id = ids[4]
