@@ -28,6 +28,7 @@ _DECLARED_MODEL_KEY_FIELDS = ("deepseek_api_key", "agnes_api_key")
 class ModelRouteKeySettings(BaseSettings):
     """声明 CAMPUSQA_MODEL_ROUTE_KEYS 并维护脱敏的模型密钥读取源。"""
 
+    llm_trust_env: bool = True
     campusqa_model_route_keys: Annotated[dict[str, str], NoDecode] = Field(default_factory=dict)
     _model_api_key_values: dict[str, SecretStr] = PrivateAttr(default_factory=dict)
 

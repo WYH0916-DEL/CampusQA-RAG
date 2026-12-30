@@ -168,9 +168,8 @@ class OpenAICompatibleChatClient:
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
-            # 与检索客户端一致，避免系统代理的 [::1] 例外项阻断模型预检。
             self._client = httpx.AsyncClient(
-                transport=self._transport, follow_redirects=False, trust_env=False
+                transport=self._transport, follow_redirects=False, trust_env=self.route.trust_env
             )
         return self._client
 

@@ -137,6 +137,7 @@ async def test_resolver_reads_db_enabled_only_and_handles_missing_key_and_primar
     session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("LLM_TRUST_ENV", "false")
     monkeypatch.setenv("LLM_UNRELATED_CREDENTIAL", "test fixture value")
     monkeypatch.setenv("LLM_SHARED_ORIGIN_KEY", "synthetic shared origin credential")
     # Settings 是统一密钥读取源的快照：先配置进程环境，再构造本次运行时 Settings。
@@ -173,6 +174,7 @@ async def test_resolver_reads_db_enabled_only_and_handles_missing_key_and_primar
     async with session_factory() as session:
         resolution = await resolve_runtime_routes(session, settings=settings)
 
+    assert all(not route.trust_env for route in resolution.routes)
     names = [r.name for r in resolution.routes]
     assert names == [PRIMARY_ROUTE_NAME, "db-prio-3", "db-prio-5"]
     assert [r.priority for r in resolution.routes] == [1, 3, 5]
