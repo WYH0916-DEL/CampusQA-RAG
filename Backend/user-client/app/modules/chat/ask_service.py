@@ -1274,7 +1274,13 @@ class ChatAskService:
             )
         original_selected = list(rr.candidates)
         reranked_count = len(original_selected)
-        rr.candidates = supplement_sibling_candidates(original_selected, fused)
+        if rr.rerank_skipped_due_to_error:
+            rr.candidates = [
+                replace(item, content=_clean_evidence_content(item.content))
+                for item in original_selected
+            ]
+        else:
+            rr.candidates = supplement_sibling_candidates(original_selected, fused)
         rerank_trace = {
             "degraded": rr.degraded,
             "rerankSkippedDueToError": rr.rerank_skipped_due_to_error,
