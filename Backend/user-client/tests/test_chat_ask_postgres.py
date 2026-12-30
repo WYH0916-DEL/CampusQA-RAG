@@ -627,6 +627,43 @@ async def test_pg02_full_sse_flow_consistent_with_api009_history(ask_env: AskPgE
     assert a_trace["configSnapshot"]["topK"] == 5
 
 
+@pytest.mark.parametrize(
+    ("question_template", "topic_name"),
+    [
+        ("图书馆临时目录标记 {suffix} 从哪里查？", "图书"),
+        ("临时标记 {suffix} 是什么意思？", "其他"),
+    ],
+)
+async def test_fr_u04_ac03_unmatched_question_is_classified_real_pg(
+    ask_env: AskPgEnv, question_template: str, topic_name: str
+) -> None:
+    question = question_template.format(suffix=uuid4().hex[:8])
+    session = ask_env.create_session()
+    request_id = str(uuid4())
+    assert not await ask_env.owner.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM public.standard_questions WHERE enabled AND question=$1)",
+        question,
+    )
+
+    _override_ask(ask_env.app, ask_env.make_service())
+    response = ask_env.ask(session["id"], question, client_request_id=request_id)
+    assert response.status_code == 200, response.text
+    events, _ = _parse_sse_bytes(response.content)
+    assert events[-1][0] == "done"
+
+    row = await ask_env.owner.fetchrow(
+        "SELECT topic_id, standard_question_id, frame->>'topicId' AS frame_topic_id "
+        "FROM public.chat_messages WHERE session_id=$1 AND client_request_id=$2 AND role='user'",
+        int(session["id"]),
+        request_id,
+    )
+    assert row is not None
+    assert row["standard_question_id"] is None
+    expected_topic = ask_env.topic_ids[topic_name]
+    assert row["topic_id"] == expected_topic
+    assert row["frame_topic_id"] == str(expected_topic)
+
+
 async def test_pg03_concurrent_same_key_and_idempotency_conflict(ask_env: AskPgEnv) -> None:
     await ask_env.add_policy_chunk(title="缓考管理办法", content="缓考成绩绩点不低于 3.0。")
     s = ask_env.create_session()

@@ -50,6 +50,7 @@ class Settings(ModelRouteKeySettings):
     office_preview_max_bytes: int = Field(
         default=50 * 1024 * 1024, gt=0, le=100 * 1024 * 1024
     )
+    pdf_parser_engine: Literal["pymupdf", "pypdf"] = "pymupdf"
 
     embedding_model: str = "BAAI/bge-m3"
     embedding_dimension: int = 1024

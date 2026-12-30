@@ -38,6 +38,7 @@ from app.modules.documents.schemas import (
     DocumentSummary,
     EditChunkRequest,
     MergeChunksRequest,
+    PageReportOut,
     Policy,
     PublishOut,
     PublishRequest,
@@ -348,6 +349,12 @@ def _row_detail(row: asyncpg.Record) -> DocumentDetail:
         campuses=list(row["campuses"] or []),
         supersedesId=str(row["supersedes_id"]) if row["supersedes_id"] is not None else None,
     )
+    raw_page_report = _load_jsonb(row.get("page_report"))
+    page_report = (
+        PageReportOut.model_validate(raw_page_report)
+        if raw_page_report is not None
+        else None
+    )
     return DocumentDetail(
         id=str(row["id"]),
         title=row["version_title"] or row["title"],
@@ -377,6 +384,7 @@ def _row_detail(row: asyncpg.Record) -> DocumentDetail:
         chunkCount=row["chunk_count"],
         issuer=(row["version_issuer"] if row["version_no"] is not None else row["issuer"]),
         docKind=(row["version_doc_kind"] or row["doc_kind"]),
+        page_report=page_report,
     )
 
 
@@ -389,7 +397,7 @@ _DETAIL_SELECT = """
            v.storage_path, v.progress, v.stage, v.chunk_count,
            v.error_code, v.error_msg, v.policy_no, v.source_url, v.issued_on,
            v.valid_from, v.valid_to, v.audiences, v.grades, v.campuses,
-           v.supersedes_id, v.published_at, v.extracted_text,
+           v.supersedes_id, v.published_at, v.extracted_text, v.page_report,
            v.revision AS version_revision
     FROM public.documents AS d
     JOIN public.departments AS dp ON dp.id = d.dept_id
@@ -815,6 +823,10 @@ def _jsonb_text(value: Any) -> str:
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
+def _load_jsonb(value: Any) -> Any:
+    return json.loads(value) if isinstance(value, str) else value
+
+
 async def _finalize_rollback_snapshot(
     *, document_id: int, version_id: int, version_no: int, run_id: Any
 ) -> bool:
@@ -941,7 +953,17 @@ async def process_pending_document(document_id: int) -> bool:
         if _storage_root().resolve() not in path.parents or not path.is_file():
             raise DocumentParseError("STORAGE_ERROR", "原件文件不存在")
         data = path.read_bytes()
-        parsed = parse_document(str(claimed["file_type"]), data)
+        settings = get_settings()
+        parsed = parse_document(
+            str(claimed["file_type"]), data, pdf_engine=settings.pdf_parser_engine
+        )
+        if parsed.page_report and parsed.page_report.get("layoutFallbackPages"):
+            logger.warning(
+                "pdf layout fallback document_id=%s layoutFallbackPages=%s count=%s",
+                document_id,
+                parsed.page_report["layoutFallbackPages"],
+                len(parsed.page_report["layoutFallbackPages"]),
+            )
         drafts = chunk_document(parsed)
         if not drafts:
             raise DocumentParseError("NO_TEXT", "未生成有效知识块")
@@ -978,6 +1000,15 @@ async def process_pending_document(document_id: int) -> bool:
                     search_text, token_count = search_index_fields(
                         item.content, context=str(claimed["title"])
                     )
+                    locator_item: dict[str, Any] = {
+                        "pageNo": item.page_start,
+                        "charStart": item.char_start,
+                        "charEnd": item.char_end,
+                    }
+                    if item.bbox is not None:
+                        locator_item["blockNo"] = item.block_index
+                        locator_item["bbox"] = [round(v, 1) for v in item.bbox]
+                    source_locator = _jsonb_text([locator_item])
                     await conn.execute(
                         """
                         INSERT INTO public.chunks (
@@ -987,10 +1018,7 @@ async def process_pending_document(document_id: int) -> bool:
                             source_locator
                         ) VALUES (
                             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::text::vector,$14,
-                            jsonb_build_array(jsonb_build_object(
-                                'pageNo', $5::integer, 'charStart', $7::integer,
-                                'charEnd', $8::integer
-                            ))
+                            $15::jsonb
                         )
                         """,
                         document_id,
@@ -1007,11 +1035,17 @@ async def process_pending_document(document_id: int) -> bool:
                         token_count,
                         vector_literal(vector),
                         active_model,
+                        source_locator,
                     )
+                page_report_text = (
+                    _jsonb_text(parsed.page_report)
+                    if parsed.page_report is not None
+                    else None
+                )
                 await conn.execute(
                     "UPDATE public.document_versions SET status = 'ready', stage = 'ready', "
                     "progress = 100, chunk_count = $2, extracted_text = $3, embedding_model = $4, "
-                    "preview_path = $6, "
+                    "preview_path = $6, page_report = $7::jsonb, "
                     "error_code = NULL, error_msg = NULL, lease_until = NULL, updated_at = now() "
                     "WHERE id = $1 AND run_id = $5",
                     version_id,
@@ -1020,6 +1054,7 @@ async def process_pending_document(document_id: int) -> bool:
                     active_model,
                     run_id,
                     preview_rel_path,
+                    page_report_text,
                 )
                 await conn.execute(
                     "UPDATE public.documents SET status = 'ready', error_msg = NULL, "

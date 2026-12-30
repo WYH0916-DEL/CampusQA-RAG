@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { setActiveToken } from '@/api/http'
@@ -199,7 +199,7 @@ function mountChat(overrides: {
   authStore.user = { id: '1', username: 'student1', role: 'user', nickname: '学生' }
   const wrapper = mount(ChatView, {
     attachTo: document.body,
-    global: { plugins: [pinia], stubs: { RouterLink: true } },
+    global: { plugins: [pinia], stubs: { RouterLink: RouterLinkStub } },
   })
   return { wrapper, h }
 }
@@ -620,6 +620,32 @@ test('首问发生非主动 AbortError 时查询已保存回答，不取消或�
     expect(wrapper.text()).not.toContain('已停止生成')
     expect(h.askBodies).toHaveLength(1)
     expect(h.cancelBodies).toHaveLength(0)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test.each([null, 3])('引用阅读链接保留版本，页码为 %s 时不猜测定位', async (page) => {
+  const { wrapper } = mountChat({
+    initialItems: [
+      serverMsg({
+        status: 'done',
+        outcome: 'answered',
+        content: '请参见办事指南[1]',
+        citations: [
+          { rank: 1, citationId: '91', documentId: '7', chunkId: '9', versionNo: 2, docTitle: '指南', page },
+        ],
+      }),
+    ],
+  })
+  try {
+    await flushPromises()
+    await wrapper.get('.citation-card').trigger('click')
+    const link = wrapper.findAllComponents(RouterLinkStub).find((item) => item.text().includes('打开文档阅读'))
+    expect(link?.props('to')).toEqual({
+      path: '/kb/7',
+      query: { versionNo: 2, chunk: '9', citationId: '91', session: '101', ...(page ? { page } : {}) },
+    })
   } finally {
     wrapper.unmount()
   }

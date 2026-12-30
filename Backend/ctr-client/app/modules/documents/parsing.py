@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import math
@@ -18,6 +19,14 @@ EMBEDDING_DIMENSION = 1024
 EMBEDDING_MODEL = "local-hash-v1"
 CHUNK_TARGET = 500
 CHUNK_OVERLAP = 80
+PDF_LAYOUT_VERSION = "pymupdf-xycut-v1"
+WIDE_BLOCK_RATIO = 0.48
+COLUMN_MIN_GAP_PT = 12.0
+COLUMN_MIN_GAP_RATIO = 0.03
+ROW_BAND_PT = 2
+HORIZONTAL_GAP_PT = 4.0
+HEADER_BAND_RATIO = 0.08
+FOOTER_BAND_RATIO = 0.92
 
 
 class DocumentParseError(Exception):
@@ -32,12 +41,17 @@ class ParsedBlock:
     page_no: int | None
     text: str
     row_group: bool = False
+    block_index: int | None = None
+    bbox: tuple[float, float, float, float] | None = None
+    # 明确分栏时左 0、右 1；通栏 wide 块、未分栏/单栏块与回滚引擎均为 None。
+    column: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class ParsedDocument:
     text: str
     blocks: tuple[ParsedBlock, ...]
+    page_report: dict | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +62,9 @@ class ChunkDraft:
     char_start: int
     char_end: int
     content: str
+    block_index: int | None = None
+    bbox: tuple[float, float, float, float] | None = None
+    column: int | None = None
 
 
 def _normalize_text(value: str) -> str:
@@ -60,7 +77,7 @@ def _normalize_text(value: str) -> str:
     return "\n".join(lines)
 
 
-def _parse_pdf(data: bytes) -> list[ParsedBlock]:
+def _parse_pdf_pypdf(data: bytes) -> ParsedDocument:
     try:
         from pypdf import PdfReader
     except ImportError as exc:  # pragma: no cover - 依赖已锁定
@@ -76,11 +93,288 @@ def _parse_pdf(data: bytes) -> list[ParsedBlock]:
                 blocks.append(ParsedBlock(page_no=index, text=text))
         if not blocks:
             raise DocumentParseError("OCR_REQUIRED", "PDF 未提取到文本，扫描件需 OCR 或人工处理")
-        return blocks
+        return ParsedDocument(
+            text="\n\n".join(b.text for b in blocks),
+            blocks=tuple(blocks),
+            page_report=None,
+        )
     except DocumentParseError:
         raise
     except Exception as exc:  # noqa: BLE001 - 第三方解析错误统一脱敏
         raise DocumentParseError("OCR_REQUIRED", "PDF 无法解析文本或文件损坏") from exc
+
+
+@dataclass(frozen=True, slots=True)
+class _PdfItem:
+    text: str
+    bbox: tuple[float, float, float, float] | None
+
+
+def _valid_pdf_bbox(value: Any) -> tuple[float, float, float, float] | None:
+    if not isinstance(value, (tuple, list)) or len(value) != 4:
+        return None
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in value):
+        return None
+    nums = tuple(float(v) for v in value)
+    if not all(math.isfinite(v) for v in nums) or nums[2] < nums[0] or nums[3] < nums[1]:
+        return None
+    return nums  # type: ignore[return-value]
+
+
+def _is_page_number(text: str) -> bool:
+    return re.fullmatch(r"(?:\d+|—\s*\d+\s*—)", text.strip()) is not None
+
+
+def _in_furniture_band(bbox: tuple[float, float, float, float] | None, height: float) -> bool:
+    if bbox is None or height <= 0:
+        return False
+    return bbox[3] <= HEADER_BAND_RATIO * height or bbox[1] >= FOOTER_BAND_RATIO * height
+
+
+def _center_y(bbox: tuple[float, float, float, float]) -> float:
+    return (bbox[1] + bbox[3]) / 2.0
+
+
+def _xycut(
+    items: list[_PdfItem],
+    width: float,
+    column: int | None = None,
+) -> list[tuple[_PdfItem, int | None]]:
+    if not items:
+        return []
+    if len(items) == 1:
+        return [(items[0], column)]
+
+    def bb(it: _PdfItem) -> tuple[float, float, float, float]:
+        assert it.bbox is not None
+        return it.bbox
+
+    by_y = sorted(items, key=lambda it: (bb(it)[1], bb(it)[3], bb(it)[0]))
+    prefix_max_y1: list[float] = []
+    running_y1 = float("-inf")
+    for it in by_y:
+        running_y1 = max(running_y1, bb(it)[3])
+        prefix_max_y1.append(running_y1)
+    suffix_min_y0: list[float] = []
+    running_y0 = float("inf")
+    for it in reversed(by_y):
+        running_y0 = min(running_y0, bb(it)[1])
+        suffix_min_y0.append(running_y0)
+    suffix_min_y0.reverse()
+
+    for i in range(1, len(by_y)):
+        if (
+            prefix_max_y1[i - 1] <= suffix_min_y0[i]
+            and suffix_min_y0[i] - prefix_max_y1[i - 1] >= HORIZONTAL_GAP_PT
+        ):
+            return _xycut(by_y[:i], width, column) + _xycut(by_y[i:], width, column)
+
+    wide = [it for it in items if bb(it)[2] - bb(it)[0] > WIDE_BLOCK_RATIO * width]
+    narrow = [it for it in items if bb(it)[2] - bb(it)[0] <= WIDE_BLOCK_RATIO * width]
+    if wide:
+        anchor = min(wide, key=lambda it: (bb(it)[1], bb(it)[0]))
+        anchor_cy = _center_y(bb(anchor))
+        upper: list[_PdfItem] = []
+        lower: list[_PdfItem] = []
+        for it in narrow:
+            if _center_y(bb(it)) < anchor_cy:
+                upper.append(it)
+            else:
+                lower.append(it)
+        other_wides = [it for it in wide if it is not anchor]
+        other_upper = [it for it in other_wides if _center_y(bb(it)) < anchor_cy]
+        other_lower = [it for it in other_wides if _center_y(bb(it)) >= anchor_cy]
+        return (
+            _xycut(upper + other_upper, width, column)
+            + [(anchor, None)]
+            + _xycut(lower + other_lower, width, column)
+        )
+
+    intervals = sorted((bb(it)[0], bb(it)[2]) for it in narrow)
+    best_gap: tuple[float, float] | None = None
+    best_width = 0.0
+    if intervals:
+        end = intervals[0][1]
+        for x0, x1 in intervals[1:]:
+            if x0 > end and x0 - end > best_width:
+                best_gap = (end, x0)
+                best_width = x0 - end
+            end = max(end, x1)
+
+    min_gap = max(COLUMN_MIN_GAP_PT, COLUMN_MIN_GAP_RATIO * width)
+    if best_gap is not None and best_width >= min_gap and best_gap[0] < 0.5 * width < best_gap[1]:
+        left = [it for it in narrow if (bb(it)[0] + bb(it)[2]) / 2.0 < 0.5 * width]
+        right = [it for it in narrow if (bb(it)[0] + bb(it)[2]) / 2.0 >= 0.5 * width]
+        if left and right:
+            return _xycut(left, width, 0) + _xycut(right, width, 1)
+
+    leaves = sorted(narrow, key=lambda it: (round(bb(it)[1] / ROW_BAND_PT), bb(it)[0]))
+    return [(it, column) for it in leaves]
+
+
+def _order_pdf_page(
+    items: list[_PdfItem], width: float
+) -> list[tuple[_PdfItem, int | None]]:
+    return _xycut(items, width)
+
+
+def _extract_pdf_page_items(page: Any) -> tuple[list[_PdfItem], bool]:
+    raw_blocks = page.get_text("dict").get("blocks", [])
+    items: list[_PdfItem] = []
+    fallback = False
+    for raw in raw_blocks:
+        if raw.get("type") != 0:
+            continue
+        text = _normalize_text(
+            "\n".join(
+                "".join(span.get("text", "") for span in line.get("spans", []))
+                for line in raw.get("lines", [])
+            )
+        )
+        if not text:
+            continue
+        bbox = _valid_pdf_bbox(raw.get("bbox"))
+        if bbox is None:
+            fallback = True
+        items.append(_PdfItem(text=text, bbox=bbox))
+    return items, fallback
+
+
+def _parse_pdf_pymupdf(data: bytes) -> ParsedDocument:
+    try:
+        import pymupdf
+    except ImportError as exc:  # pragma: no cover - 依赖已锁定
+        raise DocumentParseError("UNSUPPORTED_TYPE", "缺少 PDF 解析依赖") from exc
+    try:
+        with pymupdf.open(stream=data, filetype="pdf") as doc:
+            if doc.needs_pass or (doc.is_encrypted and not doc.authenticate("")):
+                raise DocumentParseError("ENCRYPTED_FILE", "PDF 已加密，禁止入库")
+            page_count = len(doc)
+            raw_pages: list[tuple[int, float, float, list[_PdfItem], bool]] = []
+            band_hits: dict[str, set[int]] = {}
+            for page_no, page in enumerate(doc, start=1):
+                height = float(page.rect.height)
+                width = float(page.rect.width)
+                items, fallback = _extract_pdf_page_items(page)
+                raw_pages.append((page_no, width, height, items, fallback))
+                for it in items:
+                    if _in_furniture_band(it.bbox, height):
+                        band_hits.setdefault(it.text, set()).add(page_no)
+
+        min_repeat_hits = max(2, math.ceil(0.5 * page_count))
+        blocks: list[ParsedBlock] = []
+        furniture_items: list[dict[str, Any]] = []
+        furniture_char_count = 0
+        pages_stat: list[dict[str, int]] = []
+        no_text_pages: list[int] = []
+        layout_fallback_pages: list[int] = []
+
+        for page_no, width, height, items, page_fallback in raw_pages:
+            body: list[_PdfItem] = []
+            for it in items:
+                reason: str | None = None
+                if _in_furniture_band(it.bbox, height):
+                    hits = len(band_hits.get(it.text, ()))
+                    if _is_page_number(it.text):
+                        reason = "page_number"
+                    elif (
+                        hits >= min_repeat_hits
+                        and page_count > 0
+                        and hits / page_count >= 0.5
+                    ):
+                        reason = "repeated_header_footer"
+                if reason is not None:
+                    assert it.bbox is not None
+                    furniture_items.append(
+                        {
+                            "pageNo": page_no,
+                            "bbox": [round(v, 1) for v in it.bbox],
+                            "text": it.text,
+                            "reason": reason,
+                        }
+                    )
+                    furniture_char_count += len(it.text)
+                else:
+                    body.append(it)
+
+            if page_fallback:
+                ordered: list[tuple[_PdfItem, int | None]] | None = None
+            else:
+                try:
+                    ordered = _order_pdf_page(body, width)
+                except Exception:  # noqa: BLE001 - 版式异常退化 (y,x)，不阻断正文抽取
+                    ordered = None
+            if ordered is None:
+                page_fallback = True
+                ordered = [
+                    (it, None)
+                    for it in sorted(
+                        body,
+                        key=lambda item: (
+                            item.bbox[1] if item.bbox is not None else 0.0,
+                            item.bbox[0] if item.bbox is not None else 0.0,
+                        ),
+                    )
+                ]
+            if page_fallback:
+                layout_fallback_pages.append(page_no)
+
+            page_block_start = len(blocks)
+            for it, column in ordered:
+                blocks.append(
+                    ParsedBlock(
+                        page_no=page_no,
+                        text=it.text,
+                        block_index=len(blocks),
+                        bbox=it.bbox,
+                        column=column,
+                    )
+                )
+            page_blocks = blocks[page_block_start:]
+            page_char_count = sum(len(b.text) for b in page_blocks)
+            pages_stat.append(
+                {
+                    "pageNo": page_no,
+                    "charCount": page_char_count,
+                    "blockCount": len(page_blocks),
+                }
+            )
+            if page_char_count == 0:
+                no_text_pages.append(page_no)
+
+        if not blocks:
+            raise DocumentParseError("OCR_REQUIRED", "PDF 未提取到文本，扫描件需 OCR 或人工处理")
+
+        page_report = {
+            "layoutVersion": PDF_LAYOUT_VERSION,
+            "parserEngine": "pymupdf",
+            "pageCount": page_count,
+            "charCount": sum(item["charCount"] for item in pages_stat),
+            "noTextPages": no_text_pages,
+            "pages": pages_stat,
+            "furnitureCount": len(furniture_items),
+            "furnitureCharCount": furniture_char_count,
+            "furnitureItems": furniture_items,
+            "layoutFallback": bool(layout_fallback_pages),
+            "layoutFallbackPages": layout_fallback_pages,
+        }
+        return ParsedDocument(
+            text="\n\n".join(b.text for b in blocks),
+            blocks=tuple(blocks),
+            page_report=page_report,
+        )
+    except DocumentParseError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 第三方解析错误统一脱敏
+        raise DocumentParseError("OCR_REQUIRED", "PDF 无法解析文本或文件损坏") from exc
+
+
+def _parse_pdf(data: bytes, engine: str = "pymupdf") -> ParsedDocument:
+    if engine == "pypdf":
+        return _parse_pdf_pypdf(data)
+    if engine == "pymupdf":
+        return _parse_pdf_pymupdf(data)
+    raise ValueError(f"不支持的 PDF 解析引擎: {engine}")
 
 
 def _xml_text(xml_bytes: bytes, paragraphs: str) -> list[str]:
@@ -296,13 +590,19 @@ def _parse_pptx(data: bytes) -> list[ParsedBlock]:
     return blocks
 
 
-def parse_document(file_type: str, data: bytes) -> ParsedDocument:
+def parse_document(
+    file_type: str, data: bytes, *, pdf_engine: str | None = None
+) -> ParsedDocument:
     if not data:
         raise DocumentParseError("NO_TEXT", "空文件无法解析")
     if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
         raise DocumentParseError("ENCRYPTED_FILE", "Office 文件已加密或不支持旧格式")
     if file_type == "pdf":
-        blocks = _parse_pdf(data)
+        if pdf_engine is None:
+            from app.core.config import get_settings
+
+            pdf_engine = get_settings().pdf_parser_engine
+        return _parse_pdf(data, engine=pdf_engine)
     elif file_type == "docx":
         blocks = _parse_docx(data)
     elif file_type == "pptx":
@@ -369,6 +669,9 @@ def _chunk_sentence_block(
                     char_start=start_abs,
                     char_end=end_abs,
                     content=content,
+                    block_index=block.block_index,
+                    bbox=block.bbox,
+                    column=block.column,
                 )
             )
         if j >= n:
@@ -401,20 +704,16 @@ def chunk_document(parsed: ParsedDocument) -> list[ChunkDraft]:
                         char_start=start_abs,
                         char_end=end_abs,
                         content=content,
+                        block_index=block.block_index,
+                        bbox=block.bbox,
+                        column=block.column,
                     )
                 )
             global_offset += length
             continue
         for draft in _chunk_sentence_block(block.text, global_offset, block):
             drafts.append(
-                ChunkDraft(
-                    chunk_index=len(drafts) + 1,
-                    page_start=draft.page_start,
-                    page_end=draft.page_end,
-                    char_start=draft.char_start,
-                    char_end=draft.char_end,
-                    content=draft.content,
-                )
+                dataclasses.replace(draft, chunk_index=len(drafts) + 1)
             )
         global_offset += length
     return drafts

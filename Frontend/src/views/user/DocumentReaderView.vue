@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import { listFavorites, type FavoriteViewRecord } from '@/api/favorites'
-import { apiGet } from '@/api/http'
+import { ApiError, apiGet } from '@/api/http'
 import { fetchPreviewPdf } from '@/api/preview'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -29,9 +29,16 @@ const citationId = computed(() =>
     ? route.query.citationId
     : '',
 )
-const currentPage = ref(1)
+function positiveNumber(value: unknown): number | undefined {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !/^[1-9]\d*$/.test(value))) return
+  const number = Number(value)
+  return Number.isInteger(number) && number > 0 && number <= 2_147_483_647 ? number : undefined
+}
+
+const requestedVersion = computed(() => positiveNumber(route.query.versionNo))
+const invalidVersion = computed(() => route.query.versionNo !== undefined && !requestedVersion.value)
 const pdfPageCount = ref(0)
-const fromAnswer = computed(() => Boolean(chunkId.value || citationId.value))
+const fromAnswer = computed(() => Boolean(chunkId.value || route.query.citationId !== undefined))
 const tocOpen = ref(false)
 const answerPath = computed(() => {
   const session = route.query.session
@@ -52,7 +59,7 @@ function unwrapRecord(payload: unknown): Record<string, unknown> {
   return {}
 }
 
-type ReaderDocument = KbDocument & { topicName?: string; previewAvailable?: boolean }
+type ReaderDocument = KbDocument & { topicName?: string; previewAvailable?: boolean; versionNo?: number }
 
 function asOptionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined
@@ -79,6 +86,7 @@ function mapReaderDocument(payload: unknown): ReaderDocument {
     department,
     topicId: String(record.topicId ?? ''),
     topicName: asOptionalString(record.topicName),
+    versionNo,
     versionLabel: String(record.versionLabel || (versionNo > 0 ? `第 ${versionNo} 版` : '')),
     issuedOn: String(record.issuedOn ?? policy.issuedOn ?? ''),
     validFrom: asOptionalString(record.validFrom ?? policy.validFrom),
@@ -107,6 +115,10 @@ const documentData = useApiData<ReaderDocument>(async () => {
   }
   return mapReaderDocument(await apiGet(`/kb/documents/${documentId.value}`))
 })
+const currentDocument = computed(() => {
+  const result = documentData.data.value
+  return result?.id === documentId.value ? result : null
+})
 
 const previewPages = computed<PreviewPage[]>(() => {
   if (!auth.isPreview) return []
@@ -114,21 +126,75 @@ const previewPages = computed<PreviewPage[]>(() => {
   return found?.publishStatus === 'published' ? getPreviewPages(found) : []
 })
 
-const pdfData = useApiData<Uint8Array>(async () => {
-  if (auth.isPreview) return new Uint8Array()
-  return fetchPreviewPdf(documentId.value)
-})
-
 const chunkData = useApiData<Record<string, unknown> | null>(async () => {
   if (!chunkId.value) return null
   if (auth.isPreview) return null
+  if (route.query.citationId !== undefined && !citationId.value) return null
   const suffix = citationId.value ? `?citationId=${encodeURIComponent(citationId.value)}` : ''
-  return unwrapRecord(await apiGet(`/kb/chunks/${chunkId.value}${suffix}`))
-})
+  const chunk = unwrapRecord(await apiGet(`/kb/chunks/${chunkId.value}${suffix}`))
+  return String(chunk.documentId) === documentId.value ? chunk : null
+}, { immediate: false })
 
 /** 判断当前片段返回是否为降级引用快照（API-030 snapshot=true）。 */
-const isChunkSnapshot = computed(() => chunkData.data.value?.snapshot === true)
-const chunkSnapshotVersion = computed(() => Number(chunkData.data.value?.versionNo ?? 0) || 0)
+const isChunkSnapshot = computed(() =>
+  chunkData.data.value?.snapshot === true || chunkData.data.value?.contentSource === 'citation_snapshot',
+)
+const chunkVersion = computed(() => positiveNumber(chunkData.data.value?.versionNo))
+const chunkPageStart = computed(() => positiveNumber(chunkData.data.value?.page))
+const chunkPageLabel = computed(() => {
+  const start = chunkPageStart.value
+  if (!start) return ''
+  const end = positiveNumber(chunkData.data.value?.pageEnd)
+  return end && end > start ? `第 ${start}–${end} 页` : `第 ${start} 页`
+})
+const currentPage = computed(() => {
+  if (!auth.isPreview && fromAnswer.value && !chunkPageStart.value) return 0
+  if (route.query.page !== undefined) return positiveNumber(route.query.page) ?? 0
+  if (auth.isPreview) return previewPages.value[0]?.page ?? 1
+  return fromAnswer.value ? chunkPageStart.value ?? 0 : 1
+})
+const matchingChunkVersion = computed(() =>
+  Boolean(chunkVersion.value && (!requestedVersion.value || requestedVersion.value === chunkVersion.value)),
+)
+const previewVersion = computed(() => {
+  if (auth.isPreview || invalidVersion.value) return null
+  if (!fromAnswer.value) return requestedVersion.value
+  if (isChunkSnapshot.value || !matchingChunkVersion.value || !chunkPageStart.value) return null
+  return chunkVersion.value ?? null
+})
+let previewRequest: AbortController | undefined
+const pdfData = useApiData<Uint8Array | null>(async () => {
+  previewRequest?.abort()
+  const versionNo = previewVersion.value
+  if (versionNo === null) return null
+  previewRequest = new AbortController()
+  return fetchPreviewPdf(documentId.value, { versionNo, signal: previewRequest.signal })
+}, { immediate: false })
+onBeforeUnmount(() => previewRequest?.abort())
+
+const locationWarning = computed(() => {
+  if (auth.isPreview || chunkData.state.loading) return ''
+  const sourceVersion = chunkVersion.value ?? requestedVersion.value
+  const error = pdfData.state.rawError
+  const details = error instanceof ApiError ? error.details as { currentVersion?: unknown } : undefined
+  const onlineVersion = positiveNumber(details?.currentVersion)
+    ?? positiveNumber(chunkData.data.value?.currentVersionNo) ?? currentDocument.value?.versionNo
+  if (isChunkSnapshot.value || pdfData.state.errorCode === 'VERSION_CHANGED'
+    || (sourceVersion && onlineVersion && sourceVersion !== onlineVersion)) {
+    const source = sourceVersion ? `引用为第 ${sourceVersion} 版，` : ''
+    const online = onlineVersion ? `当前文档为第 ${onlineVersion} 版。` : ''
+    return `${source}${online}无法定位原页，请核对保留的引用片段。`
+  }
+  if (invalidVersion.value) return '版本号无效，无法定位原页。'
+  if (fromAnswer.value && !matchingChunkVersion.value) {
+    return '无法核对原文版本，请返回原回答查看引用。'
+  }
+  if (!currentPage.value) return '没有可靠的页码，无法定位原页，请核对章节与原文片段。'
+  if (pdfPageCount.value && currentPage.value > pdfPageCount.value) {
+    return `无法定位第 ${currentPage.value} 页，PDF 共 ${pdfPageCount.value} 页。请从目录选择有效页码。`
+  }
+  return ''
+})
 const chunkContent = computed(() => {
   const value = chunkData.data.value
   if (!value) return ''
@@ -146,7 +212,9 @@ const docxUnavailable = computed(() => {
   return fileType === 'docx' || fileType === 'pptx'
 })
 
-const currentDocument = computed(() => documentData.data.value)
+const showUnavailableSnapshot = computed(() =>
+  documentData.state.status === 404 && Boolean(citationId.value && isChunkSnapshot.value && chunkContent.value),
+)
 const citationBanner = ref<HTMLElement | null>(null)
 watch([citationBanner, chunkContent], ([banner, content]) => {
   if (banner && content && chunkId.value) {
@@ -209,15 +277,10 @@ const validity = computed(() => {
 
 function onPdfLoaded(total: number): void {
   pdfPageCount.value = Math.max(0, total)
-  if (total > 0 && currentPage.value > total) {
-    currentPage.value = total
-    void router.replace({ query: { ...route.query, page: String(total) } })
-  }
 }
 
 function onPdfPageChange(page: number): void {
   if (!Number.isInteger(page) || page < 1) return
-  currentPage.value = page
   if (Number(route.query.page) !== page) {
     void router.replace({ query: { ...route.query, page: String(page) } })
   }
@@ -227,12 +290,18 @@ async function goToPage(page: number): Promise<void> {
   tocOpen.value = false
   const maxPage = auth.isPreview
     ? Math.max(1, previewPages.value.at(-1)?.page ?? 1)
-    : Math.max(1, pdfPageCount.value)
-  const target = Math.min(Math.max(1, page), maxPage)
-  currentPage.value = target
-  await router.replace({ query: { ...route.query, page: String(target) } })
+    : pdfPageCount.value
+  if (!positiveNumber(page) || (maxPage && page > maxPage)) {
+    ElMessage.warning(`无法定位第 ${page} 页，请选择有效页码。`)
+    return
+  }
+  if (!auth.isPreview && fromAnswer.value && previewVersion.value === null) {
+    await router.push({ path: route.path, query: { page: String(page) } })
+    return
+  }
+  await router.replace({ query: { ...route.query, page: String(page) } })
   await nextTick()
-  document.getElementById(`reader-page-${target}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  document.getElementById(`reader-page-${page}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   if (!auth.isPreview) {
     document.querySelector('.pdf-preview')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
@@ -262,12 +331,8 @@ async function copyLink(): Promise<void> {
 watch(
   () => route.params.documentId,
   () => {
-    currentPage.value = 1
-    pdfPageCount.value = 0
     void loadDocFavorite()
     documentData.reload()
-    pdfData.reload()
-    chunkData.reload()
   },
 )
 
@@ -276,31 +341,22 @@ onMounted(() => {
 })
 
 watch(
-  () => route.query.page,
-  (value) => {
-    const page = Number(value)
-    if (Number.isInteger(page) && page > 0) {
-      currentPage.value = page
-    } else if (auth.isPreview && !value) {
-      currentPage.value = previewPages.value[0]?.page ?? 1
-    }
+  [documentId, chunkId, () => route.query.citationId, () => route.query.versionNo, () => auth.user?.id, () => auth.isPreview],
+  () => {
+    chunkData.data.value = null
+    void chunkData.reload()
   },
   { immediate: true },
 )
 
 watch(
-  previewPages,
-  (pages) => {
-    if (auth.isPreview && !route.query.page && pages.length) {
-      currentPage.value = pages[0]?.page ?? 1
-    }
+  [documentId, previewVersion, () => auth.user?.id],
+  () => {
+    pdfPageCount.value = 0
+    void pdfData.reload()
   },
   { immediate: true },
 )
-
-watch([() => route.query.chunk, () => route.query.citationId], () => {
-  void chunkData.reload()
-})
 </script>
 
 <template>
@@ -330,11 +386,19 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
       </template>
     </PageHeader>
 
-    <ApiState friendly :state="documentData.state" :api-ids="['API-028']" hint="暂时无法打开文档，请返回知识库查看其他文档。" @retry="documentData.reload">
+    <article v-if="showUnavailableSnapshot" class="paper">
+      <section ref="citationBanner" class="chunk-banner">
+        <strong>历史引用快照{{ chunkVersion ? `（第 ${chunkVersion} 版）` : '' }}</strong>
+        <p role="status">原文已不可查看，无法定位原页；以下摘录仅供核对，不代表当前有效政策。</p>
+        <p>{{ chunkContent }}</p>
+        <RouterLink :to="answerPath">返回问答</RouterLink>
+      </section>
+    </article>
+    <ApiState v-else friendly :state="documentData.state" :api-ids="['API-028']" hint="暂时无法打开文档，请返回知识库查看其他文档。" @retry="documentData.reload">
       <div v-if="currentDocument" class="reader-layout" :class="{ 'from-answer': fromAnswer }">
         <nav v-if="fromAnswer" class="citation-tools" aria-label="引用导航">
           <button type="button" class="btn btn-soft btn-sm" :aria-expanded="tocOpen" @click="tocOpen = !tocOpen">目录</button>
-          <button type="button" class="text-button" :disabled="!pdfPageCount && !auth.isPreview" @click="goToPage(currentPage)">
+          <button v-if="currentPage && !locationWarning" type="button" class="text-button" :disabled="!pdfPageCount && !auth.isPreview" @click="goToPage(currentPage)">
             第 {{ currentPage }} 页<span v-if="pdfPageCount || currentDocument.pages"> / 共 {{ pdfPageCount || currentDocument.pages }} 页</span>
           </button>
           <RouterLink :to="answerPath">{{ answerPath === '/chat' ? '返回问答' : '返回回答' }}</RouterLink>
@@ -342,14 +406,14 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
         <aside v-if="!fromAnswer || tocOpen" class="reader-side">
           <section class="toc-card panel">
             <span class="eyebrow">Contents</span>
-            <h2>文档目录</h2>
+            <h2>{{ isChunkSnapshot ? '当前版本目录' : '文档目录' }}</h2>
             <nav v-if="chapterList.length" class="toc-list" aria-label="文档目录">
               <button
                 v-for="(chapter, index) in chapterList"
                 :key="`${chapter.page}-${chapter.title}`"
                 type="button"
                 class="toc-item"
-                :class="{ 'is-current': currentPage === chapter.page }"
+                :class="{ 'is-current': !locationWarning && currentPage === chapter.page }"
                 @click="goToPage(chapter.page)"
               >
                 <span class="toc-item__index">{{ String(index + 1).padStart(2, '0') }}</span>
@@ -388,20 +452,20 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
               <div class="chunk-banner__head">
                 <span class="chunk-banner__icon"><AppIcon name="link" :size="14" /></span>
                 <strong>回答引用片段</strong>
-                <span class="chunk-banner__meta">请结合原文核对</span>
+                <span class="chunk-banner__meta">{{ !chunkData.state.loading && chunkPageLabel || '请结合原文核对' }}</span>
               </div>
               <div class="chunk-banner__body">
                 <p v-if="auth.isPreview">当前为示例预览，请按页码核对。</p>
                 <div v-else-if="chunkData.state.loading" class="chunk-banner__note">正在读取引用片段…</div>
-                <div v-else-if="chunkData.state.error" class="chunk-banner__note">暂时无法读取引用片段，请按页码核对原文。</div>
+                <div v-else-if="chunkData.state.error" class="chunk-banner__note">暂时无法读取引用片段，请返回原回答核对。</div>
                 <template v-else>
                   <p v-if="isChunkSnapshot" class="chunk-banner__note" role="status">
                     以下为该回答保留的历史引用快照{{
-                      chunkSnapshotVersion > 0 ? `（第 ${chunkSnapshotVersion} 版）` : ''
+                      chunkVersion ? `（第 ${chunkVersion} 版）` : ''
                     }}，原文已清理、停用或已有新版本，仅供核对，不代表当前有效政策。
                   </p>
                   <p v-if="chunkContent">{{ chunkContent }}</p>
-                  <p v-else class="chunk-banner__note">片段正文未返回，可按页码核对原文。</p>
+                  <p v-else class="chunk-banner__note">片段正文未返回，请返回原回答核对。</p>
                 </template>
               </div>
             </div>
@@ -445,7 +509,7 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
                   :key="page.page"
                   class="paper-page"
                   :class="{ 'is-current': currentPage === page.page }"
-                  @click="currentPage = page.page"
+                  @click="onPdfPageChange(page.page)"
                 >
                   <div class="paper-page__top">
                     <span>{{ page.heading }}</span>
@@ -468,6 +532,9 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
                 <p>当前为示例预览，可查看文档摘要和版本信息。</p>
               </div>
             </template>
+            <div v-else-if="locationWarning" class="preview-fallback" role="status" data-test="locator-fallback">
+              <p>{{ locationWarning }}</p>
+            </div>
             <div v-else-if="docxUnavailable" class="preview-fallback">
               <span class="preview-fallback__icon"><AppIcon name="file" :size="18" /></span>
               <div>
@@ -488,7 +555,7 @@ watch([() => route.query.chunk, () => route.query.citationId], () => {
               @retry="pdfData.reload"
             >
               <PdfPreview
-                v-if="pdfData.data.value"
+                v-if="pdfData.data.value && !chunkData.state.loading"
                 :data="pdfData.data.value"
                 :page="currentPage"
                 :document-key="documentId"

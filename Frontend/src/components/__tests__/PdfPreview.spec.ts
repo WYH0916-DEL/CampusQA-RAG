@@ -100,6 +100,29 @@ describe('PdfPreview PDF.js 原分页预览组件', () => {
     expect(loading.destroy).toHaveBeenCalled()
   })
 
+  test('定位页超出实际页数时不请求末页，切回有效页才渲染', async () => {
+    const loading = fakeLoadingTask(5, [])
+    pdfMocks.getDocument.mockReturnValue(loading.task)
+    const wrapper = mount(PdfPreview, {
+      props: { data: new Uint8Array([9]), page: 9, documentKey: '401' },
+    })
+    try {
+      await flushPromises()
+      expect(wrapper.emitted('loaded')).toEqual([[5]])
+      expect(loading.getPage).not.toHaveBeenCalled()
+      expect(wrapper.text()).toContain('无法定位第 9 页')
+      await wrapper.setProps({ page: 3 })
+      await flushPromises()
+      expect(loading.getPage).toHaveBeenCalledWith(3)
+      await wrapper.setProps({ page: 0 })
+      await flushPromises()
+      expect(loading.getPage).toHaveBeenCalledTimes(1)
+      expect(wrapper.emitted('update:page')).toBeUndefined()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   test('外部页码变化时受控跳页且不重复回传，卸载释放文档资源', async () => {
     const renders: RenderCall[] = []
     const loading = fakeLoadingTask(4, renders)

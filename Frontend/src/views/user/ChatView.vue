@@ -1955,7 +1955,8 @@ onBeforeUnmount(() => {
             :to="{
               path: `/kb/${selectedCitation.documentId}`,
               query: {
-                page: selectedCitation.page ?? 1,
+                versionNo: selectedCitation.versionNo,
+                ...(selectedCitation.page ? { page: selectedCitation.page } : {}),
                 chunk: selectedCitation.chunkId ?? undefined,
                 citationId: selectedCitation.citationId,
                 session: routeSessionId || undefined,
