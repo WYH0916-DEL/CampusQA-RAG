@@ -362,7 +362,7 @@ def compute_page_gate(page_report: Any, confirmed_at: datetime | None) -> str | 
     return "confirmed" if confirmed_at is not None else "blocked_no_text_pages"
 
 
-def _row_detail(row: asyncpg.Record) -> DocumentDetail:
+def _row_detail(row: asyncpg.Record, *, include_extracted_text: bool = False) -> DocumentDetail:
     policy_raw = row["audiences"] or []
     policy = Policy(
         validFrom=row["valid_from"],
@@ -378,6 +378,15 @@ def _row_detail(row: asyncpg.Record) -> DocumentDetail:
         if raw_page_report is not None
         else None
     )
+    extracted_text: str | None = None
+    if (
+        include_extracted_text
+        and row["publish_status"] != "deleted"
+        and row["version_no"] is not None
+        and row["version_no"] == row["candidate_version"]
+        and row["published_at"] is None
+    ):
+        extracted_text = row["extracted_text"]
     return DocumentDetail(
         id=str(row["id"]),
         title=row["version_title"] or row["title"],
@@ -409,6 +418,7 @@ def _row_detail(row: asyncpg.Record) -> DocumentDetail:
         docKind=(row["version_doc_kind"] or row["doc_kind"]),
         page_report=page_report,
         pageGate=compute_page_gate(raw_page_report, row.get("page_confirmed_at")),
+        extractedText=extracted_text,
     )
 
 
@@ -1175,13 +1185,15 @@ async def _mark_failed(
             )
 
 
-async def get_document(document_id: str) -> DocumentDetail:
+async def get_document(
+    document_id: str, *, include_extracted_text: bool = False
+) -> DocumentDetail:
     doc_id = _bigint(document_id)
     async with _db() as conn:
         row = await _fetch_detail(conn, doc_id)
     if row["publish_status"] == "deleted":
         raise AppError(404, "NOT_FOUND", "文档不存在")
-    return _row_detail(row)
+    return _row_detail(row, include_extracted_text=include_extracted_text)
 
 
 async def list_documents(

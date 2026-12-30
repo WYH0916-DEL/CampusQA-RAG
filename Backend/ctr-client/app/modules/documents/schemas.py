@@ -213,6 +213,7 @@ class DocumentDetail(DocumentSummary):
     chunk_count: int = Field(alias="chunkCount")
     page_report: PageReportOut | None = Field(default=None, alias="pageReport")
     page_gate: str | None = Field(default=None, alias="pageGate")
+    extracted_text: str | None = Field(default=None, alias="extractedText")
 
 
 class DocumentPage(Page[DocumentSummary]):
