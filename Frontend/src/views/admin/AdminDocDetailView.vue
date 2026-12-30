@@ -6,6 +6,7 @@ import { useRoute } from 'vue-router'
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
+import { collectPages } from '@/api/collectPages'
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -594,7 +595,10 @@ function toggleDiff(key: string): void {
   expandedDiffs.value = next
 }
 
+let diffRequest = 0
 function invalidateDiff(): void {
+  diffRequest++
+  diffLoading.value = false
   diffData.value = null
   diffError.value = ''
   expandedDiffs.value = new Set()
@@ -761,8 +765,9 @@ const chunksResult = useApiData<AdminChunk[]>(async () => {
     const found = findDocument(documentId.value)
     return found ? buildPreviewChunks(found) : []
   }
-  const payload = await apiGet<unknown>(`/admin/documents/${documentId.value}/chunks?page=1&pageSize=100`)
-  return extractItems<Record<string, unknown>>(payload).map((item, index) => ({
+  const id = documentId.value
+  const rows = await collectPages(`/admin/documents/${id}/chunks`, 100, () => id === documentId.value)
+  return rows.map((item, index) => ({
     id: String(item.id ?? ''),
     chunkIndex: Number(item.chunkIndex ?? index + 1),
     section: String(item.sectionTitle ?? item.section ?? '未命名章节'),
@@ -778,8 +783,8 @@ const versionsResult = useApiData<VersionRow[]>(async () => {
     const found = findDocument(documentId.value)
     return found ? buildPreviewVersions(found) : []
   }
-  const payload = await apiGet<unknown>(`/admin/documents/${documentId.value}/versions?page=1&pageSize=20`)
-  return extractItems<Record<string, unknown>>(payload).map(mapRealVersion)
+  const id = documentId.value
+  return (await collectPages(`/admin/documents/${id}/versions`, 20, () => id === documentId.value)).map(mapRealVersion)
 })
 
 async function loadDiff(fromArg?: number, toArg?: number): Promise<void> {
@@ -792,6 +797,7 @@ async function loadDiff(fromArg?: number, toArg?: number): Promise<void> {
   }
   diffFromNo.value = String(fromNo)
   diffToNo.value = String(toNo)
+  const request = ++diffRequest
   diffLoading.value = true
   diffError.value = ''
   expandedDiffs.value = new Set()
@@ -799,13 +805,14 @@ async function loadDiff(fromArg?: number, toArg?: number): Promise<void> {
     const payload = await apiGet<unknown>(
       `/admin/documents/${encodeURIComponent(documentId.value)}/versions/diff?from=${fromNo}&to=${toNo}`,
     )
-    diffData.value = mapVersionDiff(payload, fromNo, toNo)
+    if (request === diffRequest) diffData.value = mapVersionDiff(payload, fromNo, toNo)
   } catch (error) {
+    if (request !== diffRequest) return
     diffData.value = null
     diffError.value = error instanceof Error ? error.message : '版本差异加载失败'
     notifyApiError(error, '加载版本差异')
   } finally {
-    diffLoading.value = false
+    if (request === diffRequest) diffLoading.value = false
   }
 }
 
@@ -1806,7 +1813,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
           </div>
           <div v-if="!auth.isPreview" class="version-compare-bar" data-testid="version-compare-bar">
             <label class="field">
-              <span>对比基准（from）</span>
+              <span>基准版本</span>
               <select v-model="diffFromNo" class="select" aria-label="对比基准版本" @change="invalidateDiff">
                 <option v-for="version in versionsResult.data.value ?? []" :key="version.id" :value="String(version.versionNo)">
                   v{{ version.versionNo }}
@@ -1814,14 +1821,14 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
               </select>
             </label>
             <label class="field">
-              <span>对比目标（to）</span>
+              <span>目标版本</span>
               <select v-model="diffToNo" class="select" aria-label="对比目标版本" @change="invalidateDiff">
                 <option v-for="version in versionsResult.data.value ?? []" :key="version.id" :value="String(version.versionNo)">
                   v{{ version.versionNo }}
                 </option>
               </select>
             </label>
-            <button type="button" class="btn btn-primary btn-sm" :disabled="diffLoading" @click="loadDiff()">
+            <button type="button" class="btn btn-primary btn-sm" :disabled="diffLoading || !diffFromNo || !diffToNo || diffFromNo === diffToNo" @click="loadDiff()">
               {{ diffLoading ? '差异加载中…' : '加载差异' }}
             </button>
           </div>
