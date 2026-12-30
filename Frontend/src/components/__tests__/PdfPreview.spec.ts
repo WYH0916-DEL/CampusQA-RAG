@@ -144,7 +144,8 @@ describe('PdfPreview PDF.js 原分页预览组件', () => {
     ['InvalidPDFException', 'Invalid PDF structure', '核对文件'],
     ['PasswordException', 'Password required', '需要密码'],
     ['UnknownErrorException', 'a.toHex is not a function', '刷新页面'],
-    ['Error', 'Setting up fake worker failed', '刷新页面'],
+    ['Error', 'Setting up fake worker failed', '联系网站管理员'],
+    ['TypeError', 'Failed to fetch dynamically imported module: /assets/pdf.worker.min.mjs', '联系网站管理员'],
   ])('识别 %s (%s) 并隐藏无效重试按钮', async (name, message, hint) => {
     pdfMocks.getDocument.mockImplementation(() => {
       throw Object.assign(new Error(message), { name })

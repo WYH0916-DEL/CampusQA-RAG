@@ -177,7 +177,9 @@ async function loadDocument(): Promise<void> {
       error.value = '无法识别这份 PDF，请联系文档发布部门核对文件。'
     } else if (name === 'PasswordException') {
       error.value = '这份 PDF 需要密码，请联系文档发布部门获取可阅读的版本。'
-    } else if (cause instanceof Error && /worker|is not a function|is not defined/i.test(cause.message)) {
+    } else if (cause instanceof Error && /worker|failed to fetch dynamically imported module/i.test(cause.message)) {
+      error.value = 'PDF 阅读器加载失败，请刷新页面重试。若仍无法预览，请联系网站管理员。'
+    } else if (cause instanceof Error && /is not a function|is not defined/i.test(cause.message)) {
       error.value = 'PDF 阅读器启动失败，请刷新页面。若问题持续，请尝试使用最新版浏览器。'
     } else {
       error.value = '文档 PDF 预览加载失败，请重试。'

@@ -1,6 +1,28 @@
 // @vitest-environment node
 import { readFile } from 'node:fs/promises'
+import { build } from 'vite'
 import { expect, test } from 'vitest'
+
+test('生产阅读器引用实际输出的 .js Worker，兼容未配置 .mjs 类型的服务器', async () => {
+  const result = await build({
+    logLevel: 'silent',
+    build: {
+      write: false,
+      rolldownOptions: {
+        input: 'src/utils/pdfReader.ts',
+        external: ['pdfjs-dist/legacy/build/pdf.mjs'],
+        preserveEntrySignatures: 'strict',
+      },
+    },
+  })
+  const outputs = (Array.isArray(result) ? result : [result]).flatMap((item) =>
+    'output' in item ? item.output : [],
+  )
+  const worker = outputs.find((item) => item.fileName.startsWith('assets/pdf.worker.'))
+  expect(worker?.fileName).toMatch(/\.js$/)
+  const entry = outputs.find((item) => item.type === 'chunk' && item.isEntry)
+  expect(entry?.type === 'chunk' && entry.code).toContain(`/${worker?.fileName}`)
+})
 
 test('没有原生 toHex 时，PDF.js 仍能解析资助办法并生成三页绘制指令', async () => {
   const sample = new URL(
