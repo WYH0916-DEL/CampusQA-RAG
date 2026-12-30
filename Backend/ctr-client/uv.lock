@@ -685,8 +685,6 @@ wheels = [
 ]
 
 [[package]]
-<<<<<<< HEAD
-=======
 name = "networkx"
 version = "3.7"
 source = { registry = "https://pypi.org/simple" }
@@ -696,7 +694,6 @@ wheels = [
 ]
 
 [[package]]
->>>>>>> origin/main
 name = "numpy"
 version = "2.6.0"
 source = { registry = "https://pypi.org/simple" }
@@ -768,8 +765,6 @@ wheels = [
 ]
 
 [[package]]
-<<<<<<< HEAD
-=======
 name = "onnxruntime"
 version = "1.32.0"
 source = { registry = "https://pypi.org/simple" }
@@ -797,7 +792,6 @@ wheels = [
 ]
 
 [[package]]
->>>>>>> origin/main
 name = "opentelemetry-api"
 version = "1.46.2"
 source = { registry = "https://pypi.org/simple" }
