@@ -25,7 +25,7 @@ from app.modules.feedback.idempotency import parse_idempotency_key
 from app.schemas.common import ErrorResponse
 
 FAVORITES_ENDPOINT_IDS = frozenset({"API-016", "API-017", "API-018"})
-ALLOWED_FAVORITE_QUERY_PARAMS = frozenset({"targetType", "page", "pageSize"})
+ALLOWED_FAVORITE_QUERY_PARAMS = frozenset({"targetType", "targetId", "keyword", "page", "pageSize"})
 
 router = APIRouter(tags=["收藏"])
 
@@ -53,7 +53,7 @@ def _reject_query_params(request: Request) -> None:
     seen: set[str] = set()
     duplicates: list[str] = []
     for key, _ in items:
-        if key in seen and key not in duplicates:
+        if key != "targetId" and key in seen and key not in duplicates:
             duplicates.append(key)
         seen.add(key)
     if duplicates:
@@ -82,6 +82,7 @@ _ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
     summary="GET /favorites",
     description=(
         "分页查看本人收藏（targetType 可选 message/document）。每次读取实时校验目标可见性，"
+        "可重复传入 targetId 筛选至多 100 个目标，keyword 仅搜索可用的问答和文档标题。"
         "目标失效返回 available=false 与 invalidatedAt 占位，不返回已删正文。"
     ),
     dependencies=[Depends(get_current_principal), Depends(_reject_query_params)],
@@ -95,6 +96,10 @@ async def list_favorites(
         TargetType | None,
         Query(alias="targetType", description="收藏目标类型：message 或 document"),
     ] = None,
+    keyword: Annotated[str, Query(max_length=80)] = "",
+    target_ids: Annotated[
+        list[str] | None, Query(alias="targetId", max_length=100)
+    ] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(alias="pageSize", ge=1, le=100)] = 20,
 ) -> FavoritePage:
@@ -102,6 +107,8 @@ async def list_favorites(
     return await service.list_favorites(
         actor_id=int(principal.subject),
         target_type=target_type,
+        keyword=keyword.strip(),
+        target_ids=target_ids,
         page=page,
         page_size=page_size,
     )

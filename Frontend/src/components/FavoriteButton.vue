@@ -77,7 +77,7 @@ async function findOwnFavoriteId(
   let page = 1
   for (;;) {
     // 查找只使用发起操作时的目标快照；每次 await 后先校验仍属当前目标，过期立即中止后续分页
-    const result = await listFavorites({ targetType: snap.targetType, page, pageSize })
+    const result = await listFavorites({ targetType: snap.targetType, targetIds: [snap.targetId], page, pageSize })
     if (!isOperationCurrent(seq, snap)) return undefined
     const found = result.items.find((item) => item.targetId === snap.targetId)
     if (found) return found.id

@@ -306,6 +306,43 @@ test('保存元数据保留真实 policy 数组并发送真实 deptId/topicId', 
   }
 })
 
+test('查看已发布稿时按需加载分块，不能将解析完成标为人工复核', async () => {
+  const pages: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = requestUrl(input)
+    if (url.pathname.endsWith('/chunks')) {
+      const page = url.searchParams.get('page') ?? ''
+      pages.push(page)
+      return Response.json({ total: 21, items: [{ id: '99876', content: `第${page}页正文` }] })
+    }
+    if (url.pathname.endsWith('/documents/101')) return Response.json({
+      id: '101', title: '只读文档', status: 'ready', publishStatus: 'published',
+      versionNo: 2, publishedVersionNo: 2, chunkCount: 21, deptId: '7', topicId: '3', revision: 3,
+    })
+    return Response.json({ items: [] })
+  }))
+  const router = makeRouter()
+  await router.push('/admin/docs/101')
+  const wrapper = mount(AdminDocDetailView, { global: { plugins: [adminPinia(), router] } })
+  try {
+    await flushPromises()
+    expect(pages).toEqual([])
+    expect(wrapper.text()).not.toContain('已人工复核')
+    expect(wrapper.find('form button[type="submit"]').exists()).toBe(false)
+    await wrapper.get('.detail-tabs button:nth-child(2)').trigger('click')
+    await flushPromises()
+    expect(pages).toEqual(['1'])
+    expect(wrapper.find('.chunk-item__actions').exists()).toBe(false)
+    await wrapper.get('.chunk-pagination button:last-child').trigger('click')
+    await flushPromises()
+    expect(pages).toEqual(['1', '2'])
+    expect(wrapper.get('.chunk-list').text()).toContain('第2页正文')
+    expect(wrapper.get('.chunk-list').text()).not.toContain('99876')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 test('已发布文档存在未上线新候选版本时允许调用发布接口并提交候选 versionNo', async () => {
   let detail: Record<string, unknown> = {
     id: '101', title: '已发布政策文档', deptId: '7', topicId: '3', uploadedBy: '2', status: 'ready',
@@ -373,11 +410,9 @@ test('已发布文档存在未上线新候选版本时允许调用发布接口�
     expect(document.body.textContent).toContain('发布成功')
     expect(wrapper.find('[data-testid="publish-dialog"]').exists()).toBe(false)
 
-    await publishButton().trigger('click')
-    await flushPromises()
-    expect(wrapper.find('[data-testid="publish-dialog"]').exists()).toBe(false)
+    expect(wrapper.findAll('button').some(item => item.text().includes('发布当前稿'))).toBe(false)
+    expect(wrapper.get('.metadata-fields').attributes('disabled')).toBeDefined()
     expect(publishBodies).toHaveLength(1)
-    expect(document.body.textContent).toContain('当前候选版本已是线上版本，无需重复发布')
   } finally {
     wrapper.unmount()
   }

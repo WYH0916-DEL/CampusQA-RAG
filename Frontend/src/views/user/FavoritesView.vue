@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { campusTime } from '@/utils/campusTime'
-import { computed, ref, watch } from 'vue'
+import { useListContext } from '@/stores/listContext'
+import { computed, ref, toRefs, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import { cancelFavorite, listFavorites, type FavoritePageResult } from '@/api/favorites'
@@ -19,9 +19,8 @@ const PAGE_SIZE = 20
 const auth = useAuthStore()
 const items = ref<FavoriteItem[]>([])
 const total = ref(0)
-const currentPage = ref(1)
-const keyword = ref('')
-const typeFilter = ref<'all' | 'qa' | 'document'>('all')
+const { page: currentPage, keyword, appliedKeyword, typeFilter } = toRefs(useListContext().favorites)
+const removedPreview = new Set<string>()
 const removingId = ref<string | null>(null)
 
 const { state, data, reload } = useApiData<FavoritePageResult>(async () => {
@@ -29,7 +28,8 @@ const { state, data, reload } = useApiData<FavoritePageResult>(async () => {
     typeFilter.value === 'all' ? undefined : typeFilter.value === 'qa' ? 'message' : 'document'
   if (auth.isPreview) {
     const matched = PREVIEW_FAVORITES.filter(
-      (item) => typeFilter.value === 'all' || item.type === typeFilter.value,
+      (item) => !removedPreview.has(item.id) && (typeFilter.value === 'all' || item.type === typeFilter.value)
+        && `${item.title} ${item.excerpt}`.toLowerCase().includes(appliedKeyword.value.toLowerCase()),
     ).map((item) => ({ ...item, targetId: item.documentId ?? '' }))
     const start = (currentPage.value - 1) * PAGE_SIZE
     return {
@@ -39,7 +39,7 @@ const { state, data, reload } = useApiData<FavoritePageResult>(async () => {
       total: matched.length,
     }
   }
-  return listFavorites({ targetType, page: currentPage.value, pageSize: PAGE_SIZE })
+  return listFavorites({ targetType, keyword: appliedKeyword.value, page: currentPage.value, pageSize: PAGE_SIZE })
 })
 
 watch(
@@ -47,13 +47,14 @@ watch(
   (value) => {
     items.value = value?.items ?? []
     total.value = value?.total ?? 0
+    if (value && currentPage.value > totalPages.value) currentPage.value = totalPages.value
   },
   { immediate: true },
 )
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
 
-watch([currentPage, typeFilter], () => {
+watch([currentPage, typeFilter, appliedKeyword], () => {
   void reload()
 })
 
@@ -63,14 +64,16 @@ function setTypeFilter(value: 'all' | 'qa' | 'document'): void {
   currentPage.value = 1
 }
 
-const filtered = computed(() => {
-  const query = keyword.value.trim().toLowerCase()
-  return items.value.filter((item) => {
-    const matchesType = typeFilter.value === 'all' || item.type === typeFilter.value
-    const matchesKeyword = !query || item.title.toLowerCase().includes(query) || item.excerpt.toLowerCase().includes(query)
-    return matchesType && matchesKeyword
-  })
-})
+function search() {
+  appliedKeyword.value = keyword.value.trim()
+  currentPage.value = 1
+}
+
+function reset() {
+  keyword.value = ''
+  typeFilter.value = 'all'
+  search()
+}
 
 function targetRoute(item: FavoriteItem): string {
   if (!item.valid) return '#'
@@ -82,19 +85,15 @@ async function remove(item: FavoriteItem): Promise<void> {
   if (removingId.value) return
   removingId.value = item.id
   if (auth.isPreview) {
-    items.value = items.value.filter((entry) => entry.id !== item.id)
-    total.value = Math.max(0, total.value - 1)
+    removedPreview.add(item.id)
+    await reload()
     ElMessage.success('已在本地预览中取消收藏')
     removingId.value = null
     return
   }
   try {
     await cancelFavorite(item.id)
-    if (items.value.length === 1 && currentPage.value > 1) {
-      currentPage.value -= 1
-    } else {
-      await reload()
-    }
+    await reload()
     ElMessage.success('已取消收藏')
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) {
@@ -120,47 +119,50 @@ async function remove(item: FavoriteItem): Promise<void> {
       </template>
     </PageHeader>
 
+    <div class="favorites-toolbar panel">
+      <form class="search-box" role="search" @submit.prevent="search">
+        <AppIcon name="search" :size="18" class="search-box__icon" />
+        <input
+          v-model="keyword"
+          class="input"
+          type="search"
+          placeholder="搜索问题、回答或文档标题"
+          aria-label="搜索收藏"
+          maxlength="80"
+          @input="!keyword && appliedKeyword && search()"
+        />
+        <button class="btn btn-primary btn-sm" type="submit">搜索</button>
+      </form>
+      <div class="segmented" role="tablist" aria-label="收藏类型">
+        <button
+          v-for="option in [
+            { id: 'all', label: '全部' },
+            { id: 'qa', label: '问答' },
+            { id: 'document', label: '文档' },
+          ]"
+          :key="option.id"
+          type="button"
+          role="tab"
+          class="segmented__item"
+          :class="{ 'is-active': typeFilter === option.id }"
+          :aria-selected="typeFilter === option.id"
+          @click="setTypeFilter(option.id as 'all' | 'qa' | 'document')"
+        >
+          {{ option.label }}
+        </button>
+      </div>
+      <span v-if="!state.loading && !state.error" class="result-count" aria-live="polite">共 {{ total }} 条收藏</span>
+    </div>
+
     <ApiState
       :state="state"
       :api-ids="['API-016']"
       :hint="'暂时打不开收藏夹，请稍后重试。'"
       @retry="reload"
     >
-      <div class="favorites-toolbar panel">
-        <div class="search-box">
-          <AppIcon name="search" :size="18" class="search-box__icon" />
-          <input
-            v-model="keyword"
-            class="input"
-            type="search"
-            placeholder="在本页收藏中搜索"
-            aria-label="搜索本页收藏"
-          />
-        </div>
-        <div class="segmented" role="tablist" aria-label="收藏类型">
-          <button
-            v-for="option in [
-              { id: 'all', label: '全部' },
-              { id: 'qa', label: '问答' },
-              { id: 'document', label: '文档' },
-            ]"
-            :key="option.id"
-            type="button"
-            role="tab"
-            class="segmented__item"
-            :class="{ 'is-active': typeFilter === option.id }"
-            :aria-selected="typeFilter === option.id"
-            @click="setTypeFilter(option.id as 'all' | 'qa' | 'document')"
-          >
-            {{ option.label }}
-          </button>
-        </div>
-        <span class="result-count">共 {{ total }} 条收藏</span>
-      </div>
-
-      <div v-if="filtered.length" class="favorite-grid">
+      <div v-if="items.length" class="favorite-grid">
         <article
-          v-for="item in filtered"
+          v-for="item in items"
           :key="item.id"
           class="favorite-card panel"
           :class="{ 'is-invalid': !item.valid }"
@@ -171,17 +173,16 @@ async function remove(item: FavoriteItem): Promise<void> {
               {{ item.type === 'qa' ? '问答收藏' : '文档收藏' }}
             </span>
             <StatusChip v-if="!item.valid" label="暂不可用" tone="warn" />
-            <StatusChip v-else label="可查看" tone="ok" />
           </div>
           <h2>{{ item.title }}</h2>
-          <p>{{ item.excerpt }}</p>
+          <p v-if="item.excerpt">{{ item.excerpt }}</p>
           <div v-if="!item.valid && item.invalidReason" class="invalid-reason">
             <AppIcon name="alert-triangle" :size="14" />
             {{ item.invalidReason }}
           </div>
           <footer class="favorite-card__footer">
             <span class="saved-at"
-              ><AppIcon name="clock" :size="13" /> 收藏于 {{ campusTime(item.savedAt) }}</span
+              ><AppIcon name="clock" :size="13" /> 收藏于 {{ item.savedAt }}</span
             >
             <div class="favorite-actions">
               <RouterLink v-if="item.valid" :to="targetRoute(item)" class="btn btn-ghost btn-sm">
@@ -191,7 +192,7 @@ async function remove(item: FavoriteItem): Promise<void> {
               <button
                 type="button"
                 class="btn btn-ghost btn-sm bookmark-remove"
-                :disabled="removingId === item.id"
+                :disabled="!!removingId"
                 @click="remove(item)"
               >
                 <AppIcon name="bookmark" :size="14" />
@@ -202,18 +203,11 @@ async function remove(item: FavoriteItem): Promise<void> {
         </article>
       </div>
 
-      <div v-else-if="items.length" class="empty-block">
+      <div v-else-if="appliedKeyword || typeFilter !== 'all'" class="empty-block">
         <span class="empty-block__icon"><AppIcon name="search" :size="23" /></span>
-        <h3>本页没找到符合条件的收藏</h3>
-        <p>换个关键词、切换类型，或翻页继续查找。</p>
-        <button
-          type="button"
-          class="btn btn-soft btn-sm"
-          @click="
-            keyword = '';
-            typeFilter = 'all'
-          "
-        >
+        <h3>没找到符合条件的收藏</h3>
+        <p>换个关键词，或查看全部收藏。</p>
+        <button type="button" class="btn btn-soft btn-sm" @click="reset">
           清除筛选
         </button>
       </div>
@@ -267,6 +261,10 @@ async function remove(item: FavoriteItem): Promise<void> {
 }
 
 .search-box {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  min-width: 0;
   position: relative;
   flex: 1 1 16rem;
   max-width: 28rem;
@@ -283,6 +281,7 @@ async function remove(item: FavoriteItem): Promise<void> {
 }
 
 .search-box .input {
+  min-width: 0;
   padding-left: 2.35rem;
   background: var(--surface-soft);
 }

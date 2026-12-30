@@ -6,6 +6,7 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   scrollBehavior(to, from, saved) {
     if (saved) return saved
+    if (to.name === 'kb-document' && to.path === from.path) return false
     if (to.name === 'kb' && from.name === 'kb') {
       // Filtering also resets page to one. Only explicit paging should move the viewport.
       const sameFilters = ['topicId', 'deptId', 'q'].every(key => to.query[key] === from.query[key])
