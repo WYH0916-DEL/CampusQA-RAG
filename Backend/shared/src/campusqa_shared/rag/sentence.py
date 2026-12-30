@@ -70,9 +70,9 @@ class SentenceBuffer:
                 rest_probe = _PARTIAL_LABEL_TAIL_RE.sub("", _LABEL_RE.sub("", rest)).strip()
                 if (
                     not final
-                    and is_punct_boundary
                     and not _LABEL_RE.search(raw)
                     and not rest_probe
+                    and (is_punct_boundary or self._buf[match.start()] == "\n")
                 ):
                     break
                 self._buf = rest

@@ -47,6 +47,7 @@ def test_sentence_buffer_keeps_existing_label_formats_and_line_breaks() -> None:
     [
         "松山湖图书馆开放时间为8:30到22:30。 [1]\n",
         "松山湖图书馆开放时间为8:30到22:30。\n[1]\n第二句紧跟着[2]。",
+        "松山湖图书馆开放时间为8:30到22:30\n[1]\n",
         "借阅期限为30天。[1]\n续借请提前办理。[2]\n",
     ],
 )
