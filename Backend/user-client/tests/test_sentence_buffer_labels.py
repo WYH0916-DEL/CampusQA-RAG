@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 
 import pytest
-
 from campusqa_shared.rag.sentence import SentenceBuffer
 
 
