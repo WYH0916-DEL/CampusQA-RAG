@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { useDocumentTopics } from '@/composables/useDocumentTopics'
+import { campusTime } from '@/utils/campusTime'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
+import { collectPages } from '@/api/collectPages'
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -294,6 +297,7 @@ const editingChunkId = ref('')
 const editingChunkRevision = ref(0)
 const chunkEditContent = ref('')
 const chunkEditReason = ref('')
+const { topics, topicLabel, topicLoading, topicError, loadTopics } = useDocumentTopics(auth.isPreview)
 const departments = ref<DepartmentOption[]>([])
 const departmentState = ref<DepartmentState>('idle')
 const departmentError = ref('')
@@ -366,18 +370,13 @@ async function loadDepartments(): Promise<void> {
   try {
     const payload = await apiGet<unknown>('/kb/departments')
     const options = parseDepartments(payload)
-    if (!options.length) throw new Error('部门字典为空或格式异常')
+    if (!options.length) throw new Error('部门为空或格式异常')
     departments.value = options
     departmentState.value = 'ready'
-  } catch (error) {
+  } catch {
     departments.value = []
     departmentState.value = 'error'
-    departmentError.value =
-      error instanceof ApiError
-        ? `部门字典加载失败（${error.code}：${error.message}）`
-        : error instanceof Error
-          ? `部门字典加载失败：${error.message}`
-          : '部门字典加载失败'
+    departmentError.value = '加载部门失败，请重试。'
   }
 }
 
@@ -389,9 +388,9 @@ function departmentLabel(deptId: string): string {
   const name = departmentById.value.get(deptId)
   if (name) return name
   if (!deptId) return '—'
-  if (departmentState.value === 'error') return `部门 #${deptId}（部门字典不可用）`
+  if (departmentState.value === 'error') return '部门暂不可用'
   if (departmentState.value === 'loading' || departmentState.value === 'idle') {
-    return `部门 #${deptId}（部门字典加载中）`
+    return '正在加载…'
   }
   return `部门 #${deptId}`
 }
@@ -420,6 +419,15 @@ function publishedVersionLabel(document: AdminDocumentDetail): string {
   return document.publishedVersionNo == null
     ? '线上：未发布'
     : `线上版本 v${document.publishedVersionNo}`
+}
+
+function versionSummary(doc: AdminDocumentDetail) {
+  if (doc.versionNo == null) return candidateVersionLabel(doc)
+  if (doc.versionNo === doc.publishedVersionNo) {
+    return doc.publishStatus === 'published' ? publishedVersionLabel(doc) : `第 ${doc.versionNo} 版`
+  }
+  if (!doc.publishedVersionNo || doc.publishStatus !== 'published') return candidateVersionLabel(doc)
+  return `${candidateVersionLabel(doc)} · ${publishedVersionLabel(doc)}`
 }
 
 function isRecordValue(value: unknown): value is Record<string, unknown> {
@@ -608,7 +616,10 @@ function toggleDiff(key: string): void {
   expandedDiffs.value = next
 }
 
+let diffRequest = 0
 function invalidateDiff(): void {
+  diffRequest++
+  diffLoading.value = false
   diffData.value = null
   diffError.value = ''
   expandedDiffs.value = new Set()
@@ -770,30 +781,63 @@ const documentResult = useApiData<AdminDocumentDetail>(async () => {
 })
 const document = computed(() => documentResult.data.value)
 
-const chunksResult = useApiData<AdminChunk[]>(async () => {
+const chunkPage = ref(1)
+const chunkSize = 20
+const chunksPanel = ref<HTMLElement | null>(null)
+const chunksResult = useApiData(async () => {
+  const page = chunkPage.value
+  const id = documentId.value
   if (auth.isPreview) {
     const found = findDocument(documentId.value)
-    return found ? buildPreviewChunks(found) : []
+    const items = found ? buildPreviewChunks(found) : []
+    return { items, total: items.length, page, id }
   }
-  const payload = await apiGet<unknown>(`/admin/documents/${documentId.value}/chunks?page=1&pageSize=100`)
-  return extractItems<Record<string, unknown>>(payload).map((item, index) => ({
+  const payload = await apiGet<{ total?: number }>(
+    `/admin/documents/${documentId.value}/chunks?page=${page}&pageSize=${chunkSize}`,
+  )
+  const items = extractItems<Record<string, unknown>>(payload).map((item, index) => ({
     id: String(item.id ?? ''),
-    chunkIndex: Number(item.chunkIndex ?? index + 1),
+    chunkIndex: Number(item.chunkIndex ?? (page - 1) * chunkSize + index + 1),
     section: String(item.sectionTitle ?? item.section ?? '未命名章节'),
     content: String(item.content ?? ''),
     revision: Number(item.revision ?? 1),
-    charCount: Number(item.charEnd ?? 0) - Number(item.charStart ?? 0) || String(item.content ?? '').length,
+    charCount: Array.from(String(item.content ?? '')).length,
     enabled: item.enabled !== false,
   }))
+  return { items, total: payload.total ?? items.length, page, id }
+}, { immediate: false })
+const chunkTotal = computed(() => {
+  const result = chunksResult.data.value
+  return result?.id === documentId.value ? result.total : document.value?.chunkCount ?? 0
 })
+const chunkPages = computed(() => auth.isPreview ? 1 : Math.max(1, Math.ceil(chunkTotal.value / chunkSize)))
+watch(chunksResult.data, result => {
+  if (result?.id === documentId.value && activeTab.value === 'chunks' && result.page > chunkPages.value) {
+    void showChunks(chunkPages.value)
+  }
+})
+async function showChunks(page: number) {
+  const paging = activeTab.value === 'chunks' && page !== chunkPage.value
+  activeTab.value = 'chunks'
+  chunkPage.value = page
+  await chunksResult.reload()
+  if (paging && page === chunkPage.value) chunksPanel.value?.scrollIntoView?.({ block: 'start' })
+}
 
 const versionsResult = useApiData<VersionRow[]>(async () => {
   if (auth.isPreview) {
     const found = findDocument(documentId.value)
     return found ? buildPreviewVersions(found) : []
   }
-  const payload = await apiGet<unknown>(`/admin/documents/${documentId.value}/versions?page=1&pageSize=20`)
-  return extractItems<Record<string, unknown>>(payload).map(mapRealVersion)
+  const id = documentId.value
+  return (await collectPages(`/admin/documents/${id}/versions`, 20, () => id === documentId.value)).map(mapRealVersion)
+})
+
+const readOnlyVersion = computed(() => {
+  const doc = document.value
+  if (auth.isPreview) return false
+  if (doc?.versionNo == null || doc.versionNo === doc.publishedVersionNo) return true
+  return Boolean(versionsResult.data.value?.find(row => row.versionNo === doc.versionNo)?.publishedAt)
 })
 
 async function loadDiff(fromArg?: number, toArg?: number): Promise<void> {
@@ -806,6 +850,7 @@ async function loadDiff(fromArg?: number, toArg?: number): Promise<void> {
   }
   diffFromNo.value = String(fromNo)
   diffToNo.value = String(toNo)
+  const request = ++diffRequest
   diffLoading.value = true
   diffError.value = ''
   expandedDiffs.value = new Set()
@@ -813,13 +858,14 @@ async function loadDiff(fromArg?: number, toArg?: number): Promise<void> {
     const payload = await apiGet<unknown>(
       `/admin/documents/${encodeURIComponent(documentId.value)}/versions/diff?from=${fromNo}&to=${toNo}`,
     )
-    diffData.value = mapVersionDiff(payload, fromNo, toNo)
+    if (request === diffRequest) diffData.value = mapVersionDiff(payload, fromNo, toNo)
   } catch (error) {
+    if (request !== diffRequest) return
     diffData.value = null
     diffError.value = error instanceof Error ? error.message : '版本差异加载失败'
     notifyApiError(error, '加载版本差异')
   } finally {
-    diffLoading.value = false
+    if (request === diffRequest) diffLoading.value = false
   }
 }
 
@@ -1096,8 +1142,10 @@ watch(
     rollbackDiffNotice.value = ''
     rollbackDiffSequence += 1
     pendingRollback = undefined
+    chunkPage.value = 1
+    chunksResult.data.value = null
+    chunkDialogOpen.value = false
     documentResult.reload()
-    chunksResult.reload()
     versionsResult.reload()
   },
 )
@@ -1106,8 +1154,7 @@ function checkRequired(): string | null {
   if (!form.title.trim()) return '请填写文档标题'
   if (!form.deptId.trim()) return '请选择责任部门'
   if (!auth.isPreview && !isPositiveId(form.deptId.trim())) return '责任部门 ID 必须为正整数'
-  if (!form.topicId.trim()) return '请填写咨询主题 ID'
-  if (!auth.isPreview && !isPositiveId(form.topicId.trim())) return '咨询主题 ID 必须为正整数'
+  if (!topicLabel(form.topicId)) return '请选择可用的咨询主题'
   if (!auth.isPreview) {
     if (!form.issuedOn) return '请填写发布日期'
     if (!form.sourceUrl.trim()) return '请填写原文来源地址'
@@ -1120,10 +1167,10 @@ function checkRequired(): string | null {
   const campusesResult = parseCampuses(form.campuses)
   if (campusesResult.error) return campusesResult.error
   if (!auth.isPreview && !gradesResult.values.length) {
-    return '真实模式适用年级（grades）至少填写 1 个四位年份（如 2024）'
+    return '适用年级至少填写 1 个四位年份（如 2024）'
   }
   if (!auth.isPreview && !campusesResult.values.length) {
-    return '真实模式适用校区（campuses）至少填写 1 个规范校区名称'
+    return '适用校区至少填写 1 个规范校区名称'
   }
   if (form.audiences.some((item) => !AUDIENCE_OPTIONS.some((option) => option.value === item))) {
     return '适用对象仅支持本科生（undergraduate）、研究生（graduate）或教职工（staff）'
@@ -1299,14 +1346,13 @@ function goEditMetadataFromPublish(): void {
   })
 }
 
-const chunksPanelRef = ref<HTMLElement | null>(null)
 
 function goReviewNoTextChunksFromPublish(): void {
   publishDialogOpen.value = false
   activeTab.value = 'chunks'
   void chunksResult.reload()
   void nextTick(() => {
-    chunksPanelRef.value?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    chunksPanel.value?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
   })
 }
 
@@ -1528,7 +1574,8 @@ async function saveChunkEdit(): Promise<void> {
     return
   }
   if (auth.isPreview) {
-    chunksResult.data.value = (chunksResult.data.value ?? []).map((chunk) =>
+    if (!chunksResult.data.value) return
+    chunksResult.data.value.items = chunksResult.data.value.items.map((chunk) =>
       chunk.id === editingChunkId.value
         ? { ...chunk, content: chunkEditContent.value.trim(), revision: chunk.revision + 1, charCount: chunkEditContent.value.trim().length }
         : chunk,
@@ -1559,7 +1606,10 @@ async function saveChunkEdit(): Promise<void> {
 
 async function removeChunk(chunk: AdminChunk): Promise<void> {
   if (auth.isPreview) {
-    chunksResult.data.value = (chunksResult.data.value ?? []).filter((item) => item.id !== chunk.id)
+    const result = chunksResult.data.value
+    if (!result) return
+    result.items = result.items.filter((item) => item.id !== chunk.id)
+    result.total = result.items.length
     ElMessage.success('已在本地预览中移除该候选分块')
     return
   }
@@ -1587,24 +1637,24 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
       back-label="返回文档工作台"
       eyebrow="Document review"
       :title="document?.title || '文档详情'"
-      :description="document ? `${departmentLabel(document.deptId)} · 主题 #${document.topicId || '—'} · ${candidateVersionLabel(document)} · ${publishedVersionLabel(document)}` : '查看处理稿状态、分块候选与版本记录。'"
+      :description="document ? `${departmentLabel(document.deptId)} · ${topicLabel(document.topicId) || '—'} · ${versionSummary(document)}` : ''"
     >
       <template #actions>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="actionBusy === 'reprocess'" @click="reprocessDocument">
           <AppIcon name="refresh" :size="15" />
           {{ actionBusy === 'reprocess' ? '处理中…' : '重新处理' }}
         </button>
-        <button type="button" class="btn btn-danger btn-sm" :disabled="actionBusy === 'disable'" @click="disableDocument">
+        <button v-if="document?.publishStatus === 'published'" type="button" class="btn btn-danger btn-sm" :disabled="actionBusy === 'disable'" @click="disableDocument">
           停用
         </button>
-        <button type="button" class="btn btn-primary btn-sm" :disabled="actionBusy === 'publish'" @click="publishDocument">
+        <button v-if="document?.status === 'ready' && (!readOnlyVersion || document.publishStatus === 'disabled')" type="button" class="btn btn-primary btn-sm" :disabled="actionBusy === 'publish'" @click="publishDocument">
           <AppIcon name="check-circle" :size="15" />
           {{ actionBusy === 'publish' ? '发布中…' : '发布当前稿' }}
         </button>
       </template>
     </PageHeader>
 
-    <ApiState :state="documentResult.state" :api-ids="['API-034']" :hint="'文档详情接口尚未接入。'" @retry="documentResult.reload">
+    <ApiState :state="documentResult.state" :api-ids="['API-034']" :hint="'文档详情加载失败，请重试。'" @retry="documentResult.reload">
       <template v-if="document">
         <section class="doc-status-strip panel">
           <div class="doc-status-strip__main">
@@ -1612,8 +1662,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
             <StatusChip :label="publishLabel(document.publishStatus)" :tone="publishTone(document.publishStatus)" />
             <StatusChip :label="DOC_KIND_LABELS[document.docKind]" :tone="DOC_KIND_TONES[document.docKind]" :dot="false" />
             <span class="doc-status-strip__meta">
-              {{ document.fileName || '文件名未返回' }} · {{ document.fileType || '文件类型未返回' }} ·
-              {{ document.chunkCount ?? '—' }} 个分块
+              {{ [document.fileName, document.fileType].filter(Boolean).join(' · ') }}
             </span>
           </div>
           <div v-if="document.errorMsg || parseProgress != null" class="doc-status-strip__message">
@@ -1627,10 +1676,10 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
             <AppIcon name="file" :size="16" />
             基本信息
           </button>
-          <button type="button" :class="{ 'is-active': activeTab === 'chunks' }" @click="activeTab = 'chunks'; chunksResult.reload()">
+          <button type="button" :class="{ 'is-active': activeTab === 'chunks' }" @click="showChunks(chunkPage)">
             <AppIcon name="layers" :size="16" />
             分块审核
-            <span class="tab-count">{{ chunksResult.data.value?.length ?? 0 }}</span>
+            <span class="tab-count">{{ chunkTotal }}</span>
           </button>
           <button type="button" :class="{ 'is-active': activeTab === 'versions' }" @click="activeTab = 'versions'; versionsResult.reload()">
             <AppIcon name="clock" :size="16" />
@@ -1644,12 +1693,12 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
             <form id="doc-metadata-form" class="panel panel-pad" @submit.prevent="saveMetadata">
               <div class="panel-heading">
                 <div>
-                  <span class="eyebrow">Metadata & policy</span>
                   <h2>元数据与适用范围</h2>
-                  <p>这里的修改只作用于当前候选稿，不会直接覆盖已发布版本。</p>
+                  <p v-if="readOnlyVersion">当前版本只读。需要修改时，请先生成新的候选稿。</p>
                 </div>
                 <span v-if="auth.isPreview" class="chip chip--gold">本地示意</span>
               </div>
+              <fieldset class="metadata-fields" :disabled="readOnlyVersion">
               <label class="field field--full">
                 <span>文档标题</span>
                 <input v-model="form.title" class="input" type="text" maxlength="200" />
@@ -1676,21 +1725,17 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                     <button type="button" class="btn btn-ghost btn-sm" @click="loadDepartments">重试</button>
                   </small>
                   <small v-else-if="departmentState === 'loading'" role="status">
-                    部门字典加载中（GET /kb/departments）…
+                    正在加载部门…
                   </small>
                 </label>
                 <label class="field">
-                  <span>咨询主题 ID</span>
-                  <input
-                    v-model="form.topicId"
-                    class="input"
-                    type="text"
-                    inputmode="numeric"
-                    maxlength="19"
-                    aria-label="咨询主题 ID"
-                    placeholder="请输入启用主题的数字 ID"
-                  />
-                  <small>主题字典接口暂未提供，请填写数据库中已启用的真实主题 ID（正整数）。</small>
+                  <span>咨询主题</span>
+                  <select v-model="form.topicId" class="select" aria-label="咨询主题" :disabled="topicLoading || !topics.length">
+                    <option disabled value="">{{ topicLoading ? '正在加载主题…' : '请选择主题' }}</option>
+                    <option v-if="form.topicId && !topicLabel(form.topicId)" disabled :value="form.topicId">当前主题不可用</option>
+                    <option v-for="topic in topics" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
+                  </select>
+                  <small v-if="topicError" role="alert">{{ topicError }} <button type="button" class="btn btn-ghost btn-sm" @click="loadTopics">重试</button></small>
                 </label>
                 <label class="field">
                   <span>发布日期</span>
@@ -1708,7 +1753,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                   />
                 </label>
                 <label class="field">
-                  <span>内容类型（docKind）</span>
+                  <span>内容类型</span>
                   <select v-model="form.docKind" class="select" aria-label="编辑内容类型">
                     <option v-for="option in DOC_KIND_OPTIONS" :key="option.value" :value="option.value">
                       {{ option.label }}
@@ -1717,15 +1762,15 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                   <small v-if="metadataFieldErrors.docKind" class="field-error" role="alert" data-testid="metadata-error-docKind">{{ metadataFieldErrors.docKind }}</small>
                 </label>
                 <label class="field">
-                  <span>发文机构（issuer）</span>
+                  <span>发文机构（选填）</span>
                   <input
                     v-model="form.issuer"
                     class="input"
                     type="text"
                     aria-label="发文机构"
-                    placeholder="研究生院（可留空，联合发文用顿号分隔）"
+                    placeholder="联合发文用顿号分隔"
                   />
-                  <small>留空保存时会清空发文机构（传 null）；改完需重新发布生效线上快照。</small>
+                  <small>留空会清除原发文机构，重新发布后生效。</small>
                   <small v-if="metadataFieldErrors.issuer" class="field-error" role="alert" data-testid="metadata-error-issuer">{{ metadataFieldErrors.issuer }}</small>
                 </label>
                 <label class="field">
@@ -1738,7 +1783,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                   <small>留空表示长期有效；是否适用仍以政策原文与咨询日期为准。</small>
                 </label>
                 <label class="field">
-                  <span>适用年级（grades）</span>
+                  <span>适用年级</span>
                   <input
                     v-model="form.grades"
                     class="input"
@@ -1746,10 +1791,10 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                     aria-label="适用年级"
                     placeholder="四位年份，逗号或空格分隔，如 2024, 2025"
                   />
-                  <small>每项须为 1000–9999 的四位年份，逗号或空格分隔并自动去重；真实模式至少填写 1 项，预览模式可留空。</small>
+                  <small>填写入学年份，多个年份用逗号或空格分隔。</small>
                 </label>
                 <label class="field">
-                  <span>适用校区（campuses）</span>
+                  <span>适用校区</span>
                   <input
                     v-model="form.campuses"
                     class="input"
@@ -1757,11 +1802,11 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                     aria-label="适用校区"
                     placeholder="逗号分隔规范校区名，如 松山湖,莞城"
                   />
-                  <small>逗号分隔，自动去除首尾空白与重复项；真实模式至少填写 1 项。</small>
+                  <small>多个校区用逗号分隔。</small>
                 </label>
               </div>
               <div class="field field--full policy-audiences">
-                <span>适用对象（audiences）</span>
+                <span>适用对象</span>
                 <div class="policy-audience-options" role="group" aria-label="适用对象">
                   <label
                     v-for="option in AUDIENCE_OPTIONS"
@@ -1769,24 +1814,18 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                     class="policy-audience-option"
                   >
                     <input v-model="form.audiences" type="checkbox" :value="option.value" />
-                    <span>{{ option.label }}（{{ option.value }}）</span>
+                    <span>{{ option.label }}</span>
                   </label>
                 </div>
-                <small>可不选（表示不限适用对象）；可选本科生（undergraduate）、研究生（graduate）、教职工（staff）。</small>
+                <small>不选表示适用于所有人。</small>
               </div>
-              <p class="field field--full detail-version-summary">
-                <span>版本信息</span>
-                <strong>
-                  {{ candidateVersionLabel(document) }} · {{ publishedVersionLabel(document) }} · 修订号
-                  {{ document.revision ?? '—' }}
-                </strong>
-              </p>
+              </fieldset>
               <div class="form-actions">
-                <RouterLink :to="`/kb/${document.id}`" class="btn btn-ghost btn-sm" target="_blank">
+                <RouterLink v-if="document.publishStatus === 'published'" :to="`/kb/${document.id}`" class="btn btn-ghost btn-sm" target="_blank">
                   <AppIcon name="external" :size="15" />
                   查看用户端阅读页
                 </RouterLink>
-                <button type="submit" class="btn btn-primary btn-sm" :disabled="actionBusy === 'save'">
+                <button v-if="!readOnlyVersion" type="submit" class="btn btn-primary btn-sm" :disabled="actionBusy === 'save'">
                   <AppIcon name="check" :size="15" />
                   {{ actionBusy === 'save' ? '保存中…' : '保存修改' }}
                 </button>
@@ -1802,16 +1841,12 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                     <span><AppIcon :name="document.status === 'ready' ? 'check' : 'clock'" :size="14" /></span>
                     <div><strong>解析与分块完成</strong><small>当前：{{ parseLabel(document.status) }}</small></div>
                   </li>
-                  <li :class="{ 'is-done': (document.chunkCount ?? 0) > 0 }">
-                    <span><AppIcon name="layers" :size="14" /></span>
-                    <div><strong>候选分块已人工复核</strong><small>共 {{ document.chunkCount ?? 0 }} 个预期分块，另见分块审核页</small></div>
-                  </li>
                   <li :class="{ 'is-done': document.publishStatus === 'published' }">
                     <span><AppIcon name="check-circle" :size="14" /></span>
-                    <div><strong>原子发布</strong><small>当前：{{ publishLabel(document.publishStatus) }}</small></div>
+                    <div><strong>发布状态</strong><small>当前：{{ publishLabel(document.publishStatus) }}</small></div>
                   </li>
                 </ul>
-                <p class="side-note">真实发布接口还会校验版本号、索引完备性与证据；仅前端状态就绪不代表服务端允许发布。</p>
+                <p class="side-note">发布前请逐段核对分块、适用范围和有效期。</p>
               </section>
               <section class="panel panel-pad source-panel">
                 <span class="eyebrow">Source & ownership</span>
@@ -1820,37 +1855,34 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                   <div><dt>内容类型</dt><dd>{{ DOC_KIND_LABELS[document.docKind] }}</dd></div>
                   <div><dt>发文机构</dt><dd>{{ document.issuer || '—' }}</dd></div>
                   <div><dt>政策文号</dt><dd>{{ document.policyNo || '—' }}</dd></div>
-                  <div><dt>上传人</dt><dd>{{ document.uploadedBy ? `#${document.uploadedBy}` : '—' }}</dd></div>
-                  <div><dt>最近更新</dt><dd>{{ document.updatedAt || '—' }}</dd></div>
-                  <div><dt>文档编号</dt><dd class="mono">{{ document.id }}</dd></div>
+                  <div><dt>最近更新</dt><dd>{{ campusTime(document.updatedAt) }}</dd></div>
                 </dl>
               </section>
             </aside>
           </div>
         </template>
 
-        <section ref="chunksPanelRef" id="doc-chunks-panel" v-else-if="activeTab === 'chunks'" class="panel chunks-panel">
+        <section v-else-if="activeTab === 'chunks'" id="doc-chunks-panel" ref="chunksPanel" class="panel chunks-panel">
           <div class="chunks-head">
             <div>
               <span class="eyebrow">Candidate chunks</span>
-              <h2>候选分块审核</h2>
-              <p>编辑只作用于草稿块并保留原始片段与修改原因。需要严格按原文核实后再发布。</p>
+              <h2>{{ readOnlyVersion ? '分块预览' : '候选分块审核' }}</h2>
+              <p v-if="readOnlyVersion">当前版本仅供查阅。</p>
+              <p v-else>请逐段核对原文。修改时请填写原因。</p>
             </div>
-            <StatusChip :label="`${chunksResult.data.value?.length ?? 0} 个候选块`" tone="neutral" />
           </div>
-          <ApiState :state="chunksResult.state" :api-ids="['API-040']" :hint="'文档分块接口尚未接入。'" @retry="chunksResult.reload">
-            <div v-if="chunksResult.data.value?.length" class="chunk-list">
-              <article v-for="chunk in chunksResult.data.value" :key="chunk.id" class="chunk-item">
+          <ApiState :state="chunksResult.state" :api-ids="['API-040']" :hint="'文档分块加载失败，请重试。'" @retry="chunksResult.reload">
+            <div v-if="chunksResult.data.value?.items.length" class="chunk-list">
+              <article v-for="chunk in chunksResult.data.value.items" :key="chunk.id" class="chunk-item">
                 <div class="chunk-item__index">{{ String(chunk.chunkIndex).padStart(2, '0') }}</div>
                 <div class="chunk-item__body">
                   <div class="chunk-item__head">
                     <strong>{{ chunk.section }}</strong>
-                    <span class="mono">{{ chunk.id }}</span>
-                    <StatusChip :label="`修订 r${chunk.revision} · ${chunk.charCount} 字`" tone="neutral" :dot="false" />
+                    <StatusChip :label="`${chunk.charCount} 字`" tone="neutral" :dot="false" />
                   </div>
                   <p>{{ chunk.content }}</p>
                 </div>
-                <div class="chunk-item__actions">
+                <div v-if="!readOnlyVersion && !['pending', 'processing'].includes(document.status)" class="chunk-item__actions">
                   <button type="button" class="btn btn-ghost btn-sm" @click="openChunkEdit(chunk)">
                     <AppIcon name="edit" :size="14" />
                     编辑
@@ -1865,13 +1897,14 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
             <div v-else class="empty-block">
               <AppIcon name="layers" :size="30" class="empty-block__icon" />
               <h3>暂无可查看的候选分块</h3>
-              <p>文档完成解析后，分块候选会按 chunkIndex 升序出现在这里。</p>
+              <p>解析完成后，可在这里按原文顺序核对内容。</p>
             </div>
+            <nav v-if="chunkPages > 1" class="chunk-pagination" aria-label="分块分页">
+              <button class="btn btn-soft btn-sm" :disabled="chunkPage <= 1" @click="showChunks(chunkPage - 1)">上一页</button>
+              <span>第 {{ chunkPage }} / {{ chunkPages }} 页</span>
+              <button class="btn btn-soft btn-sm" :disabled="chunkPage >= chunkPages" @click="showChunks(chunkPage + 1)">下一页</button>
+            </nav>
           </ApiState>
-          <p class="chunks-note">
-            <AppIcon name="info" :size="15" />
-            新增原文块（API-041）、合并（API-044）、拆分（API-045）等精细操作沿用同一分块接口组，页面骨架暂以只读列表 + 编辑/移除为例；未接入前真实模式下由 API-040 的统一 TODO 状态提示。
-          </p>
         </section>
 
         <section v-else class="panel versions-panel">
@@ -1885,7 +1918,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
           </div>
           <div v-if="!auth.isPreview" class="version-compare-bar" data-testid="version-compare-bar">
             <label class="field">
-              <span>对比基准（from）</span>
+              <span>基准版本</span>
               <select v-model="diffFromNo" class="select" aria-label="对比基准版本" @change="invalidateDiff">
                 <option v-for="version in versionsResult.data.value ?? []" :key="version.id" :value="String(version.versionNo)">
                   v{{ version.versionNo }}
@@ -1893,18 +1926,18 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
               </select>
             </label>
             <label class="field">
-              <span>对比目标（to）</span>
+              <span>目标版本</span>
               <select v-model="diffToNo" class="select" aria-label="对比目标版本" @change="invalidateDiff">
                 <option v-for="version in versionsResult.data.value ?? []" :key="version.id" :value="String(version.versionNo)">
                   v{{ version.versionNo }}
                 </option>
               </select>
             </label>
-            <button type="button" class="btn btn-primary btn-sm" :disabled="diffLoading" @click="loadDiff()">
+            <button type="button" class="btn btn-primary btn-sm" :disabled="diffLoading || !diffFromNo || !diffToNo || diffFromNo === diffToNo" @click="loadDiff()">
               {{ diffLoading ? '差异加载中…' : '加载差异' }}
             </button>
           </div>
-          <ApiState :state="versionsResult.state" :api-ids="['API-046']" :hint="'文档版本列表接口尚未接入。'" @retry="versionsResult.reload">
+          <ApiState :state="versionsResult.state" :api-ids="['API-046']" :hint="'文档版本列表加载失败，请重试。'" @retry="versionsResult.reload">
             <div class="table-scroll">
               <table v-if="versionsResult.data.value?.length" class="data-table">
                 <thead>
@@ -1921,7 +1954,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                   <tr v-for="version in versionsResult.data.value" :key="version.id">
                     <td>
                       <strong>{{ version.label }}</strong>
-                      <small v-if="version.publishedAt" class="cell-sub">已发布记录：{{ version.publishedAt }}</small>
+                      <small v-if="version.publishedAt" class="cell-sub">已发布记录：{{ campusTime(version.publishedAt) }}</small>
                     </td>
                     <td>
                       <template v-if="auth.isPreview">
@@ -1937,7 +1970,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                         </small>
                       </template>
                     </td>
-                    <td class="cell-muted">{{ version.createdAt }}</td>
+                    <td class="cell-muted">{{ campusTime(version.createdAt) }}</td>
                     <td>{{ version.note || '—' }}</td>
                     <td class="mono">v{{ version.versionNo }}</td>
                     <td v-if="!auth.isPreview">
@@ -2133,7 +2166,7 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
         </label>
         <label class="field">
           <span>修改原因</span>
-          <input v-model="chunkEditReason" class="input" type="text" placeholder="例如：修正 OCR 识别错字，核对原文第 3 页" />
+          <input v-model="chunkEditReason" maxlength="500" class="input" type="text" placeholder="例如：修正 OCR 识别错字，核对原文第 3 页" />
         </label>
       </div>
       <template #footer>
@@ -2551,6 +2584,9 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
 </template>
 
 <style scoped>
+.metadata-fields { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 1rem; }
+.chunks-panel { scroll-margin-top: 5rem; }
+.chunk-pagination { display: flex; justify-content: center; align-items: center; gap: 1rem; margin-top: 1rem; }
 .doc-status-strip {
   display: flex;
   align-items: center;
@@ -2674,23 +2710,6 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
 
 .field--full {
   margin-bottom: 0.8rem;
-}
-
-.detail-version-summary {
-  margin-top: 0;
-}
-
-.detail-version-summary span {
-  display: block;
-  margin-bottom: 0.15rem;
-  color: var(--muted);
-  font-size: 0.64rem;
-}
-
-.detail-version-summary strong {
-  color: var(--ink-soft);
-  font-size: 0.72rem;
-  font-weight: 600;
 }
 
 .policy-audiences {

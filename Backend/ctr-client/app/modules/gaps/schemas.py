@@ -77,8 +77,13 @@ class GapDetail(GapItem):
     history: list[GapHistoryItem]
 
 
+class GapOwner(Schema):
+    id: str
+    name: str
+
+
 class GapPage(Page[GapItem]):
-    pass
+    owners: list[GapOwner] = Field(default_factory=list)
 
 
 class GapMutationResponse(Schema):

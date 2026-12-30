@@ -23,6 +23,7 @@ async def list_gaps(
     request: Request,
     principal: AdminPrincipal,
     status: str | None = None,
+    keyword: Annotated[str | None, Query(max_length=200)] = None,
     topic_id: Annotated[str | None, Query(alias="topicId")] = None,
     from_value: Annotated[str | None, Query(alias="from")] = None,
     to_value: Annotated[str | None, Query(alias="to")] = None,
@@ -31,6 +32,7 @@ async def list_gaps(
 ) -> GapPage:
     return await service.list_gaps(
         status=status,
+        keyword=keyword,
         topic_id=topic_id,
         from_value=from_value,
         to_value=to_value,

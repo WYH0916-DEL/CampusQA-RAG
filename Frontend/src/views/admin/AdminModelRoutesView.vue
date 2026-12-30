@@ -381,7 +381,7 @@ async function testRoute(item: RouteRow): Promise<void> {
         <span class="ap-count">{{ routes.length }} 条</span>
       </div>
 
-      <ApiState :state="result.state" :api-ids="['API-075', 'API-076', 'API-077', 'API-078']" hint="模型路由管理接口尚未实现。" :rows="4" @retry="result.reload">
+      <ApiState :state="result.state" :api-ids="['API-075', 'API-076', 'API-077', 'API-078']" hint="模型路由管理加载失败，请重试。" :rows="4" @retry="result.reload">
         <div v-if="routes.length" class="table-scroll">
           <table class="data-table mr-table">
             <thead>

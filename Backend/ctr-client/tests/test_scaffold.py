@@ -24,6 +24,8 @@ client = TestClient(app)
 def authenticated_client(monkeypatch) -> Iterator[tuple[TestClient, AsyncMock, str]]:
     secret = secrets.token_hex(32)
     monkeypatch.setenv("JWT_SECRET", secret)
+    # 离线契约检查不能连接开发者 .env 中的数据库。
+    monkeypatch.setenv("DATABASE_URL", "")
     get_settings.cache_clear()
     test_app = create_app()
     store = AsyncMock(spec=AuthStore)

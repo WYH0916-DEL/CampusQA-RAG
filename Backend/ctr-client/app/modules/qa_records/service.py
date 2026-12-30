@@ -127,6 +127,8 @@ async def list_qa_records(
     page_size: int,
     actor_id: int,
     request_id: str,
+    gap_source: bool = False,
+    verify_gap: str | None = None,
 ) -> QaRecordPage:
     conditions = ["a.role = 'assistant'"]
     args: list[Any] = []
@@ -152,6 +154,24 @@ async def list_qa_records(
             conditions.append(add("q.created_at < $n", bound))
         else:
             conditions.append(add("q.created_at <= $n", bound))
+    if gap_source:
+        conditions.append(
+            "NOT s.is_deleted AND a.status='done' "
+            "AND a.outcome IN ('refused','partial','answered') "
+            "AND (a.outcome IN ('refused','partial') OR f.type='down' "
+            "OR EXISTS (SELECT 1 FROM public.corrections c WHERE c.message_id=a.id) "
+            "OR EXISTS (SELECT 1 FROM public.quality_marks k "
+            "WHERE k.message_id=a.id AND k.status='open'))"
+        )
+    if verify_gap is not None:
+        conditions.append(add(
+            "NOT s.is_deleted AND a.status='done' AND a.outcome='answered' "
+            "AND a.created_at >= q.created_at AND a.seq_no > q.seq_no "
+            "AND EXISTS (SELECT 1 FROM public.message_citations c WHERE c.message_id=a.id) "
+            "AND EXISTS (SELECT 1 FROM public.knowledge_gaps g WHERE g.id=$n "
+            "AND g.status='working' AND q.topic_id=g.topic_id AND q.created_at > g.claimed_at)",
+            _positive_filter(verify_gap, 'verifyGap'),
+        ))
     numeric_user = _positive_filter(user_id, "userId")
     if numeric_user is not None:
         conditions.append(add("s.user_id = $n", numeric_user))

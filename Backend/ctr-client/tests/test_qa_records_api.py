@@ -259,7 +259,7 @@ async def _insert_done_message(
     connection = await asyncpg.connect(_OWNER_DSN, timeout=10)
     try:
         q_ts = datetime.now(UTC)
-        ts = q_ts + timedelta(milliseconds=10)
+        ts = q_ts  # 真实提问与回答占位共用同一事务的 now()
         async with connection.transaction():
             sid = await connection.fetchval(
                 "INSERT INTO public.chat_sessions(user_id,title) "
@@ -896,6 +896,12 @@ def test_gap_aggregation_state_machine_verification_and_reopen_history(
         gaps, params={"status": "open", "topicId": _TOPIC_B}, headers=admin
     ).json()
     assert filtered["total"] == 1 and filtered["items"][0]["id"] == gap["id"]
+    assert filtered["owners"][0]["id"] == str(ids["admin"])
+    assert client.get(gaps, params={"keyword": "无匹配xyz"}, headers=admin).json()["total"] == 0
+    records = "/api/v1/admin/qa-records"
+    sources = client.get(records, params={"gapSource": True}, headers=admin).json()["items"]
+    assert str(ids["a2"]) in {r["messageId"] for r in sources}
+    assert all(r["status"] == "done" and not r["sessionDeleted"] for r in sources)
     today = (datetime.now(UTC) + timedelta(hours=8)).date().isoformat()
     dated = client.get(gaps, params={"from": today, "to": today}, headers=admin).json()
     assert dated["total"] == 2
@@ -981,6 +987,8 @@ def test_gap_aggregation_state_machine_verification_and_reopen_history(
     verify1 = asyncio.run(
         _insert_done_message(ids["user_b"], outcome="answered", topic_id=_TOPIC_B)
     )
+    proofs = client.get(records, params={"verifyGap": gap["id"]}, headers=admin).json()["items"]
+    assert [r["messageId"] for r in proofs] == [str(verify1)]
     verified = transition("verified", "补充政策并复测通过", verification=verify1)
     assert verified["status"] == "verified"
     assert verified["resolution"] == "补充政策并复测通过"

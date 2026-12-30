@@ -50,6 +50,7 @@ test('契约字段映射：message 转 qa，失效项清空摘要和会话跳转
   expect(mapped.excerpt).toBe('秋季学期开学后启动申请')
   expect(mapped.sessionId).toBe('7001')
   expect(mapped.savedAt).toBe('2026-12-24 10:30')
+  expect(mapFavoriteItem(backendItem({ createdAt: '2026-12-24T23:30:00Z' })).savedAt).toBe('2026-12-25 07:30')
 
   const invalid = mapFavoriteItem(
     backendItem({ available: false, invalidatedAt: '2026-12-24T11:00:00+08:00', summary: null }),
@@ -338,6 +339,40 @@ test('FavoritesView 分页控件通过 API-016 page 参数加载第 2 页并回�
   await wrapper.get('[data-testid="fav-prev-page"]').trigger('click')
   await flushPromises()
   expect(wrapper.findAll('.favorite-card')).toHaveLength(20)
+  wrapper.unmount()
+})
+
+test('收藏搜索覆盖后续页面，离开后保留条件，清空搜索立即恢复', async () => {
+  const queries: URLSearchParams[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const params = new URL(url, 'http://localhost').searchParams
+    queries.push(params)
+    const searching = params.get('keyword') === '跨页问题'
+    return Response.json({ items: [backendItem({ title: searching ? '跨页问题' : '最新问题' })], total: searching ? 1 : 25 })
+  }))
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/favorites', component: FavoritesView }, { path: '/kb', component: { template: '<div/>' } },
+    { path: '/chat/:sessionId', component: { template: '<div/>' } },
+  ] })
+  await router.push('/favorites')
+  const pinia = createPinia()
+  const render = () => mount(FavoritesView, { global: { plugins: [pinia, router] } })
+  let wrapper = render()
+  await flushPromises()
+  await wrapper.get('[data-testid="fav-next-page"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('input[type="search"]').setValue('跨页问题')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(queries.at(-1)?.get('page')).toBe('1')
+  expect(wrapper.get('.favorite-card').text()).toContain('跨页问题')
+  wrapper.unmount()
+  wrapper = render()
+  await flushPromises()
+  expect(queries.at(-1)?.get('keyword')).toBe('跨页问题')
+  await wrapper.get('input[type="search"]').setValue('')
+  await flushPromises()
+  expect(wrapper.get('.favorite-card').text()).toContain('最新问题')
   wrapper.unmount()
 })
 

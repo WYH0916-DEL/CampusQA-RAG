@@ -108,6 +108,8 @@ class ChatMessageOut(Schema):
     topic_id: str | None = Field(default=None, alias="topicId")
     outcome: str | None = None
     error_code: str | None = Field(default=None, alias="errorCode")
+    interrupted: bool = False
+    truncated: bool = False
     citations: list[CitationOut] = Field(default_factory=list)
 
 

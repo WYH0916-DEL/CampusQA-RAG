@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useDocumentTopics } from '@/composables/useDocumentTopics'
+import { campusTime } from '@/utils/campusTime'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -86,24 +88,6 @@ function parseDepartments(payload: unknown): DepartmentOption[] {
   return options
 }
 
-function parseTopics(payload: unknown): DepartmentOption[] {
-  const options: DepartmentOption[] = []
-  const seen = new Set<string>()
-  for (const raw of extractItems<Record<string, unknown>>(payload)) {
-    const id = String(raw.id ?? '').trim()
-    const name = typeof raw.name === 'string' ? raw.name.trim() : ''
-    if (!isPositiveId(id) || !name || seen.has(id)) continue
-    seen.add(id)
-    options.push({ id, name })
-  }
-  return options
-}
-
-const PREVIEW_TOPICS: DepartmentOption[] = [
-  { id: '1', name: '教务（预览）' },
-  { id: '2', name: '学工（预览）' },
-]
-
 function textValue(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
@@ -176,12 +160,10 @@ const uploadDocKind = ref<DocKind>('policy')
 const uploadIssuer = ref('')
 const uploadFieldErrors = ref<Record<string, string>>({})
 const uploadResults = ref<UploadOutcome[]>([])
+const { topics, topicLabel, topicLoading, topicError, loadTopics } = useDocumentTopics(auth.isPreview)
 const departments = ref<DepartmentOption[]>([])
 const departmentState = ref<DepartmentState>('idle')
 const departmentError = ref('')
-const topics = ref<DepartmentOption[]>([])
-const topicState = ref<DepartmentState>('idle')
-const topicError = ref('')
 let uploadAttempt: { signature: string; key: string } | undefined
 const keyword = ref('')
 const appliedKeyword = ref('')
@@ -208,7 +190,7 @@ async function loadDepartments(): Promise<void> {
   try {
     const payload = await apiGet<unknown>('/kb/departments')
     const options = parseDepartments(payload)
-    if (!options.length) throw new Error('部门字典为空或格式异常')
+    if (!options.length) throw new Error('部门为空或格式异常')
     departments.value = options
     departmentState.value = 'ready'
     if (departmentId.value && !options.some((item) => item.id === departmentId.value)) {
@@ -217,63 +199,24 @@ async function loadDepartments(): Promise<void> {
     if (uploadDeptId.value && !options.some((item) => item.id === uploadDeptId.value)) {
       uploadDeptId.value = ''
     }
-  } catch (error) {
+  } catch {
     departments.value = []
     departmentState.value = 'error'
-    departmentError.value =
-      error instanceof ApiError
-        ? `部门字典加载失败（${error.code}：${error.message}）`
-        : error instanceof Error
-          ? `部门字典加载失败：${error.message}`
-          : '部门字典加载失败'
-  }
-}
-
-async function loadTopics(): Promise<void> {
-  if (auth.isPreview) {
-    topics.value = PREVIEW_TOPICS
-    topicState.value = 'ready'
-    topicError.value = ''
-    if (uploadTopicId.value && !topics.value.some((item) => item.id === uploadTopicId.value)) {
-      uploadTopicId.value = ''
-    }
-    return
-  }
-  topicState.value = 'loading'
-  topicError.value = ''
-  try {
-    const payload = await apiGet<unknown>('/kb/topics')
-    const options = parseTopics(payload)
-    if (!options.length) throw new Error('主题字典为空或格式异常')
-    topics.value = options
-    topicState.value = 'ready'
-    if (uploadTopicId.value && !options.some((item) => item.id === uploadTopicId.value)) {
-      uploadTopicId.value = ''
-    }
-  } catch (error) {
-    topics.value = []
-    topicState.value = 'error'
-    topicError.value =
-      error instanceof ApiError
-        ? `主题字典加载失败（${error.code}：${error.message}）`
-        : error instanceof Error
-          ? `主题字典加载失败：${error.message}`
-          : '主题字典加载失败'
+    departmentError.value = '加载部门失败，请重试。'
   }
 }
 
 onMounted(() => {
   void loadDepartments()
-  void loadTopics()
 })
 
 function departmentLabel(deptId: string): string {
   const name = departmentById.value.get(deptId)
   if (name) return name
   if (!deptId) return '—'
-  if (departmentState.value === 'error') return `部门 #${deptId}（部门字典不可用）`
+  if (departmentState.value === 'error') return '部门暂不可用'
   if (departmentState.value === 'loading' || departmentState.value === 'idle') {
-    return `部门 #${deptId}（部门字典加载中）`
+    return '正在加载…'
   }
   return `部门 #${deptId}`
 }
@@ -296,12 +239,6 @@ function publishTone(status: PublishStatus | ''): ChipTone {
 
 function candidateVersionLabel(document: DocumentListItem): string {
   return document.versionNo == null ? '候选版本待生成' : `候选版本 v${document.versionNo}`
-}
-
-function publishedVersionLabel(document: DocumentListItem): string {
-  return document.publishedVersionNo == null
-    ? '线上：未发布'
-    : `线上版本 v${document.publishedVersionNo}`
 }
 
 const { state, data, reload } = useApiData<DocumentPage>(async () => {
@@ -337,16 +274,6 @@ const { state, data, reload } = useApiData<DocumentPage>(async () => {
 const documents = computed(() => data.value?.items ?? [])
 const total = computed(() => data.value?.total ?? 0)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
-const readyCount = computed(() => documents.value.filter((item) => item.status === 'ready').length)
-const processingCount = computed(
-  () =>
-    documents.value.filter((item) => item.status === 'pending' || item.status === 'processing')
-      .length,
-)
-const publishedCount = computed(
-  () => documents.value.filter((item) => item.publishStatus === 'published').length,
-)
-
 function search(): void {
   appliedKeyword.value = keyword.value.trim()
   page.value = 1
@@ -391,23 +318,15 @@ function uploadTarget(): UploadMetaTarget | null {
     departmentState.value !== 'ready' ||
     !departments.value.some((item) => item.id === deptId)
   ) {
-    ElMessage.warning('请先选择有效的责任部门（需等待部门字典加载完成）')
+    ElMessage.warning('请先选择有效的责任部门（需等待部门加载完成）')
     return null
   }
   if (!auth.isPreview && !isPositiveId(deptId)) {
     ElMessage.warning('责任部门 ID 必须为正整数')
     return null
   }
-  if (
-    !topicId ||
-    topicState.value !== 'ready' ||
-    !topics.value.some((item) => item.id === topicId)
-  ) {
-    ElMessage.warning('请先选择有效的上传主题（需等待主题字典加载完成）')
-    return null
-  }
-  if (!isPositiveId(topicId)) {
-    ElMessage.warning('主题 ID 必须为正整数')
+  if (!topicLabel(topicId)) {
+    ElMessage.warning('请选择咨询主题')
     return null
   }
   const normalizedKind = parseDocKind(uploadDocKind.value)
@@ -542,7 +461,7 @@ async function uploadFiles(event: Event): Promise<void> {
     const deptName =
       departments.value.find((item) => item.id === target.deptId)?.name ?? target.deptId
     ElMessage.success(
-      `已校验 ${files.length} 个文件（${deptName}，主题 #${target.topicId}）。预览模式不会上传或创建解析任务。`,
+      `已校验 ${files.length} 个文件（${deptName}，${topicLabel(target.topicId)}）。预览模式不会上传或创建解析任务。`,
     )
     return
   }
@@ -608,7 +527,7 @@ async function uploadFiles(event: Event): Promise<void> {
     <PageHeader
       eyebrow="Document operations"
       title="文档工作台"
-      description="上传、解析并审核校园公开文档。只有完成解析、索引与人工校验的版本才能发布，发布前不会进入用户检索。"
+      description="审核通过并发布后，师生即可查阅文档。"
     >
       <template #actions>
         <button type="button" class="btn btn-ghost btn-sm" @click="reload">
@@ -635,47 +554,10 @@ async function uploadFiles(event: Event): Promise<void> {
       </template>
     </PageHeader>
 
-    <div class="admin-docs__summary">
-      <div class="summary-card panel">
-        <span class="summary-card__icon"><AppIcon name="file" :size="19" /></span>
-        <div>
-          <small>当前结果</small><strong>{{ total }}</strong
-          ><span>份文档</span>
-        </div>
-      </div>
-      <div class="summary-card panel">
-        <span class="summary-card__icon summary-card__icon--gold"
-          ><AppIcon name="layers" :size="19"
-        /></span>
-        <div>
-          <small>解析就绪</small><strong>{{ readyCount }}</strong
-          ><span>本页</span>
-        </div>
-      </div>
-      <div class="summary-card panel">
-        <span class="summary-card__icon summary-card__icon--blue"
-          ><AppIcon name="clock" :size="19"
-        /></span>
-        <div>
-          <small>解析中 / 待处理</small><strong>{{ processingCount }}</strong
-          ><span>本页</span>
-        </div>
-      </div>
-      <div class="summary-card panel">
-        <span class="summary-card__icon summary-card__icon--sage"
-          ><AppIcon name="check-circle" :size="19"
-        /></span>
-        <div>
-          <small>已发布</small><strong>{{ publishedCount }}</strong
-          ><span>本页</span>
-        </div>
-      </div>
-    </div>
-
     <section class="panel docs-panel">
       <div v-show="uploadOpen" class="docs-upload-panel" data-testid="upload-config">
         <label class="field docs-upload-dept">
-          <span>上传责任部门</span>
+          <span>责任部门</span>
           <select
             v-model="uploadDeptId"
             class="select"
@@ -685,12 +567,12 @@ async function uploadFiles(event: Event): Promise<void> {
             <option value="">
               {{
                 departmentState === 'ready'
-                  ? '请选择上传部门'
+                  ? '请选择部门'
                   : departmentState === 'loading'
-                    ? '部门字典加载中…'
+                    ? '部门加载中…'
                     : departmentState === 'error'
-                      ? '部门字典加载失败'
-                      : '部门字典未加载'
+                      ? '部门加载失败'
+                      : '部门未加载'
               }}
             </option>
             <option v-for="item in departments" :key="item.id" :value="item.id">
@@ -705,36 +587,20 @@ async function uploadFiles(event: Event): Promise<void> {
           >{{ uploadFieldErrors.deptId }}</small>
         </label>
         <label class="field docs-upload-topic">
-          <span>上传主题</span>
-          <select
-            v-model="uploadTopicId"
-            class="select"
-            aria-label="上传主题"
-            :disabled="topicState !== 'ready' || uploading"
-          >
-            <option value="">
-              {{
-                topicState === 'ready'
-                  ? '请选择上传主题'
-                  : topicState === 'loading'
-                    ? '主题字典加载中…'
-                    : '主题字典不可用'
-              }}
-            </option>
-            <option v-for="item in topics" :key="item.id" :value="item.id">
-              {{ item.name }}
-            </option>
+          <span>咨询主题</span>
+          <select v-model="uploadTopicId" class="select" aria-label="上传主题" :disabled="topicLoading || !topics.length || uploading">
+            <option disabled value="">{{ topicLoading ? '正在加载主题…' : '请选择上传主题' }}</option>
+            <option v-if="uploadTopicId && !topicLabel(uploadTopicId)" disabled :value="uploadTopicId">当前主题不可用</option>
+            <option v-for="topic in topics" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
           </select>
-          <small>选项来自已启用主题字典（GET /kb/topics），无需手填数字 ID。</small>
-          <small
-            v-if="uploadFieldErrors.topicId"
-            class="field-error"
-            role="alert"
-            data-testid="upload-error-topicId"
-          >{{ uploadFieldErrors.topicId }}</small>
+          <small v-if="topicError" role="alert" data-testid="topic-dict-status">
+            {{ topicError }}
+            <button type="button" class="btn btn-ghost btn-sm" data-testid="retry-topics" @click="loadTopics">重试</button>
+          </small>
+          <small v-if="uploadFieldErrors.topicId" class="field-error" role="alert" data-testid="upload-error-topicId">{{ uploadFieldErrors.topicId }}</small>
         </label>
         <label class="field docs-upload-kind">
-          <span>内容类型（docKind）</span>
+          <span>内容类型</span>
           <select
             v-model="uploadDocKind"
             class="select"
@@ -745,7 +611,7 @@ async function uploadFiles(event: Event): Promise<void> {
               {{ option.label }}
             </option>
           </select>
-          <small>默认本校制度；选空白表单模板时不会被 AI 问答引用。</small>
+          <small v-if="uploadDocKind === 'form'">空白表单仅供查阅，不用于回答问题。</small>
           <small
             v-if="uploadFieldErrors.docKind"
             class="field-error"
@@ -754,16 +620,15 @@ async function uploadFiles(event: Event): Promise<void> {
           >{{ uploadFieldErrors.docKind }}</small>
         </label>
         <label class="field docs-upload-issuer">
-          <span>发文机构（issuer，可选）</span>
+          <span>发文机构（选填）</span>
           <input
             v-model="uploadIssuer"
             class="input"
             type="text"
             aria-label="上传发文机构"
-            placeholder="研究生院（可留空，联合发文用顿号分隔）"
+            placeholder="联合发文用顿号分隔"
             :disabled="uploading"
           />
-          <small>去首尾空白后不超过 200 字；留空则不传该字段。</small>
           <small
             v-if="uploadFieldErrors.issuer"
             class="field-error"
@@ -789,41 +654,12 @@ async function uploadFiles(event: Event): Promise<void> {
           >
             取消
           </button>
+          <small>支持文本 PDF、DOCX、PPTX，每次最多 10 份，每份不超过 50 MB。</small>
         </div>
       </div>
-      <div class="docs-dict-status" role="status" data-testid="department-dict-status">
-        <template v-if="departmentState === 'loading'"
-          >部门字典加载中（GET /kb/departments）…</template
-        >
-        <template v-else-if="departmentState === 'error'">
-          <span>{{ departmentError }}</span>
-          <button type="button" class="btn btn-ghost btn-sm" @click="loadDepartments">
-            重试加载部门字典
-          </button>
-        </template>
-        <template v-else-if="departmentState === 'ready' && auth.isPreview"
-          >预览模式：部门选项来自本地预览文档。</template
-        >
-        <template v-else-if="departmentState === 'ready'"
-          >部门字典已从 API-025 加载，共 {{ departments.length }} 项。</template
-        >
-      </div>
-      <div class="docs-dict-status" role="status" data-testid="topic-dict-status">
-        <template v-if="topicState === 'loading'"
-          >主题字典加载中（GET /kb/topics）…</template
-        >
-        <template v-else-if="topicState === 'error'">
-          <span>{{ topicError }}</span>
-          <button type="button" class="btn btn-ghost btn-sm" data-testid="retry-topics" @click="loadTopics">
-            重试加载主题字典
-          </button>
-        </template>
-        <template v-else-if="topicState === 'ready' && auth.isPreview"
-          >预览模式：主题选项为本地预览主题。</template
-        >
-        <template v-else-if="topicState === 'ready'"
-          >主题字典已从 API-026 加载，共 {{ topics.length }} 项。</template
-        >
+      <div v-if="departmentState === 'error'" class="docs-dict-status" role="alert" data-testid="department-dict-status">
+        {{ departmentError }}
+        <button type="button" class="btn btn-ghost btn-sm" @click="loadDepartments">重新加载</button>
       </div>
       <div
         v-if="uploadResults.length"
@@ -831,7 +667,7 @@ async function uploadFiles(event: Event): Promise<void> {
         data-testid="upload-results"
         role="status"
       >
-        <strong>本次上传逐件结果</strong>
+        <strong>上传结果</strong>
         <ul>
           <li
             v-for="outcome in uploadResults"
@@ -855,7 +691,7 @@ async function uploadFiles(event: Event): Promise<void> {
           <input
             v-model="keyword"
             type="search"
-            placeholder="搜索文档标题或编号"
+            placeholder="搜索文档标题"
             aria-label="搜索文档"
           />
         </form>
@@ -891,9 +727,9 @@ async function uploadFiles(event: Event): Promise<void> {
               departmentState === 'ready'
                 ? '全部部门'
                 : departmentState === 'loading'
-                  ? '部门字典加载中…'
+                  ? '部门加载中…'
                   : departmentState === 'error'
-                    ? '部门字典加载失败'
+                    ? '部门加载失败'
                     : '全部部门'
             }}
           </option>
@@ -911,7 +747,7 @@ async function uploadFiles(event: Event): Promise<void> {
         <ApiState
           :state="state"
           :api-ids="['API-033']"
-          :hint="'文档工作台列表接口尚未接入。'"
+          :hint="'文档工作台列表加载失败，请重试。'"
           :rows="7"
           @retry="reload"
         >
@@ -922,7 +758,7 @@ async function uploadFiles(event: Event): Promise<void> {
                 <th>责任部门</th>
                 <th>解析状态</th>
                 <th>发布状态</th>
-                <th>版本信息</th>
+                <th>版本</th>
                 <th>更新时间</th>
                 <th><span class="sr-only">操作</span></th>
               </tr>
@@ -944,13 +780,9 @@ async function uploadFiles(event: Event): Promise<void> {
                           :tone="DOC_KIND_TONES[document.docKind]"
                           :dot="false"
                         />
+                        <small v-if="topicLabel(document.topicId)">{{ topicLabel(document.topicId) }}</small>
                         <small v-if="document.issuer" class="doc-issuer">落款：{{ document.issuer }}</small>
                       </span>
-                      <small>
-                        文档编号 {{ document.id || '—' }} · 主题 #{{ document.topicId || '—' }} ·
-                        修订号
-                        {{ document.revision ?? '—' }}
-                      </small>
                     </div>
                   </div>
                 </td>
@@ -968,12 +800,14 @@ async function uploadFiles(event: Event): Promise<void> {
                   />
                 </td>
                 <td class="doc-version">
-                  <span class="cell-strong">{{ candidateVersionLabel(document) }}</span>
-                  <small class="cell-sub">{{ publishedVersionLabel(document) }}</small>
+                  <span v-if="document.versionNo != null && document.versionNo === document.publishedVersionNo">v{{ document.versionNo }}</span>
+                  <template v-else>
+                    <span>{{ candidateVersionLabel(document) }}</span>
+                    <small v-if="document.publishedVersionNo != null" class="cell-sub">线上版本 v{{ document.publishedVersionNo }}</small>
+                  </template>
                 </td>
                 <td class="cell-muted">
-                  <span>{{ document.updatedAt || '—' }}</span>
-                  <small class="cell-sub">创建于 {{ document.createdAt || '—' }}</small>
+                  {{ campusTime(document.updatedAt) }}
                 </td>
                 <td>
                   <RouterLink
@@ -993,7 +827,7 @@ async function uploadFiles(event: Event): Promise<void> {
             <AppIcon name="file" :size="32" class="empty-block__icon" />
             <h3>没有符合条件的文档</h3>
             <p>调整筛选条件，或上传新的校园公开文档。</p>
-            <button type="button" class="btn btn-primary btn-sm" @click="chooseFiles">
+            <button type="button" class="btn btn-primary btn-sm" @click="uploadOpen = true">
               <AppIcon name="upload" :size="15" />
               上传文档
             </button>
@@ -1005,7 +839,7 @@ async function uploadFiles(event: Event): Promise<void> {
         v-if="!state.loading && !state.error && !state.notImplemented && documents.length"
         class="table-foot"
       >
-        <span>共 {{ total }} 份文档 · 仅显示符合筛选条件的记录</span>
+        <span>共 {{ total }} 份文档</span>
         <div class="table-pager">
           <button
             type="button"
@@ -1028,79 +862,10 @@ async function uploadFiles(event: Event): Promise<void> {
       </div>
     </section>
 
-    <p class="admin-docs__note">
-      <AppIcon name="info" :size="15" />
-      上传约束：单次 1–10 份、单份不超过 50 MB，仅支持文本 PDF（.pdf）、DOCX（.docx）与
-      PPTX（.pptx）。上传须先选择真实部门并填写已启用主题的数字
-      ID；单件校验失败不影响同一批次其他文件，处理结果以服务端逐件回执为准。
-    </p>
   </div>
 </template>
 
 <style scoped>
-.admin-docs__summary {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.8rem;
-  margin-bottom: 1rem;
-}
-
-.summary-card {
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
-  padding: 0.85rem 1rem;
-}
-
-.summary-card__icon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 2.4rem;
-  height: 2.4rem;
-  border-radius: 11px;
-  color: #fbf4e5;
-  background: var(--forest);
-}
-
-.summary-card__icon--gold {
-  background: #b08a4a;
-}
-
-.summary-card__icon--blue {
-  background: #466e7e;
-}
-
-.summary-card__icon--sage {
-  color: var(--forest);
-  background: var(--forest-soft);
-}
-
-.summary-card div {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  column-gap: 0.32rem;
-}
-
-.summary-card small {
-  flex-basis: 100%;
-  color: var(--muted);
-  font-size: 0.66rem;
-}
-
-.summary-card strong {
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: 1.45rem;
-  line-height: 1.25;
-}
-
-.summary-card div span {
-  color: var(--muted);
-  font-size: 0.66rem;
-}
-
 .docs-panel {
   overflow: hidden;
 }
@@ -1116,7 +881,15 @@ async function uploadFiles(event: Event): Promise<void> {
 }
 
 .docs-upload-dept {
-  min-width: 14rem;
+  min-width: min(14rem, 100%);
+}
+
+.docs-upload-panel .field {
+  max-width: 100%;
+}
+
+.doc-version {
+  white-space: nowrap;
 }
 
 .docs-upload-topic {
@@ -1359,24 +1132,19 @@ async function uploadFiles(event: Event): Promise<void> {
   gap: 0.45rem;
 }
 
-.admin-docs__note {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.35rem;
-  margin-top: 0.8rem;
-  color: var(--muted);
-  font-size: 0.68rem;
-  line-height: 1.65;
-}
-
-.admin-docs__note :deep(svg) {
-  flex: none;
-  margin-top: 0.18rem;
-}
-
 @media (max-width: 900px) {
-  .admin-docs__summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .docs-upload-panel .field {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .docs-upload-panel .docs-upload-actions {
+    flex-wrap: wrap;
+  }
+
+  .docs-upload-actions small {
+    flex-basis: 100%;
+    color: var(--muted);
   }
 
   .table-foot {

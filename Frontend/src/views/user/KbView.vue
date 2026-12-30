@@ -16,6 +16,7 @@ import {
 import ApiState from '@/components/ApiState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import FavoriteButton from '@/components/FavoriteButton.vue'
+import { listFavorites } from '@/api/favorites'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { useApiData } from '@/composables/useApiData'
@@ -270,6 +271,24 @@ const {
 })
 
 const documents = computed(() => listData.value?.items ?? [])
+const savedDocuments = ref<Record<string, string>>({})
+watch(documents, async (rows, _, onCleanup) => {
+  savedDocuments.value = {}
+  if (auth.isPreview || !rows.length) return
+  const ids = rows.map(row => row.id)
+  const current = savedDocuments.value
+  let stale = false
+  onCleanup(() => { stale = true })
+  try {
+    const result = await listFavorites({ targetType: 'document', targetIds: ids, pageSize: ids.length })
+    if (stale) return
+    for (const item of result.items) {
+      if (ids.includes(item.targetId) && !(item.targetId in current)) current[item.targetId] = item.id
+    }
+  } catch {
+    // 收藏状态暂不可用时仍可阅读，新增收藏由服务端去重。
+  }
+})
 const searchResults = computed(() => searchData.value?.items ?? [])
 const total = computed(() =>
   searchActive.value ? (searchData.value?.total ?? 0) : (listData.value?.total ?? 0),
@@ -288,12 +307,12 @@ function resultLink(item: KbSearchItem): string {
 const departmentLabel = computed(
   () =>
     departmentOptions.value.find((item) => item.id === departmentId.value)?.name ??
-    (departmentId.value ? `部门 #${departmentId.value}` : ''),
+    (departmentId.value ? '已选部门' : ''),
 )
 const topicLabel = computed(
   () =>
     topicOptions.value.find((item) => item.id === topicId.value)?.name ??
-    (topicId.value ? `主题 #${topicId.value}` : ''),
+    (topicId.value ? '已选主题' : ''),
 )
 
 const topicOptionsNotice = computed(() => {
@@ -536,7 +555,10 @@ void loadTopics()
                   </div>
                 </dl>
                 <div class="kb-card__foot">
-                  <FavoriteButton target-type="document" :target-id="document.id" />
+                  <FavoriteButton target-type="document" :target-id="document.id"
+                    :favorite-id="savedDocuments[document.id] || undefined"
+                    @saved="savedDocuments[document.id] = $event.id"
+                    @removed="savedDocuments[document.id] = ''" />
                   <span class="kb-card__link">
                     阅读文档
                     <AppIcon name="arrow-up-right" :size="15" />

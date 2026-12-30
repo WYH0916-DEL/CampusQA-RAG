@@ -6,7 +6,6 @@ import { ApiError, apiGet } from '@/api/http'
 import ApiState from '@/components/ApiState.vue'
 import ErrorNotice from '@/components/ErrorNotice.vue'
 import LoadingState from '@/components/LoadingState.vue'
-import TodoPanel from '@/components/TodoPanel.vue'
 import { useApiData, type ApiViewState } from '@/composables/useApiData'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -118,7 +117,7 @@ test('401 AUTH_EXPIRED 显示重新登录并触发 relogin 与全局过期事件
   globalThis.removeEventListener('campusqa:unauthorized', listener)
 })
 
-test('加载态与 501 TODO 态仍由 LoadingState / TodoPanel 承载', () => {
+test('501 只展示可操作的重试提示，不展示接口清单', async () => {
   const loading = mount(ApiState, {
     props: { state: makeState({ loading: true }), apiIds: ['API-001'] },
   })
@@ -129,8 +128,11 @@ test('加载态与 501 TODO 态仍由 LoadingState / TodoPanel 承载', () => {
     props: {
       state: makeState({ notImplemented: true }),
       apiIds: ['API-016'],
-      hint: '收藏列表接口尚未接入。',
+      hint: '暂时打不开收藏夹。',
     },
   })
-  expect(todo.findComponent(TodoPanel).exists()).toBe(true)
+  expect(todo.text()).toContain('暂时打不开收藏夹。')
+  expect(todo.text()).not.toContain('API-016')
+  await todo.get('button').trigger('click')
+  expect(todo.emitted('retry')).toHaveLength(1)
 })

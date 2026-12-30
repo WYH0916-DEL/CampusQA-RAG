@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { campusTime } from '@/utils/campusTime'
 import { computed, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { extractItems } from '@/api/adapters'
-import { apiGet, apiPost } from '@/api/http'
+import { ApiError, apiGet, apiPatch, apiPost } from '@/api/http'
 import {
   formatNullableMs,
   formatNullableNumber,
@@ -22,7 +23,7 @@ import {
   PREVIEW_TRACE_STAGES,
   type AdminAnswerRecord,
 } from '@/data/adminFixtures'
-import { TOPICS, topicName } from '@/data/fixtures'
+import { useDocumentTopics } from '@/composables/useDocumentTopics'
 import { useAuthStore } from '@/stores/auth'
 import { notifyApiError } from '@/utils/feedback'
 import { createUuid } from '@/utils/uuid'
@@ -104,6 +105,7 @@ interface ReviewDetail extends ReviewRecord {
 type TraceView = TraceSummaryView
 
 const auth = useAuthStore()
+const { topics, topicLabel: findTopic, topicError, loadTopics } = useDocumentTopics(auth.isPreview)
 const activeTab = ref<'records' | 'marks'>('records')
 const keyword = ref('')
 const appliedKeyword = ref('')
@@ -322,16 +324,21 @@ const records = computed(() => recordsResult.data.value?.items ?? [])
 const total = computed(() => recordsResult.data.value?.total ?? 0)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
-const flagsResult = useApiData<ReviewFlag[]>(async () => {
+const flagPage = ref(1)
+const flagsResult = useApiData<{items: ReviewFlag[]; total: number}>(async () => {
   if (auth.isPreview) {
-    return PREVIEW_QUALITY_FLAGS.map((flag, index) =>
+    const items = PREVIEW_QUALITY_FLAGS.map((flag, index) =>
       mapPreviewFlag(flag as unknown as Record<string, unknown>, index),
     )
+    return { items, total: items.length }
   }
-  const payload = await apiGet<unknown>('/admin/quality-marks?page=1&pageSize=100')
-  return extractItems<Record<string, unknown>>(payload).map(mapRealFlag)
+  const payload = await apiGet<unknown>(`/admin/quality-marks?page=${flagPage.value}&pageSize=100`)
+  const items = extractItems<Record<string, unknown>>(payload).map(mapRealFlag)
+  const count = toRecord(payload).total
+  return { items, total: typeof count === 'number' ? count : items.length }
 })
-const flags = computed(() => flagsResult.data.value ?? [])
+const flags = computed(() => flagsResult.data.value?.items ?? [])
+const flagPages = computed(() => Math.ceil((flagsResult.data.value?.total ?? 0) / 100))
 const openFlagCount = computed(() => flags.value.filter((flag) => flag.status === 'open').length)
 
 const detailResult = useApiData<ReviewDetail>(
@@ -358,6 +365,7 @@ const selectedDetail = computed(() => {
   const detail = detailResult.data.value
   return detail && selected.value && detail.id === selected.value.id ? detail : null
 })
+const displayedRecord = computed(() => selectedDetail.value ?? selected.value)
 const selectedFlagged = computed(() =>
   auth.isPreview
     ? Boolean(selected.value?.flagged)
@@ -424,7 +432,7 @@ function outcomeTone(value: string | null): ChipTone {
 
 function topicLabel(value: string | null): string {
   if (!value) return '—'
-  return auth.isPreview ? topicName(value) : `主题 #${value}`
+  return findTopic(value) ?? '—'
 }
 
 function reasonLabel(value: string): string {
@@ -514,7 +522,7 @@ async function submitMark(): Promise<void> {
       revision: 1,
       question: record.question,
     }
-    flagsResult.data.value = [next, ...(flagsResult.data.value ?? [])]
+    flagsResult.data.value = { items: [next, ...flags.value], total: flags.value.length + 1 }
     const target = records.value.find((item) => item.id === record.id)
     if (target) target.flagged = true
     selected.value = { ...record, flagged: true }
@@ -538,6 +546,7 @@ async function submitMark(): Promise<void> {
     const createdId = created && created.id != null ? String(created.id) : ''
     markDialogOpen.value = false
     selectedMarkId.value = createdId
+    flagPage.value = 1
     selected.value = null
     activeTab.value = 'marks'
     await Promise.all([recordsResult.reload(), flagsResult.reload()])
@@ -550,15 +559,38 @@ async function submitMark(): Promise<void> {
 }
 
 async function resolveFlag(flag: ReviewFlag): Promise<void> {
-  if (!auth.isPreview) {
-    ElMessage.info('标记处理接口待 P1 API-054 实现，本次未发送请求')
+  if (resolvingId.value) return
+  const status = flag.status === 'open' ? 'resolved' : 'open'
+  const action = status === 'resolved' ? '标记已处理' : '重新打开'
+  if (auth.isPreview) {
+    flag.status = status
     return
   }
-  if (resolvingId.value) return
-  flagsResult.data.value = (flagsResult.data.value ?? []).map((item) =>
-    item.id === flag.id ? { ...item, status: 'resolved' } : item,
-  )
-  ElMessage.success('本地预览：已将该标记移入已处理')
+  if (!flag.revision || !/^[1-9]\d*$/.test(flag.id)) {
+    ElMessage.warning('标记信息不完整，请刷新后重试')
+    return
+  }
+  resolvingId.value = flag.id
+  try {
+    const { value } = await ElMessageBox.prompt('请填写处理依据（最多 1000 字）', action, {
+      inputType: 'textarea', confirmButtonText: action, cancelButtonText: '取消',
+      inputValidator: text => Boolean(text?.trim()) && text.trim().length <= 1000,
+      inputErrorMessage: '请填写 1 到 1000 字的处理依据',
+    })
+    await apiPatch(`/admin/quality-marks/${flag.id}`, { status, note: value.trim() }, {
+      headers: { 'If-Match': String(flag.revision) },
+    })
+    ElMessage.success(status === 'resolved' ? '已标记为已处理' : '已重新打开')
+    await Promise.all([flagsResult.reload(), recordsResult.reload()])
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    if (error instanceof ApiError && error.status === 409) {
+      await flagsResult.reload()
+      ElMessage.warning('标记状态已变化，请核对最新记录后再操作')
+    } else notifyApiError(error, action)
+  } finally {
+    resolvingId.value = ''
+  }
 }
 
 function formatMs(ms: number): string {
@@ -640,20 +672,11 @@ function formatTokenCount(value: number | null): string {
             <option value="down">没帮助</option>
             <option value="none">未评价</option>
           </select>
-          <select v-if="auth.isPreview" v-model="topicId" class="select" aria-label="咨询主题" @change="search">
-            <option value="">全部主题</option>
-            <option v-for="topic in TOPICS" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
-          </select>
-          <input
-            v-else
-            v-model="topicId"
-            class="input"
-            type="text"
-            inputmode="numeric"
-            placeholder="主题数字 ID"
-            aria-label="咨询主题 ID"
-            @change="search"
-          />
+        <select v-model="topicId" class="select" aria-label="筛选主题" @change="search">
+          <option value="">全部主题</option>
+          <option v-for="topic in topics" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
+        </select>
+        <button v-if="topicError" type="button" class="btn btn-ghost btn-sm" @click="loadTopics">重新加载主题</button>
           <button type="button" class="btn btn-ghost btn-sm" @click="reset">
             <AppIcon name="x" :size="14" />
             重置
@@ -669,7 +692,7 @@ function formatTokenCount(value: number | null): string {
           </div>
           <span class="result-count">{{ total }} 条记录</span>
         </div>
-        <ApiState :state="recordsResult.state" :api-ids="['API-049', 'API-050', 'API-052']" :hint="'问答审计列表接口尚未接入。'" :rows="6" @retry="recordsResult.reload">
+        <ApiState :state="recordsResult.state" :api-ids="['API-049', 'API-050', 'API-052']" :hint="'问答审计列表加载失败，请重试。'" :rows="6" @retry="recordsResult.reload">
           <div v-if="records.length" class="table-scroll">
             <table class="data-table review-table">
               <thead>
@@ -712,7 +735,7 @@ function formatTokenCount(value: number | null): string {
                     </template>
                     <span v-else class="cell-muted">—</span>
                   </td>
-                  <td class="cell-muted">{{ record.createdAt }}</td>
+                  <td class="cell-muted">{{ campusTime(record.createdAt) }}</td>
                   <td v-if="auth.isPreview">
                     <StatusChip v-if="record.flagged" label="已标记" tone="danger" />
                     <span v-else class="cell-muted">—</span>
@@ -753,11 +776,11 @@ function formatTokenCount(value: number | null): string {
       <div class="review-table-head">
         <div>
           <h2>低质量标记</h2>
-          <p>标记用于定向复盘与修正，不等同于用户反馈，也不直接改变回答历史；是否回到候选池需按 G4 开关与基线另行确认。</p>
+          <p>核对原回答后填写处理依据。标记状态不影响历史回答。</p>
         </div>
-        <span class="result-count">{{ openFlagCount }} 条待处理</span>
+        <span class="result-count">本页 {{ openFlagCount }} 条待处理</span>
       </div>
-      <ApiState :state="flagsResult.state" :api-ids="['API-053', 'API-054']" :hint="'低质量标记接口尚未接入。'" :rows="3" @retry="flagsResult.reload">
+      <ApiState :state="flagsResult.state" :api-ids="['API-053', 'API-054']" :hint="'低质量标记加载失败，请重试。'" :rows="3" @retry="flagsResult.reload">
         <div v-if="flags.length" class="flag-list">
           <article
             v-for="flag in flags"
@@ -778,19 +801,19 @@ function formatTokenCount(value: number | null): string {
               <h3>{{ flag.question || `消息 #${flag.messageId || '—'}` }}</h3>
               <p>{{ flag.note || '未填写补充说明' }}</p>
               <footer>
-                <span>消息 <span class="mono">{{ flag.messageId || '—' }}</span></span>
-                <span v-if="!auth.isPreview">管理员 #{{ flag.adminId || '—' }} · r{{ flag.revision ?? '—' }}</span>
-                <span>{{ flag.createdAt }}</span>
+                <button v-if="!auth.isPreview && flag.messageId" type="button" class="btn btn-ghost btn-sm"
+                  @click="openRecord(mapRealRecord({ messageId: flag.messageId }, 0))">查看原回答</button>
+                <span v-if="!auth.isPreview">管理员 #{{ flag.adminId || '—' }}</span>
+                <span>{{ campusTime(flag.createdAt) }}</span>
                 <button
-                  v-if="flag.status === 'open'"
+                  v-if="flag.status === 'open' || flag.status === 'resolved'"
                   type="button"
                   class="btn btn-ghost btn-sm"
-                  :disabled="!auth.isPreview || resolvingId === flag.id"
-                  :title="!auth.isPreview ? '处理接口待 P1 API-054，当前不发送请求' : undefined"
+                  :disabled="Boolean(resolvingId)"
                   @click="resolveFlag(flag)"
                 >
                   <AppIcon name="check" :size="14" />
-                  {{ auth.isPreview ? '标记已处理' : '待 P1 API-054' }}
+                  {{ flag.status === 'open' ? '标记已处理' : '重新打开' }}
                 </button>
               </footer>
             </div>
@@ -801,11 +824,16 @@ function formatTokenCount(value: number | null): string {
           <h3>暂无低质量标记</h3>
           <p>在问答详情中可将有问题的回答标记到这里。</p>
         </div>
+        <div v-if="flagPages > 1 || flagPage > 1" class="table-foot">
+          <button class="btn btn-ghost btn-sm" :disabled="flagPage <= 1" @click="flagPage--; flagsResult.reload()">上一页</button>
+          <span>第 {{ flagPage }} 页</span>
+          <button class="btn btn-ghost btn-sm" :disabled="flagPage >= flagPages" @click="flagPage++; flagsResult.reload()">下一页</button>
+        </div>
       </ApiState>
     </section>
 
     <Teleport to="body">
-      <div v-if="selected" class="review-layer" @click.self="closeRecord">
+      <div v-if="displayedRecord" class="review-layer" @click.self="closeRecord">
         <aside class="review-drawer" role="dialog" aria-modal="true" aria-label="回答审计详情">
           <header class="drawer-head">
             <div>
@@ -820,19 +848,19 @@ function formatTokenCount(value: number | null): string {
           <div class="drawer-scroll">
             <section class="drawer-summary">
               <div class="drawer-meta">
-                <StatusChip :label="outcomeLabel(selected.outcome)" :tone="outcomeTone(selected.outcome)" />
-                <span class="mono">{{ selected.id }}</span>
+                <StatusChip :label="outcomeLabel(displayedRecord.outcome)" :tone="outcomeTone(displayedRecord.outcome)" />
+                <span class="mono">{{ displayedRecord.id }}</span>
               </div>
-              <h3>{{ selected.question || '（问题内容未返回）' }}</h3>
+              <h3>{{ displayedRecord.question || (detailResult.state.loading ? '正在加载…' : '暂无问题内容') }}</h3>
               <p>
-                {{ selected.userLabel }} · {{ topicLabel(selected.topicId) }} · {{ selected.createdAt }}
-                <template v-if="selected.sessionDeleted"> · 会话已删除</template>
+                {{ displayedRecord.userLabel }} · {{ topicLabel(displayedRecord.topicId) }} · {{ campusTime(displayedRecord.createdAt) }}
+                <template v-if="displayedRecord.sessionDeleted"> · 会话已删除</template>
               </p>
               <div class="drawer-stats">
                 <span><b>{{ citationDisplay }}</b> 引用</span>
-                <span v-if="auth.isPreview"><b>{{ formatMs(selected.latencyMs ?? 0) }}</b> 总耗时</span>
+                <span v-if="auth.isPreview"><b>{{ formatMs(displayedRecord.latencyMs ?? 0) }}</b> 总耗时</span>
                 <span v-else><b>{{ selectedDetail ? selectedDetail.qualityMarks.length : '—' }}</b> 质量标记</span>
-                <span><b>{{ selected.satisfaction ? SATISFACTION_LABELS[selected.satisfaction] : '未评价' }}</b> 用户反馈</span>
+                <span><b>{{ displayedRecord.satisfaction ? SATISFACTION_LABELS[displayedRecord.satisfaction] : '未评价' }}</b> 用户反馈</span>
               </div>
             </section>
 
@@ -954,7 +982,7 @@ function formatTokenCount(value: number | null): string {
                   </section>
 
                   <details class="trace-diagnostics">
-                    <summary>查看句级校验与模型尝试（安全白名单）</summary>
+                    <summary>查看句级校验与模型尝试</summary>
                     <p class="trace-disclosure">
                       句级校验通过 {{ traceSummary.verifyPassed ?? '—' }} 句 · 拦截 {{ traceSummary.verifyBlocked ?? '—' }} 句
                     </p>
@@ -993,14 +1021,14 @@ function formatTokenCount(value: number | null): string {
                 <span>用户可见的最终回答</span>
                 <StatusChip v-if="selectedFlagged" label="已有质量标记" tone="danger" />
               </div>
-              <p class="answer-text">{{ selected.answer || '接口未返回回答正文。' }}</p>
+              <p class="answer-text">{{ displayedRecord.answer || (detailResult.state.loading ? '正在加载…' : '暂无回答正文。') }}</p>
               <p class="answer-note">此处只读。回答与引用应以当时快照为准，不在审计端直接改写历史消息。</p>
               <template v-if="!auth.isPreview">
                 <div v-if="detailResult.state.error" class="detail-error" role="alert">
                   <p>问答详情加载失败：{{ detailResult.state.error }}</p>
                   <button type="button" class="btn btn-ghost btn-sm" @click="detailResult.reload">重试加载详情</button>
                 </div>
-                <p v-else-if="detailResult.state.loading" class="answer-note">正在加载真实引用、质量标记与纠错记录…</p>
+                <p v-else-if="detailResult.state.loading" class="answer-note">正在加载引用、质量标记与纠错记录…</p>
                 <template v-else-if="selectedDetail">
                   <section class="detail-section" data-testid="detail-citations">
                     <h4>引用（{{ selectedDetail.citations.length }}）</h4>

@@ -94,6 +94,9 @@ async function setupFetch(options: HarnessOptions = {}) {
         { status: 201 },
       )
     }
+    if (url.pathname === '/api/v1/favorites') {
+      return Response.json({ items: [{ id: '818', targetId: '102', targetType: 'document', available: true }] })
+    }
     if (url.pathname === '/api/v1/kb/departments') {
       if (departmentsStatus !== 200) {
         return Response.json({ code: 'UNAVAILABLE', message: '部门字典不可用' }, { status: departmentsStatus })
@@ -465,6 +468,7 @@ test('文档卡片挂载 FavoriteButton：deferred 挂起期防连点、不冒�
     const card = wrapper.findAll('.kb-card')[0]
     const favBtn = card.get('button.favorite-btn')
     expect(favBtn.attributes('aria-pressed')).toBe('false')
+    expect(wrapper.findAll('button.favorite-btn')[1]?.attributes('aria-pressed')).toBe('true')
 
     await favBtn.trigger('click')
     await flushPromises()
@@ -489,8 +493,10 @@ test('文档卡片挂载 FavoriteButton：deferred 挂起期防连点、不冒�
     expect(favBtn.attributes('aria-pressed')).toBe('true')
     expect(favBtn.text()).toContain('已收藏')
     expect(router.currentRoute.value.path).toBe('/kb')
-    const calledPaths = fetchMock.mock.calls.map((call) => requestUrl(call[0] as RequestInfo | URL).pathname)
-    expect(calledPaths.filter((p) => p === '/api/v1/favorites')).toHaveLength(1)
+    const requests = fetchMock.mock.calls.map(call => requestUrl(call[0] as RequestInfo | URL))
+      .filter(url => url.pathname === '/api/v1/favorites')
+    expect(requests).toHaveLength(2)
+    expect(requests[0]?.searchParams.getAll('targetId')).toContain('101')
   } finally {
     wrapper.unmount()
   }

@@ -11,6 +11,8 @@ export interface ApiHistoryMessage {
   status: TurnStatus
   outcome?: Outcome | null
   errorCode?: string | null
+  interrupted?: boolean
+  truncated?: boolean
   citations?: Citation[]
   createdAt: string
 }
@@ -169,6 +171,8 @@ export function applyTurnPairToLocal(
     const local = target.assistant
     local.id = server.id
     local.status = server.status
+    local.interrupted = server.status === 'cancelled' && server.interrupted === true
+    local.truncated = server.status === 'done' && server.truncated === true
     local.content = server.content
     local.outcome = server.status === 'done' ? (server.outcome ?? null) : null
     local.errorCode = server.status === 'error' ? (server.errorCode ?? null) : null
