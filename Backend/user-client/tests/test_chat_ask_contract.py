@@ -1097,7 +1097,11 @@ def _fake_citation_row(*args: Any, **call: Any) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("question", ["你好", "您好！", "Hello!", "谢谢你", "你能做什么？",
-    "你好，请问你能做什么？", "小助手，早上好👋", "好的，谢谢您啦", "再见"])
+    "你好，请问你能做什么？", "小助手，早上好👋", "好的，谢谢您啦", "再见",
+    "现在是几点？", "请问北京时间几点了", "明天星期几", "我今天好累", "讲个笑话",
+    "陪我聊聊天吧", "今天天气怎么样", "What time is it?",
+    "请问一下现在几点？", "请问下现在几点", "麻烦告诉我现在几点",
+    "今天几号了？", "今天星期几了？"])
 async def test_greeting_without_model_or_retrieval(monkeypatch, question) -> None:
     mocks = _patch_service_db(monkeypatch)
     service = ChatAskService(Settings(), model_provider=FakeModelProvider(None))
@@ -1114,7 +1118,44 @@ async def test_greeting_without_model_or_retrieval(monkeypatch, question) -> Non
     mocks["ins_cit"].assert_not_awaited()
 
 
-@pytest.mark.parametrize("question", ["你好，缓考如何申请？", "我的绩点是多少，谢谢", "hi 选课"])
+def test_clock_uses_beijing_date_at_year_boundary():
+    from app.modules.chat.conversation import render_reply
+
+    now = datetime(2026, 12, 31, 16, 5, tzinfo=UTC)
+    assert render_reply("clock", now) == "现在是北京时间 00:05。"
+    assert render_reply("date", now) == "今天是 2027 年 1 月 1 日，星期五。"
+    assert render_reply("yesterday", now) == "昨天是 2026 年 12 月 31 日，星期四。"
+
+
+async def test_intent_routing_accepts_only_known_labels(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.modules.chat.conversation import infer_intent
+
+    mocks = _patch_service_db(monkeypatch)
+    router = FakeRouter([])
+    classify = AsyncMock(return_value=SimpleNamespace(text="cheer"))
+    monkeypatch.setattr(router, "complete", classify, raising=False)
+    service = ChatAskService(Settings(), model_provider=FakeModelProvider(router))
+    reg = await service.register_turn(
+        session_id=5, user_id=7, data=_make_ask_data(content="给我打打气呗")
+    )
+    events, _ = _parse_sse([c async for c in service.stream_turn(reg, request_id="cheer")])
+    assert events[-1][1]["conversational"] is True and router.closed
+    assert "进展" in events[0][1]["delta"]
+    mocks["base_frame"].assert_not_awaited()
+    assert await infer_intent(router, "给我打气，缓考怎么办") is None
+    assert await infer_intent(router, "那几点截止？") is None
+    classify.assert_awaited_once()
+    classify.return_value = SimpleNamespace(text="cheer 学校允许免考")
+    assert await infer_intent(router, "其他") is None
+    classify.side_effect = TimeoutError()
+    assert await infer_intent(router, "其他") is None
+
+
+@pytest.mark.parametrize("question", ["你好，缓考如何申请？", "我的绩点是多少，谢谢", "hi 选课",
+    "现在几点，图书馆还开门吗？", "今天星期几可以选课", "明天几点上课", "我好累能请假吗",
+    "请问一下现在几点，图书馆还开门吗？", "今天几号了，图书馆还开门吗？"])
 def test_greeting_with_question_keeps_policy_checks(question) -> None:
     assert ask_mod.conversational_reply(question) is None
 

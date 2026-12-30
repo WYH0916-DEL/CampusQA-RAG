@@ -100,6 +100,8 @@ def message_out_from_row(
         ),
         interrupted=role == "assistant" and status == "cancelled" and bool(row.get("interrupted")),
         truncated=is_done_assistant and bool(row.get("truncated")),
+        conversational=is_done_assistant and bool(row.get("conversational")),
+        choices=list(row.get("choices") or []) if is_done_assistant else [],
         citations=list(citations) if is_done_assistant else [],
     )
 
@@ -331,6 +333,8 @@ class ChatService:
             max(1, len(items)) if normalized_crid is not None else page_size
         )
         return ChatMessagePage(
+            title=owned.get("title"),
+            is_pinned=bool(owned.get("is_pinned")),
             items=items,
             page=effective_page,
             page_size=effective_page_size,

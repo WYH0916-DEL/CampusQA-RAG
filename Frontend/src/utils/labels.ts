@@ -33,8 +33,8 @@ export const OUTCOME_LABELS: Record<Outcome, string> = {
   answered: '有据回答',
   partial: '部分回答',
   clarify: '需澄清',
-  refused: '边界拒答',
-  unsupported: '证据不足',
+  refused: '依据不足',
+  unsupported: '超出服务范围',
 }
 
 export const OUTCOME_TONES: Record<Outcome, Tone> = {

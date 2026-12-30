@@ -848,6 +848,11 @@ async def test_pg07_clarify_then_supplement_audience(ask_env: AskPgEnv) -> None:
     events1, _ = _parse_sse_bytes(r1.content)
     done1 = [d for e, d in events1 if e == "done"][-1]
     assert done1["outcome"] == "clarify" and done1["choices"] == ["本科生", "研究生"]
+    history = ask_env.client.get(
+        f"{API}/chat/sessions/{sid}/messages", headers=ask_env.headers(who)
+    ).json()
+    assert history["items"][1]["choices"] == done1["choices"]
+    assert history["title"] == done1["sessionTitle"]
     assert not [e for e, _ in events1 if e == "citation"]
     assert ask_env.stream_call_count == before_calls  # 澄清走受控模板不调模型
 
@@ -885,7 +890,7 @@ async def test_first_greeting_without_model(ask_env: AskPgEnv, monkeypatch) -> N
     monkeypatch.setattr(service._models, "acquire_router", unexpected_probe)
     _override_ask(ask_env.app, service)
     session = ask_env.create_session()
-    for question in ("你好！", "谢谢"):
+    for question in ("你好！", "现在是几点？", "谢谢"):
         response = ask_env.ask(session["id"], question)
         assert response.status_code == 200
         events, _ = _parse_sse_bytes(response.content)
@@ -897,6 +902,20 @@ async def test_first_greeting_without_model(ask_env: AskPgEnv, monkeypatch) -> N
             int(events[-1][1]["messageId"]),
         )
         assert saved == events[0][1]["delta"]
+        assert events[-1][1]["conversational"] is True
+        expected = "日常交流" if question == "你好！" else "日期与时间"
+        assert events[-1][1]["sessionTitle"] == expected
+
+    _override_ask(ask_env.app, ask_env.make_service())
+    for question, expected in [
+        ("缓考怎么申请？", "缓考申请"), ("需要什么材料？", "缓考申请"),
+        ("宿舍报修", "缓考申请 · 宿舍报修"), ("谢谢", "缓考申请 · 宿舍报修"),
+    ]:
+        response = ask_env.ask(session["id"], question)
+        assert response.status_code == 200
+        assert await ask_env.owner.fetchval(
+            "SELECT title FROM public.chat_sessions WHERE id=$1", int(session["id"])
+        ) == expected
 
 
 async def test_pg08_unsupported_refused_and_partial(ask_env: AskPgEnv) -> None:

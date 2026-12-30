@@ -609,7 +609,7 @@ test('首问发生非主动 AbortError 时查询已保存回答，不取消或�
   navigation.sessionId = ''
   const { wrapper, h } = mountChat({
     onAsk: () => { throw new DOMException('stream interrupted', 'AbortError') },
-    onKeyHistory: (clientRequestId) => ({ items: [
+    onKeyHistory: (clientRequestId) => ({ title: '日常交流', items: [
       serverMsg({ id: '600', role: 'user', status: 'done', content: '你好', clientRequestId }),
       serverMsg({ id: '601', status: 'done', content: '你好！我是校园助手', outcome: 'clarify', clientRequestId }),
     ] }),
@@ -617,6 +617,7 @@ test('首问发生非主动 AbortError 时查询已保存回答，不取消或�
   try {
     await startQuestion(wrapper)
     await vi.waitFor(() => expect(wrapper.text()).toContain('你好！我是校园助手'))
+    expect(wrapper.get('.conversation-head h1').text()).toBe('日常交流')
     expect(wrapper.text()).not.toContain('已停止生成')
     expect(h.askBodies).toHaveLength(1)
     expect(h.cancelBodies).toHaveLength(0)
@@ -646,6 +647,47 @@ test.each([null, 3])('引用阅读链接保留版本，页码为 %s 时不猜测
       path: '/kb/7',
       query: { versionNo: 2, chunk: '9', citationId: '91', session: '101', ...(page ? { page } : {}) },
     })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('从历史澄清选项继续提问，关联原回答并保留未发送草稿', async () => {
+  const { wrapper, h } = mountChat({ initialItems: [{
+    ...serverMsg({ id: '888', status: 'done', outcome: 'clarify', content: '你的身份是？' }),
+    choices: ['本科生', '研究生'],
+  }] })
+  try {
+    await flushPromises()
+    await wrapper.get('.composer__input').setValue('还要问其他问题')
+    await wrapper.get('.clarify-options button').trigger('click')
+    await flushPromises()
+    expect(h.askBodies[0]).toMatchObject({ content: '本科生', clarifiesMessageId: '888' })
+    expect((wrapper.get('.composer__input').element as HTMLTextAreaElement).value).toBe('还要问其他问题')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('后续轮更新会话标题，闲聊不显示政策操作，阅读历史时不抢滚动位置', async () => {
+  const { wrapper, h } = mountChat({})
+  try {
+    await startQuestion(wrapper)
+    const stream = h.streams[0]!
+    const el = wrapper.get('.conversation-scroll').element
+    Object.defineProperties(el, {
+      scrollHeight: { value: 2000 }, clientHeight: { value: 400 }, scrollTop: { value: 100 },
+      scrollTo: { value: vi.fn() },
+    })
+    stream.push(sse('token', { delta: '现在是北京时间 10:32。' }))
+    stream.push(sse('done', {
+      messageId: '910', outcome: 'clarify', conversational: true, sessionTitle: '日期与时间',
+    }))
+    stream.close()
+    await vi.waitFor(() => expect(wrapper.get('.conversation-head h1').text()).toBe('日期与时间'))
+    expect(wrapper.find('.chat-insight-toggle').exists()).toBe(false)
+    expect(wrapper.find('.assistant-body .message-actions').exists()).toBe(false)
+    expect(el.scrollTo).not.toHaveBeenCalled()
   } finally {
     wrapper.unmount()
   }
