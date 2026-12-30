@@ -1,12 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import * as pdfjsLib from 'pdfjs-dist'
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 import AppIcon from '@/components/AppIcon.vue'
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
+import { openPdf } from '@/utils/pdfReader'
 
 const props = withDefaults(
   defineProps<{
@@ -33,10 +30,10 @@ const zoom = ref(1)
 const loading = ref(true)
 const rendering = ref(false)
 const error = ref('')
-const retryMode = ref<'load' | 'render'>('load')
+const retryMode = ref<'load' | 'render' | 'none'>('load')
 
 let pdfDocument: PDFDocumentProxy | null = null
-let loadingTask: ReturnType<typeof pdfjsLib.getDocument> | null = null
+let loadingTask: ReturnType<typeof openPdf> | null = null
 let renderTask: RenderTask | null = null
 let loadSequence = 0
 let renderSequence = 0
@@ -155,11 +152,12 @@ async function loadDocument(): Promise<void> {
   retryMode.value = 'load'
   if (!props.data || props.data.byteLength === 0) {
     loading.value = false
-    error.value = '文档预览内容为空，请重试。'
+    error.value = '文档预览内容为空，请刷新页面重新获取。'
+    retryMode.value = 'none'
     return
   }
   try {
-    const task = pdfjsLib.getDocument({ data: new Uint8Array(props.data) })
+    const task = openPdf(props.data)
     loadingTask = task
     const doc = await task.promise
     if (loadId !== loadSequence) {
@@ -173,8 +171,18 @@ async function loadDocument(): Promise<void> {
     await renderCurrentPage(loadId)
   } catch (cause) {
     if (loadId !== loadSequence || isPdfCancellation(cause)) return
-    error.value = '文档 PDF 预览加载失败，请重试。'
-    retryMode.value = 'load'
+    const name = cause instanceof Error ? cause.name : ''
+    retryMode.value = 'none'
+    if (name === 'InvalidPDFException') {
+      error.value = '无法识别这份 PDF，请联系文档发布部门核对文件。'
+    } else if (name === 'PasswordException') {
+      error.value = '这份 PDF 需要密码，请联系文档发布部门获取可阅读的版本。'
+    } else if (cause instanceof Error && /worker|is not a function|is not defined/i.test(cause.message)) {
+      error.value = 'PDF 阅读器启动失败，请刷新页面。若问题持续，请尝试使用最新版浏览器。'
+    } else {
+      error.value = '文档 PDF 预览加载失败，请重试。'
+      retryMode.value = 'load'
+    }
   } finally {
     if (loadId === loadSequence) loading.value = false
   }
@@ -254,7 +262,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="pdf-preview" aria-label="PDF 原文预览">
-    <div class="pdf-preview__toolbar" role="toolbar" aria-label="PDF 预览工具栏">
+    <div v-if="totalPages" class="pdf-preview__toolbar" role="toolbar" aria-label="PDF 预览工具栏">
       <div class="pdf-preview__group">
         <button
           type="button"
@@ -317,7 +325,7 @@ onBeforeUnmount(() => {
     <div v-else-if="error" class="pdf-preview__error" role="alert">
       <AppIcon name="alert-circle" :size="22" />
       <p>{{ error }}</p>
-      <button type="button" class="btn btn-soft btn-sm" @click="retry">
+      <button v-if="retryMode !== 'none'" type="button" class="btn btn-soft btn-sm" @click="retry">
         <AppIcon name="refresh" :size="15" />
         重试
       </button>

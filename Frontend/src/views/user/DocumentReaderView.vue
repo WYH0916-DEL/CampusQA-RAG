@@ -15,6 +15,7 @@ import { useApiData } from '@/composables/useApiData'
 import { findDocument, findTopic, getPreviewPages } from '@/data/fixtures'
 import { useAuthStore } from '@/stores/auth'
 import type { DocumentChapter, KbDocument, PreviewPage } from '@/types/domain'
+import { campusTime } from '@/utils/campusTime'
 import { DOC_KIND_LABELS, DOC_KIND_TONES, parseDocKind } from '@/utils/labels'
 
 const route = useRoute()
@@ -118,6 +119,16 @@ const documentData = useApiData<ReaderDocument>(async () => {
 const currentDocument = computed(() => {
   const result = documentData.data.value
   return result?.id === documentId.value ? result : null
+})
+const sourceLink = computed(() => {
+  const source = currentDocument.value?.source?.trim()
+  if (!source) return null
+  try {
+    const url = new URL(source)
+    return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url : null
+  } catch {
+    return null
+  }
 })
 
 const previewPages = computed<PreviewPage[]>(() => {
@@ -485,16 +496,22 @@ watch(
             />
               </div>
             <h1>{{ currentDocument.title }}</h1>
-            <p class="paper__summary">{{ currentDocument.summary || '该文档暂无摘要。' }}</p>
-              <dl class="paper__meta">
+            <p v-if="currentDocument.summary?.trim()" class="paper__summary">{{ currentDocument.summary }}</p>
+            <dl class="paper__meta">
               <div><dt>责任部门</dt><dd>{{ currentDocument.department }}</dd></div>
               <div><dt>版本</dt><dd>{{ currentDocument.versionLabel || '—' }}</dd></div>
-                <div><dt>有效期</dt><dd>{{ validity }}</dd></div>
+              <div><dt>有效期</dt><dd>{{ validity }}</dd></div>
               <div v-if="currentDocument.issuer"><dt>发文机构</dt><dd>{{ currentDocument.issuer }}</dd></div>
-              <div><dt>最新更新</dt><dd>{{ currentDocument.updatedAt || '—' }}</dd></div>
-              <div><dt>来源</dt><dd>{{ currentDocument.source || '—' }}</dd></div>
-              <div><dt>规模</dt><dd>{{ currentDocument.pages > 0 ? `${currentDocument.pages} 页 · ` : '' }}{{ currentDocument.chunkCount }} 个检索片段</dd></div>
-              </dl>
+              <div v-if="currentDocument.updatedAt"><dt>最近更新</dt><dd>{{ campusTime(currentDocument.updatedAt) }}</dd></div>
+              <div v-if="currentDocument.source">
+                <dt>来源</dt>
+                <dd>
+                  <a v-if="sourceLink" :href="sourceLink.href" target="_blank" rel="noopener noreferrer">查看原文（{{ sourceLink.hostname }}）</a>
+                  <template v-else>{{ currentDocument.source }}</template>
+                </dd>
+              </div>
+              <div v-if="pdfPageCount || currentDocument.pages > 0"><dt>页数</dt><dd>{{ pdfPageCount || currentDocument.pages }} 页</dd></div>
+            </dl>
             </header>
 
             <p v-if="currentDocument.docKind === 'form'" class="form-kind-banner" role="note">
@@ -836,10 +853,17 @@ watch(
 }
 
 .paper__meta dd {
+  overflow-wrap: anywhere;
   margin: 0.1rem 0 0;
   color: var(--ink-soft);
   font-size: 0.72rem;
   line-height: 1.6;
+}
+
+.paper__meta a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
 .chunk-banner {
