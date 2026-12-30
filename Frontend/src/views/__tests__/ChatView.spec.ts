@@ -231,6 +231,29 @@ beforeEach(() => {
   setActiveToken('test-token')
 })
 
+test('新咨询页不自动恢复历史、主题可见且发送不携带主题硬过滤', async () => {
+  navigation.sessionId = ''
+  const { wrapper, h } = mountChat({
+    discovery: { topics: [{ id: '7', name: '教务', icon: 'book', examples: ['如何办理缓考？'] }] },
+  })
+  await flushPromises()
+  await flushPromises()
+
+  expect(wrapper.find('[data-testid="continue-last-consultation"]').exists()).toBe(false)
+  const scopeToggle = wrapper.get('button.scope-toggle')
+  expect(scopeToggle.text()).toContain('全部主题')
+  await scopeToggle.trigger('click')
+  expect(wrapper.get('button.topic-card').text()).toContain('全部主题')
+  expect(wrapper.findAll('button.topic-card')).toHaveLength(2)
+
+  await wrapper.findAll('button.topic-card')[1]?.trigger('click')
+  expect(wrapper.get('[data-testid="active-topic-filter"]').text()).toContain('提问由问题本身决定')
+  await wrapper.get('textarea.composer__input').setValue('如何办理缓考？')
+  await wrapper.get('form.composer').trigger('submit')
+  await flushPromises()
+  expect(h.askBodies[0]).not.toHaveProperty('topicId')
+})
+
 afterEach(() => {
   navigation.sessionId = '101'
   navigation.replace.mockClear()
@@ -810,7 +833,7 @@ describe('ChatView UI-2 输入草稿与首页分流', () => {
     }
   })
 
-  test('回访首页优先显示继续上次咨询，只保留三条问题并收纳主题', async () => {
+  test('新咨询首页保持干净，只保留三条问题并收纳主题', async () => {
     navigation.sessionId = ''
     const { wrapper } = mountChat({
       discovery,
@@ -832,10 +855,7 @@ describe('ChatView UI-2 输入草稿与首页分流', () => {
     try {
       for (let index = 0; index < 6; index += 1) await flushPromises()
 
-      const continueCard = wrapper.get('[data-testid="continue-last-consultation"]')
-      expect(continueCard.exists()).toBe(true)
-      expect(continueCard.attributes('data-session-id')).toBe('session-latest')
-      expect(continueCard.attributes('title')).toBe('最近一次咨询')
+      expect(wrapper.find('[data-testid="continue-last-consultation"]').exists()).toBe(false)
       expect(wrapper.findAll('.suggest-row')).toHaveLength(3)
       expect(wrapper.findAll('.suggest-row').map((row) => row.text())).toEqual([
         '推荐问题1',
@@ -848,7 +868,8 @@ describe('ChatView UI-2 输入草稿与首页分流', () => {
       await flushPromises()
       expect(wrapper.get('button.scope-toggle').attributes('aria-expanded')).toBe('true')
       expect(wrapper.get('.topic-grid').isVisible()).toBe(true)
-      expect(wrapper.findAll('.topic-card')).toHaveLength(6)
+      expect(wrapper.findAll('.topic-card')).toHaveLength(7)
+      expect(wrapper.find('.topic-card').text()).toContain('全部主题')
     } finally {
       wrapper.unmount()
     }

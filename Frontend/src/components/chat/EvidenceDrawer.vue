@@ -399,7 +399,8 @@ onBeforeUnmount(() => {
   background: var(--forest-soft, #eef5ef);
   font-size: 0.84rem;
   line-height: 1.8;
-  white-space: pre-wrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .evidence-drawer__hint,
