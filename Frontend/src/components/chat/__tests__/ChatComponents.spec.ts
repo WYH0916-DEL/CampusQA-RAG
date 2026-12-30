@@ -159,6 +159,19 @@ test('EvidenceDrawer 展示引用证据并支持关闭/焦点恢复', async () =
   wrapper.unmount()
 })
 
+test('EvidenceDrawer 清理片段开头孤立的 PDF 页码并保留正文换行', async () => {
+  const wrapper = mount(EvidenceDrawer, {
+    props: {
+      open: true,
+      citation: { ...CITATION, excerpt: '00\n图书馆开放时间\n周一至周五 08:00–22:00' },
+    },
+  })
+
+  const excerpt = wrapper.get('.evidence-drawer__excerpt')
+  expect(excerpt.text()).toBe('图书馆开放时间\n周一至周五 08:00–22:00')
+  expect(excerpt.text()).not.toMatch(/^00/)
+})
+
 test('EvidenceDrawer 初始打开时接管焦点、循环 Tab 并在关闭或卸载时恢复焦点', async () => {
   const trigger = document.createElement('button')
   document.body.append(trigger)

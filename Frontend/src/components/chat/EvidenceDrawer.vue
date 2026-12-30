@@ -44,6 +44,16 @@ const pageRange = computed(() => {
   return `第 ${citation.page}–${citation.pageEnd} 页`
 })
 
+/**
+ * 清理 PDF 页眉残留的孤立页码，不改变引用的原始定位字段。
+ * 仅移除片段开头单独成行的 `00`，其余正文和换行保持原样供核对。
+ */
+const displayExcerpt = computed(() => {
+  const excerpt = props.citation?.excerpt
+  if (!excerpt) return ''
+  return excerpt.replace(/^\s*00\s*(?:\r?\n|$)/, '').trim()
+})
+
 function formatScore(score: number | null | undefined): string {
   return typeof score === 'number' && Number.isFinite(score) ? score.toFixed(2) : ''
 }
@@ -228,8 +238,8 @@ onBeforeUnmount(() => {
             </div>
           </dl>
         </section>
-        <blockquote v-if="citation.excerpt" class="evidence-drawer__excerpt">
-          {{ citation.excerpt }}
+        <blockquote v-if="displayExcerpt" class="evidence-drawer__excerpt">
+          {{ displayExcerpt }}
         </blockquote>
         <p v-else class="evidence-drawer__hint">原文快照未包含片段，请以文档预览为准。</p>
         <div v-if="canPreview" class="evidence-drawer__actions">
