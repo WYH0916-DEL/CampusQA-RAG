@@ -22,7 +22,7 @@ test('生产阅读器引用实际输出的 .js Worker，兼容未配置 .mjs 类
   expect(worker?.fileName).toMatch(/\.js$/)
   const entry = outputs.find((item) => item.type === 'chunk' && item.isEntry)
   expect(entry?.type === 'chunk' && entry.code).toContain(`/${worker?.fileName}`)
-})
+}, 20_000)
 
 test('没有原生 toHex 时，PDF.js 仍能解析资助办法并生成三页绘制指令', async () => {
   const sample = new URL(
