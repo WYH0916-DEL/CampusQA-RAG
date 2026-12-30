@@ -63,7 +63,7 @@ AC-U11-04 翻页时筛选不丢失。",通过,docs/G5-D-回归与权限负例实
 FR-U12,全文检索与命中片段,P1,G4,曾谞炫,/kb/search,TC33,4,"AC-U12-01 输入“转专业”高亮对应片段。
 AC-U12-02 附加部门后结果缩小。
 AC-U12-03 脚本样式文本只显示文字。
-AC-U12-04 删除文件不再命中。",未执行,工作簿《需求追踪》《逐项验收》V3.0（截至 2026-12-22，尚无运行证据）
+AC-U12-04 删除文件不再命中。",通过,独立复核签署：https://github.com/WYH0916-DEL/CampusQA-RAG/issues/179#issuecomment-8207633114（@DGLZR，origin/main=badeedd5；隔离 PG16 campusqa_app CAMPUSQA_REQUIRE_DB_TESTS=1：test_kb_fr_u12_u04_postgres.py 5 passed/0 skipped；Node24 KbViewSearch.spec.ts 3 passed；KbView.vue:640-644 文本插值无 v-html）；负责人确认：https://github.com/WYH0916-DEL/CampusQA-RAG/issues/179#issuecomment-8207665117
 FR-U13,文档在线预览,P1,G4,曾谞炫,/kb/documents/{id}/preview,TC34,4,"AC-U13-01 三种格式核对首中末页。
 AC-U13-02 跨页显示起止页。
 AC-U13-03 停用后刷新预览被拒。
