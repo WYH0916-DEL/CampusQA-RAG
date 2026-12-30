@@ -131,4 +131,4 @@ AC-A12-04 用户无访问权限。",通过,2026-12-28 按 AC 逐条核实回填�
 FR-A13,管理员对比实验台,P1,G4,王祎豪,/admin/experiments,TC54～TC59,4,"AC-A13-01 普通用户不能读取、创建、评分或取消实验。管理员仅能处理获授权的批次。
 AC-A13-02 B～F 或 2～6 个 customArms（重排引擎仅 disabled、bge_reranker_v2_m3、bm25_rrf）可在隔离试验区在线比较，groups 与 customArms 互斥；A 及 E2、E3、E4 只读展示已归档的离线结果，不向在线接口提交。
 AC-A13-03 固定同一问题与同一快照可复查各列的模型、参数及来源。运行中不受其他管理员修改默认值影响。
-AC-A13-04 实验不得进入师生历史、热榜、运营看板、正式缺口统计或盲测成绩。",未执行,自定义方案臂扩展实现与复测，待 0020 迁移合并及隔离 PG16 0 skipped 实测、负责人与非作者复核双签后回填。
+AC-A13-04 实验不得进入师生历史、热榜、运营看板、正式缺口统计或盲测成绩。",通过,8.4 双签：负责人王祎豪确认 https://github.com/WYH0916-DEL/CampusQA-RAG/issues/202#issuecomment-8217390232；复核人梁展榕确认 https://github.com/WYH0916-DEL/CampusQA-RAG/pull/209#pullrequestreview-6558370730。AC-A13-01～04（含修订后 AC-A13-02 自定义方案臂与离线归档对照）经 PR #209 合入主干（merge f78b8fc）验证：精确 head 5dd5c662 CI 5/5 SUCCESS，隔离 PG16 test-pg 严格 0 skipped（ctr 611 passed、user 1710 passed、platform 116 passed，skip 均 0），TC54～TC59 与新增自定义臂测试通过；生产已部署 68f8345b（alembic_version=0020_experiment_custom_arms）及后续版本，双服务 livez 200。
