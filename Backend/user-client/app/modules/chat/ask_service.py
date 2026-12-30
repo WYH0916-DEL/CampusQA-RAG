@@ -892,7 +892,7 @@ class ChatAskService:
             async for chunk in self._finalize_done_frames(
                 reg, state, outcome=Outcome.CLARIFY, choices=None, frame=frame
             ):
-                yield frame
+                yield chunk
             return
 
         t_rewrite_start = time.monotonic()
