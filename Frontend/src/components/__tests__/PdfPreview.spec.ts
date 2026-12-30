@@ -5,7 +5,7 @@ import PdfPreview from '@/components/PdfPreview.vue'
 
 const pdfMocks = vi.hoisted(() => ({ getDocument: vi.fn() }))
 
-vi.mock('pdfjs-dist', () => ({
+vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
   GlobalWorkerOptions: { workerSrc: '' },
   getDocument: pdfMocks.getDocument,
 }))
@@ -140,6 +140,26 @@ describe('PdfPreview PDF.js 原分页预览组件', () => {
     expect(loading.destroy).toHaveBeenCalled()
   })
 
+  test.each([
+    ['InvalidPDFException', 'Invalid PDF structure', '核对文件'],
+    ['PasswordException', 'Password required', '需要密码'],
+    ['UnknownErrorException', 'a.toHex is not a function', '刷新页面'],
+    ['Error', 'Setting up fake worker failed', '刷新页面'],
+  ])('识别 %s (%s) 并隐藏无效重试按钮', async (name, message, hint) => {
+    pdfMocks.getDocument.mockImplementation(() => {
+      throw Object.assign(new Error(message), { name })
+    })
+    const wrapper = mount(PdfPreview, { props: { data: new Uint8Array([1]) } })
+    try {
+      await flushPromises()
+      const alert = wrapper.get('[role="alert"]')
+      expect(alert.text()).toContain(hint)
+      expect(alert.find('button').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   test('PDF 解析失败时展示可重试错误，不渲染伪页面；重试成功后恢复', async () => {
     const failedDestroy = vi.fn(async () => undefined)
     pdfMocks.getDocument.mockReturnValueOnce({
@@ -156,7 +176,7 @@ describe('PdfPreview PDF.js 原分页预览组件', () => {
       await flushPromises()
       const alert = wrapper.get('[role="alert"]')
       expect(alert.text()).toContain('文档 PDF 预览加载失败，请重试')
-      expect(wrapper.find('button[aria-label="下一页"]').attributes('disabled')).toBeDefined()
+      expect(wrapper.find('[role="toolbar"]').exists()).toBe(false)
 
       await alert.get('button').trigger('click')
       await flushPromises()
