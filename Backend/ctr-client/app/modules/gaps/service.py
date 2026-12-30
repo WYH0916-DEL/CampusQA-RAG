@@ -15,6 +15,7 @@ from app.modules.gaps.schemas import (
     GapDetail,
     GapHistoryItem,
     GapItem,
+    GapOwner,
     GapPage,
     GapPatchRequest,
 )
@@ -292,6 +293,7 @@ async def list_gaps(
     page_size: int,
     actor_id: int,
     request_id: str,
+    keyword: str | None = None,
 ) -> GapPage:
     conditions: list[str] = []
     args: list[Any] = []
@@ -300,6 +302,8 @@ async def list_gaps(
         args.append(value)
         return template.replace("$n", f"${len(args)}")
 
+    if keyword and keyword.strip():
+        conditions.append(add("position(lower($n) in lower(g.summary)) > 0", keyword.strip()))
     if status:
         if status not in _STATUSES:
             raise AppError(422, "VALIDATION_ERROR", "status 非法")
@@ -339,6 +343,10 @@ async def list_gaps(
     )
     async with _db() as connection:
         async with connection.transaction():
+            owners = await connection.fetch(
+                "SELECT id,nickname,username FROM public.users WHERE role='admin' AND enabled "
+                "ORDER BY (id=$1) DESC,nickname,id", actor_id
+            )
             total = int(
                 await connection.fetchval(
                     f"SELECT count(*) FROM public.knowledge_gaps g {where}", *count_args
@@ -360,6 +368,9 @@ async def list_gaps(
                 detail={"status": status, "topicId": topic_id, "total": total},
             )
     return GapPage(
+        owners=[
+            GapOwner(id=str(o['id']), name=f"{o['nickname']}（{o['username']}）") for o in owners
+        ],
         items=[
             GapItem(
                 id=str(row["id"]),
@@ -417,11 +428,12 @@ async def transition_gap(
                 owner_id = _id(body.owner_id, "负责人")
                 if (
                     await connection.fetchval(
-                        "SELECT 1 FROM public.users WHERE id=$1 AND role='admin'", owner_id
+                        "SELECT 1 FROM public.users WHERE id=$1 AND role='admin' AND enabled",
+                        owner_id,
                     )
                     is None
                 ):
-                    raise AppError(422, "VALIDATION_ERROR", "ownerId 必须引用管理员账号")
+                    raise AppError(422, "VALIDATION_ERROR", "该管理员已不可用，请刷新后重新选择")
             now = datetime.now(UTC)
             resolution: str | None = row["resolution"]
             verification: dict[str, Any] | None = row["verification"]
@@ -451,7 +463,9 @@ async def transition_gap(
                     "JOIN public.chat_messages q ON q.id=m.reply_to AND q.session_id=m.session_id "
                     "WHERE m.id=$1 AND m.role='assistant' AND m.status='done' "
                     "AND m.outcome = 'answered' AND NOT s.is_deleted "
-                    "AND q.created_at > $2 AND m.created_at > q.created_at "
+                    # 同一事务内 now() 相同，以会话序号确定问答先后。
+                    "AND q.created_at > $2 AND m.created_at >= q.created_at "
+                    "AND m.seq_no > q.seq_no "
                     "AND q.topic_id = $3",
                     verify_id,
                     claimed_at,
@@ -462,7 +476,7 @@ async def transition_gap(
                         422,
                         "VALIDATION_ERROR",
                         "复测必须是认领后新提问（问题与回答均在认领后）的"
-                        "同主题有引用 answered 回答",
+                        "同主题、有引用的完整回答",
                     )
                 original = await connection.fetchrow(
                     "SELECT q.content AS orig_question FROM public.gap_occurrences o "

@@ -50,6 +50,8 @@ def kb_auth_store(monkeypatch: pytest.MonkeyPatch) -> Any:
     """按 G1-C 真实认证依赖隔离登录态存储，测试令牌仍走 JWT 与 AuthStore.resolve 校验。"""
 
     monkeypatch.setenv("JWT_SECRET", _TEST_SECRET)
+    # 模拟存储和未配置存储的用例都不应访问本机开发库。
+    monkeypatch.setenv("DATABASE_URL", "")
     get_settings.cache_clear()
     store = AsyncMock(spec=AuthStore)
     store.resolve.return_value = _TEST_USER

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
+import unicodedata
 import weakref
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import aclosing
@@ -97,12 +99,31 @@ TRUNCATED_NOTICE_REPLY = (
 
 def conversational_reply(content: str) -> str | None:
     """只匹配整句寒暄，带具体问题的问候仍须经过政策检索与核验。"""
-    text = content.strip().rstrip("。.!！?？~～…，, ").casefold()
-    if text in {"你好", "您好", "你好呀", "你好啊", "嗨", "哈喽", "在吗", "在么", "hi", "hello",
-                "早上好", "下午好", "晚上好", "你是谁", "你能做什么", "你能帮我什么"}:
+    text = unicodedata.normalize("NFKC", content).casefold()
+    text = re.sub(r"[\s。.!?~…，,、👋🏻🏼🏽🏾🏿🙏😊]", "", text)
+    greeting = (
+        r"(?:你好|您好|嗨|哈[喽啰]|在[吗么]|hi|hello|早安|早上好|中午好|下午好|晚上好)"
+        r"[呀啊哦嘛]?"
+    )
+    text = re.sub(r"^(?:campusqa|校园助手|小助手|助手)", "", text)
+    if re.fullmatch(rf"(?:{greeting}){{1,3}}(?:小助手|助手)?", text):
         return "你好！我是 CampusQA 校园助手，可以帮你查学校制度和办事流程。你想了解什么？"
-    if text in {"谢谢", "谢谢你", "多谢", "感谢", "谢谢啦", "好的谢谢", "thanks", "thank you"}:
+    text = re.sub(rf"^(?:{greeting})?(?:请问|我想问一下)?", "", text)
+    if re.fullmatch(
+        r"(?:你是谁|介绍一下你自己|你(?:可以|能|能帮我|可以帮我)(?:做|查|回答|解决|帮我做)"
+        r"(?:哪些|什么|点什么)(?:问题|事情|事|内容)?|你有什么功能|怎么使用你|help)[呢呀吗]?", text
+    ):
+        return (
+            "我是 CampusQA 校园助手，可以查学校制度和办事流程。试试问“缓考怎么申请？”"
+            "有校区或年级限制时，也可以一起告诉我。"
+        )
+    if re.fullmatch(
+        r"(?:好的|好|嗯嗯|明白了|知道了)?(?:谢谢|多谢|感谢|辛苦了|thanks|thankyou)"
+        r"(?:你|您)?[啦呀啊了]?", text
+    ):
         return "不客气！还有其他校园事务需要了解吗？"
+    if text in {"再见", "拜拜", "晚安", "bye", "goodbye"}:
+        return "再见！有校园事务需要了解时，随时来问我。"
     return None
 
 
@@ -422,7 +443,10 @@ class ChatAskService:
 
         # 模型预检放在 DB 事务外执行，避免持会话行锁做健康探测 HTTP 调用。
         router = None
-        if conversational_reply(data.content) is None:
+        if (
+            conversational_reply(data.content) is None
+            and classify_scope_question(data.content) is None
+        ):
             router, _reason = await self._models.acquire_router()
             if router is None:
                 raise AppError(503, "LLM_UNAVAILABLE", MODEL_UNAVAILABLE_MESSAGE)
