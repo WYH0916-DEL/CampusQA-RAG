@@ -74,6 +74,8 @@ interface AdminDocumentDetail {
   issuer: string | null
   docKind: DocKind
   chunkCount: number | null
+  pageGate?: string | null
+  pageReport?: { noTextPages?: number[] } | null
 }
 
 interface AdminChunk {
@@ -202,6 +204,12 @@ function parseDepartments(payload: unknown): DepartmentOption[] {
   return options
 }
 
+function mapPageReport(raw: unknown): { noTextPages?: number[] } | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const report = raw as Record<string, unknown>
+  return { noTextPages: integerArray(report.noTextPages) }
+}
+
 function mapRealDocument(record: Record<string, unknown>): AdminDocumentDetail {
   return {
     id: String(record.id ?? ''),
@@ -230,6 +238,8 @@ function mapRealDocument(record: Record<string, unknown>): AdminDocumentDetail {
     issuer: typeof record.issuer === 'string' ? record.issuer : null,
     docKind: parseDocKind(record.docKind),
     chunkCount: nullableInt(record.chunkCount),
+    pageGate: typeof record.pageGate === 'string' ? record.pageGate : null,
+    pageReport: mapPageReport(record.pageReport),
   }
 }
 
@@ -270,6 +280,8 @@ function mapPreviewDocument(record: KbDocument): AdminDocumentDetail {
     issuer: record.issuer ?? null,
     docKind: parseDocKind(record.docKind),
     chunkCount: record.chunkCount,
+    pageGate: null,
+    pageReport: null,
   }
 }
 
@@ -1239,6 +1251,8 @@ async function saveMetadata(): Promise<void> {
 const publishDialogOpen = ref(false)
 const longTermValidConfirmed = ref(false)
 const scopeVerified = ref(false)
+const publishConfirmNoTextPages = ref(false)
+const publishConfirmReason = ref('')
 const publishFieldErrors = ref<Record<string, string>>({})
 const publishErrorSummary = ref('')
 let publishAttempt: { signature: string; key: string } | undefined
@@ -1270,6 +1284,16 @@ const publishHardBlockers = computed<string[]>(() => {
   return reasons
 })
 
+const publishPageGateBlocked = computed(
+  () => (document.value?.pageGate ?? null) === 'blocked_no_text_pages',
+)
+const publishNoTextPagesLabel = computed(() => {
+  const pages = document.value?.pageReport?.noTextPages
+  if (!Array.isArray(pages)) return ''
+  const validPages = pages.filter((item): item is number => Number.isInteger(item))
+  return validPages.length ? validPages.join('、') : ''
+})
+
 const publishMissingChecklist = computed<string[]>(() => {
   const reasons: string[] = []
   if (!publishIsForm.value && !publishHasValidTo.value && !longTermValidConfirmed.value) {
@@ -1281,6 +1305,9 @@ const publishMissingChecklist = computed<string[]>(() => {
         ? '请勾选确认本表非个人名单且来源已核对'
         : '请勾选确认已核对适用人群、年级、校区',
     )
+  }
+  if (publishPageGateBlocked.value && !publishConfirmNoTextPages.value) {
+    reasons.push('存在未提取到正文的页面，请核对原文后勾选无文本页确认')
   }
   return reasons
 })
@@ -1319,6 +1346,16 @@ function goEditMetadataFromPublish(): void {
   })
 }
 
+
+function goReviewNoTextChunksFromPublish(): void {
+  publishDialogOpen.value = false
+  activeTab.value = 'chunks'
+  void chunksResult.reload()
+  void nextTick(() => {
+    chunksPanel.value?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  })
+}
+
 function publishDocument(): void {
   const current = document.value
   if (!current || actionBusy.value) return
@@ -1336,6 +1373,8 @@ function publishDocument(): void {
   }
   longTermValidConfirmed.value = false
   scopeVerified.value = false
+  publishConfirmNoTextPages.value = false
+  publishConfirmReason.value = ''
   publishFieldErrors.value = {}
   publishErrorSummary.value = ''
   publishDialogOpen.value = true
@@ -1348,10 +1387,25 @@ async function confirmPublish(): Promise<void> {
     ElMessage.warning('当前文档没有可发布的候选版本号')
     return
   }
-  const body = {
+  let trimmedNoTextReason = ''
+  if (publishConfirmNoTextPages.value) {
+    trimmedNoTextReason = publishConfirmReason.value.trim()
+    if (!trimmedNoTextReason || trimmedNoTextReason.length > 500) {
+      publishFieldErrors.value = {
+        confirmReason: '确认原因必填且去空白后 1～500 字',
+      }
+      publishErrorSummary.value = '确认无文本页时须填写非空确认原因（不超过 500 字）'
+      return
+    }
+  }
+  const body: Record<string, unknown> = {
     versionNo: current.versionNo,
     longTermValidConfirmed: publishIsForm.value ? false : longTermValidConfirmed.value,
     scopeVerified: scopeVerified.value,
+  }
+  if (publishConfirmNoTextPages.value) {
+    body.confirmNoTextPages = true
+    body.confirmReason = trimmedNoTextReason
   }
   if (auth.isPreview) {
     documentResult.data.value = { ...current, publishStatus: 'published', updatedAt: '2026-12-28' }
@@ -1368,6 +1422,8 @@ async function confirmPublish(): Promise<void> {
     current.revision,
     body.longTermValidConfirmed,
     body.scopeVerified,
+    body.confirmNoTextPages ?? false,
+    body.confirmReason ?? '',
   ])
   if (publishAttempt?.signature !== signature) {
     publishAttempt = { signature, key: createUuid() }
@@ -1391,16 +1447,26 @@ async function confirmPublish(): Promise<void> {
     const info = normalizeApiError(error, '发布文档')
     const fieldErrors: Record<string, string> = {}
     for (const issue of info.fieldIssues) {
-      if (['sourceUrl', 'issuedOn', 'validTo', 'scopeVerified'].includes(issue.field) && issue.message) {
+      if (
+        ['sourceUrl', 'issuedOn', 'validTo', 'scopeVerified', 'confirmNoTextPages', 'confirmReason'].includes(
+          issue.field,
+        ) &&
+        issue.message
+      ) {
         fieldErrors[issue.field] = issue.message
       }
     }
     publishFieldErrors.value = fieldErrors
+    const displayMessage =
+      error instanceof ApiError && error.message.trim() ? error.message : info.message
     if (Object.keys(fieldErrors).length) {
-      publishErrorSummary.value = `发布前请检查：${Object.values(fieldErrors).join('；')}`
+      publishErrorSummary.value = `${displayMessage}：${Object.values(fieldErrors).join('；')}`
     } else {
-      publishErrorSummary.value = `${info.title}：${info.message}`
+      publishErrorSummary.value = displayMessage
       notifyApiError(error, '发布文档')
+    }
+    if (error instanceof ApiError && error.status === 409) {
+      await documentResult.reload()
     }
   } finally {
     actionBusy.value = null
@@ -1790,14 +1856,13 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
                   <div><dt>发文机构</dt><dd>{{ document.issuer || '—' }}</dd></div>
                   <div><dt>政策文号</dt><dd>{{ document.policyNo || '—' }}</dd></div>
                   <div><dt>最近更新</dt><dd>{{ campusTime(document.updatedAt) }}</dd></div>
-                  <div><dt>文档编号</dt><dd class="mono">{{ document.id }}</dd></div>
                 </dl>
               </section>
             </aside>
           </div>
         </template>
 
-        <section v-else-if="activeTab === 'chunks'" ref="chunksPanel" class="panel chunks-panel">
+        <section v-else-if="activeTab === 'chunks'" id="doc-chunks-panel" ref="chunksPanel" class="panel chunks-panel">
           <div class="chunks-head">
             <div>
               <span class="eyebrow">Candidate chunks</span>
@@ -2224,6 +2289,72 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
           >
             去编辑元数据补全
           </button>
+        </div>
+
+        <div
+          v-if="publishPageGateBlocked"
+          class="publish-no-text-warning"
+          data-testid="publish-no-text-warning"
+          role="region"
+          aria-label="无文本页人工确认"
+        >
+          <p class="publish-no-text-message">
+            检测到第 {{ publishNoTextPagesLabel || '未标注' }} 页未提取到正文文本（可能是扫描附表，也可能是正当空白/封面页）。请先预览原文核对这些页；确认没有遗漏政策内容后再勾选下方确认。
+          </p>
+          <div class="publish-no-text-actions">
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              data-testid="publish-check-no-text-pages"
+              :disabled="actionBusy === 'publish'"
+              @click="goReviewNoTextChunksFromPublish"
+            >
+              前往分块审核核对提取内容
+            </button>
+            <a
+              v-if="publishHasValidSourceUrl && document.sourceUrl"
+              :href="document.sourceUrl"
+              target="_blank"
+              rel="noopener"
+              class="btn btn-ghost btn-sm"
+              data-testid="publish-source-url-link"
+            >
+              打开来源网页核对原文
+            </a>
+          </div>
+          <label
+            class="publish-check-item"
+            :class="{ 'is-invalid': publishFieldErrors.confirmNoTextPages }"
+          >
+            <input
+              v-model="publishConfirmNoTextPages"
+              type="checkbox"
+              data-testid="publish-no-text-check"
+              :disabled="actionBusy === 'publish'"
+            />
+            <span>我已核对上述页面，确认无漏政策内容</span>
+          </label>
+          <small
+            v-if="publishFieldErrors.confirmNoTextPages"
+            class="field-error publish-inline-error"
+            role="alert"
+            data-testid="publish-field-error-confirmNoTextPages"
+          >{{ publishFieldErrors.confirmNoTextPages }}</small>
+          <textarea
+            v-model="publishConfirmReason"
+            class="textarea"
+            rows="2"
+            aria-label="无文本页确认原因"
+            maxlength="500"
+            placeholder="必填：说明人工核对了哪些页、为何确认无漏"
+            :disabled="actionBusy === 'publish'"
+          ></textarea>
+          <small
+            v-if="publishFieldErrors.confirmReason"
+            class="field-error publish-inline-error"
+            role="alert"
+            data-testid="publish-field-error-confirmReason"
+          >{{ publishFieldErrors.confirmReason }}</small>
         </div>
 
         <div class="publish-confirm-checks">
@@ -2940,6 +3071,35 @@ async function removeChunk(chunk: AdminChunk): Promise<void> {
   padding-left: 1.1rem;
   color: #991b1b;
   line-height: 1.6;
+}
+
+.publish-no-text-warning {
+  display: grid;
+  gap: 0.55rem;
+  margin-bottom: 0.8rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid #f59e0b;
+  border-left: 4px solid #d97706;
+  border-radius: 10px;
+  background: #fffbeb;
+}
+
+.publish-no-text-message {
+  margin: 0;
+  color: #78350f;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.publish-no-text-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.publish-no-text-warning .publish-check-item {
+  background: #ffffff;
 }
 
 .publish-confirm-checks {

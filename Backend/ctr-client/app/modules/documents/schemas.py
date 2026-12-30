@@ -84,6 +84,8 @@ class PublishRequest(Schema):
     reason: str | None = Field(default=None, max_length=500)
     long_term_valid_confirmed: bool = Field(default=False, alias="longTermValidConfirmed")
     scope_verified: bool = Field(default=False, alias="scopeVerified")
+    confirm_no_text_pages: bool = Field(default=False, alias="confirmNoTextPages")
+    confirm_reason: str | None = Field(default=None, max_length=500, alias="confirmReason")
 
 
 class DisableRequest(Schema):
@@ -210,6 +212,7 @@ class DocumentDetail(DocumentSummary):
     issued_on: date | None = Field(default=None, alias="issuedOn")
     chunk_count: int = Field(alias="chunkCount")
     page_report: PageReportOut | None = Field(default=None, alias="pageReport")
+    page_gate: str | None = Field(default=None, alias="pageGate")
 
 
 class DocumentPage(Page[DocumentSummary]):
