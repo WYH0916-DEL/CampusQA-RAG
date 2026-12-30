@@ -53,13 +53,25 @@ class SentenceBuffer:
 
     def _drain(self, *, final: bool) -> list[str]:
         units: list[str] = []
+
+        def append_unit(text: str, prefix: str = "") -> None:
+            unit = prefix + text
+            if not unit:
+                return
+            if _LABEL_GROUP_RE.sub("", unit).strip():
+                units.append(unit)
+                return
+            labels = "".join(re.findall(r"\[\d+\]", unit))
+            if labels and units:
+                units[-1] = units[-1].rstrip() + labels
+
         while self._buf:
             match = _SENTENCE_BOUNDARY_RE.search(self._buf)
             if match is not None:
                 raw_end = match.end()
                 is_punct_boundary = self._buf[match.start()] in "。！？"
                 # 句末标点后换行紧跟标签行时一并吸收；已在同句带标签则不跨行合并下一个标签。
-                if is_punct_boundary and not _LABEL_RE.search(self._buf[:raw_end]):
+                if is_punct_boundary:
                     nl_match = _NEWLINE_LABEL_GROUP_RE.match(self._buf, raw_end)
                     if nl_match is not None:
                         raw_end = nl_match.end()
@@ -83,13 +95,7 @@ class SentenceBuffer:
                     text = raw.strip()
                     newline = ""
                 text = _NEWLINE_BEFORE_LABEL_RE.sub("", text)
-                if text:
-                    unit = self._pending_prefix + text
-                    if _LABEL_GROUP_RE.sub("", unit).strip():
-                        units.append(unit)
-                    elif units:
-                        # 纯标签片段兜底：拼回上一已输出单元末尾，不产出只含标签的空壳句。
-                        units[-1] = units[-1] + text
+                append_unit(text, self._pending_prefix)
                 self._pending_prefix = newline
                 continue
             if len(self._buf) > self._max:
@@ -98,19 +104,14 @@ class SentenceBuffer:
                 if cut >= self._max // 3:
                     unit = self._buf[: cut + 1].strip()
                     self._buf = self._buf[cut + 1 :]
-                    if unit and _LABEL_GROUP_RE.sub("", unit).strip():
-                        units.append(self._pending_prefix + unit)
-                        self._pending_prefix = ""
+                    append_unit(unit, self._pending_prefix)
+                    self._pending_prefix = ""
                     continue
             if final:
                 unit = _NEWLINE_BEFORE_LABEL_RE.sub("", self._buf.strip())
                 self._buf = ""
-                if unit and _LABEL_GROUP_RE.sub("", unit).strip():
-                    units.append(self._pending_prefix + unit)
-                    self._pending_prefix = ""
-                elif unit and units:
-                    units[-1] = units[-1] + unit
-                    self._pending_prefix = ""
+                append_unit(unit, self._pending_prefix)
+                self._pending_prefix = ""
             break
         return units
 
