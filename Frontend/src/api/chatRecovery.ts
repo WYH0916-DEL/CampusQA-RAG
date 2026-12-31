@@ -204,6 +204,7 @@ export async function cancelAndReconcileTurn(options: {
   sleep?: SleepFn
   signal?: AbortSignal
   maxAttempts?: number
+  afterCancelRequest?: () => void
 }): Promise<CancelReconcileResult> {
   const sendCancel: SendCancelFn =
     options.sendCancel ??
@@ -225,6 +226,7 @@ export async function cancelAndReconcileTurn(options: {
     cancelError = error
   }
   if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+  options.afterCancelRequest?.()
 
   const fetchMessages: FetchMessagesFn =
     options.fetchMessages ??

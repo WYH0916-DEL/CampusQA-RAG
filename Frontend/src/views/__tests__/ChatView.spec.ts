@@ -1,14 +1,20 @@
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { reactive } from 'vue'
 import { setActiveToken } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import ChatView from '@/views/user/ChatView.vue'
 
 const navigation = vi.hoisted(() => ({ sessionId: '101', replace: vi.fn() }))
+const currentRoute = reactive({
+  name: 'chat',
+  params: { sessionId: navigation.sessionId } as { sessionId?: string },
+  query: {},
+})
 
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { sessionId: navigation.sessionId }, query: {} }),
+  useRoute: () => currentRoute,
   useRouter: () => ({ push: vi.fn(), replace: navigation.replace }),
 }))
 
@@ -108,22 +114,28 @@ function serverMsg(overrides: Record<string, unknown> = {}) {
 }
 
 interface Harness {
+  createCount: number
   askBodies: Array<Record<string, unknown>>
+  askSessions: string[]
   cancelBodies: Array<Record<string, unknown>>
   keyQueries: number
   streams: StreamHandle[]
 }
 
 function mountChat(overrides: {
+  onCreate?: () => Promise<Response>
   onAsk?: (body: Record<string, unknown>, signal: AbortSignal | undefined) => Response
   onCancel?: (body: Record<string, unknown>) => Response
   onKeyHistory?: (crid: string) => unknown
   initialItems?: unknown[]
+  initialItemsForSession?: (sessionId: string) => unknown[]
   historyPage?: (page: number) => unknown
   discovery?: { topics?: unknown[]; hot?: unknown[]; recommended?: unknown[] }
   recentSessions?: unknown[]
 }) {
-  const h: Harness = { askBodies: [], cancelBodies: [], keyQueries: 0, streams: [] }
+  const h: Harness = {
+    createCount: 0, askBodies: [], askSessions: [], cancelBodies: [], keyQueries: 0, streams: [],
+  }
 
   const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(
@@ -145,6 +157,8 @@ function mountChat(overrides: {
       return Response.json({ items: overrides.recentSessions ?? [] })
     }
     if (method === 'POST' && url.pathname === '/api/v1/chat/sessions') {
+      h.createCount += 1
+      if (overrides.onCreate) return overrides.onCreate()
       return Response.json(
         {
           id: '101',
@@ -157,9 +171,11 @@ function mountChat(overrides: {
         { status: 201 },
       )
     }
-    if (method === 'POST' && url.pathname === '/api/v1/chat/sessions/101/messages') {
+    const messageSessionId = /^\/api\/v1\/chat\/sessions\/(\d+)\/messages$/.exec(url.pathname)?.[1]
+    if (method === 'POST' && messageSessionId) {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
       h.askBodies.push(body)
+      h.askSessions.push(messageSessionId)
       currentFetchSignal = (init?.signal as AbortSignal | undefined) ?? null
       if (overrides.onAsk) return overrides.onAsk(body, currentFetchSignal)
       const { response, handle } = makeSseStream()
@@ -174,7 +190,7 @@ function mountChat(overrides: {
       if (overrides.onCancel) return overrides.onCancel(body)
       return Response.json({ messageId: '800', status: 'cancelled' })
     }
-    if (method === 'GET' && url.pathname === '/api/v1/chat/sessions/101/messages') {
+    if (method === 'GET' && messageSessionId) {
       if (url.searchParams.has('clientRequestId')) {
         h.keyQueries += 1
         const crid = url.searchParams.get('clientRequestId') ?? ''
@@ -182,11 +198,12 @@ function mountChat(overrides: {
         return Response.json(payload)
       }
       if (overrides.historyPage) return Response.json(overrides.historyPage(Number(url.searchParams.get('page'))))
+      const items = overrides.initialItemsForSession?.(messageSessionId) ?? overrides.initialItems ?? []
       return Response.json({
-        items: overrides.initialItems ?? [],
+        items,
         page: 1,
         pageSize: 20,
-        total: (overrides.initialItems ?? []).length,
+        total: items.length,
       })
     }
     return Response.json({ items: [] })
@@ -197,16 +214,18 @@ function mountChat(overrides: {
   const authStore = useAuthStore(pinia)
   authStore.preview = false
   authStore.user = { id: '1', username: 'student1', role: 'user', nickname: '学生' }
-  const wrapper = mount(ChatView, {
+  const renderChat = () => mount(ChatView, {
     attachTo: document.body,
     global: { plugins: [pinia], stubs: { RouterLink: RouterLinkStub } },
   })
-  return { wrapper, h }
+  currentRoute.params.sessionId = navigation.sessionId
+  const wrapper = renderChat()
+  return { wrapper, h, authStore, renderChat }
 }
 
-async function startQuestion(wrapper: ReturnType<typeof mount>) {
+async function startQuestion(wrapper: ReturnType<typeof mount>, question = '蓝桥奖怎么申请') {
   for (let i = 0; i < 5; i += 1) await flushPromises()
-  await wrapper.get('textarea.composer__input').setValue('蓝桥奖怎么申请')
+  await wrapper.get('textarea.composer__input').setValue(question)
   await wrapper.get('form.composer').trigger('submit')
   await flushPromises()
 }
@@ -256,6 +275,7 @@ test('新咨询页不自动恢复历史、主题可见且发送不携带主题�
 
 afterEach(() => {
   navigation.sessionId = '101'
+  currentRoute.params.sessionId = '101'
   navigation.replace.mockClear()
   if (hadScrollTo) {
     Object.defineProperty(Element.prototype, 'scrollTo', {
@@ -354,6 +374,7 @@ describe('ChatView 取消与断流恢复联调', () => {
   })
 
   test('取消与完成 done 竞争：/cancel 返回 done 时气泡收敛为完整 done 而非误标已停止', async () => {
+    let streamAbortedAtCancel: boolean | undefined
     const { wrapper } = mountChat({
       onAsk: () => {
         const { response, handle } = makeSseStream()
@@ -361,7 +382,10 @@ describe('ChatView 取消与断流恢复联调', () => {
         setTimeout(() => handle.push(sse('token', { delta: '部分前缀' })), 5)
         return response
       },
-      onCancel: () => Response.json({ messageId: '881', status: 'done' }),
+      onCancel: () => {
+        streamAbortedAtCancel = currentFetchSignal?.aborted
+        return Response.json({ messageId: '881', status: 'done' })
+      },
       onKeyHistory: (crid) => ({
         items: [
           serverMsg({ id: '798', role: 'user', status: 'done', content: '蓝桥奖怎么申请' }),
@@ -393,6 +417,7 @@ describe('ChatView 取消与断流恢复联调', () => {
       await new Promise((r) => setTimeout(r, 30))
       await flushPromises()
 
+      expect(streamAbortedAtCancel).toBe(false)
       expect(wrapper.text()).toContain('服务端已完整生成的答案[1]')
       expect(wrapper.text()).toContain('查看 1 条依据')
       const marker = wrapper.get('button[data-cite-rank="1"]')
@@ -726,6 +751,369 @@ test('首次提问创建成功后将真实 ID 写进路由并开始一次生成'
   } finally {
     wrapper.unmount()
   }
+})
+
+describe('#220 回合不依赖咨询页面', () => {
+  const citation = {
+    rank: 1, citationId: 'key-1', documentId: '7', chunkId: '9', versionNo: 2, docTitle: '开放通知',
+  }
+
+  test('既有会话在首个 SSE token 前卸载，后台完成后返回只显示一条带引用的回答', async () => {
+    let history: unknown[] = []
+    const { wrapper, h, renderChat } = mountChat({ initialItemsForSession: () => history })
+    try {
+      await startQuestion(wrapper)
+      expect(h.streams).toHaveLength(1)
+      expect(wrapper.get('.thinking').text()).toContain('正在准备回答')
+    } finally {
+      wrapper.unmount()
+    }
+
+    const requestId = h.askBodies[0]?.clientRequestId
+    const stream = h.streams[0]!
+    expect(stream.isCancelled()).toBe(false)
+    stream.push(sse('token', { delta: '请按通知提交申请。[1]' }))
+    stream.push(sse('citation', citation))
+    stream.push(sse('done', { messageId: '912', outcome: 'answered' }))
+    stream.close()
+    await flushPromises()
+
+    history = [
+      serverMsg({ id: '911', role: 'user', content: '蓝桥奖怎么申请', status: 'done', clientRequestId: requestId }),
+      serverMsg({ id: '912', content: '', status: 'streaming', clientRequestId: requestId }),
+    ]
+    const returned = renderChat()
+    try {
+      await flushPromises()
+      expect(returned.findAll('.message-row')).toHaveLength(2)
+      const answer = returned.get('.message-row--assistant')
+      expect(returned.findAll('.message-row--assistant')).toHaveLength(1)
+      expect(answer.get('.answer-content').text()).toContain('请按通知提交申请。')
+      expect(answer.find('.message-actions').exists()).toBe(true)
+      expect(answer.findAll('button[data-cite-rank]')).toHaveLength(1)
+      await answer.get('button[data-cite-rank="1"]').trigger('click')
+      expect(returned.get('.aside-citation.is-highlighted').text()).toContain('开放通知')
+      expect(h.askSessions).toEqual(['101'])
+      expect(h.cancelBodies).toHaveLength(0)
+      expect(h.createCount).toBe(0)
+    } finally {
+      returned.unmount()
+    }
+  })
+
+  test('离开页面不关闭 SSE，返回后用请求键合并流与历史，引用只出现一次', async () => {
+    let history: unknown[] = []
+    const { wrapper, h, renderChat } = mountChat({ initialItemsForSession: () => history })
+    await startQuestion(wrapper)
+    const requestId = h.askBodies[0]?.clientRequestId
+    const stream = h.streams[0]!
+    stream.push(sse('token', { delta: '**结论：**常规开放。\n\n- 时间：**08' }))
+    await flushPromises()
+    expect(wrapper.get('.answer-content').text()).not.toContain('**')
+    wrapper.unmount()
+    expect(stream.isCancelled()).toBe(false)
+    stream.push(sse('token', { delta: ':30**。[1]' }))
+    history = [
+      serverMsg({ id: '901', role: 'user', content: '蓝桥奖怎么申请', status: 'done', clientRequestId: requestId }),
+      serverMsg({ id: '902', content: '', status: 'streaming', clientRequestId: requestId }),
+    ]
+    const returned = renderChat()
+    try {
+      await flushPromises()
+      expect(returned.get('.answer-content').text()).toContain('08:30')
+      expect(returned.findAll('.message-row')).toHaveLength(2)
+      stream.push(sse('citation', citation))
+      stream.push(sse('done', { messageId: '902', outcome: 'answered' }))
+      stream.close()
+      await flushPromises()
+      expect(returned.get('.answer-content li strong').text()).toBe('08:30')
+      await returned.get('button[data-cite-rank="1"]').trigger('click')
+      expect(returned.get('.aside-citation.is-highlighted').text()).toContain('开放通知')
+      expect(returned.findAll('.message-row--assistant')).toHaveLength(1)
+      expect(h.askBodies).toHaveLength(1)
+      expect(h.cancelBodies).toHaveLength(0)
+    } finally {
+      returned.unmount()
+    }
+  })
+
+  test('断流轮询耗尽后重新进入，分页历史的终态解锁下一问且旧轮不重复', async () => {
+    let history: unknown[] = []
+    const priorQuestion = serverMsg({ id: '921', role: 'user', content: '蓝桥奖怎么申请', status: 'done' })
+    const { wrapper, h, renderChat } = mountChat({
+      onKeyHistory: (clientRequestId) => ({
+        items: [
+          { ...priorQuestion, clientRequestId },
+          serverMsg({ id: '922', content: '断流前的片段', status: 'streaming', clientRequestId }),
+        ],
+      }),
+      historyPage: (page) => ({ items: history, page, pageSize: 20, total: history.length }),
+    })
+    try {
+      await startQuestion(wrapper)
+      h.streams[0]!.close()
+      await vi.waitFor(() => expect(wrapper.text()).toContain('立即刷新状态'))
+      expect(wrapper.get('.answer-content').text()).toBe('断流前的片段')
+      expect(h.askBodies).toHaveLength(1)
+    } finally {
+      wrapper.unmount()
+    }
+
+    const clientRequestId = h.askBodies[0]?.clientRequestId
+    history = [
+      { ...priorQuestion, clientRequestId },
+      serverMsg({
+        id: '922',
+        content: '从分页历史恢复的完整回答。[1]',
+        status: 'done',
+        outcome: 'answered',
+        citations: [citation],
+        clientRequestId,
+      }),
+    ]
+    const returned = renderChat()
+    try {
+      await flushPromises()
+      expect(returned.findAll('.message-row')).toHaveLength(2)
+      expect(returned.get('.answer-content').text()).toBe('从分页历史恢复的完整回答。[1]')
+      expect(returned.findAll('button[data-cite-rank]')).toHaveLength(1)
+      await returned.get('button[data-cite-rank="1"]').trigger('click')
+      expect(returned.get('.aside-citation.is-highlighted').text()).toContain(citation.docTitle)
+      expect(returned.text()).not.toContain('立即刷新状态')
+
+      await startQuestion(returned, '还需要准备哪些材料？')
+      expect(h.askSessions).toEqual(['101', '101'])
+      expect(h.askBodies[1]?.content).toBe('还需要准备哪些材料？')
+      expect(h.askBodies[1]?.clientRequestId).not.toBe(clientRequestId)
+      const nextStream = h.streams[1]!
+      nextStream.push(sse('token', { delta: '请准备申请表。' }))
+      nextStream.push(sse('done', { messageId: '924', outcome: 'answered' }))
+      nextStream.close()
+      await flushPromises()
+
+      expect(returned.findAll('.message-row')).toHaveLength(4)
+      expect(returned.findAll('.answer-content').map((answer) => answer.text())).toEqual([
+        '从分页历史恢复的完整回答。[1]',
+        '请准备申请表。',
+      ])
+      expect(h.cancelBodies).toHaveLength(0)
+    } finally {
+      returned.unmount()
+    }
+  })
+
+  test('截断后显式重答，分页历史包含两组问答时重挂只显示新回答和引用', async () => {
+    const question = '蓝桥奖怎么申请'
+    const originalAnswer = '原回答只写到一半。[1]'
+    const retryAnswer = '请按新版指南备齐材料后提交申请。[1]'
+    const originalCitation = { ...citation, citationId: 'retry-old', docTitle: '旧版申报通知' }
+    const retryCitation = { ...citation, citationId: 'retry-new', documentId: '8', docTitle: '新版申报指南' }
+    const originalDone = { messageId: '942', outcome: 'partial', truncated: true, finishReason: 'length' }
+    const retryDone = { messageId: '944', outcome: 'answered' }
+    const savedExcerpt = '分页历史中的新版申报依据'
+    let history: unknown[] = []
+    const { wrapper, h, renderChat } = mountChat({
+      historyPage: (page) => ({ items: history, page, pageSize: 20, total: history.length }),
+    })
+    try {
+      await startQuestion(wrapper, question)
+      const firstStream = h.streams[0]!
+      firstStream.push(sse('token', { delta: originalAnswer }))
+      firstStream.push(sse('citation', originalCitation))
+      firstStream.push(sse('done', originalDone))
+      firstStream.close()
+      await flushPromises()
+
+      expect(h.askBodies).toHaveLength(1)
+      expect(wrapper.get('.answer-content').text()).toBe(originalAnswer)
+      expect(wrapper.get('.citation-card strong').text()).toBe(originalCitation.docTitle)
+      const retryButton = wrapper.get('[data-test="answer-truncated-note"] button')
+      expect(retryButton.text()).toBe('重新回答')
+      await retryButton.trigger('click')
+      await flushPromises()
+      expect(h.askBodies.map((body) => body.content)).toEqual([question, question])
+      const [originalKey, retryKey] = h.askBodies.map((body) => body.clientRequestId)
+      expect([originalKey, retryKey]).toEqual([expect.stringMatching(/\S/), expect.stringMatching(/\S/)])
+      expect(retryKey).not.toBe(originalKey)
+
+      const retryStream = h.streams[1]!
+      retryStream.push(sse('token', { delta: retryAnswer }))
+      retryStream.push(sse('citation', retryCitation))
+      retryStream.push(sse('done', retryDone))
+      retryStream.close()
+      await flushPromises()
+
+      history = [
+        serverMsg({ id: '941', role: 'user', content: question, status: 'done', clientRequestId: originalKey }),
+        serverMsg({
+          id: originalDone.messageId, content: originalAnswer, status: 'done', outcome: originalDone.outcome,
+          truncated: true, finishReason: originalDone.finishReason, citations: [originalCitation], clientRequestId: originalKey,
+        }),
+        serverMsg({ id: '943', role: 'user', content: question, status: 'done', clientRequestId: retryKey }),
+        serverMsg({
+          id: retryDone.messageId, content: retryAnswer, status: 'done', outcome: retryDone.outcome,
+          citations: [{ ...retryCitation, excerpt: savedExcerpt }], clientRequestId: retryKey,
+        }),
+      ]
+    } finally {
+      wrapper.unmount()
+    }
+
+    const returned = renderChat()
+    try {
+      await flushPromises()
+      expect(returned.findAll('.message-row--user')).toHaveLength(1)
+      expect(returned.get('.message-row--user').text()).toContain(question)
+      expect(returned.findAll('.message-row--assistant')).toHaveLength(1)
+      expect(returned.get('.answer-content').text()).toBe(retryAnswer)
+      expect(returned.find('[data-test="answer-truncated-note"]').exists()).toBe(false)
+      expect(returned.findAll('button[data-cite-rank]')).toHaveLength(1)
+      expect(returned.findAll('.citation-card strong').map((title) => title.text())).toEqual([retryCitation.docTitle])
+      expect(returned.get('.citation-card').text()).toContain(savedExcerpt)
+      expect(h.askSessions).toEqual(['101', '101'])
+    } finally {
+      returned.unmount()
+    }
+  })
+
+  test('A 到 B 再回 A，各会话的文本与引用互不覆盖', async () => {
+    const { wrapper, h } = mountChat({})
+    try {
+      await startQuestion(wrapper)
+      const first = h.streams[0]!
+      currentRoute.params.sessionId = '202'
+      await startQuestion(wrapper)
+      const second = h.streams[1]!
+      first.push(sse('token', { delta: '仅 A 可见[1]' }))
+      first.push(sse('citation', citation))
+      first.push(sse('done', { messageId: '902', outcome: 'answered' }))
+      first.close()
+      second.push(sse('token', { delta: '仅 B 可见' }))
+      await flushPromises()
+      expect(wrapper.text()).toContain('仅 B 可见')
+      expect(wrapper.text()).not.toContain('仅 A 可见')
+      currentRoute.params.sessionId = '101'
+      await flushPromises()
+      expect(wrapper.text()).toContain('仅 A 可见')
+      expect(wrapper.text()).not.toContain('仅 B 可见')
+      expect(wrapper.findAll('button[data-cite-rank]')).toHaveLength(1)
+      expect(h.askSessions).toEqual(['101', '202'])
+      expect(h.cancelBodies).toHaveLength(0)
+      second.push(sse('done', { messageId: '903', outcome: 'answered' }))
+      second.close()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test('首轮尚无会话 ID 时离开：后台创建和提问各一次，不抢路由、不清后来写的草稿', async () => {
+    let resolveSession!: (response: Response) => void
+    navigation.sessionId = ''
+    const { wrapper, h, authStore, renderChat } = mountChat({
+      onCreate: () => new Promise<Response>((resolve) => { resolveSession = resolve }),
+    })
+    await startQuestion(wrapper)
+    expect(h.createCount).toBe(1)
+    wrapper.unmount()
+    authStore.setChatDraft('', '后来写的草稿')
+    resolveSession(Response.json({ id: '101', title: '新会话' }, { status: 201 }))
+    await flushPromises()
+    expect(navigation.replace).not.toHaveBeenCalled()
+    expect(h.askBodies).toHaveLength(1)
+    h.streams[0]!.push(sse('token', { delta: '离开时刚生成完' }))
+    h.streams[0]!.push(sse('done', { messageId: '904', outcome: 'answered' }))
+    h.streams[0]!.close()
+    const returned = renderChat()
+    try {
+      await flushPromises()
+      expect(returned.text()).toContain('离开时刚生成完')
+      expect(navigation.replace).toHaveBeenCalledWith({ name: 'chat', params: { sessionId: '101' } })
+      expect(authStore.getChatDraft('')).toBe('后来写的草稿')
+      expect(h.createCount).toBe(1)
+      expect(h.askBodies).toHaveLength(1)
+    } finally {
+      returned.unmount()
+    }
+  })
+
+  test('后台首问完成后从历史进入会话，再切到新咨询不会回跳且可以新建', async () => {
+    let resolveSession!: (response: Response) => void
+    navigation.sessionId = ''
+    const onCreate = vi.fn<() => Promise<Response>>()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveSession = resolve }))
+      .mockResolvedValueOnce(Response.json({ id: '202', title: '另一场咨询' }, { status: 201 }))
+    const { wrapper, h, renderChat } = mountChat({ onCreate })
+    try {
+      await startQuestion(wrapper)
+      expect(h.createCount).toBe(1)
+      expect(h.askSessions).toEqual([])
+    } finally {
+      wrapper.unmount()
+    }
+
+    resolveSession(Response.json({ id: '101', title: '历史中的咨询' }, { status: 201 }))
+    await flushPromises()
+    expect(h.askSessions).toEqual(['101'])
+    const firstStream = h.streams[0]!
+    firstStream.push(sse('token', { delta: '离开页面后完成的首问回答。' }))
+    firstStream.push(sse('done', { messageId: '931', outcome: 'answered' }))
+    firstStream.close()
+    await flushPromises()
+    expect(navigation.replace).not.toHaveBeenCalled()
+
+    currentRoute.params = { sessionId: '101' }
+    const returned = renderChat()
+    try {
+      await flushPromises()
+      expect(returned.get('.answer-content').text()).toBe('离开页面后完成的首问回答。')
+      expect(navigation.replace).not.toHaveBeenCalled()
+
+      currentRoute.params = {}
+      await flushPromises()
+      expect(navigation.replace).not.toHaveBeenCalled()
+      expect(returned.find('.welcome').exists()).toBe(true)
+      expect(returned.find('.message-row').exists()).toBe(false)
+      expect(h.createCount).toBe(1)
+
+      await startQuestion(returned, '新咨询如何申请缓考？')
+      expect(h.createCount).toBe(2)
+      expect(h.askSessions).toEqual(['101', '202'])
+      expect(h.askBodies[1]?.content).toBe('新咨询如何申请缓考？')
+      expect(navigation.replace).toHaveBeenCalledExactlyOnceWith({ name: 'chat', params: { sessionId: '202' } })
+      const nextStream = h.streams[1]!
+      nextStream.push(sse('done', { messageId: '932', outcome: 'answered' }))
+      nextStream.close()
+      await flushPromises()
+    } finally {
+      returned.unmount()
+    }
+  })
+
+  test('退出换账号会清空背景回合，迟到帧不会进入新账号', async () => {
+    const { wrapper, h, authStore, renderChat } = mountChat({})
+    await startQuestion(wrapper)
+    const stream = h.streams[0]!
+    stream.push(sse('token', { delta: '旧账号的内容' }))
+    await flushPromises()
+    wrapper.unmount()
+    expect(stream.isCancelled()).toBe(false)
+    authStore.clearSession()
+    authStore.setSession({
+      accessToken: 'second-account-token', expiresIn: 28800, tokenType: 'Bearer',
+      user: { id: '2', username: 'student2', role: 'user', nickname: '另一同学' },
+    })
+    stream.push(sse('token', { delta: '迟到内容' }))
+    const returned = renderChat()
+    try {
+      await flushPromises()
+      expect(stream.isCancelled()).toBe(true)
+      expect(returned.text()).not.toMatch(/旧账号的内容|迟到内容/)
+      expect(h.askBodies).toHaveLength(1)
+      expect(h.cancelBodies).toHaveLength(0)
+    } finally {
+      returned.unmount()
+    }
+  })
 })
 
 describe('ChatView UI-2 输入草稿与首页分流', () => {

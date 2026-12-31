@@ -7,6 +7,15 @@ const markdown = new MarkdownIt({
   breaks: true,
 })
 
+markdown.inline.ruler2.after('emphasis', 'streaming_strong', (state) => {
+  if (!state.env?.streaming) return
+  for (const delimiter of state.delimiters) {
+    if (!delimiter.open || delimiter.length !== 2) continue
+    const token = state.tokens[delimiter.token]!
+    if (token.content === '*') token.content = ''
+  }
+})
+
 markdown.renderer.rules.text = (tokens, index, _options, env) => {
   const text = markdown.utils.escapeHtml(tokens[index]!.content)
   const ranks = env?.ranks
@@ -22,7 +31,11 @@ markdown.renderer.rules.text = (tokens, index, _options, env) => {
   )
 }
 
-export function renderMarkdown(source: string, citations?: { rank: number }[]): string {
+export function renderMarkdown(
+  source: string,
+  citations?: { rank: number }[],
+  streaming = false,
+): string {
   const ranks = new Set(citations?.map((item) => String(item.rank)))
-  return DOMPurify.sanitize(markdown.render(source, { ranks }))
+  return DOMPurify.sanitize(markdown.render(source, { ranks, streaming }))
 }
