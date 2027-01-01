@@ -266,8 +266,13 @@ export const useChatTurnsStore = defineStore('chatTurns', () => {
         },
       })
     } catch (error) {
-      if (!current(turn) || turn.cancelling || turn.stream.signal.aborted || terminal) return
+      if (!current(turn) || turn.cancelling || turn.stream.signal.aborted) return
+      if (terminal) {
+        finish(turn)
+        return
+      }
       if (!turn.sessionId) {
+        if (error instanceof ApiError && error.status === 404) sessionRequestKey = null
         turns.delete(turn.clientRequestId)
         if (provisional.value === turn) provisional.value = null
         if (!isAbortError(error)) notifyApiError(error, '创建会话')
@@ -387,6 +392,7 @@ export const useChatTurnsStore = defineStore('chatTurns', () => {
     if (!turn.sessionId) {
       turns.delete(turn.clientRequestId)
       if (provisional.value === turn) provisional.value = null
+      sessionRequestKey = null
       turn.stream.abort()
       return
     }

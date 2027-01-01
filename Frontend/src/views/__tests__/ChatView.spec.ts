@@ -43,6 +43,7 @@ vi.mock('@/api/chatRecovery', async (importOriginal) => {
 interface StreamHandle {
   push: (frame: string) => void
   close: () => void
+  fail: (error: Error) => void
   isCancelled: () => boolean
 }
 
@@ -71,6 +72,9 @@ function makeSseStream(): { response: Response; handle: StreamHandle } {
       } catch {
         // 忽略重复 close
       }
+    },
+    fail(error) {
+      if (ctrl) ctrl.error(error)
     },
     isCancelled: () => cancelled,
   }
@@ -123,7 +127,7 @@ interface Harness {
 }
 
 function mountChat(overrides: {
-  onCreate?: () => Promise<Response>
+  onCreate?: (key: string) => Promise<Response>
   onAsk?: (body: Record<string, unknown>, signal: AbortSignal | undefined) => Response
   onCancel?: (body: Record<string, unknown>) => Response
   onKeyHistory?: (crid: string) => unknown
@@ -158,7 +162,7 @@ function mountChat(overrides: {
     }
     if (method === 'POST' && url.pathname === '/api/v1/chat/sessions') {
       h.createCount += 1
-      if (overrides.onCreate) return overrides.onCreate()
+      if (overrides.onCreate) return overrides.onCreate(new Headers(init?.headers).get('Idempotency-Key') ?? '')
       return Response.json(
         {
           id: '101',
@@ -311,6 +315,49 @@ test('长会话先显示最新回答，再向前加载并保持顺序', async ()
 })
 
 describe('ChatView 取消与断流恢复联调', () => {
+  test.each(['done', 'error'])('收到 %s 终态后读取异常仍释放发送锁', async (event) => {
+    const { wrapper, h } = mountChat({})
+    try {
+      await startQuestion(wrapper)
+      const stream = h.streams[0]!
+      stream.push(sse('token', { delta: '已处理的回答。' }))
+      stream.push(sse(event, event === 'done'
+        ? { messageId: '880', outcome: 'answered' }
+        : { code: 'MODEL_ERROR', message: '本轮未完成' }))
+      await flushPromises()
+      stream.fail(new TypeError('connection interrupted after terminal event'))
+      await flushPromises()
+      await wrapper.get('textarea.composer__input').setValue('继续提问')
+      expect(wrapper.get('button[aria-label="发送"]').attributes('disabled')).toBeUndefined()
+      expect(h.askBodies).toHaveLength(1)
+      expect(h.cancelBodies).toHaveLength(0)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test('停止请求发生独立 AbortError 时仍按历史收敛并允许继续提问', async () => {
+    const { wrapper, h } = mountChat({
+      onCancel: () => { throw new DOMException('cancel transport interrupted', 'AbortError') },
+      onKeyHistory: (clientRequestId) => ({ items: [
+        serverMsg({ id: '880', role: 'user', status: 'done', content: '蓝桥奖怎么申请', clientRequestId }),
+        serverMsg({ id: '881', status: 'done', content: '服务端完成的答案', outcome: 'answered', clientRequestId }),
+      ] }),
+    })
+    try {
+      await startQuestion(wrapper)
+      await wrapper.get('button.composer__send.btn-soft').trigger('click')
+      await vi.waitFor(() => expect(wrapper.text()).toContain('服务端完成的答案'))
+      expect(h.cancelBodies).toHaveLength(1)
+      expect(h.askBodies).toHaveLength(1)
+      expect(h.keyQueries).toBeGreaterThan(0)
+      await wrapper.get('textarea.composer__input').setValue('继续提问')
+      expect(wrapper.get('button[aria-label="发送"]').attributes('disabled')).toBeUndefined()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   test('点击停止按钮调用 API-011 并用权威历史收敛气泡（citations 清空、id 收敛）', async () => {
     let capturedCrid = ''
     const { wrapper, h } = mountChat({
@@ -757,6 +804,62 @@ describe('#220 回合不依赖咨询页面', () => {
   const citation = {
     rank: 1, citationId: 'key-1', documentId: '7', chunkId: '9', versionNo: 2, docTitle: '开放通知',
   }
+
+  test('首轮建会话期间主动停止后，新咨询使用新的幂等键', async () => {
+    let resolveSession!: (response: Response) => void
+    const keys: string[] = []
+    navigation.sessionId = ''
+    const { wrapper, h } = mountChat({
+      onCreate: (key) => {
+        keys.push(key)
+        return keys.length === 1
+          ? new Promise<Response>((resolve) => { resolveSession = resolve })
+          : Promise.resolve(Response.json({ id: '202', title: '新咨询' }, { status: 201 }))
+      },
+    })
+    try {
+      await startQuestion(wrapper)
+      expect(h.createCount).toBe(1)
+      await wrapper.get('button.composer__send.btn-soft').trigger('click')
+      await startQuestion(wrapper, '新的校园问题')
+      expect(h.createCount).toBe(2)
+      expect(keys[1]).not.toBe(keys[0])
+      expect(h.askSessions).toEqual(['202'])
+      resolveSession(Response.json({ id: '101', title: '已停止的咨询' }, { status: 201 }))
+      await flushPromises()
+      expect(h.askSessions).toEqual(['202'])
+      expect(h.cancelBodies).toHaveLength(0)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test.each([
+    { status: 404, reuseKey: false },
+    { status: 503, reuseKey: true },
+  ])('创建会话返回 $status 时按错误确定性处理幂等键', async ({ status, reuseKey }) => {
+    const keys: string[] = []
+    navigation.sessionId = ''
+    const { wrapper, h } = mountChat({
+      onCreate: (key) => {
+        keys.push(key)
+        return Promise.resolve(keys.length === 1
+          ? Response.json({ code: status === 404 ? 'NOT_FOUND' : 'UNAVAILABLE', message: '创建失败' }, { status })
+          : Response.json({ id: '202', title: '新咨询' }, { status: 201 }))
+      },
+    })
+    try {
+      await startQuestion(wrapper)
+      expect(h.createCount).toBe(1)
+      await startQuestion(wrapper)
+      expect(h.createCount).toBe(2)
+      expect(keys[0]).toBeTruthy()
+      expect(keys[1] === keys[0]).toBe(reuseKey)
+      expect(h.askSessions).toEqual(['202'])
+    } finally {
+      wrapper.unmount()
+    }
+  })
 
   test('既有会话在首个 SSE token 前卸载，后台完成后返回只显示一条带引用的回答', async () => {
     let history: unknown[] = []
