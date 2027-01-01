@@ -315,6 +315,33 @@ test('长会话先显示最新回答，再向前加载并保持顺序', async ()
 })
 
 describe('ChatView 取消与断流恢复联调', () => {
+  test.each(['done', 'error'])('收到 %s 终态但连接未关闭时立即允许新一轮提问', async (event) => {
+    const { wrapper, h } = mountChat({})
+    let stream: StreamHandle | undefined
+    try {
+      await startQuestion(wrapper)
+      stream = h.streams[0]!
+      stream.push(sse('token', { delta: '已处理的回答。' }))
+      stream.push(sse(event, event === 'done'
+        ? { messageId: '880', outcome: 'answered' }
+        : { code: 'MODEL_ERROR', message: '本轮未完成' }))
+      await flushPromises()
+      await wrapper.get('textarea.composer__input').setValue('继续提问')
+      expect(wrapper.find('button[aria-label="发送"]').exists()).toBe(true)
+      expect(wrapper.get('button[aria-label="发送"]').attributes('disabled')).toBeUndefined()
+      expect(h.askBodies).toHaveLength(1)
+      expect(stream.isCancelled()).toBe(true)
+      await wrapper.get('button[aria-label="发送"]').trigger('click')
+      await flushPromises()
+      expect(h.askBodies).toHaveLength(2)
+      expect(h.askBodies[1]?.clientRequestId).not.toBe(h.askBodies[0]?.clientRequestId)
+      expect(h.cancelBodies).toHaveLength(0)
+    } finally {
+      h.streams.forEach((item) => item.close())
+      wrapper.unmount()
+    }
+  })
+
   test.each(['done', 'error'])('收到 %s 终态后读取异常仍释放发送锁', async (event) => {
     const { wrapper, h } = mountChat({})
     try {

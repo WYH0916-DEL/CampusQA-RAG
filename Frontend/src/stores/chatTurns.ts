@@ -254,6 +254,10 @@ export const useChatTurnsStore = defineStore('chatTurns', () => {
             message.finishReason = typeof payload.finishReason === 'string' ? payload.finishReason : null
             if (typeof payload.messageId === 'string') message.id = payload.messageId
             settleLocalStages(message)
+            if (!turn.cancelling) {
+              finish(turn)
+              turn.stream.abort()
+            }
           } else if (event.event === 'error') {
             terminal = true
             message.status = 'error'
@@ -262,6 +266,10 @@ export const useChatTurnsStore = defineStore('chatTurns', () => {
             message.content = typeof payload.message === 'string'
               ? `生成未完成：${payload.message}` : '生成未完成，请稍后重试。'
             settleLocalStages(message)
+            if (!turn.cancelling) {
+              finish(turn)
+              turn.stream.abort()
+            }
           }
         },
       })
@@ -299,7 +307,7 @@ export const useChatTurnsStore = defineStore('chatTurns', () => {
   }
 
   function finish(turn: ChatTurn): void {
-    if (!current(turn)) return
+    if (!current(turn) || !turn.busy) return
     turn.busy = false
     void recents.refreshRecentSessions()
   }
