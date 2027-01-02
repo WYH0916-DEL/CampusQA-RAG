@@ -102,6 +102,20 @@ describe('chatRecovery 纯函数协议', () => {
     expect(alwaysFail).toHaveBeenCalledTimes(3)
   })
 
+  it('历史查询自身抛 AbortError 且协调器仍有效时按瞬态异常重试', async () => {
+    const controller = new AbortController()
+    const fetchMessages = vi.fn()
+      .mockRejectedValueOnce(new DOMException('history transport interrupted', 'AbortError'))
+      .mockResolvedValueOnce({ items: [histItem({ status: 'done', outcome: 'answered' })] })
+    const result = await pollTurnMessages('k', {
+      fetchMessages, signal: controller.signal, sleep: noSleep, maxAttempts: 2,
+    })
+    expect(controller.signal.aborted).toBe(false)
+    expect(fetchMessages).toHaveBeenCalledTimes(2)
+    expect(result.settled).toBe(true)
+    expect(result.pair.assistant?.status).toBe('done')
+  })
+
   it('Abort 信号立即中止轮询与 sleep，不再发起后续请求', async () => {
     const controller = new AbortController()
     let calls = 0
@@ -214,6 +228,44 @@ describe('chatRecovery 纯函数协议', () => {
     expect(fallback.cancelError).toBeInstanceOf(Error)
     expect(fallback.poll.settled).toBe(true)
     expect(fallback.poll.pair.assistant?.status).toBe('done')
+  })
+
+  it('取消请求自身抛 AbortError 但协调器仍有效时继续查询权威终态', async () => {
+    const controller = new AbortController()
+    const sendCancel = vi.fn(async () => {
+      throw new DOMException('cancel transport interrupted', 'AbortError')
+    })
+    const afterCancelRequest = vi.fn()
+    const fetchMessages = vi.fn(async () => ({
+      items: [histItem({ id: '701', status: 'done', content: '已完成答案', outcome: 'answered' })],
+    }))
+    const result = await cancelAndReconcileTurn({
+      sessionId: '1', clientRequestId: 'k', sendCancel, fetchMessages,
+      signal: controller.signal, afterCancelRequest, sleep: noSleep,
+    })
+    expect(controller.signal.aborted).toBe(false)
+    expect(result.cancelError).toMatchObject({ name: 'AbortError' })
+    expect(afterCancelRequest).toHaveBeenCalledOnce()
+    expect(afterCancelRequest.mock.invocationCallOrder[0]).toBeGreaterThan(sendCancel.mock.invocationCallOrder[0]!)
+    expect(fetchMessages.mock.invocationCallOrder[0]).toBeGreaterThan(afterCancelRequest.mock.invocationCallOrder[0]!)
+    expect(result.poll.settled).toBe(true)
+    expect(result.poll.pair.assistant?.status).toBe('done')
+  })
+
+  it('协调器信号被中止时停止恢复且不发起历史查询', async () => {
+    const controller = new AbortController()
+    const afterCancelRequest = vi.fn()
+    const fetchMessages = vi.fn()
+    const sendCancel = vi.fn(async () => {
+      controller.abort()
+      throw new DOMException('cancelled by owner', 'AbortError')
+    })
+    await expect(cancelAndReconcileTurn({
+      sessionId: '1', clientRequestId: 'k', sendCancel, fetchMessages,
+      signal: controller.signal, afterCancelRequest, sleep: noSleep,
+    })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(afterCancelRequest).not.toHaveBeenCalled()
+    expect(fetchMessages).not.toHaveBeenCalled()
   })
 
   it('isDuplicateRequestError 精确匹配 409 DUPLICATE_REQUEST', () => {

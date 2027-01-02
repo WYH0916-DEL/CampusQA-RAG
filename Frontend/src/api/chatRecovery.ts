@@ -77,10 +77,6 @@ export function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
-function isAbortErrorValue(value: unknown): boolean {
-  return value instanceof DOMException && value.name === 'AbortError'
-}
-
 function isTurnStatus(value: unknown): value is TurnStatus {
   return value === 'streaming' || value === 'done' || value === 'error' || value === 'cancelled'
 }
@@ -141,7 +137,7 @@ export async function pollTurnMessages(
         return { pair, settled: true, attempts: attempt }
       }
     } catch (error) {
-      if (isAbortErrorValue(error) || options.signal?.aborted) {
+      if (options.signal?.aborted) {
         throw new DOMException('Aborted', 'AbortError')
       }
       lastError = error
@@ -204,6 +200,7 @@ export async function cancelAndReconcileTurn(options: {
   sleep?: SleepFn
   signal?: AbortSignal
   maxAttempts?: number
+  afterCancelRequest?: () => void
 }): Promise<CancelReconcileResult> {
   const sendCancel: SendCancelFn =
     options.sendCancel ??
@@ -219,12 +216,13 @@ export async function cancelAndReconcileTurn(options: {
   try {
     cancelResult = await sendCancel(options.sessionId, options.clientRequestId, options.signal)
   } catch (error) {
-    if (isAbortErrorValue(error) || options.signal?.aborted) {
+    if (options.signal?.aborted) {
       throw new DOMException('Aborted', 'AbortError')
     }
     cancelError = error
   }
   if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+  options.afterCancelRequest?.()
 
   const fetchMessages: FetchMessagesFn =
     options.fetchMessages ??

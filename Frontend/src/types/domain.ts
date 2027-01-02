@@ -56,6 +56,7 @@ export interface StageStep {
 
 export interface ChatMessage {
   id: string
+  clientRequestId?: string
   role: 'user' | 'assistant'
   content: string
   createdAt: string

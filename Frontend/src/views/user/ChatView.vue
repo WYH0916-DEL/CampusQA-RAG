@@ -7,21 +7,8 @@ import { extractItems } from '@/api/adapters'
 import { submitMessageCorrection, type CorrectionKind } from '@/api/corrections'
 import { submitMessageFeedback } from '@/api/feedback'
 import { createIdempotencyKey } from '@/api/favorites'
-import { apiGet, apiPost, ApiError } from '@/api/http'
-import {
-  applyTurnPairToLocal,
-  cancelAndReconcileTurn,
-  DEFAULT_POLL_INTERVAL_MS,
-  DISCONNECT_POLL_MAX_ATTEMPTS,
-  DUPLICATE_POLL_INTERVAL_MS,
-  DUPLICATE_POLL_MAX_ATTEMPTS,
-  isDuplicateRequestError,
-  pollTurnMessages,
-  settleLocalStages,
-  type TurnPair,
-} from '@/api/chatRecovery'
-import { isAbortError, streamSse } from '@/api/sse'
-import { createUuid } from '@/utils/uuid'
+import { apiGet, ApiError } from '@/api/http'
+import { isAbortError } from '@/api/sse'
 import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import ErrorNotice from '@/components/ErrorNotice.vue'
@@ -31,6 +18,7 @@ import { useApiData } from '@/composables/useApiData'
 import { HOT_QUESTIONS, PREVIEW_SESSIONS, TOPICS } from '@/data/fixtures'
 import { campusTime } from '@/utils/campusTime'
 import { useAuthStore } from '@/stores/auth'
+import { CHAT_STAGES, useChatTurnsStore } from '@/stores/chatTurns'
 import { useProfileActivityStore } from '@/stores/profileActivity'
 import { previewSessions } from '@/stores/previewChat'
 import { useRecentSessionsStore } from '@/stores/recentSessions'
@@ -49,6 +37,7 @@ import { formatApiErrorForToast } from '@/utils/errors'
 import { notifyApiError } from '@/utils/feedback'
 import { OUTCOME_LABELS, OUTCOME_TONES } from '@/utils/labels'
 import { renderMarkdown } from '@/utils/markdown'
+import { createUuid } from '@/utils/uuid'
 
 const STAGE_LABELS: Record<StageKey, string> = {
   rewrite: '理解问题',
@@ -57,18 +46,18 @@ const STAGE_LABELS: Record<StageKey, string> = {
   generate: '组织回答',
   verify: '校验引用',
 }
-const ALL_STAGES: StageKey[] = ['rewrite', 'retrieve', 'rerank', 'generate', 'verify']
 
 const auth = useAuthStore()
+const turns = useChatTurnsStore()
 const recents = useRecentSessionsStore()
 const profileActivity = useProfileActivityStore()
 const route = useRoute()
 const router = useRouter()
 
-const session = ref<ChatSession | null>(null)
+const historySession = ref<ChatSession | null>(null)
 const inputEl = ref<HTMLTextAreaElement | null>(null)
 const messagesEl = ref<HTMLElement | null>(null)
-const generating = ref(false)
+const previewGenerating = ref(false)
 const topics = ref<Topic[]>([])
 const hotQuestions = ref<HotQuestion[]>([])
 const recommendedQuestions = ref<HotQuestion[]>([])
@@ -93,7 +82,6 @@ const correctionText = ref('')
 const correctionBusy = ref(false)
 const correctionError = ref('')
 const correctionKey = ref('')
-const currentRequestId = ref<string | null>(null)
 const composerExpanded = ref(false)
 const pendingQuickQuestion = ref<string | null>(null)
 const pendingQuickDraft = ref('')
@@ -101,17 +89,8 @@ const undoDraftSnapshot = ref<string | null>(null)
 let pendingQuickSelection = { start: 0, end: 0 }
 let draftUndoTimer: ReturnType<typeof setTimeout> | null = null
 
-let streamController: AbortController | null = null
-let streamSequence = 0
-const cancelling = ref(false)
-const recoveryPendingIds = ref<string[]>([])
-let recoveryController: AbortController | null = null
-let activeTurnContext: ActiveTurnContext | null = null
-const recoveryMeta = new WeakMap<
-  ChatMessage,
-  { sessionId: string; clientRequestId: string; userMessage: ChatMessage | null }
->()
-let sessionRequestKey: string | null = null
+let previewController: AbortController | null = null
+let previewSequence = 0
 let correctionGeneration = 0
 let correctionAttemptSignature: string | null = null
 
@@ -123,6 +102,14 @@ const routeSessionId = computed(() => {
   const value = route.params.sessionId
   return typeof value === 'string' && value ? value : null
 })
+const session = computed(() => auth.isPreview
+  ? historySession.value
+  : turns.sessionView(routeSessionId.value, historySession.value?.id === routeSessionId.value
+    ? historySession.value : null))
+const activeTurn = computed(() => auth.isPreview ? null : turns.activeFor(routeSessionId.value))
+const generating = computed(() => auth.isPreview ? previewGenerating.value : activeTurn.value?.busy === true)
+const sendingBlocked = computed(() => generating.value || activeTurn.value?.recoveryPending === true)
+const cancelling = computed(() => activeTurn.value?.cancelling === true)
 const draft = computed({
   get: () => auth.getChatDraft(routeSessionId.value ?? ''),
   set: (value: string) => auth.setChatDraft(routeSessionId.value ?? '', value),
@@ -142,12 +129,12 @@ async function historyPage(id: string, page: number) {
 }
 
 async function showEarlier() {
-  const current = session.value
+  const current = historySession.value
   if (!current || loadingEarlier.value || firstPage.value <= 1) return
   loadingEarlier.value = true
   try {
     const { items } = await historyPage(current.id, firstPage.value - 1)
-    if (session.value !== current) return
+    if (historySession.value !== current) return
     const scroller = messagesEl.value
     const height = scroller?.scrollHeight ?? 0
     const top = scroller?.scrollTop ?? 0
@@ -156,7 +143,7 @@ async function showEarlier() {
     await nextTick()
     if (scroller) scroller.scrollTop = top + scroller.scrollHeight - height
   } catch (error) {
-    if (session.value === current) notifyApiError(error, '加载更早的消息')
+    if (historySession.value === current) notifyApiError(error, '加载更早的消息')
   } finally {
     loadingEarlier.value = false
   }
@@ -171,10 +158,17 @@ async function loadSession(): Promise<LoadedSession | null> {
       throw new ApiError(404, 'SESSION_NOT_FOUND', '未找到该预览会话，可能已在本地被删除。')
     return found
   }
+  const userId = auth.user?.id
+  const token = auth.token
+  if (!userId || !token) return null
+  const stillCurrent = () =>
+    auth.user?.id === userId && auth.token === token && routeSessionId.value === requestedId
   // 服务端按时间升序分页。先取总数，长会话直接定位到最新页。
   const first = await historyPage(requestedId, 1)
+  if (!stillCurrent()) return null
   const lastPage = Math.max(1, Math.ceil(first.total / historySize))
   const latest = lastPage === 1 ? first : await historyPage(requestedId, lastPage)
+  if (!stillCurrent()) return null
   return {
     id: requestedId,
     title: latest.title || first.title || '',
@@ -200,8 +194,9 @@ function handleRelogin(): void {
 
 watch(data, (value) => {
   if (!routeSessionId.value || value?.id !== routeSessionId.value) return
-  session.value = value
+  historySession.value = value
   firstPage.value = value.firstPage ?? 1
+  if (!auth.isPreview) turns.trackHistory(value.id, value.messages)
   scrollToBottom('auto')
 })
 
@@ -213,30 +208,37 @@ watch(
   { immediate: true },
 )
 
-watch(routeSessionId, (id) => {
-  // 会话创建后 URL 才同步过来：内存中已是该会话且可能正在流式生成，不能中断或重载。
-  if (id && session.value?.id === id) return
-  streamSequence += 1
-  streamController?.abort()
-  streamController = null
-  resetRecoveryScope()
-  generating.value = false
-  currentRequestId.value = null
-  sessionRequestKey = null
-  focusedMessageId.value = null
-  selectedCitation.value = null
-  asideOpen.value = false
-  resetCorrectionState()
-  resetDraftInteraction()
-  session.value = null
-  firstPage.value = 1
-  if (!id) return
-  if (auth.isPreview) {
-    const found = previewSessions.value.find((item) => item.id === id) ?? null
-    session.value = found
-  }
-  void reload()
-})
+watch(routeSessionId, turns.acknowledgeSession, { immediate: true })
+
+watch([routeSessionId, () => auth.user?.id, () => auth.token, () => auth.isPreview],
+  ([id, userId, token, preview], [, previousUserId, previousToken, previousPreview]) => {
+    const sameAuth = userId === previousUserId && token === previousToken && preview === previousPreview
+    if (sameAuth && preview && id && historySession.value?.id === id) return
+    previewSequence += 1
+    previewController?.abort()
+    previewController = null
+    previewGenerating.value = false
+    focusedMessageId.value = null
+    selectedCitation.value = null
+    asideOpen.value = false
+    resetCorrectionState()
+    resetDraftInteraction()
+    historySession.value = preview && id
+      ? previewSessions.value.find((item) => item.id === id) ?? null
+      : null
+    firstPage.value = 1
+    void reload()
+  },
+)
+
+watch([routeSessionId, () => turns.provisional?.sessionId, () => auth.isPreview],
+  ([id, createdId, preview]) => {
+    if (!id && createdId && !preview && (route.name === undefined || route.name === 'chat')) {
+      void router.replace({ name: 'chat', params: { sessionId: createdId } })
+    }
+  },
+  { immediate: true },
+)
 
 const activeAssistant = computed<ChatMessage | null>(() => {
   const messages = session.value?.messages ?? []
@@ -246,6 +248,10 @@ const activeAssistant = computed<ChatMessage | null>(() => {
   if (focused) return focused
   return [...messages].reverse().find((message) => message.role === 'assistant') ?? null
 })
+watch(
+  [() => activeAssistant.value?.content, () => activeAssistant.value?.status],
+  () => followStream(),
+)
 
 const activeCitations = computed(() => activeAssistant.value?.citations ?? [])
 const activeStageLabel = computed(() => {
@@ -262,7 +268,7 @@ const insightLabel = computed(() => {
 const activeStages = computed<StageStep[]>(
   () =>
     activeAssistant.value?.stages?.map((stage) => ({ ...stage })) ??
-    ALL_STAGES.map((key) => ({ key, state: 'pending' as const })),
+    CHAT_STAGES.map((key) => ({ key, state: 'pending' as const })),
 )
 const welcomeVisible = computed(() => !session.value || session.value.messages.length === 0)
 const starterQuestions = computed<HotQuestion[]>(() => {
@@ -272,7 +278,7 @@ const starterQuestions = computed<HotQuestion[]>(() => {
 const draftLength = computed(() => draft.value.length)
 const nearingDraftLimit = computed(() => draftLength.value > 420 && draftLength.value <= 500)
 const canSend = computed(
-  () => draft.value.trim().length > 0 && !generating.value && draftLength.value <= 500,
+  () => draft.value.trim().length > 0 && !sendingBlocked.value && draftLength.value <= 500,
 )
 watch([draft, composerExpanded], () => void nextTick(resizeComposer))
 const correctionCodePointLength = computed(() => Array.from(correctionText.value.trim()).length)
@@ -285,130 +291,6 @@ const canSubmitCorrection = computed(
 
 function formatNow(): string {
   return campusTime(new Date().toISOString())
-}
-
-interface ActiveTurnContext {
-  sessionId: string
-  clientRequestId: string
-  assistant: ChatMessage
-  userMessage: ChatMessage | null
-  localSequence: number
-  userCancelled: boolean
-}
-
-function resetRecoveryScope(): void {
-  recoveryController?.abort()
-  recoveryController = null
-  cancelling.value = false
-  recoveryPendingIds.value = []
-  activeTurnContext = null
-}
-
-function beginRecoveryScope(): AbortSignal {
-  recoveryController?.abort()
-  recoveryController = new AbortController()
-  return recoveryController.signal
-}
-
-function makeTurnFetcher(sessionId: string) {
-  return (clientRequestId: string, signal?: AbortSignal) =>
-    apiGet<unknown>(
-      `/chat/sessions/${encodeURIComponent(sessionId)}/messages?clientRequestId=${encodeURIComponent(clientRequestId)}`,
-      { signal },
-    )
-}
-
-function isCurrentTurnScope(ctx: { localSequence: number; sessionId: string }): boolean {
-  return ctx.localSequence === streamSequence && session.value?.id === ctx.sessionId
-}
-
-function markRecoveryPending(message: ChatMessage, pending: boolean): void {
-  if (pending && !recoveryPendingIds.value.includes(message.id)) {
-    recoveryPendingIds.value = [...recoveryPendingIds.value, message.id]
-  } else if (!pending && recoveryPendingIds.value.includes(message.id)) {
-    recoveryPendingIds.value = recoveryPendingIds.value.filter((id) => id !== message.id)
-  }
-}
-
-function applyRecoveredToContext(ctx: ActiveTurnContext, pair: TurnPair): void {
-  let targetAssistant = ctx.assistant
-  const targetUser = ctx.userMessage
-  const current = session.value
-  if (current?.id === ctx.sessionId && pair.title) current.title = pair.title
-  if (current && current.id === ctx.sessionId && !current.messages.includes(targetAssistant)) {
-    const found =
-      current.messages.find((m) => m.role === 'assistant' && m.id === targetAssistant.id) ??
-      [...current.messages].reverse().find((m) => m.role === 'assistant')
-    if (found) targetAssistant = found
-  }
-  applyTurnPairToLocal({ user: targetUser, assistant: targetAssistant }, pair)
-  recoveryMeta.set(targetAssistant, {
-    sessionId: ctx.sessionId,
-    clientRequestId: ctx.clientRequestId,
-    userMessage: targetUser,
-  })
-  ctx.assistant = targetAssistant
-  if (ctx.assistant.id) {
-    markRecoveryPending(targetAssistant, recoveryPendingIds.value.includes(ctx.assistant.id))
-  }
-}
-
-async function recoverInterruptedTurn(
-  ctx: ActiveTurnContext,
-  signal: AbortSignal,
-  intervalMs: number = DEFAULT_POLL_INTERVAL_MS,
-  maxAttempts: number = DISCONNECT_POLL_MAX_ATTEMPTS,
-): Promise<void> {
-  const poll = await pollTurnMessages(ctx.clientRequestId, {
-    fetchMessages: makeTurnFetcher(ctx.sessionId),
-    signal,
-    intervalMs,
-    maxAttempts,
-  })
-  if (!isCurrentTurnScope(ctx)) return
-  if (poll.pair.assistant) {
-    applyRecoveredToContext(ctx, poll.pair)
-    markRecoveryPending(ctx.assistant, !poll.settled)
-    if (!poll.settled) {
-      ElMessage.info('连接已中断，本轮正在后台确认状态，不会自动重新生成。')
-    }
-    return
-  }
-  // 历史确认查无此轮：仅本地提示允许手动重试（重试由 sendQuestion 生成新 clientRequestId）。
-  ctx.assistant.status = 'error'
-  ctx.assistant.errorCode = 'NOT_ACCEPTED'
-  ctx.assistant.outcome = null
-  ctx.assistant.citations = []
-  ctx.assistant.content =
-    '未能确认问题是否发送成功，请稍后重试。'
-  settleLocalStages(ctx.assistant)
-  markRecoveryPending(ctx.assistant, false)
-}
-
-async function refreshTurnStatus(message: ChatMessage): Promise<void> {
-  const meta = recoveryMeta.get(message)
-  if (!meta) return
-  try {
-    const signal = beginRecoveryScope()
-    const poll = await pollTurnMessages(meta.clientRequestId, {
-      fetchMessages: makeTurnFetcher(meta.sessionId),
-      signal,
-    })
-    if (signal.aborted || session.value?.id !== meta.sessionId) return
-    if (poll.pair.title) session.value.title = poll.pair.title
-    applyTurnPairToLocal({ user: meta.userMessage, assistant: message }, poll.pair)
-    if (poll.settled) {
-      markRecoveryPending(message, false)
-    } else {
-      ElMessage.info('本轮仍在后台收尾，请稍后再试。')
-    }
-  } catch (error) {
-    if (!isAbortError(error)) notifyApiError(error, '刷新本轮状态')
-  }
-}
-
-function newRequestId(): string {
-  return createUuid()
 }
 
 function followStream(): void {
@@ -561,7 +443,7 @@ async function runPreviewTurn(
 ): Promise<void> {
   assistant.stages = answer.stages.length
     ? answer.stages
-    : ALL_STAGES.map((key) => ({ key, state: 'pending' as const }))
+    : CHAT_STAGES.map((key) => ({ key, state: 'pending' as const }))
   const stages = assistant.stages
   const stageFlow = (async () => {
     for (let index = 0; index < stages.length; index += 1) {
@@ -603,280 +485,74 @@ async function runPreviewTurn(
   target.updatedAt = formatNow()
 }
 
-async function createRealSession(question: string, signal: AbortSignal): Promise<ChatSession> {
-  sessionRequestKey ??= newRequestId()
-  const payload = await apiPost<unknown>(
-    '/chat/sessions',
-    {},
-    {
-      headers: { 'Idempotency-Key': sessionRequestKey },
-      signal,
-    },
-  )
-  signal.throwIfAborted()
-  const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
-  const nested =
-    record.session && typeof record.session === 'object'
-      ? (record.session as Record<string, unknown>)
-      : {}
-  const id = record.id ?? record.sessionId ?? nested.id
-  if (typeof id !== 'string' || !id) {
-    throw new ApiError(
-      502,
-      'INVALID_RESPONSE',
-      '无法打开新会话，请重试。',
-    )
-  }
-  const now = formatNow()
-  const created: ChatSession = {
-    id,
-    title: typeof record.title === 'string' ? record.title : '新会话',
-    isPinned: false,
-    topicId: typeof record.topicId === 'string' ? record.topicId : null,
-    createdAt: now,
-    updatedAt: now,
-    preview: question,
-    messages: [],
-  }
-  return created
-}
-
-async function sendQuestion(rawQuestion: string, existingUserMessage = false, clarifiesMessageId?: string): Promise<void> {
+async function sendQuestion(
+  rawQuestion: string,
+  retry?: { assistantId: string; user: ChatMessage },
+  clarifiesMessageId?: string,
+): Promise<void> {
   const question = rawQuestion.trim()
-  if (!question || generating.value) return
+  if (!question || sendingBlocked.value) return
   if (question.length > 500) {
     ElMessage.warning('问题不能超过 500 个字符')
     return
   }
-  const draftKey = routeSessionId.value ?? ''
-  const draftOwner = auth.user?.id
-  const draftToken = auth.token
-  const clearSentDraft = () => {
-    if (
-      !existingUserMessage && !clarifiesMessageId &&
-      auth.user?.id === draftOwner &&
-      auth.getChatDraft(draftKey) === rawQuestion
-    ) {
-      auth.setChatDraft(draftKey, '')
+  if (!auth.isPreview) {
+    if (turns.start({ sessionId: routeSessionId.value, question, draft: rawQuestion, clarifiesMessageId, retry })) {
       resetDraftInteraction()
+      scrollToBottom('auto')
     }
+    return
   }
+
   const controller = new AbortController()
-  streamController = controller
-  const localSequence = ++streamSequence
-  generating.value = true
-  let target = session.value
+  previewController = controller
+  const sequence = ++previewSequence
+  previewGenerating.value = true
   try {
+    let target = historySession.value
     if (!target) {
-      target = auth.isPreview
-        ? await createPreviewSession(question)
-        : await createRealSession(question, controller.signal)
-      // URL 即状态：首条消息创建会话后立即同步路由，刷新/后退/新对话才有确定语义。
-      if (
-        localSequence !== streamSequence ||
-        controller.signal.aborted ||
-        auth.user?.id !== draftOwner ||
-        auth.token !== draftToken
-      ) return
-      sessionRequestKey = null
-      if (auth.isPreview) previewSessions.value.unshift(target)
-      // 后续增量写入响应式对象，路由回调才能识别正在生成的同一会话。
-      session.value = target
-      target = session.value
+      const created = await createPreviewSession(question)
+      if (controller.signal.aborted || sequence !== previewSequence) return
+      previewSessions.value.unshift(created)
+      historySession.value = created
+      target = historySession.value
       void router.replace({ name: 'chat', params: { sessionId: target.id } })
     }
-    if (!existingUserMessage) {
-      target.messages.push(buildMessage(`user-${Date.now()}`, 'user', question, formatNow()))
-    }
     const now = formatNow()
-    const assistantId = `assistant-${Date.now()}`
-    // 使用响应式消息对象，流式文本、阶段与引用变化才能实时驱动界面。
+    if (retry) {
+      const index = target.messages.findIndex((item) => item.id === retry.assistantId)
+      if (index >= 0) target.messages.splice(index, 1)
+    } else {
+      target.messages.push(buildMessage(`user-${Date.now()}`, 'user', question, now))
+    }
     const assistant = reactive<ChatMessage>(
-      buildMessage(assistantId, 'assistant', '', now, {
+      buildMessage(`assistant-${Date.now()}`, 'assistant', '', now, {
         status: 'streaming',
-        stages: ALL_STAGES.map((key) => ({ key, state: 'pending' })),
+        stages: CHAT_STAGES.map((key) => ({ key, state: 'pending' })),
       }),
     )
     target.messages.push(assistant)
     target.preview = question
     target.updatedAt = now
-    focusedMessageId.value = assistantId
+    focusedMessageId.value = assistant.id
     scrollToBottom('auto')
-
-    if (auth.isPreview) {
-      clearSentDraft()
-      const answer = scriptedAnswer(question)
-      try {
-        await runPreviewTurn(target, assistant, answer, controller.signal)
-      } catch (error) {
-        if (isAbortError(error) || controller.signal.aborted) {
-          assistant.status = 'cancelled'
-        } else {
-          throw error
-        }
-      } finally {
-        if (localSequence === streamSequence) {
-          generating.value = false
-          streamController = null
-        }
-      }
-      followStream()
-      return
+    if (!retry && !clarifiesMessageId) {
+      draft.value = ''
+      resetDraftInteraction()
     }
-
-    const requestId = newRequestId()
-    currentRequestId.value = requestId
-    const localUserMessage =
-      target.messages
-        .slice(0, target.messages.indexOf(assistant))
-        .reverse()
-        .find((item) => item.role === 'user') ?? null
-    const ctx: ActiveTurnContext = {
-      sessionId: target.id,
-      clientRequestId: requestId,
-      assistant,
-      userMessage: localUserMessage,
-      localSequence,
-      userCancelled: false,
-    }
-    activeTurnContext = ctx
-    recoveryMeta.set(assistant, {
-      sessionId: target.id,
-      clientRequestId: requestId,
-      userMessage: localUserMessage,
-    })
-    markRecoveryPending(assistant, false)
-    let terminal = false
     try {
-      await streamSse({
-        path: `/chat/sessions/${target.id}/messages`,
-        // 主题按钮只影响推荐问题，发送时交由服务端按本轮问题推断或澄清。
-        body: {
-          content: question,
-          clientRequestId: requestId,
-          ...(clarifiesMessageId ? { clarifiesMessageId } : {}),
-        },
-        signal: controller.signal,
-        onOpen: clearSentDraft,
-        onEvent: (event) => {
-          if (localSequence !== streamSequence || controller.signal.aborted) return
-          let payload: Record<string, unknown> = {}
-          try {
-            const parsed: unknown = JSON.parse(event.data)
-            if (parsed && typeof parsed === 'object') payload = parsed as Record<string, unknown>
-          } catch {
-            // 此处忽略格式错误的事件帧；缺失终止状态的情况在下方处理。
-          }
-          if (event.event === 'stage' && typeof payload.stage === 'string') {
-            const activeKey = payload.stage as StageKey
-            assistant.stages?.forEach((stage) => {
-              if (stage.state === 'active' && stage.key !== activeKey) stage.state = 'done'
-              if (stage.key === activeKey) stage.state = 'active'
-            })
-          } else if (event.event === 'citation') {
-            const citation = payload as unknown as Citation
-            if (!assistant.citations) assistant.citations = []
-            if (
-              citation &&
-              typeof citation.citationId === 'string' &&
-              !assistant.citations.some((item) => item.citationId === citation.citationId)
-            ) {
-              assistant.citations.push(citation)
-            }
-          } else if (event.event === 'token' && typeof payload.delta === 'string') {
-            assistant.content += payload.delta
-            followStream()
-          } else if (event.event === 'done') {
-            terminal = true
-            assistant.status = 'done'
-            assistant.conversational = payload.conversational === true
-            if (Array.isArray(payload.choices)) {
-              assistant.choices = payload.choices.filter((item): item is string => typeof item === 'string' && !!item.trim())
-            }
-            if (session.value && typeof payload.sessionTitle === 'string' && payload.sessionTitle) {
-              session.value.title = payload.sessionTitle
-            }
-            assistant.outcome = (payload.outcome as Outcome | undefined) ?? 'answered'
-            // #140 Top 1：后端仅在 finish_reason=length 时下发截断增量字段，必须真正写进响应式消息状态。
-            assistant.truncated = payload.truncated === true
-            assistant.finishReason =
-              typeof payload.finishReason === 'string' ? payload.finishReason : null
-            if (typeof payload.messageId === 'string') assistant.id = payload.messageId
-            assistant.stages?.forEach((stage) => {
-              if (stage.state === 'active') stage.state = 'done'
-              if (stage.state === 'pending') stage.state = 'skipped'
-            })
-            if (focusedMessageId.value === assistantId) {
-              focusedMessageId.value = assistant.id
-              if (assistant.conversational) asideOpen.value = false
-            }
-            followStream()
-          } else if (event.event === 'error') {
-            terminal = true
-            assistant.status = 'error'
-            assistant.errorCode = typeof payload.code === 'string' ? payload.code : 'STREAM_ERROR'
-            assistant.requestId = typeof payload.requestId === 'string' ? payload.requestId : null
-            assistant.content =
-              typeof payload.message === 'string'
-                ? `生成未完成：${payload.message}`
-                : '生成未完成，请稍后重试。'
-          }
-        },
-      })
-      if (!terminal && !ctx.userCancelled && !controller.signal.aborted) {
-        // 提前 EOF 无终态：按 clientRequestId 轮询服务端终态，绝不自动重发模型 POST。
-        await recoverInterruptedTurn(ctx, beginRecoveryScope())
-      } else if (terminal) {
-        markRecoveryPending(assistant, false)
-      }
+      await runPreviewTurn(target, assistant, scriptedAnswer(question), controller.signal)
     } catch (error) {
-      // 传输层也可能抛出 AbortError。只有主动停止才走取消流程，其他断流按请求号查询。
-      if (terminal || ctx.userCancelled || controller.signal.aborted || !isCurrentTurnScope(ctx)) return
-      if (isDuplicateRequestError(error)) {
-        try {
-          await recoverInterruptedTurn(
-            ctx,
-            beginRecoveryScope(),
-            DUPLICATE_POLL_INTERVAL_MS,
-            DUPLICATE_POLL_MAX_ATTEMPTS,
-          )
-        } catch (recoveryError) {
-          if (isCurrentTurnScope(ctx)) markRecoveryPending(assistant, true)
-          if (!isAbortError(recoveryError)) notifyApiError(recoveryError, '恢复提问状态')
-        }
-      } else if (error instanceof ApiError && error.status > 0) {
-        // 开流前明确 HTTP 错误（参数/归属/忙碌/模型预检失败），服务端未登记新轮。
-        assistant.status = 'error'
-        assistant.errorCode = error.code
-        assistant.requestId = error.requestId
-        assistant.content = '本次提问未能完成。你的问题已保留，请根据下方提示重试或稍后再试。'
-        settleLocalStages(assistant)
-        markRecoveryPending(assistant, false)
-        notifyApiError(error, '发送提问')
-      } else {
-        // 原生传输/读取流异常：先查历史轮询收敛，防止服务端已完成却误报失败。
-        try {
-          await recoverInterruptedTurn(ctx, beginRecoveryScope())
-        } catch (recoveryError) {
-          if (isCurrentTurnScope(ctx)) markRecoveryPending(assistant, true)
-          if (!isAbortError(recoveryError)) notifyApiError(recoveryError, '恢复提问状态')
-        }
-      }
-    } finally {
-      if (localSequence === streamSequence) {
-        void recents.refreshRecentSessions()
-        generating.value = false
-        streamController = null
-        currentRequestId.value = null
-      }
+      if (isAbortError(error) || controller.signal.aborted) assistant.status = 'cancelled'
+      else throw error
     }
-    if (localSequence === streamSequence) followStream()
   } catch (error) {
-    if (localSequence === streamSequence) {
-      generating.value = false
-      streamController = null
+    if (!isAbortError(error)) notifyApiError(error, '生成预览回答')
+  } finally {
+    if (sequence === previewSequence) {
+      previewGenerating.value = false
+      previewController = null
     }
-    if (!isAbortError(error)) notifyApiError(error, '创建会话')
   }
 }
 
@@ -1015,69 +691,27 @@ function onComposerKeydown(event: KeyboardEvent): void {
 
 async function cancelGeneration(): Promise<void> {
   if (auth.isPreview) {
-    streamController?.abort()
+    previewController?.abort()
     ElMessage.info('已停止本地预览生成')
     return
   }
-  if (cancelling.value) return
-  const ctx = activeTurnContext
-  const sessionId = session.value?.id
-  const crid = currentRequestId.value
-  if (!ctx || !sessionId || !crid) {
-    streamController?.abort()
-    return
-  }
-  cancelling.value = true
-  ctx.userCancelled = true
-  // 先中断本地流读取停止展示后续帧；随后由服务端权威快照收敛。
-  streamController?.abort()
-  try {
-    const signal = beginRecoveryScope()
-    const result = await cancelAndReconcileTurn({
-      sessionId,
-      clientRequestId: ctx.clientRequestId,
-      fetchMessages: makeTurnFetcher(sessionId),
-      signal,
-    })
-    if (!isCurrentTurnScope(ctx)) return
-    if (result.poll.pair.assistant) {
-      applyRecoveredToContext(ctx, result.poll.pair)
-    } else {
-      ctx.assistant.status = 'cancelled'
-      ctx.assistant.outcome = null
-      ctx.assistant.errorCode = null
-      ctx.assistant.citations = []
-      settleLocalStages(ctx.assistant)
-    }
-    markRecoveryPending(ctx.assistant, !result.poll.settled)
-    if (!result.poll.settled) {
-      ElMessage.warning('已发出停止请求，本轮仍在后台确认状态，不会自动重新生成。')
-    }
-    if (result.cancelError !== null && !result.poll.settled) {
-      notifyApiError(result.cancelError, '停止生成')
-    }
-  } catch (error) {
-    if (!isAbortError(error)) notifyApiError(error, '停止生成')
-  } finally {
-    cancelling.value = false
-  }
+  await turns.stop(routeSessionId.value)
 }
 
 async function retryAnswer(message: ChatMessage): Promise<void> {
-  if (generating.value || !session.value) return
-  // #140 Top 1：截断回答（status=done && truncated）也允许整轮重问，不能只放行 error/cancelled。
+  const messages = session.value?.messages
+  if (sendingBlocked.value || !messages) return
   const truncatedDone = message.status === 'done' && message.truncated === true
   if (message.status !== 'cancelled' && message.status !== 'error' && !truncatedDone) return
-  const index = session.value.messages.findIndex((item) => item.id === message.id)
+  const index = messages.findIndex((item) => item.id === message.id)
   if (index < 0) return
-  const question = session.value.messages
-    .slice(0, index)
-    .reverse()
-    .find((item) => item.role === 'user')?.content
-  if (!question) return
-  const isLatest = index === session.value.messages.length - 1
-  if (isLatest) session.value.messages.splice(index, 1)
-  await sendQuestion(question, isLatest)
+  const previous = messages.slice(0, index).reverse()
+  const user = (message.clientRequestId
+    ? previous.find((item) => item.role === 'user' && item.clientRequestId === message.clientRequestId)
+    : undefined) ?? previous.find((item) => item.role === 'user')
+  if (!user) return
+  const retry = index === messages.length - 1 ? { assistantId: message.id, user } : undefined
+  await sendQuestion(user.content, retry)
 }
 
 async function copyMessage(message: ChatMessage): Promise<void> {
@@ -1099,7 +733,7 @@ async function toggleFeedback(message: ChatMessage, value: 'up' | 'down'): Promi
     return
   }
   try {
-    await submitMessageFeedback(message.id, next, newRequestId())
+    await submitMessageFeedback(message.id, next, createUuid())
     message.feedback = next
     ElMessage.success(next ? '感谢反馈' : '已撤回反馈')
   } catch (error) {
@@ -1308,7 +942,7 @@ onMounted(() => {
   void recents.refreshRecentSessions()
   globalThis.addEventListener('keydown', handleKeydown)
   if (routeSessionId.value && auth.isPreview) {
-    session.value = previewSessions.value.find((item) => item.id === routeSessionId.value) ?? null
+    historySession.value = previewSessions.value.find((item) => item.id === routeSessionId.value) ?? null
   }
   const initial = typeof route.query.q === 'string' ? route.query.q : ''
   if (initial && !draft.value) {
@@ -1322,16 +956,15 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (draftUndoTimer) clearTimeout(draftUndoTimer)
-  streamSequence += 1
-  streamController?.abort()
-  resetRecoveryScope()
+  previewSequence += 1
+  previewController?.abort()
   globalThis.removeEventListener('keydown', handleKeydown)
 })
 </script>
 
 <template>
   <div class="chat-page">
-    <div v-if="routeSessionId && state.loading" class="chat-state panel">
+    <div v-if="routeSessionId && !session && state.loading" class="chat-state panel">
       <LoadingState label="正在载入会话…" :rows="4" />
     </div>
     <div v-else-if="routeSessionId && state.notImplemented" role="status">
@@ -1339,7 +972,7 @@ onBeforeUnmount(() => {
       <button type="button" class="btn btn-soft btn-sm" @click="reload()">重试</button>
     </div>
     <ErrorNotice
-      v-else-if="routeSessionId && state.error"
+      v-else-if="routeSessionId && state.error && (!session || state.status === 401 || state.status === 403 || state.status === 404)"
       :error="state.rawError ?? state.error"
       action="加载会话"
       @retry="reload"
@@ -1480,7 +1113,7 @@ onBeforeUnmount(() => {
                     v-else-if="message.role === 'assistant' && message.content"
                     class="answer-content"
                     @click="followReference($event, message)"
-                    v-html="renderMarkdown(message.content, message.status === 'done' ? message.citations : undefined)"
+                    v-html="renderMarkdown(message.content, message.status === 'done' ? message.citations : undefined, message.status === 'streaming')"
                   ></div>
                   <RouterLink v-if="message.status === 'done' && message.outcome === 'refused'"
                     class="btn btn-ghost btn-sm" to="/kb">查阅知识库</RouterLink>
@@ -1488,7 +1121,7 @@ onBeforeUnmount(() => {
                     class="clarify-options" role="group" aria-label="补充信息">
                     <button v-for="choice in message.choices" :key="choice" type="button"
                       class="btn btn-ghost btn-sm" :disabled="generating"
-                      @click="sendQuestion(choice, false, message.id)">{{ choice }}</button>
+                      @click="sendQuestion(choice, undefined, message.id)">{{ choice }}</button>
                   </div>
                   <p
                     v-if="message.status === 'done' && message.truncated"
@@ -1518,14 +1151,15 @@ onBeforeUnmount(() => {
                     }}
                   </p>
                   <p
-                    v-if="message.status === 'streaming' && recoveryPendingIds.includes(message.id)"
+                    v-if="message.status === 'streaming' && message === activeTurn?.assistant && activeTurn.recoveryPending"
                     class="live-stage-note"
                   >
                     本轮仍在后台确认最终状态，不会自动重新生成。
                     <button
                       type="button"
                       class="text-button"
-                      @click="void refreshTurnStatus(message)"
+                      :disabled="activeTurn.busy"
+                      @click="void turns.refresh(message)"
                     >
                       立即刷新状态
                     </button>

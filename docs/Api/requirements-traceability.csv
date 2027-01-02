@@ -12,15 +12,15 @@ AC-U01-02 追问“那需要什么材料”继承当前事项。
 AC-U01-03 切换会话不继承上文。
 AC-U01-04 改名后刷新仍保留。
 AC-U01-05 上下文组装留痕，记录实际送入的轮次序号、被裁剪轮次与改写结果。
-AC-U01-06 用户明确表示无法提供的条件不再重复追问。",未执行,2026-12-28 台账核对（原 2026-12-22 工作簿无证据描述已过时）：主干已有测试覆盖——test_chat_ask_contract.py::test_frame_resolver_inherit_switch_and_unresolved（继承/切换/unresolved 不再追问）、test_chat_sessions_postgres.py::test_pg05_cross_user_admin_and_soft_deleted_404（跨会话隔离）、test_pg06_if_match_flow_and_concurrent_patch（改名持久化）、test_chat_ask_postgres.py::test_pg07_clarify_then_supplement_audience 及 trace context 的 usedTurnSeqs/droppedTurnSeqs/rewrittenQuery 留痕用例（main CI test-pg 全绿）。因尚未按 AC-U01-01～06 逐条完成正式验收签署，当前结论按规则保持未执行。
+AC-U01-06 用户明确表示无法提供的条件不再重复追问。",未执行,2026-12-28 台账核对（原 2026-12-22 工作簿无证据描述已过时）：主干已有测试覆盖——test_chat_ask_contract.py::test_frame_resolver_inherit_switch_and_unresolved（继承/切换/unresolved 不再追问）、test_chat_sessions_postgres.py::test_pg05_cross_user_admin_and_soft_deleted_404（跨会话隔离）、test_pg06_if_match_flow_and_concurrent_patch（改名持久化）、test_chat_ask_postgres.py::test_pg07_clarify_then_supplement_audience 及 trace context 的 usedTurnSeqs/droppedTurnSeqs/rewrittenQuery 留痕用例（main CI test-pg 全绿）。因尚未按 AC-U01-01～06 逐条完成正式验收签署，当前结论按规则保持未执行。PR #230（078c52d7）ChatView.spec.ts：首问建会话时离页只建一次、A→B→A 文本与引用隔离。仅前端模拟，非服务端上下文继承或完整 TC16／17／23 验收。
 FR-U02,流式回答与中断,P0,G3,王祎豪,/chat/sessions/{id}/messages,TC18 / TC19 / TC20,4,"AC-U02-01 正常连接 1 秒内显示阶段。
 AC-U02-02 故意加入无依据日期时屏幕从未出现该句。
 AC-U02-03 断流后不计成功。
-AC-U02-04 终态与刷新后的正文一致。",未执行,2026-12-28 台账核对（原无运行证据描述已过时）：主干已有 GroundingVerifier 无依据数字/许可拦截测试、test_chat_ask_postgres.py::test_pg12_client_disconnect_cleanup_and_late_reap（断流/迟到回收）、终态后读取一致性测试、test_pg14_model_failure_error_frame_and_attempts_trace 与 PR #68 冷启动测试；API-010 生产真实 LLM 冒烟已 done/answered。AC-U02-01～04 尚未完成逐条正式验收签署，当前结论保持未执行。
+AC-U02-04 终态与刷新后的正文一致。",未执行,2026-12-28 台账核对（原无运行证据描述已过时）：主干已有 GroundingVerifier 无依据数字/许可拦截测试、test_chat_ask_postgres.py::test_pg12_client_disconnect_cleanup_and_late_reap（断流/迟到回收）、终态后读取一致性测试、test_pg14_model_failure_error_frame_and_attempts_trace 与 PR #68 冷启动测试；API-010 生产真实 LLM 冒烟已 done/answered。AC-U02-01～04 尚未完成逐条正式验收签署，当前结论保持未执行。PR #230（078c52d7）ChatView.spec.ts、chatRecovery.spec.ts：离页不取消、缺终态轮询不伪造成功、主动停止后查询同一请求。仅前端模拟，真实断流与刷新后落库正文一致性待联验。
 FR-U03,引用与证据核对,P0,G3,王祎豪,/kb/chunks/{id},TC14 / TC15,4,"AC-U03-01 越界编号不生成链接。
 AC-U03-02 同一证据重复引用只列一次。
 AC-U03-03 已删除原文不能通过旧链接取回。
-AC-U03-04 拒答不展示虚构依据。",未执行,2026-12-28 台账核对：主干已有 test_kb_chunk_detail.py::test_tc14_version_upgrade_snapshot_keeps_historical_version_and_never_new_text、test_tc15_deleted_document_snapshot_kept_but_raw_url_404、test_mismatched_citation_chunk_never_returns_public_target_chunk 与 test_kb_chunk_detail_postgres.py::test_pg_02_citation_mismatch_and_cross_version_protection；引用落库与拒答快照规则在 test_chat_ask_postgres.py 覆盖。AC-U03-01～04 待逐条正式验收签署，暂保持未执行。
+AC-U03-04 拒答不展示虚构依据。",未执行,2026-12-28 台账核对：主干已有 test_kb_chunk_detail.py::test_tc14_version_upgrade_snapshot_keeps_historical_version_and_never_new_text、test_tc15_deleted_document_snapshot_kept_but_raw_url_404、test_mismatched_citation_chunk_never_returns_public_target_chunk 与 test_kb_chunk_detail_postgres.py::test_pg_02_citation_mismatch_and_cross_version_protection；引用落库与拒答快照规则在 test_chat_ask_postgres.py 覆盖。AC-U03-01～04 待逐条正式验收签署，暂保持未执行。PR #230（078c52d7）markdown.spec.ts、ChatView.spec.ts：仅有依据的角标可点、流式与历史渲染一致、返回同一轮不重复显示引用。仅前端模拟，不替代原页、删除及拒答场景验收。
 FR-U04,分类导航与问题归类,P0,G3,曾谞炫,/kb/topics,TC24,4,"AC-U04-01 初始化脚本新增主题后刷新可见。
 AC-U04-02 限制图书主题时排除后勤文件。
 AC-U04-03 无候选提问也有分类。
